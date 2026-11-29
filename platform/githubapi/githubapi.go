@@ -82,12 +82,19 @@ func QueryGraphQL(ctx context.Context, client *http.Client, req GraphQLRequest, 
 		return fmt.Errorf("marshal GraphQL request: %w", err)
 	}
 	// The path is relative: the client's transport roots it at the API.
-	status, respBody, err := phttp.SendRequest(ctx, client, http.MethodPost, "/graphql", body, setGraphQLHeaders)
+	status, respBody, headers, err := phttp.SendRequestWithHeaders(ctx, client, http.MethodPost, "/graphql", body, setGraphQLHeaders)
 	if err != nil {
 		return err
 	}
 	if status != http.StatusOK {
-		return phttp.NewStatusError(status, respBody)
+		cause := phttp.NewStatusError(status, respBody)
+		limited := headers.Get("X-RateLimit-Remaining") == "0" ||
+			headers.Get("Retry-After") != "" ||
+			strings.Contains(strings.ToLower(string(respBody)), "secondary rate limit")
+		if status == http.StatusTooManyRequests || (status == http.StatusForbidden && limited) {
+			return newRateLimitError(cause, headers)
+		}
+		return cause
 	}
 
 	var resp graphQLResponse
@@ -95,6 +102,11 @@ func QueryGraphQL(ctx context.Context, client *http.Client, req GraphQLRequest, 
 		return fmt.Errorf("decode GraphQL response: %w", err)
 	}
 	if len(resp.Errors) > 0 {
+		for _, e := range resp.Errors {
+			if e.Type == "RATE_LIMITED" || strings.Contains(strings.ToLower(e.Message), "secondary rate limit") {
+				return newRateLimitError(resp.Errors, headers)
+			}
+		}
 		return resp.Errors
 	}
 	if len(resp.Data) == 0 {

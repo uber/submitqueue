@@ -153,6 +153,14 @@ type Classifier interface {
 	Classify(err error) Verdict
 }
 
+// RetryDeadline is an optional cooldown carried by a retryable error. Consumers
+// postpone until RetryAtMs (Unix milliseconds) without spending retry budget.
+// A future deadline blocks subsequent polling in that delivery's partition;
+// expired deadlines use normal retries. Classification still controls retryability.
+type RetryDeadline interface {
+	RetryAtMs() int64
+}
+
 // IsUserError reports whether err is or wraps a user error, i.e. an error
 // produced by NewUserError. Inspects only the framework types in the chain.
 func IsUserError(err error) bool {

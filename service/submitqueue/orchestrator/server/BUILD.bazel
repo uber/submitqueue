@@ -24,6 +24,7 @@ go_library(
         "//platform/errs:go_default_library",
         "//platform/errs/generic:go_default_library",
         "//platform/errs/git:go_default_library",
+        "//platform/errs/github:go_default_library",
         "//platform/errs/http:go_default_library",
         "//platform/errs/mysql:go_default_library",
         "//platform/extension/consumergate:go_default_library",
@@ -130,6 +131,7 @@ go_test(
         "main_test.go",
         "profiles_test.go",
         "queuepausegate_test.go",
+        "ratelimit_test.go",
     ],
     # The pinned git, for the tests that resolve a git change provider against a
     # real repository.
@@ -153,6 +155,7 @@ go_test(
         "//submitqueue/entity:go_default_library",
         "//submitqueue/extension/buildrunner:go_default_library",
         "//submitqueue/extension/changeprovider:go_default_library",
+        "//submitqueue/extension/changeprovider/github:go_default_library",
         "//submitqueue/extension/conflict:go_default_library",
         "//submitqueue/extension/conflict/tango:go_default_library",
         "//submitqueue/extension/conflict/tango/tangoclient:go_default_library",
@@ -160,6 +163,7 @@ go_test(
         "//submitqueue/extension/speculation/scorer:go_default_library",
         "//submitqueue/extension/speculation/speculator:go_default_library",
         "//submitqueue/extension/validator:go_default_library",
+        "//submitqueue/extension/validator/github:go_default_library",
         "//submitqueue/orchestrator/extension/storage:go_default_library",
         "@com_github_data_dog_go_sqlmock//:go_default_library",
         "@com_github_stretchr_testify//assert:go_default_library",

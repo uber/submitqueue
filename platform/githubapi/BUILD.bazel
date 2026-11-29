@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "go_default_library",
-    srcs = ["githubapi.go"],
+    srcs = [
+        "githubapi.go",
+        "ratelimit.go",
+    ],
     importpath = "github.com/uber/submitqueue/platform/githubapi",
     visibility = ["//visibility:public"],
     deps = ["//platform/http:go_default_library"],
@@ -10,7 +13,10 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["githubapi_test.go"],
+    srcs = [
+        "githubapi_test.go",
+        "ratelimit_test.go",
+    ],
     embed = [":go_default_library"],
     deps = [
         "//platform/http:go_default_library",
