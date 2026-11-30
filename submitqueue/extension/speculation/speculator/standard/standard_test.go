@@ -28,6 +28,7 @@ import (
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/allocator/sticky"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/generator/bestfirst"
 	generatormock "github.com/uber/submitqueue/submitqueue/extension/speculation/generator/mock"
+	scorermock "github.com/uber/submitqueue/submitqueue/extension/speculation/scorer/mock"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/speculator"
 )
 
@@ -44,14 +45,6 @@ func assumptionFor(p entity.SpeculationPath, dep string) entity.DependencyAssump
 	return entity.DependencyAssumptionUnknown
 }
 
-// constScorer is a minimal scorer.Scorer that prices every
-// batch identically.
-type constScorer struct{ v float64 }
-
-func (c constScorer) Score(context.Context, entity.Batch, entity.SpeculationPathSet) (float64, error) {
-	return c.v, nil
-}
-
 func TestComposed_EndToEnd_NaivePair(t *testing.T) {
 	batches := []entity.Batch{
 		{ID: "1", State: entity.BatchStateSpeculating},
@@ -59,7 +52,10 @@ func TestComposed_EndToEnd_NaivePair(t *testing.T) {
 	}
 
 	// bestfirst generator + sticky allocator with a 2-build budget.
-	spec := New(testCfg, bestfirst.New(constScorer{0.9}), sticky.New(2))
+	price := scorermock.NewMockScorer(gomock.NewController(t))
+	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.9, nil).AnyTimes()
+
+	spec := New(testCfg, bestfirst.New(price), sticky.New(2))
 	got, err := spec.Speculate(context.Background(), batches, nil)
 	require.NoError(t, err)
 
@@ -125,7 +121,10 @@ func TestComposed_PropagatesContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	spec := New(testCfg, bestfirst.New(constScorer{0.9}), sticky.New(2))
+	price := scorermock.NewMockScorer(gomock.NewController(t))
+	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.9, nil).AnyTimes()
+
+	spec := New(testCfg, bestfirst.New(price), sticky.New(2))
 	got, err := spec.Speculate(ctx, batches, nil)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, got)

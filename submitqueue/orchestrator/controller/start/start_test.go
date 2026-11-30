@@ -34,20 +34,10 @@ import (
 	"github.com/uber/submitqueue/submitqueue/entity"
 	storage "github.com/uber/submitqueue/submitqueue/extension/storage"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap/zaptest"
 )
-
-// newTestController creates a controller with test dependencies.
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
-}
 
 func newTestController(
 	t *testing.T,
@@ -76,7 +66,10 @@ func newTestController(
 	)
 	require.NoError(t, err)
 
-	return NewController(logger, scope, staticStorageFactory{store: store}, registry, topickey.TopicKeyStart, "orchestrator-start")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	return NewController(logger, scope, storageFactory, registry, topickey.TopicKeyStart, "orchestrator-start")
 }
 
 // newMockStorage creates a MockStorage with a MockRequestStore that succeeds on Create.

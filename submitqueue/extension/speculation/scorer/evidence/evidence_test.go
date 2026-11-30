@@ -25,24 +25,12 @@ import (
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/scorer"
+	scorermock "github.com/uber/submitqueue/submitqueue/extension/speculation/scorer/mock"
+	"go.uber.org/mock/gomock"
 )
 
 // testCfg is the per-queue identity used by every case in this file.
 var testCfg = scorer.Config{QueueName: "test-queue"}
-
-// fixedScorer always returns the same price.
-type fixedScorer struct{ price float64 }
-
-func (f fixedScorer) Score(_ context.Context, _ entity.Batch, _ entity.SpeculationPathSet) (float64, error) {
-	return f.price, nil
-}
-
-// errorScorer always fails.
-type errorScorer struct{}
-
-func (errorScorer) Score(_ context.Context, _ entity.Batch, _ entity.SpeculationPathSet) (float64, error) {
-	return 0, fmt.Errorf("scorer failed")
-}
 
 // pathSet builds a set whose entries carry the given statuses, every path
 // assuming all of its dependencies succeed.
@@ -64,7 +52,10 @@ func pathSet(statuses ...entity.SpeculationPathStatus) entity.SpeculationPathSet
 // scoreOnce runs one Score with all-neutral factors except those overridden.
 func scoreOnce(t *testing.T, price float64, factors Factors, batch entity.Batch, paths entity.SpeculationPathSet) float64 {
 	t.Helper()
-	s, err := New(testCfg, fixedScorer{price: price}, factors, tally.NoopScope)
+	base := scorermock.NewMockScorer(gomock.NewController(t))
+	base.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(price, nil).AnyTimes()
+
+	s, err := New(testCfg, base, factors, tally.NoopScope)
 	require.NoError(t, err)
 	got, err := s.Score(context.Background(), batch, paths)
 	require.NoError(t, err)
@@ -217,7 +208,10 @@ func TestScore_LargeFactorsDoNotProduceCertainty(t *testing.T) {
 func TestScore_RejectsAPriceThatIsNotAProbability(t *testing.T) {
 	for _, price := range []float64{-0.1, 1.5, math.NaN()} {
 		t.Run(fmt.Sprintf("price %v", price), func(t *testing.T) {
-			s, err := New(testCfg, fixedScorer{price: price}, AllOnes(), tally.NoopScope)
+			base := scorermock.NewMockScorer(gomock.NewController(t))
+			base.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(price, nil).AnyTimes()
+
+			s, err := New(testCfg, base, AllOnes(), tally.NoopScope)
 			require.NoError(t, err)
 			_, err = s.Score(context.Background(), entity.Batch{}, entity.SpeculationPathSet{})
 			require.Error(t, err)
@@ -226,7 +220,10 @@ func TestScore_RejectsAPriceThatIsNotAProbability(t *testing.T) {
 }
 
 func TestScore_PropagatesAScorerError(t *testing.T) {
-	s, err := New(testCfg, errorScorer{}, AllOnes(), tally.NoopScope)
+	base := scorermock.NewMockScorer(gomock.NewController(t))
+	base.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.0, fmt.Errorf("scorer failed")).AnyTimes()
+
+	s, err := New(testCfg, base, AllOnes(), tally.NoopScope)
 	require.NoError(t, err)
 	_, err = s.Score(context.Background(), entity.Batch{}, entity.SpeculationPathSet{})
 	require.Error(t, err)
@@ -242,18 +239,22 @@ func TestNew_RejectsUnusableConstruction(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		base    scorer.Scorer
+		nilBase bool
 		factors Factors
 	}{
-		{name: "nil base", base: nil, factors: AllOnes()},
-		{name: "zero factor", base: fixedScorer{price: 0.5}, factors: zeroed},
-		{name: "negative factor", base: fixedScorer{price: 0.5}, factors: negative},
-		{name: "infinite factor", base: fixedScorer{price: 0.5}, factors: infinite},
-		{name: "unset factors", base: fixedScorer{price: 0.5}, factors: Factors{}},
+		{name: "nil base", nilBase: true, factors: AllOnes()},
+		{name: "zero factor", factors: zeroed},
+		{name: "negative factor", factors: negative},
+		{name: "infinite factor", factors: infinite},
+		{name: "unset factors", factors: Factors{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, err := New(testCfg, tt.base, tt.factors, tally.NoopScope)
+			var base scorer.Scorer
+			if !tt.nilBase {
+				base = scorermock.NewMockScorer(gomock.NewController(t))
+			}
+			s, err := New(testCfg, base, tt.factors, tally.NoopScope)
 			require.Error(t, err)
 			assert.Nil(t, s)
 		})

@@ -30,21 +30,10 @@ import (
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap/zaptest"
 )
-
-// newQueueBatchStateStore returns a QueueBatchStateStore mock that accepts any
-// membership-record write; these tests never list record buckets.
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
-}
 
 func newQueueBatchStateStore(ctrl *gomock.Controller) *storagemock.MockQueueBatchStateStore {
 	s := storagemock.NewMockQueueBatchStateStore(ctrl)
@@ -102,10 +91,13 @@ func recordingRegistry(t *testing.T, ctrl *gomock.Controller, got *[]string) con
 }
 
 func newController(t *testing.T, store *orchstoragemock.MockStorage, registry consumer.TopicRegistry) *Controller {
+	storageFactory := orchstoragemock.NewMockFactory(gomock.NewController(t))
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
 	return NewController(
 		zaptest.NewLogger(t).Sugar(),
 		tally.NoopScope,
-		staticStorageFactory{store: store},
+		storageFactory,
 		registry,
 		runwaymq.TopicKeyMergeSignal,
 		"orchestrator-landsignal",

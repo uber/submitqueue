@@ -26,6 +26,7 @@ import (
 	"github.com/uber/submitqueue/platform/base/failure"
 	queue "github.com/uber/submitqueue/platform/base/messagequeue"
 	hookext "github.com/uber/submitqueue/platform/extension/hook"
+	hookmock "github.com/uber/submitqueue/platform/extension/hook/mock"
 	hooknoop "github.com/uber/submitqueue/platform/extension/hook/noop"
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
@@ -35,18 +36,11 @@ import (
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/storage"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
 	"go.uber.org/mock/gomock"
 
 	"go.uber.org/zap/zaptest"
 )
-
-type noopHooks struct{}
-
-func (noopHooks) For(*basehook.HookEvent) []hookext.Hook {
-	return []hookext.Hook{hooknoop.New()}
-}
 
 func hookStage(t *testing.T) pipeline.Stage[Deps] {
 	t.Helper()
@@ -61,10 +55,12 @@ func hookStage(t *testing.T) pipeline.Stage[Deps] {
 
 func TestHookStage(t *testing.T) {
 	deps := func(t *testing.T) Deps {
+		hooks := hookmock.NewMockHooks(gomock.NewController(t))
+		hooks.EXPECT().For(gomock.Any()).Return([]hookext.Hook{hooknoop.New()}).AnyTimes()
 		return Deps{
 			Logger: zaptest.NewLogger(t).Sugar(),
 			Scope:  tally.NoopScope,
-			Hooks:  noopHooks{},
+			Hooks:  hooks,
 		}
 	}
 	stageContext := func(key string) pipeline.StageContext {
@@ -92,12 +88,6 @@ func TestHookStage(t *testing.T) {
 		_, err := hookStage(t).New(d, stageContext("hook"))
 		require.Error(t, err)
 	})
-}
-
-type concludeStorageFactory struct{ store orchstorage.Storage }
-
-func (f concludeStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
 }
 
 func TestConcludeFinalBinding(t *testing.T) {
@@ -184,7 +174,10 @@ func TestConcludeFinalBinding(t *testing.T) {
 						return nil
 					})
 			}
-			deps := Deps{Logger: zaptest.NewLogger(t).Sugar(), Scope: tally.NoopScope, Storage: concludeStorageFactory{store}}
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+			deps := Deps{Logger: zaptest.NewLogger(t).Sugar(), Scope: tally.NoopScope, Storage: storageFactory}
 			component, err := pipeline.Construct(deps.Logger, deps.Scope, backend, "test", deps, []pipeline.Stage[Deps]{stage}, pipeline.PublishOnly(pipeline.PublishOnlyTopic{Key: topickey.TopicKeyLog, Name: "log"}))
 			require.NoError(t, err)
 			require.NoError(t, component.Start(context.Background()))

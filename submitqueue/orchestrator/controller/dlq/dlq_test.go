@@ -19,8 +19,6 @@ import (
 	"fmt"
 	"testing"
 
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
@@ -33,16 +31,6 @@ import (
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap/zaptest"
 )
-
-// newQueueBatchStateStore returns a QueueBatchStateStore mock that accepts any
-// membership-record write; these tests never list record buckets.
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
-}
 
 // noBatchAssociations answers the owning-batch lookup with nothing, i.e. no
 // batch ever enrolled the request.
