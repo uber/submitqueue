@@ -22,14 +22,22 @@ import (
 	"github.com/uber/submitqueue/submitqueue/entity"
 )
 
+// MetadataKeyResent marks a terminal request log that repeats a status already
+// written, without the original's reason or metadata.
+const MetadataKeyResent = "resent"
+
+func resentTerminalLogMetadata() map[string]string {
+	return map[string]string{MetadataKeyResent: "true"}
+}
+
 // ResendTerminalRequestLog resends the request's terminal status without another state write.
-// The log identifies the resend; original diagnostics may be unavailable.
+// The log carries no reason and is marked resent; the gateway keeps the details it already has.
 func ResendTerminalRequestLog(ctx context.Context, registry consumer.TopicRegistry, request entity.Request) error {
 	status, err := terminalStateToStatus(request.State)
 	if err != nil {
 		return err
 	}
-	logEntry := entity.NewRequestStatusLog(request.Queue, request.ID, status, request.Version, "terminal status resent for consistency; original details may not have been retained", nil)
+	logEntry := entity.NewRequestStatusLog(request.Queue, request.ID, status, request.Version, "", resentTerminalLogMetadata())
 	if err := PublishLog(ctx, registry, logEntry, request.ID, ""); err != nil {
 		return fmt.Errorf("failed to publish request log for %s: %w", request.ID, err)
 	}

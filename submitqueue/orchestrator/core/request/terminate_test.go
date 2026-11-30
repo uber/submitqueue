@@ -125,6 +125,8 @@ func TestTerminateRequest(t *testing.T) {
 		},
 		"already in target terminal state republishes log": {
 			targetState: entity.RequestStateError,
+			lastError:   "a reason the first transition may not have had",
+			metadata:    map[string]string{"source": "dlq"},
 			mockFunc: func(rs *storagemock.MockRequestStore) {
 				already := entity.Request{ID: requestID, Queue: "q", State: entity.RequestStateError, Version: 5}
 				rs.EXPECT().Get(gomock.Any(), requestID).Return(already, nil)
@@ -137,6 +139,8 @@ func TestTerminateRequest(t *testing.T) {
 			wantLog: func(t *testing.T, log entity.RequestLog) {
 				assert.Equal(t, entity.RequestStatusError, log.Status)
 				assert.Equal(t, int32(5), log.RequestVersion)
+				assert.Empty(t, log.LastError)
+				assert.Equal(t, map[string]string{MetadataKeyResent: "true"}, log.Metadata)
 			},
 		},
 		"already in target terminal state returns republish error": {
@@ -212,6 +216,39 @@ func TestTerminateRequest(t *testing.T) {
 			} else if tc.publishErr == nil {
 				assert.Empty(t, *logs)
 			}
+		})
+	}
+}
+
+func TestResendTerminalRequestLog(t *testing.T) {
+	tests := []struct {
+		name       string
+		state      entity.RequestState
+		wantStatus entity.RequestStatus
+		wantErr    bool
+	}{
+		{name: "error", state: entity.RequestStateError, wantStatus: entity.RequestStatusError},
+		{name: "landed", state: entity.RequestStateLanded, wantStatus: entity.RequestStatusLanded},
+		{name: "non-terminal state rejected", state: entity.RequestStateValidated, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry, logs := recordingRegistry(t, gomock.NewController(t), nil)
+
+			err := ResendTerminalRequestLog(context.Background(), registry, entity.Request{ID: "1", Queue: "q", State: tt.state, Version: 5})
+
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Empty(t, *logs)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, *logs, 1)
+			log := (*logs)[0]
+			assert.Equal(t, tt.wantStatus, log.Status)
+			assert.Equal(t, int32(5), log.RequestVersion)
+			assert.Empty(t, log.LastError)
+			assert.Equal(t, map[string]string{MetadataKeyResent: "true"}, log.Metadata)
 		})
 	}
 }

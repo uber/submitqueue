@@ -94,16 +94,9 @@ func (m *Materializer) PersistLog(ctx context.Context, log entity.RequestLog) er
 		}
 
 		beforeUpdate, updatedSummary := summary, false
-		if logWins(log, summary) {
+		if updated, ok := projectLog(log, summary); ok {
 			oldVersion := summary.Version
 			newVersion := oldVersion + 1
-			updated := summary
-			updated.Status = log.Status
-			updated.RequestVersion = log.RequestVersion
-			updated.StatusTimestampMs = log.TimestampMs
-			updated.LastError = log.LastError
-			updated.Metadata = cloneMetadata(log.Metadata)
-
 			if err := summaries.Update(ctx, updated, oldVersion, newVersion); err != nil {
 				if errors.Is(err, basestorage.ErrVersionMismatch) {
 					continue
@@ -204,6 +197,47 @@ func (m *Materializer) publishRequestHookEvent(ctx context.Context, summary enti
 // summary shows, whether log just set them or repeats them.
 func logRestatesSummary(log entity.RequestLog, summary entity.RequestSummary) bool {
 	return log.Type == entity.RequestLogTypeStatus && log.Status == summary.Status && log.RequestVersion == summary.RequestVersion
+}
+
+// projectLog returns the summary log projects onto, and false when it changes
+// nothing. A winning log replaces the status and its details. A log restating a
+// finished status and version only fills details the summary lacks, whatever its
+// timestamp: a resend carries none of the original's and can reach the gateway
+// before it, and the announced finish must keep describing the same failure.
+func projectLog(log entity.RequestLog, summary entity.RequestSummary) (entity.RequestSummary, bool) {
+	restatesFinish := isTerminalStatus(log.Status) && logRestatesSummary(log, summary)
+	updated := summary
+	switch {
+	case logWins(log, summary):
+		updated.Status = log.Status
+		updated.RequestVersion = log.RequestVersion
+		updated.StatusTimestampMs = log.TimestampMs
+		updated.LastError, updated.Metadata = log.LastError, cloneMetadata(log.Metadata)
+		if restatesFinish {
+			updated.LastError, updated.Metadata = fillFinishedDetails(log, summary)
+		}
+		return updated, true
+	case restatesFinish:
+		updated.LastError, updated.Metadata = fillFinishedDetails(log, summary)
+		return updated, updated.LastError != summary.LastError || !maps.Equal(updated.Metadata, summary.Metadata)
+	default:
+		return summary, false
+	}
+}
+
+// fillFinishedDetails keeps the summary's reason and metadata and adds what log has that they lack.
+func fillFinishedDetails(log entity.RequestLog, summary entity.RequestSummary) (string, map[string]string) {
+	lastError := summary.LastError
+	if lastError == "" {
+		lastError = log.LastError
+	}
+	metadata := cloneMetadata(summary.Metadata)
+	for key, value := range log.Metadata {
+		if _, ok := metadata[key]; !ok {
+			metadata[key] = value
+		}
+	}
+	return lastError, metadata
 }
 
 func isTerminalStatus(status entity.RequestStatus) bool {
