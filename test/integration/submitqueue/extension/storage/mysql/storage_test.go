@@ -20,13 +20,16 @@ import (
 	"testing"
 
 	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
+	"go.uber.org/mock/gomock"
 
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/uber-go/tally"
 	gwstorage "github.com/uber/submitqueue/submitqueue/gateway/extension/storage"
+	gwstoragemock "github.com/uber/submitqueue/submitqueue/gateway/extension/storage/mock"
 	gwmysqlstorage "github.com/uber/submitqueue/submitqueue/gateway/extension/storage/mysql"
+	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
 	mysqlstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mysql"
 	storagesuite "github.com/uber/submitqueue/test/integration/submitqueue/extension/storage"
 	"github.com/uber/submitqueue/test/testutil"
@@ -87,8 +90,12 @@ func (s *MySQLStorageIntegrationSuite) SetupSuite() {
 	// Provide the storage backend to the contract suite through the
 	// queue-scoped factory adapter.
 	s.SetContext(ctx)
-	s.SetFactory(mysqlFactory{backend: store})
-	s.SetGatewayFactory(gatewayMySQLFactory{backend: gwStore})
+	factory := orchstoragemock.NewMockFactory(gomock.NewController(t))
+	factory.EXPECT().For(gomock.Any()).DoAndReturn(func(config orchstorage.Config) (orchstorage.Storage, error) { return store.For(config.QueueName) }).AnyTimes()
+	s.SetFactory(factory)
+	gatewayFactory := gwstoragemock.NewMockFactory(gomock.NewController(t))
+	gatewayFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(config gwstorage.Config) (gwstorage.Storage, error) { return gwStore.For(config.QueueName) }).AnyTimes()
+	s.SetGatewayFactory(gatewayFactory)
 	s.SetLogger(s.log)
 
 	t.Cleanup(func() {
@@ -104,26 +111,4 @@ func (s *MySQLStorageIntegrationSuite) SetupSuite() {
 func (s *MySQLStorageIntegrationSuite) TearDownSuite() {
 	s.log.Logf("Tearing down MySQL Storage integration test suite")
 	// Cleanup handled automatically by testutil.ComposeStack
-}
-
-// mysqlFactory adapts the MySQL storage backend's queue binding to the
-// orchstorage.Factory seam for the contract suite, mirroring the host wiring.
-type mysqlFactory struct {
-	backend *mysqlstorage.Storage
-}
-
-// For returns the queue-scoped store aggregate bound to the queue named in config.
-func (f mysqlFactory) For(config orchstorage.Config) (orchstorage.Storage, error) {
-	return f.backend.For(config.QueueName)
-}
-
-// gatewayMySQLFactory adapts the gateway's MySQL storage backend to the
-// gateway orchstorage.Factory seam for the contract suite.
-type gatewayMySQLFactory struct {
-	backend *gwmysqlstorage.Storage
-}
-
-// For returns the queue-scoped store aggregate bound to the queue named in config.
-func (f gatewayMySQLFactory) For(config gwstorage.Config) (gwstorage.Storage, error) {
-	return f.backend.For(config.QueueName)
 }

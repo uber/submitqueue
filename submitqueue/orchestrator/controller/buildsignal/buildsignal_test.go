@@ -33,7 +33,6 @@ import (
 	buildrunnermock "github.com/uber/submitqueue/submitqueue/extension/buildrunner/mock"
 	storage "github.com/uber/submitqueue/submitqueue/extension/storage"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap/zaptest"
@@ -63,14 +62,6 @@ type testHarness struct {
 	// logs holds the request-log entries this poll reported to the members of
 	// the batch the build verifies.
 	logs []entity.RequestLog
-}
-
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
 }
 
 // testRequestID is the one member of the batch under test, so the request-log
@@ -130,10 +121,13 @@ func newTestHarness(t *testing.T, ctrl *gomock.Controller, batchState entity.Bat
 	store.EXPECT().GetSpeculationPathSetStore().Return(pathSets).AnyTimes()
 	store.EXPECT().GetPathBuildStore().Return(pathBuilds).AnyTimes()
 
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
 	c := NewController(
 		zaptest.NewLogger(t).Sugar(),
 		tally.NoopScope,
-		staticStorageFactory{store: store},
+		storageFactory,
 		brFactory,
 		registry,
 		topickey.TopicKeyBuildSignal,

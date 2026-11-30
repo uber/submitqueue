@@ -32,19 +32,10 @@ import (
 	"github.com/uber/submitqueue/submitqueue/entity"
 	storage "github.com/uber/submitqueue/submitqueue/extension/storage"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap/zaptest"
 )
-
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
-}
 
 func requestWithState(request entity.Request, state entity.RequestState) entity.Request {
 	request.State = state
@@ -88,7 +79,10 @@ func newTestController(t *testing.T, ctrl *gomock.Controller, mockStorage *orchs
 	)
 	require.NoError(t, err)
 
-	return NewController(logger, scope, staticStorageFactory{store: mockStorage}, registry, topickey.TopicKeyConclude, "orchestrator-conclude"), mockPub
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(mockStorage, nil).AnyTimes()
+
+	return NewController(logger, scope, storageFactory, registry, topickey.TopicKeyConclude, "orchestrator-conclude"), mockPub
 }
 
 func TestNewController(t *testing.T) {

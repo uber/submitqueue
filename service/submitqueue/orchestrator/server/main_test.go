@@ -14,6 +14,8 @@
 
 package main
 
+//go:generate mockgen -destination=http_mock_test.go -package=main net/http RoundTripper
+
 import (
 	"context"
 	"database/sql/driver"
@@ -30,6 +32,7 @@ import (
 	"github.com/uber/submitqueue/platform/errs"
 	gitrepo "github.com/uber/submitqueue/platform/git/repo"
 	"github.com/uber/submitqueue/platform/githubactions"
+	"go.uber.org/mock/gomock"
 )
 
 func TestPrimaryErrorClassifiers_BuildStatus(t *testing.T) {
@@ -50,17 +53,20 @@ func TestPrimaryErrorClassifiers_BuildStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			transport := NewMockRoundTripper(gomock.NewController(t))
+			transport.EXPECT().RoundTrip(gomock.Any()).DoAndReturn(func(req *http.Request) (*http.Response, error) {
+				if tt.transportErr != nil {
+					return nil, tt.transportErr
+				}
+				return &http.Response{
+					StatusCode: tt.status,
+					Body:       io.NopCloser(strings.NewReader("upstream failure")),
+					Request:    req,
+				}, nil
+			}).AnyTimes()
+
 			client := githubactions.NewClient(&http.Client{
-				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-					if tt.transportErr != nil {
-						return nil, tt.transportErr
-					}
-					return &http.Response{
-						StatusCode: tt.status,
-						Body:       io.NopCloser(strings.NewReader("upstream failure")),
-						Request:    req,
-					}, nil
-				}),
+				Transport: transport,
 			}, "owner", "repo", "ci.yml")
 
 			_, err := client.GetRun(context.Background(), 42)
@@ -136,10 +142,4 @@ func TestPrimaryErrorClassifiers_GitFetch(t *testing.T) {
 			assert.Equal(t, tt.dependency, errs.IsDependencyError(out))
 		})
 	}
-}
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
 }

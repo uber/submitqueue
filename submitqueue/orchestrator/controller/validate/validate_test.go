@@ -41,19 +41,10 @@ import (
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
 	"github.com/uber/submitqueue/submitqueue/extension/validator"
 	validatormock "github.com/uber/submitqueue/submitqueue/extension/validator/mock"
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap/zaptest"
 )
-
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
-}
 
 func TestToProtoStrategy(t *testing.T) {
 	tests := []struct {
@@ -85,26 +76,6 @@ func requestIDPayload(t *testing.T, id string) []byte {
 	payload, err := sqmq.MarshalID(sqmq.TopicKeyValidate, id, "test-queue")
 	require.NoError(t, err)
 	return payload
-}
-
-// mockChangeProvider is a simple mock that returns test data.
-type mockChangeProvider struct{}
-
-func (m *mockChangeProvider) Get(ctx context.Context, request entity.Request) ([]entity.ChangeInfo, error) {
-	return []entity.ChangeInfo{
-		{
-			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
-			Details: entity.ChangeDetails{
-				Author: entity.Author{
-					Name:  "Test User",
-					Email: "test@example.com",
-				},
-				ChangedFiles: []entity.ChangedFile{
-					{Path: "main.go"},
-				},
-			},
-		},
-	}, nil
 }
 
 // newMockStorage creates a MockStorage with a MockRequestStore that returns the given request on Get.
@@ -159,11 +130,28 @@ func newTestController(
 	)
 	require.NoError(t, err)
 
-	cp := &mockChangeProvider{}
+	cp := changeprovidermock.NewMockChangeProvider(ctrl)
+	cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+		{
+			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+			Details: entity.ChangeDetails{
+				Author: entity.Author{
+					Name:  "Test User",
+					Email: "test@example.com",
+				},
+				ChangedFiles: []entity.ChangedFile{
+					{Path: "main.go"},
+				},
+			},
+		},
+	}, nil).AnyTimes()
 	cpFactory := changeprovidermock.NewMockFactory(ctrl)
 	cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
 
-	return NewController(logger, scope, staticStorageFactory{store: store}, registry, cpFactory, nil, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	return NewController(logger, scope, storageFactory, registry, cpFactory, nil, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 }
 
 func TestNewController(t *testing.T) {
@@ -264,9 +252,28 @@ func TestController_Process_PublishesCheckToRunway(t *testing.T) {
 	)
 	require.NoError(t, err)
 	cpFactory := changeprovidermock.NewMockFactory(ctrl)
-	cpFactory.EXPECT().For(gomock.Any()).Return(&mockChangeProvider{}, nil).AnyTimes()
+	cp := changeprovidermock.NewMockChangeProvider(ctrl)
+	cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+		{
+			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+			Details: entity.ChangeDetails{
+				Author: entity.Author{
+					Name:  "Test User",
+					Email: "test@example.com",
+				},
+				ChangedFiles: []entity.ChangedFile{
+					{Path: "main.go"},
+				},
+			},
+		},
+	}, nil).AnyTimes()
 
-	controller := NewController(logger, tally.NoopScope, staticStorageFactory{store: store}, registry, cpFactory, nil, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
+
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	controller := NewController(logger, tally.NoopScope, storageFactory, registry, cpFactory, nil, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 
 	msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 	msg.Tenant = request.Queue
@@ -674,7 +681,23 @@ func TestController_Process_CustomValidatorPasses(t *testing.T) {
 	require.NoError(t, err)
 
 	cpFactory := changeprovidermock.NewMockFactory(ctrl)
-	cpFactory.EXPECT().For(gomock.Any()).Return(&mockChangeProvider{}, nil).AnyTimes()
+	cp := changeprovidermock.NewMockChangeProvider(ctrl)
+	cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+		{
+			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+			Details: entity.ChangeDetails{
+				Author: entity.Author{
+					Name:  "Test User",
+					Email: "test@example.com",
+				},
+				ChangedFiles: []entity.ChangedFile{
+					{Path: "main.go"},
+				},
+			},
+		},
+	}, nil).AnyTimes()
+
+	cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
 
 	mockValidator := validatormock.NewMockValidator(ctrl)
 	// mockValidator returns nil - validation succeeded
@@ -684,7 +707,10 @@ func TestController_Process_CustomValidatorPasses(t *testing.T) {
 		QueueName: request.Queue,
 	}).Return(mockValidator, nil)
 
-	controller := NewController(logger, tally.NoopScope, staticStorageFactory{store: store}, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	controller := NewController(logger, tally.NoopScope, storageFactory, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 
 	msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 	msg.Tenant = request.Queue
@@ -734,7 +760,23 @@ func TestController_Process_CustomValidatorFails(t *testing.T) {
 	require.NoError(t, err)
 
 	cpFactory := changeprovidermock.NewMockFactory(ctrl)
-	cpFactory.EXPECT().For(gomock.Any()).Return(&mockChangeProvider{}, nil).AnyTimes()
+	cp := changeprovidermock.NewMockChangeProvider(ctrl)
+	cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+		{
+			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+			Details: entity.ChangeDetails{
+				Author: entity.Author{
+					Name:  "Test User",
+					Email: "test@example.com",
+				},
+				ChangedFiles: []entity.ChangedFile{
+					{Path: "main.go"},
+				},
+			},
+		},
+	}, nil).AnyTimes()
+
+	cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
 
 	mockValidator := validatormock.NewMockValidator(ctrl)
 	mockValidator.EXPECT().Validate(gomock.Any(), gomock.Any()).Return(fmt.Errorf("%w: some validation error", validator.ErrRejected))
@@ -743,7 +785,10 @@ func TestController_Process_CustomValidatorFails(t *testing.T) {
 		QueueName: request.Queue,
 	}).Return(mockValidator, nil)
 
-	controller := NewController(logger, tally.NoopScope, staticStorageFactory{store: store}, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	controller := NewController(logger, tally.NoopScope, storageFactory, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 
 	msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 	msg.Tenant = request.Queue
@@ -810,13 +855,32 @@ func TestController_Process_CustomValidatorCannotValidate(t *testing.T) {
 			require.NoError(t, err)
 
 			cpFactory := changeprovidermock.NewMockFactory(ctrl)
-			cpFactory.EXPECT().For(gomock.Any()).Return(&mockChangeProvider{}, nil).AnyTimes()
+			cp := changeprovidermock.NewMockChangeProvider(ctrl)
+			cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+				{
+					URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+					Details: entity.ChangeDetails{
+						Author: entity.Author{
+							Name:  "Test User",
+							Email: "test@example.com",
+						},
+						ChangedFiles: []entity.ChangedFile{
+							{Path: "main.go"},
+						},
+					},
+				},
+			}, nil).AnyTimes()
+
+			cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
 			mockValidator := validatormock.NewMockValidator(ctrl)
 			mockValidator.EXPECT().Validate(gomock.Any(), gomock.Any()).Return(tt.err)
 			mockValidatorFactory := validatormock.NewMockFactory(ctrl)
 			mockValidatorFactory.EXPECT().For(validator.Config{QueueName: request.Queue}).Return(mockValidator, nil)
 
-			controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, staticStorageFactory{store: store}, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+			controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 			msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 			msg.Tenant = request.Queue
 			delivery := consumermock.NewMockDelivery(ctrl)
@@ -871,7 +935,23 @@ func TestController_Process_CustomValidatorFailure_TerminationPublishFails(t *te
 	require.NoError(t, err)
 
 	cpFactory := changeprovidermock.NewMockFactory(ctrl)
-	cpFactory.EXPECT().For(gomock.Any()).Return(&mockChangeProvider{}, nil).AnyTimes()
+	cp := changeprovidermock.NewMockChangeProvider(ctrl)
+	cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+		{
+			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+			Details: entity.ChangeDetails{
+				Author: entity.Author{
+					Name:  "Test User",
+					Email: "test@example.com",
+				},
+				ChangedFiles: []entity.ChangedFile{
+					{Path: "main.go"},
+				},
+			},
+		},
+	}, nil).AnyTimes()
+
+	cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
 
 	mockValidator := validatormock.NewMockValidator(ctrl)
 	mockValidator.EXPECT().Validate(gomock.Any(), gomock.Any()).Return(fmt.Errorf("%w: some validation error", validator.ErrRejected))
@@ -880,7 +960,10 @@ func TestController_Process_CustomValidatorFailure_TerminationPublishFails(t *te
 		QueueName: request.Queue,
 	}).Return(mockValidator, nil)
 
-	controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, staticStorageFactory{store: store}, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 	msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 	msg.Tenant = request.Queue
 	delivery := consumermock.NewMockDelivery(ctrl)

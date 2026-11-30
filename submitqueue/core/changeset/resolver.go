@@ -14,6 +14,8 @@
 
 package changeset
 
+//go:generate mockgen -source=resolver.go -destination=resolver_mock_test.go -package=changeset
+
 import (
 	"context"
 	"fmt"

@@ -45,9 +45,11 @@ import (
 	"github.com/uber/submitqueue/submitqueue/entity"
 	corerequest "github.com/uber/submitqueue/submitqueue/gateway/core/request"
 	"github.com/uber/submitqueue/submitqueue/gateway/extension/storage"
+	storagemock "github.com/uber/submitqueue/submitqueue/gateway/extension/storage/mock"
 	mysqlstorage "github.com/uber/submitqueue/submitqueue/gateway/extension/storage/mysql"
 	orchrequest "github.com/uber/submitqueue/submitqueue/orchestrator/core/request"
 	"github.com/uber/submitqueue/test/testutil"
+	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -199,7 +201,10 @@ func (s *GatewayIntegrationSuite) TestListAPI() {
 	t := s.T()
 	store, err := mysqlstorage.NewStorage(s.db, tally.NoopScope)
 	require.NoError(t, err)
-	materializer := corerequest.NewMaterializer(mysqlFactory{backend: store})
+	factory := storagemock.NewMockFactory(gomock.NewController(t))
+	factory.EXPECT().For(gomock.Any()).DoAndReturn(func(config storage.Config) (storage.Storage, error) { return store.For(config.QueueName) }).AnyTimes()
+
+	materializer := corerequest.NewMaterializer(factory)
 	queueStore, err := store.For("test-queue")
 	require.NoError(t, err)
 	for _, summary := range []entity.RequestSummary{
@@ -402,15 +407,4 @@ func (s *GatewayIntegrationSuite) TestRequestLogConsumer() {
 	}
 
 	s.log.Logf("Request log consumer test passed: entry persisted and readable via GetRequestSummaryByID")
-}
-
-// mysqlFactory adapts the MySQL storage backend's queue binding to the
-// storage.Factory seam, mirroring the host wiring.
-type mysqlFactory struct {
-	backend *mysqlstorage.Storage
-}
-
-// For returns the queue-scoped store aggregate bound to the queue named in config.
-func (f mysqlFactory) For(config storage.Config) (storage.Storage, error) {
-	return f.backend.For(config.QueueName)
 }

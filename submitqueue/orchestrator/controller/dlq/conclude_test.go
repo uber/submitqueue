@@ -77,7 +77,10 @@ func TestDLQConcludeController_TerminalOutcomes(t *testing.T) {
 				assert.Equal(t, "9", log.Metadata["batch_id"])
 				return nil
 			})
-			controller := NewDLQConcludeController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store}, registry, TopicKey(topickey.TopicKeyConclude), "conclude-dlq")
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+			controller := NewDLQConcludeController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, registry, TopicKey(topickey.TopicKeyConclude), "conclude-dlq")
 			require.NoError(t, controller.Process(context.Background(), concludeDelivery(t, ctrl, "merge conflict")))
 		})
 	}
@@ -119,7 +122,10 @@ func TestDLQConcludeController_ReplaysPartialFanout(t *testing.T) {
 		}
 		return nil
 	})
-	controller := NewDLQConcludeController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store}, registry, TopicKey(topickey.TopicKeyConclude), "conclude-dlq")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	controller := NewDLQConcludeController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, registry, TopicKey(topickey.TopicKeyConclude), "conclude-dlq")
 	require.ErrorIs(t, controller.Process(context.Background(), concludeDelivery(t, ctrl, "merge conflict")), publishErr)
 	require.NoError(t, controller.Process(context.Background(), concludeDelivery(t, ctrl, "later infrastructure error")))
 	require.Len(t, logs, 4)

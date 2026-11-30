@@ -24,7 +24,7 @@ import (
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/platform/base/failure"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
-	"github.com/uber/submitqueue/platform/consumer"
+	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	consumergatenoop "github.com/uber/submitqueue/platform/extension/consumergate/noop"
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
@@ -112,24 +112,6 @@ func TestLogConsumers_RetainFailedRecovery(t *testing.T) {
 	}
 }
 
-type lifecycleTestConsumer struct {
-	consumer.Consumer
-	name     string
-	calls    *[]string
-	startErr error
-	stopErr  error
-}
-
-func (c lifecycleTestConsumer) Start(context.Context) error {
-	*c.calls = append(*c.calls, "start:"+c.name)
-	return c.startErr
-}
-
-func (c lifecycleTestConsumer) Stop(timeoutMs int64) error {
-	*c.calls = append(*c.calls, "stop:"+c.name)
-	return c.stopErr
-}
-
 func TestServeGateway_ConsumerCleanup(t *testing.T) {
 	startErr := errors.New("subscribe unavailable")
 	stopErr := errors.New("stop unavailable")
@@ -149,9 +131,17 @@ func TestServeGateway_ConsumerCleanup(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls []string
+			primary := consumermock.NewMockConsumer(gomock.NewController(t))
+			primary.EXPECT().Start(gomock.Any()).DoAndReturn(func(context.Context) error { calls = append(calls, "start:primary"); return tt.primaryErr }).AnyTimes()
+			primary.EXPECT().Stop(gomock.Any()).DoAndReturn(func(int64) error { calls = append(calls, "stop:primary"); return tt.stopErr }).AnyTimes()
+
+			recovery := consumermock.NewMockConsumer(gomock.NewController(t))
+			recovery.EXPECT().Start(gomock.Any()).DoAndReturn(func(context.Context) error { calls = append(calls, "start:recovery"); return tt.recoveryErr }).AnyTimes()
+			recovery.EXPECT().Stop(gomock.Any()).DoAndReturn(func(int64) error { calls = append(calls, "stop:recovery"); return tt.stopErr }).AnyTimes()
+
 			group := lifecycle.NewGroup(
-				logConsumerLifecycle{Consumer: lifecycleTestConsumer{name: "primary", calls: &calls, startErr: tt.primaryErr, stopErr: tt.stopErr}},
-				logConsumerLifecycle{Consumer: lifecycleTestConsumer{name: "recovery", calls: &calls, startErr: tt.recoveryErr, stopErr: tt.stopErr}},
+				logConsumerLifecycle{Consumer: primary},
+				logConsumerLifecycle{Consumer: recovery},
 			)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

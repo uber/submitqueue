@@ -15,20 +15,20 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"testing"
 
 	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
+	"go.uber.org/mock/gomock"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/buildrunner"
 	"github.com/uber/submitqueue/submitqueue/extension/changeprovider"
 	"github.com/uber/submitqueue/submitqueue/extension/conflict"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/scorer"
+	scorermock "github.com/uber/submitqueue/submitqueue/extension/speculation/scorer/mock"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/speculator"
 	"github.com/uber/submitqueue/submitqueue/extension/validator"
 )
@@ -44,18 +44,13 @@ type recorder struct {
 	scorer         string
 }
 
-// stubScorer stands in wherever a Profile's scorer has to be real rather than
-// nil, because something is composed over it.
-type stubScorer struct{}
-
-func (stubScorer) Score(_ context.Context, _ entity.Batch, _ entity.SpeculationPathSet) (float64, error) {
-	return 0.5, nil
-}
-
 // profileRecording returns a Profile whose every factory records the queue name
 // it receives into rec and returns a nil implementation. Nil is fine: these
 // tests are about what reaches the factory, not what it builds.
-func profileRecording(rec *recorder) Profile {
+func profileRecording(t *testing.T, rec *recorder) Profile {
+	t.Helper()
+	price := scorermock.NewMockScorer(gomock.NewController(t))
+	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.5, nil).AnyTimes()
 	return Profile{
 		ChangeProvider: changeProviderFunc(func(c changeprovider.Config) (changeprovider.ChangeProvider, error) {
 			rec.changeProvider = c.QueueName
@@ -79,7 +74,7 @@ func profileRecording(rec *recorder) Profile {
 		}),
 		Scorer: scorerFunc(func(c scorer.Config) (scorer.Scorer, error) {
 			rec.scorer = c.QueueName
-			return stubScorer{}, nil
+			return price, nil
 		}),
 	}
 }
@@ -104,7 +99,7 @@ func TestProfilesForwardQueueNameToFactories(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var rec recorder
-			profile := profileRecording(&rec)
+			profile := profileRecording(t, &rec)
 			profiles := Profiles{
 				defaultProfile: profile,
 				byQueue:        map[string]Profile{"listed-queue": profile},
@@ -138,7 +133,7 @@ func TestProfilesForwardQueueNameToFactories(t *testing.T) {
 // the wrong one.
 func TestWithSpeculatorResolvesScorerAtSameQueue(t *testing.T) {
 	var rec recorder
-	profile := withSpeculator(profileRecording(&rec), defaultBuildBudget)
+	profile := withSpeculator(profileRecording(t, &rec), defaultBuildBudget)
 	profiles := Profiles{defaultProfile: profile}
 
 	spec, err := profiles.SpeculatorFactory().For(speculator.Config{QueueName: "unlisted-queue"})

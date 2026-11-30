@@ -22,28 +22,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/uber/submitqueue/submitqueue/entity"
+	generatormock "github.com/uber/submitqueue/submitqueue/extension/speculation/generator/mock"
 )
-
-// fakeIter yields a fixed slice of candidates, optionally failing on the first pull.
-type fakeIter struct {
-	items []entity.CandidatePath
-	idx   int
-	fail  bool
-}
-
-func (f *fakeIter) Next(context.Context) (entity.CandidatePath, bool, error) {
-	if f.fail {
-		return entity.CandidatePath{}, false, errors.New("iterator boom")
-	}
-	if f.idx >= len(f.items) {
-		return entity.CandidatePath{}, false, nil
-	}
-	c := f.items[f.idx]
-	f.idx++
-	return c, true, nil
-}
 
 // candidate builds a one-dependency candidate path for the given head and
 // assumption.
@@ -184,7 +167,19 @@ func TestSticky_Allocate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			iter := &fakeIter{items: tt.items, fail: tt.iterFail}
+			index := 0
+			iter := generatormock.NewMockIterator(gomock.NewController(t))
+			iter.EXPECT().Next(gomock.Any()).DoAndReturn(func(context.Context) (entity.CandidatePath, bool, error) {
+				if tt.iterFail {
+					return entity.CandidatePath{}, false, errors.New("iterator boom")
+				}
+				if index >= len(tt.items) {
+					return entity.CandidatePath{}, false, nil
+				}
+				item := tt.items[index]
+				index++
+				return item, true, nil
+			}).AnyTimes()
 			got, err := New(tt.budget).Allocate(context.Background(), tt.pathSets, iter)
 			if tt.wantErr {
 				require.Error(t, err)
@@ -213,7 +208,9 @@ func TestSticky_HonorsCancelledContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		got, err := New(5).Allocate(ctx, nil, &fakeIter{items: items})
+		iter := generatormock.NewMockIterator(gomock.NewController(t))
+
+		got, err := New(5).Allocate(ctx, nil, iter)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Nil(t, got)
 	})
@@ -222,7 +219,9 @@ func TestSticky_HonorsCancelledContext(t *testing.T) {
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Minute))
 		defer cancel()
 
-		got, err := New(5).Allocate(ctx, nil, &fakeIter{items: items})
+		iter := generatormock.NewMockIterator(gomock.NewController(t))
+
+		got, err := New(5).Allocate(ctx, nil, iter)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Nil(t, got)
 	})
@@ -233,15 +232,11 @@ func TestSticky_HonorsCancelledContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		got, err := New(5).Allocate(ctx, nil, endlessIter{item: items[0]})
+		iter := generatormock.NewMockIterator(gomock.NewController(t))
+		iter.EXPECT().Next(gomock.Any()).Return(items[0], true, nil).AnyTimes()
+
+		got, err := New(5).Allocate(ctx, nil, iter)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Nil(t, got)
 	})
-}
-
-// endlessIter yields the same candidate forever and ignores ctx entirely.
-type endlessIter struct{ item entity.CandidatePath }
-
-func (e endlessIter) Next(context.Context) (entity.CandidatePath, bool, error) {
-	return e.item, true, nil
 }

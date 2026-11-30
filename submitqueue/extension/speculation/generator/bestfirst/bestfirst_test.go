@@ -27,28 +27,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	"go.uber.org/mock/gomock"
 
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/generator"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/scorer"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/scorer/evidence"
+	scorermock "github.com/uber/submitqueue/submitqueue/extension/speculation/scorer/mock"
 )
 
-// stubScorer scores each batch by ID, defaulting to 0.5 for unknown batches.
-// It is a minimal scorer.Scorer for exercising the generator without a resolver.
-type stubScorer struct {
-	scores map[string]float64
-}
-
-func (s stubScorer) Score(_ context.Context, b entity.Batch, _ entity.SpeculationPathSet) (float64, error) {
-	if v, ok := s.scores[b.ID]; ok {
-		return v, nil
-	}
-	return 0.5, nil
-}
-
-func scored(scores map[string]float64) scorer.Scorer {
-	return stubScorer{scores: scores}
+func scored(t *testing.T, scores map[string]float64) scorer.Scorer {
+	t.Helper()
+	price := scorermock.NewMockScorer(gomock.NewController(t))
+	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, batch entity.Batch, _ entity.SpeculationPathSet) (float64, error) {
+		if value, ok := scores[batch.ID]; ok {
+			return value, nil
+		}
+		return 0.5, nil
+	}).AnyTimes()
+	return price
 }
 
 // drainAll pulls every candidate from an iterator.
@@ -127,43 +124,9 @@ func iteratorOf(t *testing.T, iter generator.Iterator) *candidateIterator {
 	return it
 }
 
-// countingScorer records how many times each batch is priced.
-type countingScorer struct {
-	scores map[string]float64
-	calls  map[string]int
-	total  int
-}
-
-func newCountingScorer(scores map[string]float64) *countingScorer {
-	return &countingScorer{scores: scores, calls: map[string]int{}}
-}
-
-func (c *countingScorer) Score(_ context.Context, b entity.Batch, _ entity.SpeculationPathSet) (float64, error) {
-	c.calls[b.ID]++
-	c.total++
-	if v, ok := c.scores[b.ID]; ok {
-		return v, nil
-	}
-	return 0.5, nil
-}
-
-// errScorer always fails, to exercise error propagation from pricing.
-type errScorer struct{}
-
-func (errScorer) Score(context.Context, entity.Batch, entity.SpeculationPathSet) (float64, error) {
-	return 0, assert.AnError
-}
-
-// constScorer prices every batch identically, regardless of ID.
-type constScorer struct{ v float64 }
-
-func (c constScorer) Score(context.Context, entity.Batch, entity.SpeculationPathSet) (float64, error) {
-	return c.v, nil
-}
-
 // wideHead builds one Speculating head over n unresolved dependencies, each at a
 // distinct score so no two combinations tie.
-func wideHead(n int) ([]entity.Batch, scorer.Scorer) {
+func wideHead(t *testing.T, n int) ([]entity.Batch, scorer.Scorer) {
 	head := entity.Batch{ID: "q/head", State: entity.BatchStateSpeculating}
 	batches := []entity.Batch{}
 	scores := map[string]float64{}
@@ -174,7 +137,7 @@ func wideHead(n int) ([]entity.Batch, scorer.Scorer) {
 		batches = append(batches, entity.Batch{ID: dep, State: entity.BatchStateCreated})
 		scores[dep] = 0.55 + 0.02*float64(i)
 	}
-	return append(batches, head), scored(scores)
+	return append(batches, head), scored(t, scores)
 }
 
 func TestBestFirst_OrderingAndEnumeration(t *testing.T) {
@@ -183,7 +146,7 @@ func TestBestFirst_OrderingAndEnumeration(t *testing.T) {
 		{ID: "q/B", State: entity.BatchStateSpeculating},
 		{ID: "q/C", State: entity.BatchStateSpeculating, Dependencies: []string{"q/A", "q/B"}},
 	}
-	sc := scored(map[string]float64{"q/A": 0.9, "q/B": 0.8})
+	sc := scored(t, map[string]float64{"q/A": 0.9, "q/B": 0.8})
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
@@ -226,7 +189,7 @@ func TestBestFirst_PinsResolvedDependencies(t *testing.T) {
 				{ID: "q/A", State: tt.state},
 				{ID: "q/H", State: entity.BatchStateSpeculating, Dependencies: []string{"q/A"}},
 			}
-			iter, err := New(scored(nil)).Generate(context.Background(), batches, nil)
+			iter, err := New(scored(t, nil)).Generate(context.Background(), batches, nil)
 			require.NoError(t, err)
 			cands := forHead(drainAll(t, iter), "q/H")
 
@@ -248,7 +211,7 @@ func TestBestFirst_ResolvedDependenciesDropOutOfSearch(t *testing.T) {
 		{ID: "q/H", State: entity.BatchStateSpeculating,
 			Dependencies: []string{"q/succeeded", "q/failed", "q/open"}},
 	}
-	iter, err := New(scored(map[string]float64{"q/open": 0.7})).
+	iter, err := New(scored(t, map[string]float64{"q/open": 0.7})).
 		Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 	cands := forHead(drainAll(t, iter), "q/H")
@@ -271,7 +234,7 @@ func TestBestFirst_EmitsExactSequenceAcrossHeads(t *testing.T) {
 		{ID: "q/D", State: entity.BatchStateSpeculating},
 		{ID: "q/C", State: entity.BatchStateSpeculating, Dependencies: []string{"q/A", "q/B"}},
 	}
-	sc := scored(map[string]float64{"q/A": 0.9, "q/B": 0.8})
+	sc := scored(t, map[string]float64{"q/A": 0.9, "q/B": 0.8})
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
@@ -306,7 +269,7 @@ func TestBestFirst_PreferredAssumptionFollowsScore(t *testing.T) {
 		{ID: "q/H", State: entity.BatchStateSpeculating,
 			Dependencies: []string{"q/high", "q/low"}},
 	}
-	sc := scored(map[string]float64{"q/high": 0.8, "q/low": 0.3})
+	sc := scored(t, map[string]float64{"q/high": 0.8, "q/low": 0.3})
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
@@ -356,7 +319,7 @@ func TestBestFirst_OnlySpeculatingHeadsProduceCandidates(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			batches := []entity.Batch{{ID: "q/H", State: tt.state}}
 
-			iter, err := New(scored(nil)).Generate(context.Background(), batches, nil)
+			iter, err := New(scored(t, nil)).Generate(context.Background(), batches, nil)
 			require.NoError(t, err)
 			cands := drainAll(t, iter)
 
@@ -375,7 +338,7 @@ func TestBestFirst_HeadWithNoDependencies(t *testing.T) {
 		{ID: "q/H", State: entity.BatchStateSpeculating},
 	}
 
-	iter, err := New(scored(nil)).Generate(context.Background(), batches, nil)
+	iter, err := New(scored(t, nil)).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 	cands := drainAll(t, iter)
 
@@ -394,7 +357,10 @@ func TestBestFirst_AbsorbsScorerError(t *testing.T) {
 		{ID: "q/H", State: entity.BatchStateSpeculating, Dependencies: []string{"q/A"}},
 	}
 
-	iter, err := New(errScorer{}).Generate(context.Background(), batches, nil)
+	price := scorermock.NewMockScorer(gomock.NewController(t))
+	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.0, assert.AnError).AnyTimes()
+
+	iter, err := New(price).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 
 	cands := forHead(drainAll(t, iter), "q/H")
@@ -410,25 +376,15 @@ func TestBestFirst_NeverScoresAnAbsentDependency(t *testing.T) {
 	batches := []entity.Batch{
 		{ID: "q/H", State: entity.BatchStateSpeculating, Dependencies: []string{"q/missing"}},
 	}
-	sc := newCountingScorer(map[string]float64{})
+	sc, counts := newCountingScorer(t, map[string]float64{})
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 
 	cands := drainAll(t, iter)
 	require.Len(t, cands, 2, "the absent dependency is still an open question with two sides")
-	assert.Zero(t, sc.total, "the scorer is never handed a batch the snapshot did not carry")
+	assert.Zero(t, counts.total, "the scorer is never handed a batch the snapshot did not carry")
 	assert.InDelta(t, math.Log(defaultProbability), cands[0].RankingScore, 1e-9)
-}
-
-// recordingScorer keeps the path set each batch was priced against.
-type recordingScorer struct {
-	seen map[string]entity.SpeculationPathSet
-}
-
-func (r *recordingScorer) Score(_ context.Context, b entity.Batch, paths entity.SpeculationPathSet) (float64, error) {
-	r.seen[b.ID] = paths
-	return 0.5, nil
 }
 
 // Each dependency is priced against its own progress, not the queue's. A
@@ -445,26 +401,26 @@ func TestBestFirst_PricesEachDependencyAgainstItsOwnPathSet(t *testing.T) {
 		Head:  "q/built",
 		Paths: []entity.SpeculationPathEntry{{ID: "p1", Status: entity.SpeculationPathStatusPassed}},
 	}
-	pred := &recordingScorer{seen: map[string]entity.SpeculationPathSet{}}
+	seen := map[string]entity.SpeculationPathSet{}
+	pred := scorermock.NewMockScorer(gomock.NewController(t))
+	pred.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, batch entity.Batch, paths entity.SpeculationPathSet) (float64, error) {
+		seen[batch.ID] = paths
+		return 0.5, nil
+	}).AnyTimes()
 
 	_, err := New(pred).Generate(context.Background(), batches, []entity.SpeculationPathSet{built})
 	require.NoError(t, err)
 
-	assert.Equal(t, built, pred.seen["q/built"], "a dependency is priced against its own set")
-	assert.Equal(t, entity.SpeculationPathSet{}, pred.seen["q/fresh"], "a dependency that never speculated has no set")
-}
-
-// flatScorer prices every batch the same, so ranking can only move when the
-// evidence scorer sees a path set.
-type flatScorer struct{}
-
-func (flatScorer) Score(context.Context, entity.Batch, entity.SpeculationPathSet) (float64, error) {
-	return 0.5, nil
+	assert.Equal(t, built, seen["q/built"], "a dependency is priced against its own set")
+	assert.Equal(t, entity.SpeculationPathSet{}, seen["q/fresh"], "a dependency that never speculated has no set")
 }
 
 func evidenceScorer(t *testing.T, factors evidence.Factors) scorer.Scorer {
 	t.Helper()
-	s, err := evidence.New(scorer.Config{QueueName: "q"}, flatScorer{}, factors, tally.NoopScope)
+	price := scorermock.NewMockScorer(gomock.NewController(t))
+	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.5, nil).AnyTimes()
+
+	s, err := evidence.New(scorer.Config{QueueName: "q"}, price, factors, tally.NoopScope)
 	require.NoError(t, err)
 	return s
 }
@@ -571,7 +527,7 @@ func TestBestFirst_LandingDependencyStaysOpen(t *testing.T) {
 func TestBestFirst_GeneratesOnlyWhatIsPulled(t *testing.T) {
 	// 12 unresolved dependencies is an outcome space of 4096 paths.
 	const deps, space = 12, 1 << 12
-	batches, sc := wideHead(deps)
+	batches, sc := wideHead(t, deps)
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
@@ -608,7 +564,7 @@ func TestBestFirst_DrainYieldsEveryCombinationOnce(t *testing.T) {
 		{ID: "q/C", State: entity.BatchStateCreated},
 		{ID: "q/H", State: entity.BatchStateSpeculating, Dependencies: deps},
 	}
-	sc := scored(map[string]float64{"q/A": 0.9, "q/B": 0.7, "q/C": 0.6})
+	sc := scored(t, map[string]float64{"q/A": 0.9, "q/B": 0.7, "q/C": 0.6})
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
@@ -658,7 +614,7 @@ func TestBestFirst_ScoresGloballyNonIncreasing(t *testing.T) {
 		{ID: "q/BC", State: entity.BatchStateSpeculating, Dependencies: []string{"q/B", "q/C"}},
 		{ID: "q/ABC", State: entity.BatchStateSpeculating, Dependencies: []string{"q/A", "q/B", "q/C"}},
 	}
-	sc := scored(map[string]float64{"q/A": 0.85, "q/B": 0.3, "q/C": 0.65})
+	sc := scored(t, map[string]float64{"q/A": 0.85, "q/B": 0.3, "q/C": 0.65})
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
@@ -684,7 +640,7 @@ func TestBestFirst_EqualScoresOrderDeterministically(t *testing.T) {
 			{ID: "q/c", State: entity.BatchStateSpeculating},
 		}
 
-		iter, err := New(scored(nil)).Generate(context.Background(), batches, nil)
+		iter, err := New(scored(t, nil)).Generate(context.Background(), batches, nil)
 		require.NoError(t, err)
 		cands := drainAll(t, iter)
 
@@ -705,7 +661,7 @@ func TestBestFirst_EqualScoresOrderDeterministically(t *testing.T) {
 			{ID: "q/a", State: entity.BatchStateSpeculating, Dependencies: []string{"q/coinA"}},
 			{ID: "q/b", State: entity.BatchStateSpeculating, Dependencies: []string{"q/coinB"}},
 		}
-		sc := scored(map[string]float64{"q/coinA": 0.5, "q/coinB": 0.5})
+		sc := scored(t, map[string]float64{"q/coinA": 0.5, "q/coinB": 0.5})
 
 		iter, err := New(sc).Generate(context.Background(), batches, nil)
 		require.NoError(t, err)
@@ -740,7 +696,7 @@ func TestBestFirst_EqualScoresOrderDeterministically(t *testing.T) {
 			{ID: "q/H", State: entity.BatchStateSpeculating,
 				Dependencies: []string{"q/A", "q/B", "q/C"}},
 		}
-		sc := scored(map[string]float64{"q/A": 0.5, "q/B": 0.5, "q/C": 0.5})
+		sc := scored(t, map[string]float64{"q/A": 0.5, "q/B": 0.5, "q/C": 0.5})
 
 		first, err := New(sc).Generate(context.Background(), batches, nil)
 		require.NoError(t, err)
@@ -754,18 +710,18 @@ func TestBestFirst_EqualScoresOrderDeterministically(t *testing.T) {
 }
 
 func TestBestFirst_NextMakesNoScorerCalls(t *testing.T) {
-	batches, _ := wideHead(6)
-	sc := newCountingScorer(map[string]float64{})
+	batches, _ := wideHead(t, 6)
+	sc, counts := newCountingScorer(t, map[string]float64{})
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 
-	afterGenerate := sc.total
+	afterGenerate := counts.total
 	require.Positive(t, afterGenerate, "Generate must do the scoring")
 
 	cands := drainAll(t, iter)
 	require.Len(t, cands, 1<<6)
-	assert.Equal(t, afterGenerate, sc.total, "Next must never call the scorer")
+	assert.Equal(t, afterGenerate, counts.total, "Next must never call the scorer")
 }
 
 func TestBestFirst_MemoizesDependencyScoresAcrossHeads(t *testing.T) {
@@ -775,12 +731,12 @@ func TestBestFirst_MemoizesDependencyScoresAcrossHeads(t *testing.T) {
 		{ID: "q/H2", State: entity.BatchStateSpeculating, Dependencies: []string{"q/shared"}},
 		{ID: "q/H3", State: entity.BatchStateSpeculating, Dependencies: []string{"q/shared"}},
 	}
-	sc := newCountingScorer(map[string]float64{"q/shared": 0.7})
+	sc, counts := newCountingScorer(t, map[string]float64{"q/shared": 0.7})
 
 	_, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 
-	assert.Equal(t, 1, sc.calls["q/shared"], "a shared dependency is scored once")
+	assert.Equal(t, 1, counts.calls["q/shared"], "a shared dependency is scored once")
 }
 
 func TestBestFirst_MatchesBruteForceEnumeration(t *testing.T) {
@@ -809,7 +765,7 @@ func TestBestFirst_MatchesBruteForceEnumeration(t *testing.T) {
 					ID: "q/H", State: entity.BatchStateSpeculating, Dependencies: deps,
 				})
 
-				iter, err := New(scored(scores)).Generate(context.Background(), batches, nil)
+				iter, err := New(scored(t, scores)).Generate(context.Background(), batches, nil)
 				require.NoError(t, err)
 				got := drainAll(t, iter)
 
@@ -880,7 +836,10 @@ func TestBestFirst_WideHeadsRankWithoutUnderflow(t *testing.T) {
 	wide("q/narrow", narrowWidth)
 	wide("q/wide", wideWidth)
 
-	iter, err := New(constScorer{depScore}).Generate(context.Background(), batches, nil)
+	price := scorermock.NewMockScorer(gomock.NewController(t))
+	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(depScore, nil).AnyTimes()
+
+	iter, err := New(price).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 
 	first, ok, err := iter.Next(context.Background())
@@ -918,7 +877,7 @@ func TestBestFirst_HonorsCancelledContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		iter, err := New(scored(nil)).Generate(ctx, batches, nil)
+		iter, err := New(scored(t, nil)).Generate(ctx, batches, nil)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Nil(t, iter)
 	})
@@ -927,7 +886,7 @@ func TestBestFirst_HonorsCancelledContext(t *testing.T) {
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Minute))
 		defer cancel()
 
-		_, err := New(scored(nil)).Generate(ctx, batches, nil)
+		_, err := New(scored(t, nil)).Generate(ctx, batches, nil)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 
@@ -935,7 +894,7 @@ func TestBestFirst_HonorsCancelledContext(t *testing.T) {
 		// Generate on a live context so the stream has candidates waiting; the
 		// cancel lands between pulls, which is where a caller that has given up
 		// actually stops.
-		iter, err := New(scored(nil)).Generate(context.Background(), batches, nil)
+		iter, err := New(scored(t, nil)).Generate(context.Background(), batches, nil)
 		require.NoError(t, err)
 
 		_, ok, err := iter.Next(context.Background())
@@ -959,19 +918,16 @@ func TestBestFirst_HonorsCancelledContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
-		iter, err := New(cancellingScorer{cancel: cancel}).Generate(ctx, batches, nil)
+		price := scorermock.NewMockScorer(gomock.NewController(t))
+		price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, entity.Batch, entity.SpeculationPathSet) (float64, error) {
+			cancel()
+			return 0, context.Canceled
+		}).AnyTimes()
+
+		iter, err := New(price).Generate(ctx, batches, nil)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Nil(t, iter)
 	})
-}
-
-// cancellingScorer kills the context and then fails, the way a scorer
-// whose own call was cancelled would.
-type cancellingScorer struct{ cancel context.CancelFunc }
-
-func (s cancellingScorer) Score(context.Context, entity.Batch, entity.SpeculationPathSet) (float64, error) {
-	s.cancel()
-	return 0, context.Canceled
 }
 
 func TestBestFirst_DefaultsScoreOutsideUnitInterval(t *testing.T) {
@@ -1000,7 +956,10 @@ func TestBestFirst_DefaultsScoreOutsideUnitInterval(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			iter, err := New(constScorer{tt.score}).Generate(context.Background(), batches, nil)
+			price := scorermock.NewMockScorer(gomock.NewController(t))
+			price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(tt.score, nil).AnyTimes()
+
+			iter, err := New(price).Generate(context.Background(), batches, nil)
 			require.NoError(t, err)
 			cands := drainAll(t, iter)
 
@@ -1026,7 +985,7 @@ func TestBestFirst_ImpossibleFlipScoresNegativeInfinity(t *testing.T) {
 		{ID: "q/H1", State: entity.BatchStateSpeculating, Dependencies: []string{"q/certain"}},
 		{ID: "q/H2", State: entity.BatchStateSpeculating, Dependencies: []string{"q/toss"}},
 	}
-	sc := scored(map[string]float64{"q/certain": 1.0, "q/toss": 0.6})
+	sc := scored(t, map[string]float64{"q/certain": 1.0, "q/toss": 0.6})
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
@@ -1060,14 +1019,14 @@ func TestBestFirst_ResolvedDependenciesAreNeverScored(t *testing.T) {
 		{ID: "q/H", State: entity.BatchStateSpeculating,
 			Dependencies: []string{"q/passed", "q/broke", "q/stopped", "q/running"}},
 	}
-	sc := newCountingScorer(map[string]float64{"q/running": 0.8})
+	sc, counts := newCountingScorer(t, map[string]float64{"q/running": 0.8})
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 	cands := drainAll(t, iter)
 
-	assert.Equal(t, 1, sc.total, "only the unresolved dependency is scored")
-	assert.Equal(t, 1, sc.calls["q/running"])
+	assert.Equal(t, 1, counts.total, "only the unresolved dependency is scored")
+	assert.Equal(t, 1, counts.calls["q/running"])
 	require.Len(t, cands, 2, "one unresolved dependency, so two paths")
 
 	// The resolved three keep their forced assumption on both paths.
@@ -1081,8 +1040,8 @@ func TestBestFirst_ResolvedDependenciesAreNeverScored(t *testing.T) {
 func TestBestFirst_ReturnedPathsAreIndependent(t *testing.T) {
 	// Paths are built one at a time from state the head shares, so a caller
 	// scribbling on what it was handed must not reach the paths still to come.
-	batches, _ := wideHead(3)
-	iter, err := New(scored(map[string]float64{"q/dep00": 0.9, "q/dep01": 0.8, "q/dep02": 0.7})).
+	batches, _ := wideHead(t, 3)
+	iter, err := New(scored(t, map[string]float64{"q/dep00": 0.9, "q/dep01": 0.8, "q/dep02": 0.7})).
 		Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 
@@ -1140,7 +1099,7 @@ func TestBestFirst_ScoresAreSummedFromTheHeadsBestScore(t *testing.T) {
 		want[s.scoreFor(taken)]++
 	}
 
-	iter, err := New(scored(scores)).Generate(context.Background(), batches, nil)
+	iter, err := New(scored(t, scores)).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 	got := map[float64]int{}
 	for _, c := range drainAll(t, iter) {
@@ -1168,7 +1127,7 @@ func TestBestFirst_UntouchedHeadsNeverWorkOutFlips(t *testing.T) {
 		scores[dep] = 0.6 + 0.005*float64(i)
 	}
 
-	iter, err := New(scored(scores)).Generate(context.Background(), batches, nil)
+	iter, err := New(scored(t, scores)).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
 	it := iteratorOf(t, iter)
 
@@ -1206,7 +1165,7 @@ func TestBestFirst_AFailedPullConsumesNothing(t *testing.T) {
 		{ID: "q/a", State: entity.BatchStateSpeculating, Dependencies: []string{"q/dep"}},
 		{ID: "q/b", State: entity.BatchStateSpeculating},
 	}
-	sc := scored(map[string]float64{"q/dep": 0.8})
+	sc := scored(t, map[string]float64{"q/dep": 0.8})
 
 	iter, err := New(sc).Generate(context.Background(), batches, nil)
 	require.NoError(t, err)
@@ -1221,4 +1180,24 @@ func TestBestFirst_AFailedPullConsumesNothing(t *testing.T) {
 	got := drainAll(t, iter)
 	assert.Len(t, got, 3, "two paths for q/a, one for q/b")
 	assert.ElementsMatch(t, []string{"q/a", "q/a", "q/b"}, heads(got))
+}
+
+type scoreCounts struct {
+	calls map[string]int
+	total int
+}
+
+func newCountingScorer(t *testing.T, scores map[string]float64) (*scorermock.MockScorer, *scoreCounts) {
+	t.Helper()
+	counts := &scoreCounts{calls: make(map[string]int)}
+	price := scorermock.NewMockScorer(gomock.NewController(t))
+	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, batch entity.Batch, _ entity.SpeculationPathSet) (float64, error) {
+		counts.calls[batch.ID]++
+		counts.total++
+		if value, ok := scores[batch.ID]; ok {
+			return value, nil
+		}
+		return 0.5, nil
+	}).AnyTimes()
+	return price, counts
 }

@@ -29,21 +29,13 @@ import (
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
 )
 
-// stubStores is the two-accessor slice of an aggregate this package needs,
-// which is all Stores asks for — no service aggregate is involved.
-type stubStores struct {
-	reqs    storage.RequestStore
-	changes storage.ChangeStore
-}
-
-func (s stubStores) GetRequestStore() storage.RequestStore { return s.reqs }
-
-func (s stubStores) GetChangeStore() storage.ChangeStore { return s.changes }
-
 // newTestResolver builds a Resolver that binds every queue to the same stores.
-func newTestResolver(_ *gomock.Controller, reqs storage.RequestStore, changes storage.ChangeStore) Resolver {
+func newTestResolver(ctrl *gomock.Controller, reqs storage.RequestStore, changes storage.ChangeStore) Resolver {
+	stores := NewMockStores(ctrl)
+	stores.EXPECT().GetRequestStore().Return(reqs).AnyTimes()
+	stores.EXPECT().GetChangeStore().Return(changes).AnyTimes()
 	return New(func(string) (Stores, error) {
-		return stubStores{reqs: reqs, changes: changes}, nil
+		return stores, nil
 	})
 }
 
