@@ -88,7 +88,7 @@ func primaryTopicKey(dlqKey consumer.TopicKey) consumer.TopicKey {
 // read well in a display surface where a JSON blob would not.
 func failureContext(delivery consumer.Delivery) (string, map[string]string) {
 	dmeta := delivery.Metadata()
-	metadata := make(map[string]string, len(dmeta))
+	metadata := map[string]string{entity.RequestLogMetadataKeyFailureCategory: string(entity.FailureCategoryInternalError)}
 	for _, key := range []string{"dlq.original_topic", "dlq.failure_count", "dlq.failed_at"} {
 		if v, ok := dmeta[key]; ok && v != "" {
 			metadata[key] = v

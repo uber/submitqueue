@@ -37,7 +37,7 @@ func concludeDelivery(t *testing.T, ctrl *gomock.Controller, reason string) cons
 	t.Helper()
 	payload, err := sqmq.MarshalID(sqmq.TopicKeyConclude, "9", "q")
 	require.NoError(t, err)
-	message := queue.NewMessage("conclude", payload, "q", map[string]string{topickey.MetadataKeyFailureReason: reason})
+	message := queue.NewMessage("conclude", payload, "q", map[string]string{topickey.MetadataKeyFailureReason: reason, topickey.MetadataKeyFailureCategory: string(entity.FailureCategoryLandFailed)})
 	message.Tenant = "q"
 	delivery := consumermock.NewMockDelivery(ctrl)
 	delivery.EXPECT().Message().Return(message).AnyTimes()
@@ -51,10 +51,11 @@ func TestDLQConcludeController_TerminalOutcomes(t *testing.T) {
 		requestState entity.RequestState
 		status       entity.RequestStatus
 		lastError    string
+		category     entity.FailureCategory
 	}{
-		{entity.BatchStateSucceeded, entity.RequestStateLanded, entity.RequestStatusLanded, ""},
-		{entity.BatchStateFailed, entity.RequestStateError, entity.RequestStatusError, "merge conflict"},
-		{entity.BatchStateCancelled, entity.RequestStateCancelled, entity.RequestStatusCancelled, ""},
+		{entity.BatchStateSucceeded, entity.RequestStateLanded, entity.RequestStatusLanded, "", entity.FailureCategoryUnknown},
+		{entity.BatchStateFailed, entity.RequestStateError, entity.RequestStatusError, "merge conflict", entity.FailureCategoryLandFailed},
+		{entity.BatchStateCancelled, entity.RequestStateCancelled, entity.RequestStatusCancelled, "", entity.FailureCategoryUnknown},
 	} {
 		t.Run(string(tt.batchState), func(t *testing.T) {
 			ctrl := gomock.NewController(t)
@@ -75,6 +76,7 @@ func TestDLQConcludeController_TerminalOutcomes(t *testing.T) {
 				assert.Equal(t, tt.status, log.Status)
 				assert.Equal(t, tt.lastError, log.LastError)
 				assert.Equal(t, "9", log.Metadata["batch_id"])
+				assert.Equal(t, string(tt.category), log.Metadata[entity.RequestLogMetadataKeyFailureCategory])
 				return nil
 			})
 			storageFactory := orchstoragemock.NewMockFactory(ctrl)

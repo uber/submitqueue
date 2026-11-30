@@ -172,7 +172,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 			"duplicate_id", dupID,
 		)
 		coremetrics.NamedCounter(c.metricsScope, "process", "duplicate_requests", 1, coremetrics.TagsFromContext(ctx)...)
-		return c.reject(ctx, store, request.ID, fmt.Sprintf("request %s is a duplicate of in-flight request %s", request.ID, dupID))
+		return c.reject(ctx, store, request.ID, fmt.Sprintf("request %s is a duplicate of in-flight request %s", request.ID, dupID), entity.FailureCategoryDuplicate)
 	}
 
 	// Fetch change metadata
@@ -218,7 +218,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 					"queue", request.Queue,
 					"error", err.Error(),
 				)
-				return c.reject(ctx, store, request.ID, fmt.Sprintf("custom validation failed: %v", err))
+				return c.reject(ctx, store, request.ID, fmt.Sprintf("custom validation failed: %v", err), entity.FailureCategoryValidationRejected)
 			}
 		}
 	}
@@ -267,8 +267,8 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 // Only an infra failure while terminating (storage/publish) is returned as an
 // error so the delivery is retried; the request itself is never re-queued for
 // validation once rejected.
-func (c *Controller) reject(ctx context.Context, store orchstorage.Storage, requestID, reason string) error {
-	if _, err := corerequest.TerminateRequest(ctx, store, c.registry, requestID, entity.RequestStateError, reason, nil); err != nil {
+func (c *Controller) reject(ctx context.Context, store orchstorage.Storage, requestID, reason string, category entity.FailureCategory) error {
+	if _, err := corerequest.TerminateRequest(ctx, store, c.registry, requestID, entity.RequestStateError, reason, entity.FailureCategoryMetadata(nil, category)); err != nil {
 		coremetrics.NamedCounter(c.metricsScope, "process", "terminate_errors", 1, coremetrics.TagsFromContext(ctx)...)
 		return fmt.Errorf("failed to terminate rejected request %s: %w", requestID, err)
 	}

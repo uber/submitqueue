@@ -501,7 +501,7 @@ func TestController_Process_FailedBatchCarriesReasonToRequestLog(t *testing.T) {
 		},
 	)
 
-	msg := entityqueue.NewMessage(batch.ID, batchIDPayload(t, batch.ID), batch.Queue, map[string]string{topickey.MetadataKeyFailureReason: reason})
+	msg := entityqueue.NewMessage(batch.ID, batchIDPayload(t, batch.ID), batch.Queue, map[string]string{topickey.MetadataKeyFailureReason: reason, topickey.MetadataKeyFailureCategory: string(entity.FailureCategoryBuildFailed)})
 	msg.Tenant = batch.Queue
 	delivery := consumermock.NewMockDelivery(ctrl)
 	delivery.EXPECT().Message().Return(msg).AnyTimes()
@@ -511,6 +511,7 @@ func TestController_Process_FailedBatchCarriesReasonToRequestLog(t *testing.T) {
 
 	assert.Equal(t, entity.RequestStatusError, logged.Status)
 	assert.Equal(t, reason, logged.LastError)
+	assert.Equal(t, string(entity.FailureCategoryBuildFailed), logged.Metadata[entity.RequestLogMetadataKeyFailureCategory])
 }
 
 func TestController_Process_StorageFailure(t *testing.T) {

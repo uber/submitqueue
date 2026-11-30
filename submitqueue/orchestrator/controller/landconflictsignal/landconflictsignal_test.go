@@ -190,6 +190,7 @@ func TestProcess_NotLandableMarksRequestError(t *testing.T) {
 	assert.Equal(t, entity.RequestStatusError, logEntry.Status)
 	assert.Equal(t, int32(2), logEntry.RequestVersion)
 	assert.Equal(t, "conflict in foo.go", logEntry.LastError)
+	assert.Equal(t, string(entity.FailureCategoryLandFailed), logEntry.Metadata[entity.RequestLogMetadataKeyFailureCategory])
 }
 
 func TestFailRequest_UpdateFailureLeavesRequestUnchanged(t *testing.T) {

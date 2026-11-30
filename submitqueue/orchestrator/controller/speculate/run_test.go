@@ -797,6 +797,7 @@ func TestRun_FailedHeadConcludesAfterTheStateWrite(t *testing.T) {
 	require.Len(t, h.messages, 1)
 	assert.Equal(t, "no speculation path could pass; every viable build failed or was cancelled",
 		h.messages[0].Metadata[topickey.MetadataKeyFailureReason])
+	assert.Equal(t, string(entity.FailureCategoryBuildFailed), h.messages[0].Metadata[topickey.MetadataKeyFailureCategory])
 }
 
 func TestRun_ProviderCancellationExhaustsHead(t *testing.T) {
@@ -827,6 +828,7 @@ func TestRun_ProviderCancellationExhaustsHead(t *testing.T) {
 	require.NoError(t, h.run(head))
 	assert.Equal(t, []string{"conclude"}, h.published)
 	assert.Equal(t, "no speculation path could pass; every viable build failed or was cancelled", h.messages[0].Metadata[topickey.MetadataKeyFailureReason])
+	assert.Equal(t, string(entity.FailureCategoryBuildFailed), h.messages[0].Metadata[topickey.MetadataKeyFailureCategory])
 	assert.Zero(t, h.spec.calls)
 }
 
