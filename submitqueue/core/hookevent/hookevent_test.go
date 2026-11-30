@@ -15,6 +15,7 @@
 package hookevent
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -143,4 +144,72 @@ func eventIDs(events []*basehook.HookEvent) []string {
 		ids = append(ids, event.GetId())
 	}
 	return ids
+}
+
+func TestNewRequestFinished_FailureFields(t *testing.T) {
+	longReason := strings.Repeat("é", maxFailureReasonRunes+10)
+	tests := []struct {
+		name         string
+		status       entity.RequestStatus
+		lastError    string
+		metadata     map[string]string
+		wantCategory string
+		wantReason   string
+	}{
+		{
+			name:         "failed with a category and a reason",
+			status:       entity.RequestStatusError,
+			lastError:    "custom validation failed: missing approval",
+			metadata:     map[string]string{entity.RequestLogMetadataKeyFailureCategory: "validation_rejected", "dlq.original_topic": "validate"},
+			wantCategory: "validation_rejected",
+			wantReason:   "custom validation failed: missing approval",
+		},
+		{
+			name:       "failed without a category",
+			status:     entity.RequestStatusError,
+			lastError:  "land failed",
+			wantReason: "land failed",
+		},
+		{
+			name:       "a long reason is cut",
+			status:     entity.RequestStatusError,
+			lastError:  longReason,
+			wantReason: strings.Repeat("é", maxFailureReasonRunes-1) + "…",
+		},
+		{
+			name:     "failed with no details",
+			status:   entity.RequestStatusError,
+			metadata: map[string]string{"resent": "true"},
+		},
+		{
+			name:      "landed carries no failure fields",
+			status:    entity.RequestStatusLanded,
+			lastError: "ignored",
+			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "build_failed"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			summary := entity.RequestSummary{RequestID: "1", Queue: "q", ChangeURIs: []string{"uri/1"}, Status: tt.status, RequestVersion: 2, LastError: tt.lastError, Metadata: tt.metadata}
+
+			events := NewRequestFinished(summary)
+
+			require.Len(t, events, 1)
+			fields := events[0].GetPayload().GetFields()
+			assert.Equal(t, tt.wantCategory, fields[PayloadKeyFailureCategory].GetStringValue())
+			assert.Equal(t, tt.wantReason, fields[PayloadKeyFailureReason].GetStringValue())
+			wantKeys := []string{PayloadKeyQueue, PayloadKeyRequestID, PayloadKeyChangeURI}
+			if tt.wantCategory != "" {
+				wantKeys = append(wantKeys, PayloadKeyFailureCategory)
+			}
+			if tt.wantReason != "" {
+				wantKeys = append(wantKeys, PayloadKeyFailureReason)
+			}
+			keys := make([]string, 0, len(fields))
+			for key := range fields {
+				keys = append(keys, key)
+			}
+			assert.ElementsMatch(t, wantKeys, keys)
+		})
+	}
 }
