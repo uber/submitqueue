@@ -14,6 +14,8 @@
 
 package controller
 
+//go:generate mockgen -source=get_queue_status.go -destination=mock/get_queue_status_mock.go -package=mock
+
 import (
 	"context"
 	"errors"

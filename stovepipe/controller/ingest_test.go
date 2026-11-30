@@ -24,7 +24,6 @@ import (
 	"github.com/uber-go/tally"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
-	"github.com/uber/submitqueue/platform/extension/counter"
 	countermock "github.com/uber/submitqueue/platform/extension/counter/mock"
 	mqmock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
@@ -62,18 +61,6 @@ type ingestMocks struct {
 	publisher                 *mqmock.MockPublisher
 }
 
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store storage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(storage.Config) (storage.Storage, error) { return f.store, nil }
-
-// staticCounterFactory resolves every queue to the same counter, so tests can keep
-// setting expectations on one mock regardless of which queue the controller resolves.
-type staticCounterFactory struct{ counter counter.Counter }
-
-func (f staticCounterFactory) For(counter.Config) (counter.Counter, error) { return f.counter, nil }
-
 func newIngestController(t *testing.T, ctrl *gomock.Controller) (*IngestController, ingestMocks) {
 	t.Helper()
 
@@ -103,7 +90,12 @@ func newIngestController(t *testing.T, ctrl *gomock.Controller) (*IngestControll
 	})
 	require.NoError(t, err)
 
-	c := NewIngestController(zap.NewNop().Sugar(), tally.NewTestScope("test", nil), staticCounterFactory{counter: m.counter}, m.factory, staticStorageFactory{store: store}, m.materializer, registry, []string{testQueue})
+	counterFactory := countermock.NewMockFactory(gomock.NewController(t))
+	counterFactory.EXPECT().For(gomock.Any()).Return(m.counter, nil).AnyTimes()
+	storeFactory := storagemock.NewMockFactory(gomock.NewController(t))
+	storeFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewIngestController(zap.NewNop().Sugar(), tally.NewTestScope("test", nil), counterFactory, m.factory, storeFactory, m.materializer, registry, []string{testQueue})
 	c.queueEnablementController = m.queueEnablementController
 	return c, m
 }
@@ -483,7 +475,12 @@ func newIngestEnablementFixture(t *testing.T) *ingestEnablementFixture {
 	m.sc.EXPECT().Latest(gomock.Any()).DoAndReturn(func(context.Context) (string, error) { return f.head, nil }).AnyTimes()
 	history := scfake.New(sourcecontrol.Config{QueueName: testQueue}, []string{nextIngestURI, testURI})
 	m.sc.EXPECT().IsAncestor(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(history.IsAncestor).AnyTimes()
-	f.controller = NewIngestController(zap.NewNop().Sugar(), tally.NoopScope, staticCounterFactory{counter: m.counter}, m.factory, staticStorageFactory{store: m.store}, m.materializer, c.registry, []string{testQueue})
+	counterFactory := countermock.NewMockFactory(gomock.NewController(t))
+	counterFactory.EXPECT().For(gomock.Any()).Return(m.counter, nil).AnyTimes()
+	storeFactory := storagemock.NewMockFactory(gomock.NewController(t))
+	storeFactory.EXPECT().For(gomock.Any()).Return(m.store, nil).AnyTimes()
+
+	f.controller = NewIngestController(zap.NewNop().Sugar(), tally.NoopScope, counterFactory, m.factory, storeFactory, m.materializer, c.registry, []string{testQueue})
 	return f
 }
 

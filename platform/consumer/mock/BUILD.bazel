@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_library")
 
 go_library(
     name = "go_default_library",
-    srcs = ["controller_mock.go"],
+    srcs = [
+        "consumer_mock.go",
+        "controller_mock.go",
+    ],
     importpath = "github.com/uber/submitqueue/platform/consumer/mock",
     visibility = ["//visibility:public"],
     deps = [
