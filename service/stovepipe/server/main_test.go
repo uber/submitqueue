@@ -40,20 +40,6 @@ import (
 	"go.uber.org/zap/zaptest"
 )
 
-// recordingConsumer captures what the host registers instead of subscribing.
-type recordingConsumer struct {
-	controllers []consumer.Controller
-}
-
-func (c *recordingConsumer) Register(controller consumer.Controller) error {
-	c.controllers = append(c.controllers, controller)
-	return nil
-}
-
-func (c *recordingConsumer) Start(context.Context) error { return nil }
-
-func (c *recordingConsumer) Stop(int64) error { return nil }
-
 // registeredControllers runs the host's registration exactly as run() does and
 // returns the registry it registers against, the primary controllers, and the
 // DLQ controllers.
@@ -65,8 +51,22 @@ func registeredControllers(t *testing.T) (consumer.TopicRegistry, []consumer.Con
 
 	logger := zaptest.NewLogger(t).Sugar()
 	store := storageFactory{}
-	primary := &recordingConsumer{}
-	deadLetter := &recordingConsumer{}
+	var primaryControllers, deadLetterControllers []consumer.Controller
+	primary := consumermock.NewMockConsumer(gomock.NewController(t))
+	primary.EXPECT().Register(gomock.Any()).DoAndReturn(func(controller consumer.Controller) error {
+		primaryControllers = append(primaryControllers, controller)
+		return nil
+	}).AnyTimes()
+	primary.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
+	primary.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
+
+	deadLetter := consumermock.NewMockConsumer(gomock.NewController(t))
+	deadLetter.EXPECT().Register(gomock.Any()).DoAndReturn(func(controller consumer.Controller) error {
+		deadLetterControllers = append(deadLetterControllers, controller)
+		return nil
+	}).AnyTimes()
+	deadLetter.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
+	deadLetter.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
 
 	_, err = registerPrimaryControllers(primary, logger, tally.NoopScope, store, requestlog.NewMaterializer(tally.NoopScope), registry,
 		&fakeSourceControlFactory{}, fakeBuildRunnerFactory{}, hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{})
@@ -75,7 +75,7 @@ func registeredControllers(t *testing.T) (consumer.TopicRegistry, []consumer.Con
 	_, err = registerDLQControllers(deadLetter, logger, tally.NoopScope, store, requestlog.NewMaterializer(tally.NoopScope), registry, noopRepairExecutorFactory{})
 	require.NoError(t, err)
 
-	return registry, primary.controllers, deadLetter.controllers
+	return registry, primaryControllers, deadLetterControllers
 }
 
 func topicKeys(controllers []consumer.Controller) []consumer.TopicKey {
@@ -214,13 +214,20 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := newTopicRegistry(queue, "subscriber")
 	require.NoError(t, err)
-	primary := &recordingConsumer{}
+	var primaryControllers []consumer.Controller
+	primary := consumermock.NewMockConsumer(gomock.NewController(t))
+	primary.EXPECT().Register(gomock.Any()).DoAndReturn(func(controller consumer.Controller) error {
+		primaryControllers = append(primaryControllers, controller)
+		return nil
+	}).AnyTimes()
+	primary.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
+	primary.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
 	_, err = registerPrimaryControllers(primary, zaptest.NewLogger(t).Sugar(), tally.NoopScope, stores,
 		requestlog.NewMaterializer(tally.NoopScope), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
 		hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{})
 	require.NoError(t, err)
 	var fixController consumer.Controller
-	for _, controller := range primary.controllers {
+	for _, controller := range primaryControllers {
 		if controller.TopicKey() == stovepipemq.TopicKeyFix {
 			fixController = controller
 			break

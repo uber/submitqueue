@@ -39,7 +39,9 @@ go_test(
         "//stovepipe/entity:go_default_library",
         "//stovepipe/extension/sourcecontrol:go_default_library",
         "//stovepipe/extension/sourcecontrol/fake:go_default_library",
+        "//stovepipe/extension/sourcecontrol/mock:go_default_library",
         "//stovepipe/extension/storage:go_default_library",
+        "//stovepipe/extension/storage/mock:go_default_library",
         "//stovepipe/extension/storage/mysql:go_default_library",
         "//test/integration/stovepipe/extension/storage:go_default_library",
         "//test/testutil:go_default_library",
@@ -48,5 +50,6 @@ go_test(
         "@com_github_stretchr_testify//require:go_default_library",
         "@com_github_stretchr_testify//suite:go_default_library",
         "@com_github_uber_go_tally//:go_default_library",
+        "@org_uber_go_mock//gomock:go_default_library",
     ],
 )

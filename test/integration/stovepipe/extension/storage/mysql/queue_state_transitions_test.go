@@ -26,20 +26,27 @@ import (
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	scfake "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/fake"
+	sourcecontrolmock "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/mock"
+	"github.com/uber/submitqueue/stovepipe/extension/storage"
+	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
 	mysqlstorage "github.com/uber/submitqueue/stovepipe/extension/storage/mysql"
+	"go.uber.org/mock/gomock"
 )
-
-type transitionSourceFactory struct{ sc sourcecontrol.SourceControl }
-
-func (f *transitionSourceFactory) For(sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
-	return f.sc, nil
-}
 
 func testQueueStateTransitions(t *testing.T, ctx context.Context, db *sql.DB, backend *mysqlstorage.Storage) {
 	t.Helper()
 	const queue = "transition/main"
-	source := &transitionSourceFactory{sc: scfake.New(sourcecontrol.Config{QueueName: queue}, []string{"A", "before"})}
-	manager := queuestate.NewTransitionController(mysqlFactory{backend: backend}, source, queuelog.NewMaterializer(tally.NoopScope))
+	sourceControl := scfake.New(sourcecontrol.Config{QueueName: queue}, []string{"A", "before"})
+	source := sourcecontrolmock.NewMockFactory(gomock.NewController(t))
+	source.EXPECT().For(gomock.Any()).DoAndReturn(func(sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
+		return sourceControl, nil
+	}).AnyTimes()
+	factory := storagemock.NewMockFactory(gomock.NewController(t))
+	factory.EXPECT().For(gomock.Any()).DoAndReturn(func(config storage.Config) (storage.Storage, error) {
+		return backend.For(config.QueueName)
+	}).AnyTimes()
+
+	manager := queuestate.NewTransitionController(factory, source, queuelog.NewMaterializer(tally.NoopScope))
 	_, err := manager.Initialize(ctx, queue)
 	require.NoError(t, err)
 	enable, err := manager.Prepare(ctx, queue, entity.QueueEnablementEnabled, "A")
@@ -50,7 +57,7 @@ func testQueueStateTransitions(t *testing.T, ctx context.Context, db *sql.DB, ba
 	// Simulate a crash after the snapshot commit but before history retention.
 	_, err = db.ExecContext(ctx, "DELETE FROM queue_log WHERE queue = ? AND log_id = ?", queue, entity.QueueLogID(2))
 	require.NoError(t, err)
-	source.sc = scfake.New(sourcecontrol.Config{QueueName: queue}, []string{"B", "A", "before"})
+	sourceControl = scfake.New(sourcecontrol.Config{QueueName: queue}, []string{"B", "A", "before"})
 	disable, err := manager.Prepare(ctx, queue, entity.QueueEnablementDisabled, "B")
 	require.NoError(t, err)
 	bound, err := backend.For(queue)
@@ -61,7 +68,7 @@ func testQueueStateTransitions(t *testing.T, ctx context.Context, db *sql.DB, ba
 	disabled, err := manager.Apply(ctx, disable)
 	require.NoError(t, err)
 	require.Equal(t, int64(3), disabled.Version)
-	restarted := queuestate.NewTransitionController(mysqlFactory{backend: backend}, source, queuelog.NewMaterializer(tally.NoopScope))
+	restarted := queuestate.NewTransitionController(factory, source, queuelog.NewMaterializer(tally.NoopScope))
 	replay, err := restarted.Apply(ctx, enable)
 	require.NoError(t, err)
 	require.Equal(t, enabled, replay)

@@ -14,6 +14,8 @@
 
 package consumer
 
+//go:generate mockgen -source=consumer.go -destination=mock/consumer_mock.go -package=mock
+
 import (
 	"context"
 	"errors"

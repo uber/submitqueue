@@ -115,27 +115,6 @@ func (m recordMocks) expectFactCreated(captured *entity.ValidationFact) {
 		})
 }
 
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store storage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(storage.Config) (storage.Storage, error) { return f.store, nil }
-
-type staticSourceControlFactory struct {
-	sourceControl sourcecontrol.SourceControl
-}
-
-func (f staticSourceControlFactory) For(sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
-	return f.sourceControl, nil
-}
-
-// failingSourceControlFactory resolves no queue.
-type failingSourceControlFactory struct{}
-
-func (failingSourceControlFactory) For(sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
-	return nil, errors.New("no source control for queue")
-}
-
 func newController(t *testing.T, ctrl *gomock.Controller) (*Controller, recordMocks) {
 	return newControllerForTopic(t, ctrl, stovepipemq.TopicKeyRecord, "stovepipe-record")
 }
@@ -198,12 +177,18 @@ func newControllerForTopic(t *testing.T, ctrl *gomock.Controller, topicKey consu
 	})
 	require.NoError(t, err)
 
+	storeFactory := storagemock.NewMockFactory(gomock.NewController(t))
+	storeFactory.EXPECT().For(gomock.Any()).Return(m.store, nil).AnyTimes()
+
+	sourceFactory := sourcecontrolmock.NewMockFactory(gomock.NewController(t))
+	sourceFactory.EXPECT().For(gomock.Any()).Return(m.sourceControl, nil).AnyTimes()
+
 	c := NewController(
 		zap.NewNop().Sugar(),
 		scope,
-		staticStorageFactory{store: m.store},
+		storeFactory,
 		m.materializer,
-		staticSourceControlFactory{sourceControl: m.sourceControl},
+		sourceFactory,
 		registry,
 		topicKey,
 		consumerGroup,
@@ -358,7 +343,9 @@ func TestProcess_TimestampReportingFailureDoesNotFailRecord(t *testing.T) {
 func TestProcess_UnresolvableSourceControlFailsRecord(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	c, m := newController(t, ctrl)
-	c.sourceControl = failingSourceControlFactory{}
+	sourceFactory := sourcecontrolmock.NewMockFactory(gomock.NewController(t))
+	sourceFactory.EXPECT().For(gomock.Any()).Return(nil, errors.New("no source control for queue")).AnyTimes()
+	c.sourceControl = sourceFactory
 	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateSucceeded), nil)
 	var fact entity.ValidationFact
 	m.expectFactCreated(&fact)
@@ -511,7 +498,9 @@ func TestProcess_UnobservableDetectionLatencyDoesNotFailRecord(t *testing.T) {
 			name: "source control cannot be resolved",
 			step: "resolve_source_control",
 			setup: func(c *Controller, _ recordMocks) {
-				c.sourceControl = failingSourceControlFactory{}
+				sourceFactory := sourcecontrolmock.NewMockFactory(gomock.NewController(t))
+				sourceFactory.EXPECT().For(gomock.Any()).Return(nil, errors.New("no source control for queue")).AnyTimes()
+				c.sourceControl = sourceFactory
 			},
 		},
 		{

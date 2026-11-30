@@ -27,7 +27,10 @@ import (
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	scfake "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/fake"
+	scmock "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
+	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
+	"go.uber.org/mock/gomock"
 )
 
 type stateFixture struct {
@@ -37,46 +40,14 @@ type stateFixture struct {
 	summary                                               entity.QueueSummary
 	summaryCreateErr, summaryUpdateErr                    error
 	logs                                                  map[string]entity.QueueLog
-	source                                                *stateSourceFactory
+	sourceControl                                         sourcecontrol.SourceControl
+	sourceCalls                                           int
+	sourceErr                                             error
 	clock                                                 int64
 	getErr, createErr, updateErr, logCreateErr, logGetErr error
 	commitOnError                                         bool
 	beforeUpdate                                          func()
 }
-type stateStorage struct {
-	storage.Storage
-	f *stateFixture
-}
-
-func (s stateStorage) GetQueueStore() storage.QueueStore { return memoryStateStore{s.f} }
-func (s stateStorage) GetQueueSummaryStore() storage.QueueSummaryStore {
-	return memorySummaryStore{s.f}
-}
-func (s stateStorage) GetQueueLogStore() storage.QueueLogStore {
-	return memoryStateLogStore{s.f}
-}
-
-type stateStorageFactory struct{ stores storage.Storage }
-
-func (f stateStorageFactory) For(storage.Config) (storage.Storage, error) { return f.stores, nil }
-
-type stateSourceFactory struct {
-	sc    sourcecontrol.SourceControl
-	calls int
-	err   error
-}
-
-func (f *stateSourceFactory) For(sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
-	f.calls++
-	return f.sc, f.err
-}
-
-type fixedLatestSource struct {
-	sourcecontrol.SourceControl
-	tip string
-}
-
-func (s fixedLatestSource) Latest(context.Context) (string, error) { return s.tip, nil }
 
 type memoryStateStore struct{ f *stateFixture }
 
@@ -173,9 +144,27 @@ func (s memoryStateLogStore) Create(_ context.Context, log entity.QueueLog) erro
 	s.f.logs[log.ID] = log
 	return nil
 }
-func newStateFixture() *stateFixture {
-	f := &stateFixture{logs: make(map[string]entity.QueueLog), source: &stateSourceFactory{}, clock: 1000}
-	f.manager = NewTransitionController(stateStorageFactory{stateStorage{f: f}}, f.source, queuelog.NewMaterializer(tally.NoopScope)).(*transitionController)
+func newStateFixture(t *testing.T) *stateFixture {
+	t.Helper()
+
+	ctrl := gomock.NewController(t)
+	f := &stateFixture{logs: make(map[string]entity.QueueLog), clock: 1000}
+
+	store := storagemock.NewMockStorage(ctrl)
+	store.EXPECT().GetQueueStore().Return(memoryStateStore{f}).AnyTimes()
+	store.EXPECT().GetQueueSummaryStore().Return(memorySummaryStore{f}).AnyTimes()
+	store.EXPECT().GetQueueLogStore().Return(memoryStateLogStore{f}).AnyTimes()
+
+	stores := storagemock.NewMockFactory(ctrl)
+	stores.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	source := scmock.NewMockFactory(ctrl)
+	source.EXPECT().For(gomock.Any()).DoAndReturn(func(sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
+		f.sourceCalls++
+		return f.sourceControl, f.sourceErr
+	}).AnyTimes()
+
+	f.manager = NewTransitionController(stores, source, queuelog.NewMaterializer(tally.NoopScope)).(*transitionController)
 	f.manager.now = func() time.Time { return time.UnixMilli(f.clock) }
 	f.setTip("A")
 	return f
@@ -184,11 +173,11 @@ func (f *stateFixture) setTip(tip string) {
 	history := []string{"G", "F", "E", "D", "C", "B", "A", "before"}
 	for i, uri := range history {
 		if uri == tip {
-			f.source.sc = scfake.New(sourcecontrol.Config{QueueName: "repo/main"}, history[i:])
+			f.sourceControl = scfake.New(sourcecontrol.Config{QueueName: "repo/main"}, history[i:])
 			return
 		}
 	}
-	f.source.sc = scfake.New(sourcecontrol.Config{QueueName: "repo/main"}, []string{tip})
+	f.sourceControl = scfake.New(sourcecontrol.Config{QueueName: "repo/main"}, []string{tip})
 }
 func (f *stateFixture) applyState(t *testing.T, state entity.QueueEnablement, tip string) (PreparedChange, entity.QueueState) {
 	t.Helper()
@@ -209,7 +198,7 @@ func initializeFixture(t *testing.T, f *stateFixture) entity.QueueState {
 func TestStateInitializationPreservesStateAndRepairsHistory(t *testing.T) {
 	for _, partial := range []bool{false, true} {
 		t.Run(map[bool]string{false: "complete", true: "history write interrupted"}[partial], func(t *testing.T) {
-			f := newStateFixture()
+			f := newStateFixture(t)
 			if partial {
 				f.logCreateErr = errors.New("history unavailable")
 				_, err := f.manager.Initialize(context.Background(), "repo/main")
@@ -229,7 +218,7 @@ func TestStateInitializationPreservesStateAndRepairsHistory(t *testing.T) {
 }
 
 func TestStateCommittedHistoryAndPreparedReplay(t *testing.T) {
-	f := newStateFixture()
+	f := newStateFixture(t)
 	initializeFixture(t, f)
 	first, enabled := f.applyState(t, entity.QueueEnablementEnabled, "A")
 	_, disabled := f.applyState(t, entity.QueueEnablementDisabled, "D")
@@ -245,11 +234,11 @@ func TestStateCommittedHistoryAndPreparedReplay(t *testing.T) {
 }
 
 func TestStateNoOpPreservesBoundaryAndReplays(t *testing.T) {
-	f := newStateFixture()
+	f := newStateFixture(t)
 	initial := initializeFixture(t, f)
 	noop, err := f.manager.Prepare(context.Background(), "repo/main", entity.QueueEnablementDisabled, "A")
 	require.NoError(t, err)
-	require.Zero(t, f.source.calls)
+	require.Zero(t, f.sourceCalls)
 	state, err := f.manager.Apply(context.Background(), noop)
 	require.NoError(t, err)
 	require.Equal(t, initial, state)
@@ -261,7 +250,7 @@ func TestStateNoOpPreservesBoundaryAndReplays(t *testing.T) {
 }
 
 func TestStatePartialLogWriteBlocksNextTransition(t *testing.T) {
-	f := newStateFixture()
+	f := newStateFixture(t)
 	initializeFixture(t, f)
 	change, err := f.manager.Prepare(context.Background(), "repo/main", entity.QueueEnablementEnabled, "A")
 	require.NoError(t, err)
@@ -290,7 +279,7 @@ func TestStatePartialLogWriteBlocksNextTransition(t *testing.T) {
 func TestStateUncertainWriteReconciliation(t *testing.T) {
 	for _, committed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "failed before commit", true: "committed before connection failed"}[committed], func(t *testing.T) {
-			f := newStateFixture()
+			f := newStateFixture(t)
 			initializeFixture(t, f)
 			change, err := f.manager.Prepare(context.Background(), "repo/main", entity.QueueEnablementEnabled, "A")
 			require.NoError(t, err)
@@ -318,7 +307,7 @@ func TestStateUncertainWriteReconciliation(t *testing.T) {
 }
 
 func TestStateCompetingPreparedChanges(t *testing.T) {
-	f := newStateFixture()
+	f := newStateFixture(t)
 	initializeFixture(t, f)
 	first, err := f.manager.Prepare(context.Background(), "repo/main", entity.QueueEnablementEnabled, "A")
 	require.NoError(t, err)
@@ -335,7 +324,7 @@ func TestStateCompetingPreparedChanges(t *testing.T) {
 }
 
 func TestStateUsesSuppliedBoundaryWhenHeadAdvances(t *testing.T) {
-	f := newStateFixture()
+	f := newStateFixture(t)
 	initializeFixture(t, f)
 	f.setTip("D")
 	change, err := f.manager.Prepare(context.Background(), "repo/main", entity.QueueEnablementEnabled, "A")
@@ -360,12 +349,20 @@ func TestStateBoundaryAndDecisionValidation(t *testing.T) {
 		{"unknown enablement", "D", entity.QueueEnablementUnknown, ErrInvalidChange},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newStateFixture()
+			f := newStateFixture(t)
 			initializeFixture(t, f)
 			f.applyState(t, entity.QueueEnablementEnabled, "A")
 			f.setTip(tc.tip)
 			if tc.tip == "before" {
-				f.source.sc = fixedLatestSource{SourceControl: scfake.New(sourcecontrol.Config{QueueName: "repo/main"}, []string{"G", "A", "before"}), tip: "before"}
+				history := scfake.New(sourcecontrol.Config{QueueName: "repo/main"}, []string{"G", "A", "before"})
+				source := scmock.NewMockSourceControl(gomock.NewController(t))
+				source.EXPECT().Latest(gomock.Any()).Return("before", nil).AnyTimes()
+				source.EXPECT().IsAncestor(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(history.IsAncestor).AnyTimes()
+				source.EXPECT().PromotionRef(gomock.Any()).DoAndReturn(history.PromotionRef).AnyTimes()
+				source.EXPECT().Promote(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(history.Promote).AnyTimes()
+				source.EXPECT().History(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(history.History).AnyTimes()
+				source.EXPECT().ChangeInfo(gomock.Any(), gomock.Any()).DoAndReturn(history.ChangeInfo).AnyTimes()
+				f.sourceControl = source
 			}
 			change, err := f.manager.Prepare(context.Background(), "repo/main", tc.state, tc.tip)
 			if tc.want != nil {
@@ -379,7 +376,7 @@ func TestStateBoundaryAndDecisionValidation(t *testing.T) {
 			require.Equal(t, int64(3), f.state.Version)
 		})
 	}
-	f := newStateFixture()
+	f := newStateFixture(t)
 	initializeFixture(t, f)
 	change, err := f.manager.Prepare(context.Background(), "repo/main", entity.QueueEnablementEnabled, "A")
 	require.NoError(t, err)
@@ -404,14 +401,14 @@ func TestStateFailuresAndHistoryCorruption(t *testing.T) {
 		{"invalid version", func(f *stateFixture) { f.state.Version = -1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newStateFixture()
+			f := newStateFixture(t)
 			initializeFixture(t, f)
 			tc.corrupt(f)
 			_, err := f.manager.Initialize(context.Background(), "repo/main")
 			require.ErrorIs(t, err, queuelog.ErrInconsistentHistory)
 		})
 	}
-	f := newStateFixture()
+	f := newStateFixture(t)
 	initializeFixture(t, f)
 	_, err := queuelog.LoadVersion(context.Background(), memoryStateLogStore{f}, "repo/main", 2)
 	require.ErrorIs(t, err, queuelog.ErrInconsistentHistory)
@@ -432,7 +429,7 @@ func TestStateFailuresAndHistoryCorruption(t *testing.T) {
 
 func TestStateDependencyFailuresRemainVisible(t *testing.T) {
 	failure := errors.New("dependency unavailable")
-	f := newStateFixture()
+	f := newStateFixture(t)
 	f.createErr = failure
 	_, err := f.manager.Initialize(context.Background(), "repo/main")
 	require.ErrorIs(t, err, failure)
@@ -444,10 +441,10 @@ func TestStateDependencyFailuresRemainVisible(t *testing.T) {
 	f.getErr = nil
 	change, err := f.manager.Prepare(context.Background(), "repo/main", entity.QueueEnablementEnabled, "A")
 	require.NoError(t, err)
-	f.source.err = failure
+	f.sourceErr = failure
 	_, err = f.manager.Apply(context.Background(), change)
 	require.ErrorIs(t, err, failure)
-	f.source.err = nil
+	f.sourceErr = nil
 	f.logGetErr = failure
 	_, err = f.manager.Initialize(context.Background(), "repo/main")
 	require.ErrorIs(t, err, failure)
@@ -456,7 +453,7 @@ func TestStateDependencyFailuresRemainVisible(t *testing.T) {
 func TestStateChangesPreserveOperationalQueueUpdates(t *testing.T) {
 	for _, duringWrite := range []bool{false, true} {
 		t.Run(map[bool]string{false: "between prepare and apply", true: "CAS conflict during apply"}[duringWrite], func(t *testing.T) {
-			f := newStateFixture()
+			f := newStateFixture(t)
 			initializeFixture(t, f)
 			change, err := f.manager.Prepare(context.Background(), "repo/main", entity.QueueEnablementEnabled, "A")
 			require.NoError(t, err)
@@ -485,7 +482,7 @@ func TestStateChangesPreserveOperationalQueueUpdates(t *testing.T) {
 }
 
 func TestStateInitializationAdoptsExistingOperationalQueue(t *testing.T) {
-	f := newStateFixture()
+	f := newStateFixture(t)
 	f.queue = entity.Queue{Name: "repo/main", Version: 12, InFlightCount: 2, LastGreenURI: "green", LatestRequestID: "9"}
 	initial := initializeFixture(t, f)
 	require.Equal(t, int64(1), initial.Version)
@@ -497,7 +494,7 @@ func TestStateInitializationAdoptsExistingOperationalQueue(t *testing.T) {
 }
 
 func TestStateProjectionFailureDoesNotLoseAppliedState(t *testing.T) {
-	f := newStateFixture()
+	f := newStateFixture(t)
 	initial := initializeFixture(t, f)
 	change, err := f.manager.Prepare(context.Background(), "repo/main", entity.QueueEnablementEnabled, "A")
 	require.NoError(t, err)

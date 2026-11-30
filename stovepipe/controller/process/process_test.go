@@ -68,12 +68,6 @@ type processMocks struct {
 	admissionGuard *gomock.Call
 }
 
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store storage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(storage.Config) (storage.Storage, error) { return f.store, nil }
-
 func newController(t *testing.T, ctrl *gomock.Controller) (*Controller, processMocks) {
 	t.Helper()
 	return newControllerWithScope(t, ctrl, tally.NewTestScope("test", nil))
@@ -104,10 +98,13 @@ func newControllerWithScope(t *testing.T, ctrl *gomock.Controller, scope tally.S
 	})
 	require.NoError(t, err)
 
+	storeFactory := storagemock.NewMockFactory(gomock.NewController(t))
+	storeFactory.EXPECT().For(gomock.Any()).Return(m.store, nil).AnyTimes()
+
 	c := NewController(
 		zap.NewNop().Sugar(),
 		scope,
-		staticStorageFactory{store: m.store},
+		storeFactory,
 		m.materializer,
 		queueconfigdefault.NewStore(),
 		m.sourceFactory,

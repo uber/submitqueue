@@ -72,10 +72,13 @@ func newBuildSignalController(t *testing.T, ctrl *gomock.Controller) (consumer.C
 		return entity.RequestLog{}, storage.ErrNotFound
 	}).AnyTimes()
 
+	storeFactory := storagemock.NewMockFactory(gomock.NewController(t))
+	storeFactory.EXPECT().For(gomock.Any()).Return(m.store, nil).AnyTimes()
+
 	c := NewDLQBuildSignalController(
 		zap.NewNop().Sugar(),
 		scope,
-		staticStorageFactory{store: m.store},
+		storeFactory,
 		m.materializer,
 		TopicKey(stovepipemq.TopicKeyBuildSignal),
 		"stovepipe-buildsignal-dlq",

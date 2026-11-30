@@ -23,19 +23,11 @@ import (
 	"github.com/stretchr/testify/require"
 	pb "github.com/uber/submitqueue/api/stovepipe/protopb"
 	"github.com/uber/submitqueue/stovepipe/controller"
+	controllermock "github.com/uber/submitqueue/stovepipe/controller/mock"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
+	"go.uber.org/mock/gomock"
 )
-
-type fakeListController struct {
-	list func(context.Context, entity.ListRequest) (entity.ListResult, error)
-}
-
-var _ controller.ListController = (*fakeListController)(nil)
-
-func (f *fakeListController) List(ctx context.Context, req entity.ListRequest) (entity.ListResult, error) {
-	return f.list(ctx, req)
-}
 
 func TestList(t *testing.T) {
 	page := entity.ListResult{
@@ -60,14 +52,15 @@ func TestList(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			fake := &fakeListController{list: func(gotCtx context.Context, req entity.ListRequest) (entity.ListResult, error) {
+			fake := controllermock.NewMockListController(gomock.NewController(t))
+			fake.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(gotCtx context.Context, req entity.ListRequest) (entity.ListResult, error) {
 				assert.Same(t, ctx, gotCtx)
 				assert.Equal(t, entity.ListRequest{
 					Queue: "queue", PageSize: 25, PageToken: "token",
 					HasAcceptedAtOrAfterMs: true, AcceptedBeforeMs: 1000, HasAcceptedBeforeMs: true,
 				}, req)
 				return tt.result, tt.err
-			}}
+			}).AnyTimes()
 			srv := NewStovepipeServer(nil, nil, nil, nil, fake, nil, nil, nil, nil, nil)
 			response, err := srv.List(ctx, &pb.ListRequest{
 				Queue: "queue", PageSize: 25, PageToken: "token",
