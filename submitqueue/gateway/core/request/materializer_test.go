@@ -243,10 +243,11 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 			wantPublished: perChange(hookevent.TypeRequestLanded, 2),
 		},
 		{
-			name:       "cancellation has no event",
-			before:     started,
-			log:        statusLog(entity.RequestStatusCancelled, 2, 20),
-			wantUpdate: true,
+			name:          "cancelled",
+			before:        started,
+			log:           statusLog(entity.RequestStatusCancelled, 2, 20),
+			wantUpdate:    true,
+			wantPublished: perChange(hookevent.TypeRequestCancelled, 2),
 		},
 		{
 			name:       "an unfinished status after the receipt has no event",

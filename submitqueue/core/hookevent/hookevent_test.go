@@ -74,7 +74,7 @@ func TestNewRequestFinished(t *testing.T) {
 		{name: "landed", status: entity.RequestStatusLanded, version: 5, wantType: TypeRequestLanded, wantEvent: true},
 		{name: "failed", status: entity.RequestStatusError, version: 3, wantType: TypeRequestFailed, wantEvent: true},
 		{name: "failed before the pipeline saved the request", status: entity.RequestStatusError, version: 0, wantType: TypeRequestFailed, wantEvent: true},
-		{name: "cancelled has no event", status: entity.RequestStatusCancelled, version: 4},
+		{name: "cancelled", status: entity.RequestStatusCancelled, version: 4, wantType: TypeRequestCancelled, wantEvent: true},
 		{name: "unfinished status", status: entity.RequestStatusBatched, version: 2},
 	}
 

@@ -18,11 +18,10 @@
 // assembling one.
 //
 // The events follow a request's public status, the one its summary shows: one
-// when the request is received, and one when it lands or fails. Cancellation
-// has no event yet because no hook needs one. Deriving them from the summary
-// rather than from pipeline transitions keeps every hook in step with what a
-// user sees, including a request whose start failed before the pipeline saved
-// it.
+// when the request is received, and one when it lands, fails or is cancelled.
+// Deriving them from the summary rather than from pipeline transitions keeps
+// every hook in step with what a user sees, including a request whose start
+// failed before the pipeline saved it.
 //
 // Each status announces one event per change of the request, so a hook that
 // retries one change's failed side effect never repeats the others'. Payloads
@@ -72,12 +71,16 @@ const (
 	// TypeRequestFailed announces that the request named in the payload ended in
 	// error. The request's summary carries the reason.
 	TypeRequestFailed Type = "request.failed"
+	// TypeRequestCancelled announces that the request named in the payload was
+	// cancelled before it landed.
+	TypeRequestCancelled Type = "request.cancelled"
 )
 
 // finishedTypeByStatus maps each finished status that has an event to its type.
 var finishedTypeByStatus = map[entity.RequestStatus]Type{
-	entity.RequestStatusLanded: TypeRequestLanded,
-	entity.RequestStatusError:  TypeRequestFailed,
+	entity.RequestStatusLanded:    TypeRequestLanded,
+	entity.RequestStatusError:     TypeRequestFailed,
+	entity.RequestStatusCancelled: TypeRequestCancelled,
 }
 
 // NewRequestReceived builds the events announcing that summary's request was
