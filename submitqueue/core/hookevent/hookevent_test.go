@@ -149,32 +149,44 @@ func eventIDs(events []*basehook.HookEvent) []string {
 func TestNewRequestFinished_FailureFields(t *testing.T) {
 	longReason := strings.Repeat("é", maxFailureReasonRunes+10)
 	tests := []struct {
-		name         string
-		status       entity.RequestStatus
-		lastError    string
-		metadata     map[string]string
-		wantCategory string
-		wantReason   string
+		name       string
+		status     entity.RequestStatus
+		lastError  string
+		metadata   map[string]string
+		wantFields map[string]string
 	}{
 		{
-			name:         "failed with a category and a reason",
-			status:       entity.RequestStatusError,
-			lastError:    "custom validation failed: missing approval",
-			metadata:     map[string]string{entity.RequestLogMetadataKeyFailureCategory: "validation_rejected", "dlq.original_topic": "validate"},
-			wantCategory: "validation_rejected",
-			wantReason:   "custom validation failed: missing approval",
+			name:      "failed with a category and a reason",
+			status:    entity.RequestStatusError,
+			lastError: "custom validation failed: missing approval",
+			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "validation_rejected", "dlq.original_topic": "validate"},
+			wantFields: map[string]string{
+				PayloadKeyFailureCategory: "validation_rejected",
+				PayloadKeyFailureReason:   "custom validation failed: missing approval",
+			},
+		},
+		{
+			name:      "a duplicate names the request it repeats",
+			status:    entity.RequestStatusError,
+			lastError: "request 94 is a duplicate of in-flight request 93",
+			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "duplicate", entity.RequestLogMetadataKeyDuplicateOf: "93"},
+			wantFields: map[string]string{
+				PayloadKeyFailureCategory: "duplicate",
+				PayloadKeyFailureReason:   "request 94 is a duplicate of in-flight request 93",
+				PayloadKeyDuplicateOf:     "93",
+			},
 		},
 		{
 			name:       "failed without a category",
 			status:     entity.RequestStatusError,
 			lastError:  "land failed",
-			wantReason: "land failed",
+			wantFields: map[string]string{PayloadKeyFailureReason: "land failed"},
 		},
 		{
 			name:       "a long reason is cut",
 			status:     entity.RequestStatusError,
 			lastError:  longReason,
-			wantReason: strings.Repeat("é", maxFailureReasonRunes-1) + "…",
+			wantFields: map[string]string{PayloadKeyFailureReason: strings.Repeat("é", maxFailureReasonRunes-1) + "…"},
 		},
 		{
 			name:     "failed with no details",
@@ -185,7 +197,7 @@ func TestNewRequestFinished_FailureFields(t *testing.T) {
 			name:      "landed carries no failure fields",
 			status:    entity.RequestStatusLanded,
 			lastError: "ignored",
-			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "build_failed"},
+			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "build_failed", entity.RequestLogMetadataKeyDuplicateOf: "93"},
 		},
 	}
 	for _, tt := range tests {
@@ -195,21 +207,15 @@ func TestNewRequestFinished_FailureFields(t *testing.T) {
 			events := NewRequestFinished(summary)
 
 			require.Len(t, events, 1)
-			fields := events[0].GetPayload().GetFields()
-			assert.Equal(t, tt.wantCategory, fields[PayloadKeyFailureCategory].GetStringValue())
-			assert.Equal(t, tt.wantReason, fields[PayloadKeyFailureReason].GetStringValue())
-			wantKeys := []string{PayloadKeyQueue, PayloadKeyRequestID, PayloadKeyChangeURI}
-			if tt.wantCategory != "" {
-				wantKeys = append(wantKeys, PayloadKeyFailureCategory)
+			got := map[string]string{}
+			for key, value := range events[0].GetPayload().GetFields() {
+				got[key] = value.GetStringValue()
 			}
-			if tt.wantReason != "" {
-				wantKeys = append(wantKeys, PayloadKeyFailureReason)
+			want := map[string]string{PayloadKeyQueue: "q", PayloadKeyRequestID: "1", PayloadKeyChangeURI: "uri/1"}
+			for key, value := range tt.wantFields {
+				want[key] = value
 			}
-			keys := make([]string, 0, len(fields))
-			for key := range fields {
-				keys = append(keys, key)
-			}
-			assert.ElementsMatch(t, wantKeys, keys)
+			assert.Equal(t, want, got)
 		})
 	}
 }

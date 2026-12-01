@@ -26,7 +26,8 @@
 // Each status announces one event per change of the request, so a hook that
 // retries one change's failed side effect never repeats the others'. Payloads
 // carry the queue, the request id, and that change's URI. A request.failed
-// payload also carries the failure's category and reason, when the request has
+// payload also carries the failure's category, its reason, and the details a
+// category has (such as the request a duplicate repeats), when the request has
 // them, so a hook can say why without asking for the summary. The gateway
 // publishes these events and the orchestrator's hook stage consumes them, and a
 // hook there cannot read the gateway's store, so the payload carries what a
@@ -84,8 +85,8 @@ const (
 	TypeRequestCancelled Type = "request.cancelled"
 )
 
-// Payload keys. PayloadKeyFailureCategory and PayloadKeyFailureReason appear
-// only on request.failed, and only when the request has a value for them.
+// Payload keys. The failure keys appear only on request.failed, and only when
+// the request has a value for them.
 const (
 	// PayloadKeyQueue holds the request's queue.
 	PayloadKeyQueue = "queue"
@@ -97,7 +98,17 @@ const (
 	PayloadKeyFailureCategory = "failure_category"
 	// PayloadKeyFailureReason holds the failure's reason, cut to maxFailureReasonRunes.
 	PayloadKeyFailureReason = "failure_reason"
+	// PayloadKeyDuplicateOf holds the id of the in-flight request a duplicate repeats.
+	PayloadKeyDuplicateOf = "duplicate_of"
 )
+
+// failureMetadataPayloadKeys maps the summary metadata a failed payload may carry
+// to its payload key. Anything else in the metadata, such as dead-letter
+// diagnostics, stays out of hook events.
+var failureMetadataPayloadKeys = map[string]string{
+	entity.RequestLogMetadataKeyFailureCategory: PayloadKeyFailureCategory,
+	entity.RequestLogMetadataKeyDuplicateOf:     PayloadKeyDuplicateOf,
+}
 
 // maxFailureReasonRunes bounds a failure reason in a payload. A reason can be
 // long free text from a validator or a merge backend; the bound keeps enough of
@@ -153,11 +164,13 @@ func newRequestEvents(eventType Type, summary entity.RequestSummary, version int
 	return events
 }
 
-// addFailureFields copies only the classified category and the reason, never the
-// rest of the summary's metadata, which can hold internal diagnostics.
+// addFailureFields copies the reason and the allowlisted failure metadata, never
+// the rest of the summary's metadata, which can hold internal diagnostics.
 func addFailureFields(fields map[string]*structpb.Value, summary entity.RequestSummary) {
-	if category := summary.Metadata[entity.RequestLogMetadataKeyFailureCategory]; category != "" {
-		fields[PayloadKeyFailureCategory] = structpb.NewStringValue(category)
+	for metadataKey, payloadKey := range failureMetadataPayloadKeys {
+		if value := summary.Metadata[metadataKey]; value != "" {
+			fields[payloadKey] = structpb.NewStringValue(value)
+		}
 	}
 	if summary.LastError != "" {
 		fields[PayloadKeyFailureReason] = structpb.NewStringValue(truncateRunes(summary.LastError, maxFailureReasonRunes))

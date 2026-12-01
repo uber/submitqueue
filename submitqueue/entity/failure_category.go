@@ -38,6 +38,10 @@ const (
 // error status's FailureCategory. It is absent when the failure was not classified.
 const RequestLogMetadataKeyFailureCategory = "failure_category"
 
+// RequestLogMetadataKeyDuplicateOf is the request log metadata key holding the
+// ID of the in-flight request that a FailureCategoryDuplicate request duplicates.
+const RequestLogMetadataKeyDuplicateOf = "duplicate_of"
+
 // FailureCategoryMetadata returns metadata with category recorded under
 // RequestLogMetadataKeyFailureCategory, leaving metadata itself unchanged. An
 // unknown category records nothing.

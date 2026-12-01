@@ -107,14 +107,33 @@ func newTestController(
 	cs *storagemock.MockChangeStore,
 	publishErr error,
 ) *Controller {
+	controller, _ := newTestControllerWithLogs(t, ctrl, store, cs, publishErr)
+	return controller
+}
+
+// newTestControllerWithLogs is newTestController that also records every request
+// log the controller publishes.
+func newTestControllerWithLogs(
+	t *testing.T,
+	ctrl *gomock.Controller,
+	store *orchstoragemock.MockStorage,
+	cs *storagemock.MockChangeStore,
+	publishErr error,
+) (*Controller, *[]entity.RequestLog) {
 	logger := zaptest.NewLogger(t).Sugar()
 	scope := tally.NoopScope
+	var logs []entity.RequestLog
 
 	store.EXPECT().GetChangeStore().Return(cs).AnyTimes()
 
 	mockPub := queuemock.NewMockPublisher(ctrl)
 	mockPub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, topic string, msg entityqueue.Message) error {
+			if topic == "log" {
+				log, err := sqmq.UnmarshalRequestLog(msg.Payload)
+				require.NoError(t, err)
+				logs = append(logs, log)
+			}
 			return publishErr
 		},
 	).AnyTimes()
@@ -151,7 +170,7 @@ func newTestController(
 	storageFactory := orchstoragemock.NewMockFactory(ctrl)
 	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
 
-	return NewController(logger, scope, storageFactory, registry, cpFactory, nil, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	return NewController(logger, scope, storageFactory, registry, cpFactory, nil, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate"), &logs
 }
 
 func TestNewController(t *testing.T) {
@@ -413,14 +432,14 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 	)
 
 	tests := []struct {
-		name           string
-		requestURIs    []string                         // URIs on the new request; defaults to [uriA]
-		byURI          map[string][]entity.ChangeRecord // GetByURI mock returns
-		ownerLookup    map[string]entity.Request
-		ownerNotFound  map[string]bool
-		ownerErr       map[string]error
-		wantRejected   bool
-		wantUnexpected bool
+		name            string
+		requestURIs     []string                         // URIs on the new request; defaults to [uriA]
+		byURI           map[string][]entity.ChangeRecord // GetByURI mock returns
+		ownerLookup     map[string]entity.Request
+		ownerNotFound   map[string]bool
+		ownerErr        map[string]error
+		wantDuplicateOf string // the in-flight request the new one duplicates; empty when it proceeds
+		wantUnexpected  bool
 	}{
 		{
 			name:  "no overlap proceeds",
@@ -434,7 +453,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			ownerLookup: map[string]entity.Request{
 				dupRequestID: {ID: dupRequestID, Queue: queueName, State: entity.RequestStateStarted, Version: 1},
 			},
-			wantRejected: true,
+			wantDuplicateOf: dupRequestID,
 		},
 		{
 			name: "overlap with terminal owner is skipped",
@@ -462,7 +481,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			ownerLookup: map[string]entity.Request{
 				dupRequestID: {ID: dupRequestID, Queue: queueName, State: entity.RequestStateValidated, Version: 2},
 			},
-			wantRejected: true,
+			wantDuplicateOf: dupRequestID,
 		},
 		{
 			name:        "first URI's owner is terminal, second URI's owner is live",
@@ -475,7 +494,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 				terminalReqID: {ID: terminalReqID, State: entity.RequestStateError, Version: 3},
 				anotherReqID:  {ID: anotherReqID, State: entity.RequestStateProcessing, Version: 4},
 			},
-			wantRejected: true,
+			wantDuplicateOf: anotherReqID,
 		},
 		{
 			// Store doesn't exclude self; controller filters by RequestID and must not look up its own row.
@@ -495,7 +514,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			ownerLookup: map[string]entity.Request{
 				dupRequestID: {ID: dupRequestID, Queue: queueName, State: entity.RequestStateStarted, Version: 1},
 			},
-			wantRejected: true,
+			wantDuplicateOf: dupRequestID,
 		},
 		{
 			name: "owner lookup unexpected error propagates",
@@ -540,7 +559,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			for id, e := range tt.ownerErr {
 				mockReqStore.EXPECT().Get(gomock.Any(), id).Return(entity.Request{}, e)
 			}
-			if tt.wantRejected {
+			if tt.wantDuplicateOf != "" {
 				// A detected duplicate is terminated (Started → Error) rather than
 				// dead-lettered, then the delivery is acked.
 				mockReqStore.EXPECT().Update(gomock.Any(), requestWithState(request, entity.RequestStateError), int32(1), int32(2)).Return(nil)
@@ -558,7 +577,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			// and claims each fetched change via Create. Accept any Create.
 			cs.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
-			controller := newTestController(t, ctrl, store, cs, nil)
+			controller, logs := newTestControllerWithLogs(t, ctrl, store, cs, nil)
 
 			msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 			msg.Tenant = request.Queue
@@ -572,10 +591,14 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			case tt.wantUnexpected:
 				require.Error(t, err)
 				assert.False(t, errs.IsUserError(err), "owner lookup failure should not be a user error")
-			case tt.wantRejected:
+			case tt.wantDuplicateOf != "":
 				// If we get an expected failure, the request is terminated, and the delivery acked (no error, no DLQ).
 				// The terminal CAS is asserted via the UpdateState expectation above.
 				require.NoError(t, err)
+				require.NotEmpty(t, *logs)
+				terminal := (*logs)[len(*logs)-1]
+				assert.Equal(t, entity.RequestStatusError, terminal.Status)
+				assert.Equal(t, tt.wantDuplicateOf, terminal.Metadata[entity.RequestLogMetadataKeyDuplicateOf])
 			default:
 				require.NoError(t, err)
 			}
@@ -980,8 +1003,9 @@ func TestController_Reject_RecordsFailureCategory(t *testing.T) {
 	tests := []struct {
 		name     string
 		category entity.FailureCategory
+		metadata map[string]string
 	}{
-		{name: "duplicate", category: entity.FailureCategoryDuplicate},
+		{name: "duplicate", category: entity.FailureCategoryDuplicate, metadata: map[string]string{entity.RequestLogMetadataKeyDuplicateOf: "6"}},
 		{name: "validation rejected", category: entity.FailureCategoryValidationRejected},
 	}
 	for _, tt := range tests {
@@ -1007,10 +1031,10 @@ func TestController_Reject_RecordsFailureCategory(t *testing.T) {
 			require.NoError(t, err)
 			controller := &Controller{registry: registry, metricsScope: tally.NoopScope}
 
-			require.NoError(t, controller.reject(context.Background(), store, request.ID, "rejected", tt.category))
+			require.NoError(t, controller.reject(context.Background(), store, request.ID, "rejected", tt.category, tt.metadata))
 
 			assert.Equal(t, "rejected", gotLog.LastError)
-			assert.Equal(t, string(tt.category), gotLog.Metadata[entity.RequestLogMetadataKeyFailureCategory])
+			assert.Equal(t, entity.FailureCategoryMetadata(tt.metadata, tt.category), gotLog.Metadata)
 		})
 	}
 }
