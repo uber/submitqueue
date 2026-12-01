@@ -171,9 +171,13 @@ func TestMaterializer_KeepsFinishedDetails(t *testing.T) {
 	failed := testRequestSummary()
 	failed.Status, failed.RequestVersion, failed.StatusTimestampMs, failed.Version = entity.RequestStatusError, 2, 20, 4
 	failed.LastError, failed.Metadata = "build failed", map[string]string{"batch_id": "b1"}
+	started := testRequestSummary()
+	started.Status, started.RequestVersion, started.StatusTimestampMs, started.Version = entity.RequestStatusStarted, 1, 15, 3
 	failedByResend := failed
-	failedByResend.StatusTimestampMs, failedByResend.LastError, failedByResend.Metadata = 30, "", map[string]string{"resent": "true"}
-	resend := entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusError, RequestVersion: 2, TimestampMs: 30, Metadata: map[string]string{"resent": "true"}}
+	failedByResend.StatusTimestampMs, failedByResend.LastError, failedByResend.Metadata = 30, "", map[string]string{}
+	resend := entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusError, RequestVersion: 2, TimestampMs: 30, LastError: "dead lettered", Metadata: map[string]string{"batch_id": "b9", "dlq.failure_count": "3", "resent": "true"}}
+	bareResend := resend
+	bareResend.LastError, bareResend.Metadata = "", map[string]string{"resent": "true"}
 	original := entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusError, RequestVersion: 2, TimestampMs: 20, LastError: "build failed", Metadata: map[string]string{"batch_id": "b1"}}
 	laterVersion := original
 	laterVersion.RequestVersion, laterVersion.TimestampMs, laterVersion.LastError, laterVersion.Metadata = 3, 40, "land failed", map[string]string{"batch_id": "b2"}
@@ -187,20 +191,36 @@ func TestMaterializer_KeepsFinishedDetails(t *testing.T) {
 		wantMetadata  map[string]string
 	}{
 		{
-			name:          "a resend after the original keeps its reason",
+			name:          "a resend after the original keeps its details and only fills what they lack",
 			before:        failed,
 			log:           resend,
 			wantUpdate:    true,
 			wantLastError: "build failed",
-			wantMetadata:  map[string]string{"batch_id": "b1", "resent": "true"},
+			wantMetadata:  map[string]string{"batch_id": "b1", "dlq.failure_count": "3"},
 		},
 		{
-			name:          "the original after a resend fills the missing reason despite its older timestamp",
+			name:          "a resend without details after the original keeps them",
+			before:        failed,
+			log:           bareResend,
+			wantUpdate:    true,
+			wantLastError: "build failed",
+			wantMetadata:  map[string]string{"batch_id": "b1"},
+		},
+		{
+			name:          "a resend whose original never arrived records its details without the resent marker",
+			before:        started,
+			log:           resend,
+			wantUpdate:    true,
+			wantLastError: "dead lettered",
+			wantMetadata:  map[string]string{"batch_id": "b9", "dlq.failure_count": "3"},
+		},
+		{
+			name:          "the original after a bare resend fills the missing reason despite its older timestamp",
 			before:        failedByResend,
 			log:           original,
 			wantUpdate:    true,
 			wantLastError: "build failed",
-			wantMetadata:  map[string]string{"batch_id": "b1", "resent": "true"},
+			wantMetadata:  map[string]string{"batch_id": "b1"},
 		},
 		{
 			name:   "a redelivered original changes nothing",

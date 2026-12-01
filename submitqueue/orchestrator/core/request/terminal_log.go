@@ -17,27 +17,29 @@ package request
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/submitqueue/entity"
 )
 
-// MetadataKeyResent marks a terminal request log that repeats a status already
-// written, without the original's reason or metadata.
-const MetadataKeyResent = "resent"
-
-func resentTerminalLogMetadata() map[string]string {
-	return map[string]string{MetadataKeyResent: "true"}
+// resentTerminalLogMetadata copies metadata and marks the copy resent.
+func resentTerminalLogMetadata(metadata map[string]string) map[string]string {
+	resent := make(map[string]string, len(metadata)+1)
+	maps.Copy(resent, metadata)
+	resent[entity.RequestLogMetadataKeyResent] = "true"
+	return resent
 }
 
-// ResendTerminalRequestLog resends the request's terminal status without another state write.
-// The log carries no reason and is marked resent; the gateway keeps the details it already has.
-func ResendTerminalRequestLog(ctx context.Context, registry consumer.TopicRegistry, request entity.Request) error {
+// ResendTerminalRequestLog resends the request's terminal status without another state write, marked resent.
+// lastError and metadata are what the caller knows of the finish, empty when it knows nothing. The gateway
+// keeps the details that reached it first and only fills those it lacks, so a resend never rewrites them.
+func ResendTerminalRequestLog(ctx context.Context, registry consumer.TopicRegistry, request entity.Request, lastError string, metadata map[string]string) error {
 	status, err := terminalStateToStatus(request.State)
 	if err != nil {
 		return err
 	}
-	logEntry := entity.NewRequestStatusLog(request.Queue, request.ID, status, request.Version, "", resentTerminalLogMetadata())
+	logEntry := entity.NewRequestStatusLog(request.Queue, request.ID, status, request.Version, lastError, resentTerminalLogMetadata(metadata))
 	if err := PublishLog(ctx, registry, logEntry, request.ID, ""); err != nil {
 		return fmt.Errorf("failed to publish request log for %s: %w", request.ID, err)
 	}

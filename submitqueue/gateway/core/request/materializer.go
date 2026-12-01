@@ -212,7 +212,7 @@ func projectLog(log entity.RequestLog, summary entity.RequestSummary) (entity.Re
 		updated.Status = log.Status
 		updated.RequestVersion = log.RequestVersion
 		updated.StatusTimestampMs = log.TimestampMs
-		updated.LastError, updated.Metadata = log.LastError, cloneMetadata(log.Metadata)
+		updated.LastError, updated.Metadata = log.LastError, summaryMetadata(log.Metadata)
 		if restatesFinish {
 			updated.LastError, updated.Metadata = fillFinishedDetails(log, summary)
 		}
@@ -231,13 +231,21 @@ func fillFinishedDetails(log entity.RequestLog, summary entity.RequestSummary) (
 	if lastError == "" {
 		lastError = log.LastError
 	}
-	metadata := cloneMetadata(summary.Metadata)
-	for key, value := range log.Metadata {
+	metadata := summaryMetadata(summary.Metadata)
+	for key, value := range summaryMetadata(log.Metadata) {
 		if _, ok := metadata[key]; !ok {
 			metadata[key] = value
 		}
 	}
 	return lastError, metadata
+}
+
+// summaryMetadata copies a log's metadata for a summary, without the resent
+// marker: it describes one log, not the request.
+func summaryMetadata(metadata map[string]string) map[string]string {
+	summary := cloneMetadata(metadata)
+	delete(summary, entity.RequestLogMetadataKeyResent)
+	return summary
 }
 
 func isTerminalStatus(status entity.RequestStatus) bool {

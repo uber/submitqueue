@@ -17,6 +17,7 @@ package request
 import (
 	"context"
 	"fmt"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -123,9 +124,9 @@ func TestTerminateRequest(t *testing.T) {
 				assert.Equal(t, "validate", log.Metadata["source"])
 			},
 		},
-		"already in target terminal state republishes log": {
+		"already in target terminal state republishes log with the caller's details marked resent": {
 			targetState: entity.RequestStateError,
-			lastError:   "a reason the first transition may not have had",
+			lastError:   "boom",
 			metadata:    map[string]string{"source": "dlq"},
 			mockFunc: func(rs *storagemock.MockRequestStore) {
 				already := entity.Request{ID: requestID, Queue: "q", State: entity.RequestStateError, Version: 5}
@@ -139,8 +140,8 @@ func TestTerminateRequest(t *testing.T) {
 			wantLog: func(t *testing.T, log entity.RequestLog) {
 				assert.Equal(t, entity.RequestStatusError, log.Status)
 				assert.Equal(t, int32(5), log.RequestVersion)
-				assert.Empty(t, log.LastError)
-				assert.Equal(t, map[string]string{MetadataKeyResent: "true"}, log.Metadata)
+				assert.Equal(t, "boom", log.LastError)
+				assert.Equal(t, map[string]string{"source": "dlq", entity.RequestLogMetadataKeyResent: "true"}, log.Metadata)
 			},
 		},
 		"already in target terminal state returns republish error": {
@@ -222,20 +223,30 @@ func TestTerminateRequest(t *testing.T) {
 
 func TestResendTerminalRequestLog(t *testing.T) {
 	tests := []struct {
-		name       string
-		state      entity.RequestState
-		wantStatus entity.RequestStatus
-		wantErr    bool
+		name         string
+		state        entity.RequestState
+		lastError    string
+		metadata     map[string]string
+		wantStatus   entity.RequestStatus
+		wantMetadata map[string]string
+		wantErr      bool
 	}{
-		{name: "error", state: entity.RequestStateError, wantStatus: entity.RequestStatusError},
-		{name: "landed", state: entity.RequestStateLanded, wantStatus: entity.RequestStatusLanded},
+		{
+			name: "error with the caller's details", state: entity.RequestStateError, lastError: "conflict", metadata: map[string]string{"k": "v"},
+			wantStatus: entity.RequestStatusError, wantMetadata: map[string]string{"k": "v", entity.RequestLogMetadataKeyResent: "true"},
+		},
+		{
+			name: "landed without details", state: entity.RequestStateLanded,
+			wantStatus: entity.RequestStatusLanded, wantMetadata: map[string]string{entity.RequestLogMetadataKeyResent: "true"},
+		},
 		{name: "non-terminal state rejected", state: entity.RequestStateValidated, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			registry, logs := recordingRegistry(t, gomock.NewController(t), nil)
+			metadata := maps.Clone(tt.metadata)
 
-			err := ResendTerminalRequestLog(context.Background(), registry, entity.Request{ID: "1", Queue: "q", State: tt.state, Version: 5})
+			err := ResendTerminalRequestLog(context.Background(), registry, entity.Request{ID: "1", Queue: "q", State: tt.state, Version: 5}, tt.lastError, metadata)
 
 			if tt.wantErr {
 				require.Error(t, err)
@@ -247,8 +258,9 @@ func TestResendTerminalRequestLog(t *testing.T) {
 			log := (*logs)[0]
 			assert.Equal(t, tt.wantStatus, log.Status)
 			assert.Equal(t, int32(5), log.RequestVersion)
-			assert.Empty(t, log.LastError)
-			assert.Equal(t, map[string]string{MetadataKeyResent: "true"}, log.Metadata)
+			assert.Equal(t, tt.lastError, log.LastError)
+			assert.Equal(t, tt.wantMetadata, log.Metadata)
+			assert.Equal(t, tt.metadata, metadata, "the caller's metadata is not modified")
 		})
 	}
 }

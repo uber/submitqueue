@@ -244,3 +244,59 @@ func TestProcess_HaltedRequestSkips(t *testing.T) {
 	msg := entityqueue.NewMessage(testRequestID, resultPayload(t, res), testQueue, nil)
 	require.NoError(t, controller.Process(context.Background(), newDelivery(ctrl, msg)))
 }
+
+func TestProcess_ErrorRequestResendsTerminalLog(t *testing.T) {
+	tests := []struct {
+		name          string
+		result        runwaymq.MergeResult
+		wantLastError string
+	}{
+		{
+			name:          "a redelivered failure says why",
+			result:        runwaymq.MergeResult{Id: testRequestID, Outcome: runwaypb.Outcome_FAILED, Reason: "conflict in foo.go"},
+			wantLastError: "conflict in foo.go",
+		},
+		{
+			name:   "a success cannot say why the request failed",
+			result: runwaymq.MergeResult{Id: testRequestID, Outcome: runwaypb.Outcome_SUCCEEDED},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			reqStore := storagemock.NewMockRequestStore(ctrl)
+			reqStore.EXPECT().Get(gomock.Any(), testRequestID).Return(
+				entity.Request{ID: testRequestID, Queue: testQueue, State: entity.RequestStateError, Version: 2}, nil)
+			store := orchstoragemock.NewMockStorage(ctrl)
+			store.EXPECT().GetRequestStore().Return(reqStore).AnyTimes()
+
+			var logs []entity.RequestLog
+			pub := queuemock.NewMockPublisher(ctrl)
+			pub.EXPECT().Publish(gomock.Any(), "log", gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ string, msg entityqueue.Message) error {
+					logEntry, err := sqmq.UnmarshalRequestLog(msg.Payload)
+					require.NoError(t, err)
+					logs = append(logs, logEntry)
+					return nil
+				},
+			)
+			q := queuemock.NewMockQueue(ctrl)
+			q.EXPECT().Publisher().Return(pub).AnyTimes()
+			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: topickey.TopicKeyLog, Name: "log", Queue: q}})
+			require.NoError(t, err)
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+			controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, registry,
+				runwaymq.TopicKeyMergeConflictCheckSignal, "orchestrator-landconflictsignal")
+
+			msg := entityqueue.NewMessage(testRequestID, resultPayload(t, tt.result), testQueue, nil)
+			require.NoError(t, controller.Process(context.Background(), newDelivery(ctrl, msg)))
+
+			require.Len(t, logs, 1)
+			assert.Equal(t, entity.RequestStatusError, logs[0].Status)
+			assert.Equal(t, int32(2), logs[0].RequestVersion)
+			assert.Equal(t, tt.wantLastError, logs[0].LastError)
+			assert.Equal(t, "true", logs[0].Metadata[entity.RequestLogMetadataKeyResent])
+		})
+	}
+}

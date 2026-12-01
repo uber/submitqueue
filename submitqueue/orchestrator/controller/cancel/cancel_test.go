@@ -166,6 +166,48 @@ func TestProcess_AlreadyTerminal_NoOp(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestProcess_AlreadyCancelled_ResendsTerminalLog(t *testing.T) {
+	tests := []struct {
+		name         string
+		reason       string
+		wantMetadata map[string]string
+	}{
+		{name: "with the cancel reason", reason: "user asked", wantMetadata: map[string]string{"reason": "user asked", entity.RequestLogMetadataKeyResent: "true"}},
+		{name: "without a reason", wantMetadata: map[string]string{entity.RequestLogMetadataKeyResent: "true"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			registry, pub := newRegistry(t, ctrl)
+			var logs []entity.RequestLog
+			pub.EXPECT().Publish(gomock.Any(), "log", gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ string, msg entityqueue.Message) error {
+					logEntry, err := sqmq.UnmarshalRequestLog(msg.Payload)
+					require.NoError(t, err)
+					logs = append(logs, logEntry)
+					return nil
+				},
+			)
+
+			reqStore := storagemock.NewMockRequestStore(ctrl)
+			reqStore.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{
+				ID: "1", Queue: "q", State: entity.RequestStateCancelled, Version: 5,
+			}, nil)
+			store := orchstoragemock.NewMockStorage(ctrl)
+			store.EXPECT().GetQueueBatchStateStore().Return(newQueueBatchStateStore(ctrl)).AnyTimes()
+			store.EXPECT().GetRequestStore().Return(reqStore).AnyTimes()
+
+			controller := newController(t, store, registry)
+			require.NoError(t, controller.Process(context.Background(), newDelivery(t, ctrl, cancelPayload(t, "1", tt.reason), "1")))
+
+			require.Len(t, logs, 1)
+			assert.Equal(t, entity.RequestStatusCancelled, logs[0].Status)
+			assert.Equal(t, int32(5), logs[0].RequestVersion)
+			assert.Equal(t, tt.wantMetadata, logs[0].Metadata)
+		})
+	}
+}
+
 func TestProcess_RequestNotFound_Retryable(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	registry, _ := newRegistry(t, ctrl)

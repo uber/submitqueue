@@ -25,7 +25,7 @@ The gateway owns the request log read model and is the only service that reads i
 
 The materializer appends every audit event, selects the current authoritative winner, and repairs the queue projection. The normal orchestrator pipeline does not read or write the request-log store directly.
 
-A finished status keeps the reason and metadata it was first recorded with. The orchestrator resends a terminal log without them (marked `resent`) when it repairs a request already in that state, so a log restating the summary's finished status and request version only fills details the summary lacks, whichever copy arrives first.
+A finished status keeps the reason and metadata it was first recorded with. When the orchestrator repairs a request already in that state it resends the terminal log marked `resent`, with whatever details the repairing path knows, which may differ from the original's or be none. So a log restating the summary's finished status and request version only fills details the summary lacks, whichever copy arrives first, and the `resent` marker stays in History, never in the summary.
 
 ## Request hook events
 

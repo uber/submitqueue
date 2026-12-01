@@ -134,8 +134,9 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	)
 
 	// The rejection may be terminal even though its final log was never published.
+	// This delivery cannot tell why the request was rejected, so the resend has no reason.
 	if request.State == entity.RequestStateError {
-		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request)
+		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request, "", nil)
 	}
 
 	// Cancellation intent halts forward progress even before the terminal outcome.

@@ -86,8 +86,9 @@ type TerminationResult struct {
 //   - the request is not found: nothing is done (TerminationOutcomeNotFound).
 //
 // The caller owns all logging and metrics — TerminationResult carries the state context needed to do so.
-// lastError and metadata describe the first transition. A same-state repair sends no reason and marks the log
-// resent, because the caller's details may not be the original's and the gateway keeps the ones it already has.
+// lastError and metadata describe the transition. A same-state repair sends them marked resent: when the original
+// log was never published they are the only account of the finish, and the gateway keeps an original that did
+// arrive, filling only the details it lacks.
 //
 // A storage.ErrVersionMismatch from the conditional write is returned as-is (it is
 // intrinsically retryable) so the caller's next attempt re-reads and re-evaluates.
@@ -124,7 +125,7 @@ func TerminateRequest(
 		// Idempotent retry: a prior attempt already wrote the terminal state.
 		// Skip the CAS and fall through to re-publish the terminal log.
 		outcome = TerminationOutcomeAlreadyInTargetState
-		lastError, metadata = "", resentTerminalLogMetadata()
+		metadata = resentTerminalLogMetadata(metadata)
 	case entity.IsRequestStateTerminal(request.State):
 		// Divergent terminal state — a concurrent path reached terminal first
 		// and owns the terminal log entry for the state it actually wrote.
