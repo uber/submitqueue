@@ -10,9 +10,12 @@ import tempfile
 import unittest
 from unittest import mock
 
+import re
 import subprocess
 
-from pew import ci_verdict, gh_pr_fetcher, main, pr_marker, render_pew, run_gh
+from pew import ci_verdict, gh_pr_fetcher, main, pr_marker, render_pew, run_gh, validate_ledger
+
+WATCH_MD = Path(__file__).parent.parent / "references" / "watch.md"
 
 NOW = datetime(2026, 11, 25, 20, 50, tzinfo=timezone.utc)
 
@@ -30,21 +33,37 @@ def agent(**fields) -> dict:
         "last_update": "2026-11-25T18:52:00Z",
         "last_action": "pushed",
         "author_action": None,
+        "author_action_at": "2026-11-25T18:00:00Z",
     }
     base.update(fields)
     return base
 
 
+HEAD = "abcdef1234567890abcdef1234567890abcdef12"
+OLD_HEAD = "1111111111111111111111111111111111111111"
+APPROVAL = {"head": HEAD, "source": "prompt", "ref": "approve", "at": "2026-11-25T18:00:00Z"}
+SATISFIED = {"head": HEAD, "verdict": "satisfied", "at": "2026-11-25T18:00:00Z"}
+
+
 def ledger(agents: dict, **fields) -> dict:
-    state = {"parameters": {"display_timezone": "America/Los_Angeles"}, "agents": agents}
+    """Builds a ledger whose PRs default to the post-approval gate, so tests not about the gate see no gate text."""
+    records = {}
+    if isinstance(agents, dict):
+        for name, entry in agents.items():
+            for number in entry.get("prs") if isinstance(entry, dict) and isinstance(entry.get("prs"), list) else []:
+                records[str(number)] = {"owner": name, "gate": "ready", "owner_approval": APPROVAL}
+    state = {"parameters": {"display_timezone": "America/Los_Angeles"}, "agents": agents, "prs": records}
     state.update(fields)
     return state
 
 
-def pull(state="OPEN", draft=False, required=("pass",), checks=(), review=""):
+def pull(state="OPEN", draft=False, required=("pass",), checks=(), review="", closed_at=None, merged_at=None):
     return {
         "url": "https://github.com/o/r/pull/N",
         "state": state,
+        "mergedAt": merged_at,
+        "closedAt": closed_at,
+        "headRefOid": HEAD,
         "isDraft": draft,
         "reviewDecision": review,
         "required_checks": [{"name": f"req{i}", "bucket": bucket} for i, bucket in enumerate(required)],
@@ -61,6 +80,12 @@ def fetcher(pulls: dict):
         result["checks"] = result["required_checks"] + result["checks"]
         return result
     return fetch
+
+
+def documented_ledger() -> dict:
+    text = WATCH_MD.read_text()
+    section = text[text.index("### Ledger schema") :]
+    return json.loads(section[section.index("```json") + len("```json") : section.index("```", section.index("```json") + 1)])
 
 
 def table_rows(output: str) -> list[list[str]]:
@@ -94,21 +119,19 @@ class RenderPewTest(unittest.TestCase):
                 "check": lambda rows, notes: self.assertEqual(
                     rows[0],
                     [
-                        "🧑‍💻 a (opus-5.5) ⚙️ ISSUE-1",
-                        "[#7](https://github.com/o/r/pull/7)",
-                        "🟡 Draft · ⚪ skipped",
+                        "🔨 a (opus-5.5) ⚙️ ISSUE-1",
+                        "<https://github.com/o/r/pull/7> 🟡 Draft · ⚪ skipped",
                         "await review · pushed 10:52",
                     ],
                 ),
             },
             {
-                "name": "merged row renders without strikethrough and keeps its link",
+                "name": "merged row shows only its state, with no CI or strikethrough, and keeps its link",
                 "agents": {"a": agent(prs=["8"])},
                 "pulls": {"8": pull(state="MERGED", review="APPROVED", checks=(("license/cla", "pending"),))},
                 "check": lambda rows, notes: (
                     self.assertFalse(any("~" in cell for cell in rows[0])),
-                    self.assertEqual(rows[0][1], "[#8](https://github.com/o/r/pull/8)"),
-                    self.assertEqual(rows[0][2], "🟣 Merged · 🟢 pass"),
+                    self.assertEqual(rows[0][1], "<https://github.com/o/r/pull/8> 🟣 Merged"),
                     self.assertEqual(notes, []),
                 ),
             },
@@ -118,7 +141,7 @@ class RenderPewTest(unittest.TestCase):
                 "pulls": {"6": pull(state="CLOSED")},
                 "check": lambda rows, notes: (
                     self.assertFalse(any("~" in cell for cell in rows[0])),
-                    self.assertEqual(rows[0][2], "⚫ Closed · 🟢 pass"),
+                    self.assertEqual(rows[0][1], "<https://github.com/o/r/pull/6> ⚫ Closed · 🟢 pass"),
                 ),
             },
             {
@@ -137,9 +160,8 @@ class RenderPewTest(unittest.TestCase):
                     self.assertTrue(rows[0][0].startswith("🔎 inv ")),
                     self.assertEqual(
                         rows[0][1],
-                        "[report](file:///tmp/campaign/X%20report.md) · [spec](file:///tmp/campaign/X-spec.md)",
+                        "<file:///tmp/campaign/X%20report.md>; <file:///tmp/campaign/X-spec.md>",
                     ),
-                    self.assertEqual(rows[0][2], "—"),
                 ),
             },
             {
@@ -147,8 +169,7 @@ class RenderPewTest(unittest.TestCase):
                 "agents": {"a": agent(prs=["1", "2"])},
                 "pulls": {"1": pull(state="MERGED"), "2": pull(required=("pass", "pending"))},
                 "check": lambda rows, notes: (
-                    self.assertEqual(rows[0][1], "[#1](https://github.com/o/r/pull/1) · [#2](https://github.com/o/r/pull/2)"),
-                    self.assertEqual(rows[0][2], "#1 🟣 Merged · 🟢 pass; #2 🟢 Ready · 🟡 pending"),
+                    self.assertEqual(rows[0][1], "<https://github.com/o/r/pull/1> 🟣 Merged; <https://github.com/o/r/pull/2> 🟢 Ready · 🟡 pending"),
                 ),
             },
             {
@@ -165,7 +186,7 @@ class RenderPewTest(unittest.TestCase):
                 "agents": {"a": agent(model=None, issue=None, next_step="", last_action=None, last_update=None, state=None, role=None)},
                 "pulls": {},
                 "check": lambda rows, notes: self.assertEqual(
-                    rows[0], ["unknown a (model?) state? unknown", "—", "—", "unknown · unknown unknown"]
+                    rows[0], ["unknown a (model?) state? unknown", "—", "unknown · unknown unknown"]
                 ),
             },
             {
@@ -173,9 +194,8 @@ class RenderPewTest(unittest.TestCase):
                 "agents": {"a": agent(prs=["3", "4"], author_action="review the Draft")},
                 "pulls": {"3": pull(review="REVIEW_REQUIRED", checks=(("license/cla", "pending"), ("Lint", "skipping")))},
                 "check": lambda rows, notes: (
-                    self.assertTrue(rows[0][3].startswith("🙋 await review")),
-                    self.assertEqual(rows[0][2], "#3 🟢 Ready · 🟢 pass; #4 ⚪ Unknown · ⚪ unknown"),
-                    self.assertIn("#4", rows[0][1]),
+                    self.assertTrue(rows[0][2].startswith("🙋 await review")),
+                    self.assertEqual(rows[0][1], "<https://github.com/o/r/pull/3> 🟢 Ready · 🟢 pass; #4 ⚪ Unknown · ⚪ unknown"),
                     self.assertEqual(
                         notes,
                         [
@@ -193,7 +213,7 @@ class RenderPewTest(unittest.TestCase):
                 output = render_pew(ledger(case["agents"]), NOW, fetcher(case["pulls"]))
                 rows = table_rows(output)
                 for row in rows:
-                    self.assertEqual(len(row), 4)
+                    self.assertEqual(len(row), 3)
                     self.assertTrue(all(row), row)
                 case["check"](rows, footnotes(output))
 
@@ -207,10 +227,322 @@ class RenderPewTest(unittest.TestCase):
         rows = table_rows(output)
         self.assertEqual(len(rows), 3)
         for row in rows:
-            self.assertEqual(len(row), 4, row)
-            self.assertRegex(row[0], r"^(🔎|🧑‍💻|🧐) \S+ \(opus-5\.5\)( ⚙️)? ISSUE-1$")
-            self.assertRegex(row[3], r" · .+ \d\d:\d\d$")
+            self.assertEqual(len(row), 3, row)
+            self.assertRegex(row[0], r"^(🔎|🔨|🧐) \S+ \(opus-5\.5\)( ⚙️)? ISSUE-1$")
+            self.assertRegex(row[2], r" · .+ \d\d:\d\d$")
         self.assertIn("fix \\| pipe newline", output)
+
+    def test_bound_reviewers_follow_their_implementer(self):
+        t = lambda hour: f"2026-11-25T{hour:02d}:00:00Z"
+        url = lambda n: f"https://github.com/o/r/pull/{n}"
+        verdict = lambda n: {"owner": "impl", "gate": "ready", "owner_approval": APPROVAL, "review_verdict": {**SATISFIED, "ref": f"{url(n)}#pullrequestreview-{n}"}}
+        impl = lambda **f: agent(**{"prs": ["7"], "last_update": t(10), "next_step": "await CI", "last_action": "pushed", **f})
+        rev = lambda **f: agent(**{"role": "reviewer", "reviews": "impl", "prs": ["7"], "last_update": t(9), "next_step": "next round", "last_action": "satisfied", **f})
+        impl_row = ["🔨 impl (opus-5.5) ISSUE-1", f"<{url(7)}> 🟢 Ready · 🟢 pass", "await CI · pushed 02:00"]
+        cases = [
+            (
+                "a bound reviewer row shows neither PR links nor PR state",
+                {"impl": impl(), "rev": rev()},
+                {"7": verdict("7")},
+                [impl_row, ["🧐 rev (opus-5.5) ISSUE-1", "", "next round · satisfied 01:00"]],
+            ),
+            (
+                "a bound reviewer row lists only its own artifacts",
+                {"impl": impl(), "rev": rev(state="working", artifacts={"review": {"path": "/a/ISSUE-1-review.md", "at": t(9)}})},
+                {"7": verdict("7")},
+                [impl_row, ["🧐 rev (opus-5.5) ⚙️ ISSUE-1", "<file:///a/ISSUE-1-review.md>", "next round · satisfied 01:00"]],
+            ),
+            (
+                "several reviewers follow newest first",
+                {"impl": impl(), "old": rev(last_update=t(8)), "new": rev(last_update=t(9))},
+                {"7": verdict("7")},
+                [impl_row, ["🧐 new (opus-5.5) ISSUE-1", "", "next round · satisfied 01:00"], ["🧐 old (opus-5.5) ISSUE-1", "", "next round · satisfied 00:00"]],
+            ),
+            (
+                "author actions mark their own rows and an owner-gate wait marks the implementer",
+                {"impl": impl(), "rev": rev(author_action="pick a model", author_action_at=t(9))},
+                {"7": {"owner": "impl", "gate": "owner_review", "review_verdict": SATISFIED}},
+                [
+                    ["🔨 impl (opus-5.5) ISSUE-1", f"<{url(7)}> 🟢 Ready · 🟢 pass · 🙋 owner review", "🙋 await CI · pushed 02:00"],
+                    ["🧐 rev (opus-5.5) ISSUE-1", "", "🙋 next round · satisfied 01:00"],
+                ],
+            ),
+            (
+                "unbound reviewers and reviewers of archived, investigator or unknown agents keep standalone rows with their PRs",
+                {
+                    "gone": impl(archived=True),
+                    "inv": agent(role="investigator", last_update=t(14)),
+                    "loose": rev(reviews=None, last_update=t(13)),
+                    "orphan": rev(reviews="gone", prs=[], last_update=t(12)),
+                    "of-inv": rev(reviews="inv", prs=[], last_update=t(11)),
+                    "of-ghost": rev(reviews="ghost", prs=[], last_update=t(10)),
+                },
+                {"7": verdict("7")},
+                [
+                    ["🔎 inv (opus-5.5) ISSUE-1", "—", "await review · pushed 06:00"],
+                    ["🧐 loose (opus-5.5) ISSUE-1", f"<{url(7)}> 🟢 Ready · 🟢 pass", "next round · satisfied 05:00"],
+                    ["🧐 orphan (opus-5.5) ISSUE-1", "—", "next round · satisfied 04:00"],
+                    ["🧐 of-inv (opus-5.5) ISSUE-1", "—", "next round · satisfied 03:00"],
+                    ["🧐 of-ghost (opus-5.5) ISSUE-1", "—", "next round · satisfied 02:00"],
+                ],
+            ),
+            (
+                "a pair ranks by its newest member",
+                {"impl": impl(last_update=t(8)), "rev": rev(last_update=t(12)), "other": agent(last_update=t(11))},
+                {"7": verdict("7")},
+                [
+                    ["🔨 impl (opus-5.5) ISSUE-1", f"<{url(7)}> 🟢 Ready · 🟢 pass", "await CI · pushed 00:00"],
+                    ["🧐 rev (opus-5.5) ISSUE-1", "", "next round · satisfied 04:00"],
+                    ["🔨 other (opus-5.5) ISSUE-1", "—", "await review · pushed 03:00"],
+                ],
+            ),
+        ]
+        for name, agents, records, expected in cases:
+            with self.subTest(name):
+                pulls = {n: pull() for entry in agents.values() for n in entry.get("prs") or []}
+                self.assertEqual(table_rows(render_pew(ledger(agents, prs=records), NOW, fetcher(pulls))), expected)
+
+    def test_pr_state_artifacts_cell(self):
+        url = lambda n: f"https://github.com/o/r/pull/{n}"
+        gated = {"owner": "a", "gate": "owner_review", "review_verdict": SATISFIED, "local_validation": {"head": HEAD, "result": "pass", "at": "2026-11-25T18:00:00Z"}}
+        report = {"report": {"path": "/a/LOG-1-report.md", "at": None}}
+        cases = [
+            ("open PR", agent(prs=["1"]), {"1": pull()}, {}, f"<{url(1)}> 🟢 Ready · 🟢 pass"),
+            ("merged PR shows no CI", agent(prs=["1"]), {"1": pull(state="MERGED")}, {}, f"<{url(1)}> 🟣 Merged"),
+            ("draft at the owner gate", agent(prs=["1"]), {"1": pull(draft=True, required=("skipping",))}, {"1": gated}, f"<{url(1)}> 🟡 Draft · ⚪ skipped · 🙋 owner review"),
+            (
+                "several PRs, then artifacts",
+                agent(prs=["1", "2", "3"], artifacts=report),
+                {"1": pull(state="MERGED"), "2": pull(draft=True, required=("skipping",)), "3": pull(required=("pending",))},
+                {"2": gated},
+                f"<{url(1)}> 🟣 Merged; <{url(2)}> 🟡 Draft · ⚪ skipped · 🙋 owner review; <{url(3)}> 🟢 Ready · 🟡 pending; <file:///a/LOG-1-report.md>",
+            ),
+            ("artifacts only", agent(role="investigator", artifacts=report), {}, {}, "<file:///a/LOG-1-report.md>"),
+            ("nothing to show", agent(), {}, {}, "—"),
+        ]
+        for name, entry, pulls, records, cell in cases:
+            with self.subTest(name):
+                state = ledger({"a": entry})
+                state["prs"].update(records)
+                self.assertEqual(table_rows(render_pew(state, NOW, fetcher(pulls)))[0][1], cell)
+
+    def test_reviewer_stats(self):
+        entry = lambda reviewer, comments, round_=1: {"round": round_, "head": HEAD, "verdict": "satisfied", "must_fix": 0, "reviewer": reviewer, "comments": comments}
+        cases = [
+            ("passes and comments across PRs", {"1": [entry("rev", 7), entry("rev", 3, 2)], "2": [entry("rev", 0)]}, " · 🧐 3 passes, 10 comments"),
+            ("singular forms", {"1": [entry("rev", 1)]}, " · 🧐 1 pass, 1 comment"),
+            ("missing comment counts add nothing", {"1": [entry("rev", None)]}, " · 🧐 1 pass, 0 comments"),
+            ("other reviewers' passes do not count", {"1": [entry("someone", 4)]}, ""),
+            ("no recorded history omits the stat", {}, ""),
+        ]
+        for name, histories, suffix in cases:
+            with self.subTest(name):
+                agents = {"impl": agent(prs=["1"], last_update="2026-11-25T19:00:00Z"), "rev": agent(role="reviewer", reviews="impl", prs=["1"])}
+                records = {n: {"owner": "impl", "gate": "ready", "owner_approval": APPROVAL, "review_history": history} for n, history in histories.items()}
+                rows = table_rows(render_pew(ledger(agents, prs=records), NOW, fetcher({"1": pull(), "2": pull()})))
+                self.assertEqual(rows[1][2], f"await review · pushed 10:52{suffix}")
+                self.assertNotIn("🧐", rows[0][2])
+
+    def test_links_are_bare_autolinks_without_fragments(self):
+        url = "https://github.com/o/r/pull/7"
+        verdict = {"7": {"owner": "x", "gate": "ready", "owner_approval": APPROVAL, "review_verdict": {**SATISFIED, "ref": f"{url}#pullrequestreview-9"}}}
+        cases = [
+            ("PR link is the GitHub URL verbatim, followed by its state", agent(prs=["7"]), {}, f"<{url}> 🟢 Ready · 🟢 pass"),
+            ("artifact is its file URI alone", agent(artifacts={"report": {"path": "/a/LOG-1-report.md", "at": None}}), {}, "<file:///a/LOG-1-report.md>"),
+            ("artifact path with spaces is percent-encoded", agent(artifacts={"spec": {"path": "/a/my spec.md", "at": None}}), {}, "<file:///a/my%20spec.md>"),
+            ("artifact path with angle brackets is percent-encoded", agent(artifacts={"spec": {"path": "/a/<draft>.md", "at": None}}), {}, "<file:///a/%3Cdraft%3E.md>"),
+            ("artifact path with '#' never becomes a fragment", agent(artifacts={"spec": {"path": "/a/v#2.md", "at": None}}), {}, "<file:///a/v%232.md>"),
+            ("an unbound reviewer shows its PR but no review link", agent(role="reviewer", prs=["7"]), verdict, f"<{url}> 🟢 Ready · 🟢 pass"),
+            ("a PR GitHub cannot return stays a plain number", agent(prs=["8"]), {}, "#8 ⚪ Unknown · ⚪ unknown"),
+        ]
+        for name, entry, records, cell in cases:
+            with self.subTest(name):
+                state = ledger({"a": entry})
+                state["prs"].update(records)
+                output = render_pew(state, NOW, fetcher({"7": pull()}))
+                self.assertEqual(table_rows(output)[0][1], cell)
+                self.assertNotIn("](", output)
+                self.assertFalse(any("#" in link for link in re.findall(r"<([^<>]+)>", output)))
+
+    def test_merged_pr_state_omits_ci(self):
+        cases = [
+            ("merged with passing checks", pull(state="MERGED"), "🟣 Merged"),
+            ("merged with failing checks", pull(state="MERGED", required=("fail",)), "🟣 Merged"),
+            ("merged with skipped checks", pull(state="MERGED", required=("skipping",)), "🟣 Merged"),
+            ("closed keeps CI", pull(state="CLOSED", required=("fail",)), "⚫ Closed · 🔴 fail"),
+            ("open keeps CI", pull(required=("pending",)), "🟢 Ready · 🟡 pending"),
+        ]
+        for name, pr, cell in cases:
+            with self.subTest(name):
+                rows = table_rows(render_pew(ledger({"a": agent(prs=["1"])}), NOW, fetcher({"1": pr})))
+                self.assertEqual(rows[0][1], f"<https://github.com/o/r/pull/1> {cell}")
+
+    def test_author_action_is_flagged_when_a_pr_closes_after_it(self):
+        since = " (PR merged or closed since: re-evaluate)"
+        missing = " (author_action_at missing: re-evaluate)"
+        before, after = "2026-11-25T17:00:00Z", "2026-11-25T19:00:00Z"
+        cases = [
+            ("open PR", ["1"], {"1": pull()}, "2026-11-25T18:00:00Z", ""),
+            ("merged after the action", ["1"], {"1": pull(state="MERGED", closed_at=after)}, "2026-11-25T18:00:00Z", since),
+            ("merged before the action", ["1"], {"1": pull(state="MERGED", closed_at=before)}, "2026-11-25T18:00:00Z", ""),
+            ("closed after the action", ["1"], {"1": pull(state="CLOSED", closed_at=after)}, "2026-11-25T18:00:00Z", since),
+            ("merged after the action and a follow-up open", ["1", "2"], {"1": pull(state="MERGED", closed_at=after), "2": pull()}, "2026-11-25T18:00:00Z", since),
+            ("merged before the action and a follow-up open", ["1", "2"], {"1": pull(state="MERGED", closed_at=before), "2": pull()}, "2026-11-25T18:00:00Z", ""),
+            ("one merged before and one after", ["1", "2"], {"1": pull(state="MERGED", closed_at=before), "2": pull(state="MERGED", closed_at=after)}, "2026-11-25T18:00:00Z", since),
+            ("action set at the merge time, closed a second later", ["1"], {"1": pull(state="MERGED", merged_at="2026-11-25T18:00:00Z", closed_at="2026-11-25T18:00:01Z")}, "2026-11-25T18:00:00Z", ""),
+            ("merged after the action, by mergedAt", ["1"], {"1": pull(state="MERGED", merged_at=after, closed_at=after)}, "2026-11-25T18:00:00Z", since),
+            ("reopened PR keeps an old closedAt", ["1"], {"1": pull(state="OPEN", closed_at=after)}, "2026-11-25T18:00:00Z", ""),
+            ("re-evaluated after the merge", ["1", "2"], {"1": pull(state="MERGED", closed_at=after), "2": pull()}, "2026-11-25T20:00:00Z", ""),
+            ("no PRs", [], {}, "2026-11-25T18:00:00Z", ""),
+            ("PR state unavailable", ["1"], {}, "2026-11-25T18:00:00Z", ""),
+            ("action time missing", ["1"], {"1": pull()}, None, missing),
+            ("action time missing without PRs", [], {}, None, missing),
+        ]
+        for name, numbers, pulls, action_at, suffix in cases:
+            with self.subTest(name):
+                state = ledger({"a": agent(prs=numbers, author_action="decide 26", author_action_at=action_at)})
+                output = render_pew(state, NOW, fetcher(pulls))
+                self.assertTrue(table_rows(output)[0][2].startswith("🙋 "))
+                self.assertIn(f"🙋 a: decide 26{suffix}", footnotes(output))
+
+    def test_owner_review_gate(self):
+        passed = {"head": HEAD, "result": "pass", "at": "2026-11-25T18:00:00Z"}
+        cleared = {"local_validation": passed, "review_verdict": SATISFIED}
+        wait = "🙋 #7: waiting for your review at abcdef1; approve with a PR comment `owner-approved abcdef1` or in the prompt"
+        unvalidated = "#7: no passing local validation recorded for abcdef1"
+        unverified = "#7: no satisfied reviewer verdict recorded for abcdef1"
+        cap_note = "🙋 #7: agent review reached the round cap with the reviewer unsatisfied; decide how to proceed"
+        draft = pull(draft=True, required=("skipping",))
+        cases = [
+            ("default cap", {"gate": "agent_review", "review_round": 2}, draft, None, "🟡 Draft · ⚪ skipped · 🧐 agent review 2/5", False, []),
+            ("last round under the cap", {"gate": "agent_review", "review_round": 5}, draft, 5, "🟡 Draft · ⚪ skipped · 🧐 agent review 5/5", False, []),
+            ("round past the cap", {"gate": "agent_review", "review_round": 6}, draft, 5, "🟡 Draft · ⚪ skipped · ⛔ agent review 6/5", True, [cap_note]),
+            ("escalated at the cap", {"gate": "escalated", "review_round": 5}, draft, 5, "🟡 Draft · ⚪ skipped · ⛔ agent review 5/5", True, [cap_note]),
+            ("configured cap", {"gate": "agent_review", "review_round": 1}, draft, 3, "🟡 Draft · ⚪ skipped · 🧐 agent review 1/3", False, []),
+            ("awaiting the owner", {"gate": "owner_review", **cleared}, draft, 5, "🟡 Draft · ⚪ skipped · 🙋 owner review", True, [wait]),
+            ("awaiting the owner without records", {"gate": "owner_review"}, draft, 5, "🟡 Draft · ⚪ skipped · 🙋 owner review", True, [wait, unverified, unvalidated]),
+            ("awaiting the owner with failing validation", {"gate": "owner_review", **cleared, "local_validation": {**passed, "result": "fail"}}, draft, 5, "🟡 Draft · ⚪ skipped · 🙋 owner review", True, [wait, unvalidated]),
+            ("awaiting the owner with validation of an older head", {"gate": "owner_review", **cleared, "local_validation": {**passed, "head": OLD_HEAD}}, draft, 5, "🟡 Draft · ⚪ skipped · 🙋 owner review", True, [wait, unvalidated]),
+            ("awaiting the owner with changes still needed", {"gate": "owner_review", **cleared, "review_verdict": {**SATISFIED, "verdict": "changes_needed"}}, draft, 5, "🟡 Draft · ⚪ skipped · 🙋 owner review", True, [wait, unverified]),
+            ("awaiting the owner with a verdict on an older head", {"gate": "owner_review", **cleared, "review_verdict": {**SATISFIED, "head": OLD_HEAD}}, draft, 5, "🟡 Draft · ⚪ skipped · 🙋 owner review", True, [wait, unverified]),
+            ("approved at the current head", {"gate": "owner_approved", "owner_approval": APPROVAL, **cleared}, draft, 5, "🟡 Draft · ⚪ skipped · ✅ owner approved abcdef1", False, []),
+            (
+                "pushed after approval",
+                {"gate": "owner_approved", "owner_approval": {**APPROVAL, "head": OLD_HEAD}, **cleared},
+                draft,
+                5,
+                "🟡 Draft · ⚪ skipped · 🙋 re-approval",
+                True,
+                ["🙋 #7: head moved to abcdef1 after your approval of 1111111; review again"],
+            ),
+            ("ready after approval", {"gate": "ready", "owner_approval": APPROVAL}, pull(required=("pending",)), 5, "🟢 Ready · 🟡 pending", False, []),
+            ("gate ready on a Draft", {"gate": "ready", "owner_approval": APPROVAL}, draft, 5, "🟡 Draft · ⚪ skipped", False, ["#7: gate ready but GitHub shows Draft"]),
+            ("ready without approval", {"gate": "owner_review", **cleared}, pull(), 5, "🟢 Ready · 🟢 pass · 🙋 owner review", True, [wait, "#7: Ready without a recorded owner approval"]),
+            ("no gate recorded", {}, draft, 5, "🟡 Draft · ⚪ skipped · gate?", False, []),
+            ("merged PR has no gate", {"gate": "owner_review"}, pull(state="MERGED"), 5, "🟣 Merged", False, []),
+        ]
+        for name, record, pr, cap, cell, owner_waits, notes in cases:
+            with self.subTest(name):
+                agents = {
+                    "impl": agent(prs=["7"], last_update="2026-11-25T19:00:00Z"),
+                    "rev": agent(role="reviewer", reviews="impl", prs=["7"], last_update="2026-11-25T18:30:00Z"),
+                }
+                state = ledger(agents, prs={"7": {"owner": "impl", **record}})
+                if cap is not None:
+                    state["parameters"]["agent_review_rounds"] = cap
+                output = render_pew(state, NOW, fetcher({"7": pr}))
+                rows = table_rows(output)
+                self.assertEqual([row[1] for row in rows], [f"<https://github.com/o/r/pull/7> {cell}", ""])
+                self.assertEqual(rows[0][2].startswith("🙋 "), owner_waits)
+                self.assertFalse(rows[1][2].startswith("🙋 "))
+                self.assertEqual([note for note in footnotes(output) if "#7" in note], notes)
+
+    def test_documented_ledger_example_validates_and_renders(self):
+        state = documented_ledger()
+        head = state["prs"]["1234"]["head"]
+        output = render_pew(state, NOW, fetcher({"1234": {**pull(), "headRefOid": head}}))
+        rows = table_rows(output)
+        self.assertEqual([row[0].split()[1] for row in rows], ["issue-1-implementer", "issue-1-reviewer"])
+        self.assertEqual([rows[0][1], rows[1][1]], ["<https://github.com/o/r/pull/1234> 🟢 Ready · 🟢 pass", "<file:///repo/.sdlc/artifact/ISSUE-1-review.md>"])
+        self.assertTrue(rows[1][2].endswith(" · 🧐 2 passes, 3 comments"))
+        self.assertNotIn("pullrequestreview", output)
+        self.assertNotIn("#1234: Ready without a recorded owner approval", footnotes(output))
+
+    def test_documented_ledger_fields(self):
+        def at(path):
+            def mutate(state, value):
+                target = state
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = value
+            return mutate
+
+        pr, implementer, reviewer = ("prs", "1234"), ("agents", "issue-1-implementer"), ("agents", "issue-1-reviewer")
+        cases = [
+            ("gate", at((*pr, "gate")), [None, "owner_review"], ["approved", 3]),
+            ("review_round", at((*pr, "review_round")), [None, 0], [-1, True, "2"]),
+            ("review_verdict", at((*pr, "review_verdict")), [None], ["satisfied", {"verdict": "satisfied"}]),
+            ("review_verdict.ref", at((*pr, "review_verdict", "ref")), [None, "https://example.com/r"], [5, {"url": "x"}]),
+            ("review_verdict.at", at((*pr, "review_verdict", "at")), [], [None, "yesterday"]),
+            ("review_history", at((*pr, "review_history")), [None, []], [{"round": 1}, ["round 1"]]),
+            ("review_history round", at((*pr, "review_history", 0, "round")), [3], [0, None, "1"]),
+            ("review_history must_fix", at((*pr, "review_history", 0, "must_fix")), [0], [None, -1]),
+            ("review_history ref", at((*pr, "review_history", 0, "ref")), [None], [7]),
+            ("review_history reviewer", at((*pr, "review_history", 0, "reviewer")), [None], ["", 3]),
+            ("review_history comments", at((*pr, "review_history", 0, "comments")), [None, 0], [-1, True, "3"]),
+            ("owner_approval.ref", at((*pr, "owner_approval", "ref")), [None, "approve it"], [{"id": 3, "url": "u", "createdAt": "t"}, 3]),
+            ("owner_approval.comment_created_at", at((*pr, "owner_approval", "comment_created_at")), [None], ["yesterday", 5]),
+            ("owner_approval.source", at((*pr, "owner_approval", "source")), ["prompt"], ["slack", None]),
+            ("owner_approval.head", at((*pr, "owner_approval", "head")), [], ["a" * 7, "A" * 40, None]),
+            ("local_validation.commands", at((*pr, "local_validation", "commands")), [None, []], ["make lint", [1]]),
+            ("local_validation.result", at((*pr, "local_validation", "result")), ["fail"], ["ok", None]),
+            ("outreach", at((*pr, "outreach")), [None, []], [{"action": "enqueue"}]),
+            ("outreach action", at((*pr, "outreach", 0, "action")), ["remove"], ["requeue", None]),
+            ("outreach at", at((*pr, "outreach", 0, "at")), [], [None, "soon"]),
+            ("agent prs", at((*implementer, "prs")), [None, [], ["1234"]], ["1234", [True]]),
+            ("agent artifacts", at((*implementer, "artifacts")), [None], [["report"]]),
+            ("agent reviews", at((*reviewer, "reviews")), [None], ["", 0, False]),
+            ("agent author_action", at((*reviewer, "author_action")), [None], [5]),
+            ("agent author_action_at", at((*reviewer, "author_action_at")), [None], ["yesterday", 5]),
+            ("agent last_update", at((*reviewer, "last_update")), [None], ["yesterday"]),
+            ("author_actions", at(("author_actions",)), [None, []], ["decide", [""], {}]),
+            ("reply_ids", at(("reply_ids",)), [None, []], [{"pr": 1}, [{"pr": 1, "ids": ["101"], "by": "a"}], [{"pr": 1, "ids": [101]}]]),
+            ("parameters.agent_review_rounds", at(("parameters", "agent_review_rounds")), [None, 1], [0, True, "5"]),
+            ("watch", at(("watch",)), [None], [{"phase": "stopped"}, "off"]),
+        ]
+        for field, mutate, valid, invalid in cases:
+            for value, accepted in [(value, True) for value in valid] + [(value, False) for value in invalid]:
+                with self.subTest(field=field, value=value):
+                    state = documented_ledger()
+                    mutate(state, value)
+                    if accepted:
+                        validate_ledger(state)
+                    else:
+                        with self.assertRaises(ValueError):
+                            validate_ledger(state)
+
+    def test_equal_updates_rank_by_name(self):
+        same = "2026-11-25T18:00:00Z"
+        agents = {
+            "zeta": agent(last_update=same),
+            "alpha": agent(last_update=same),
+            "alpha-rev": agent(role="reviewer", reviews="alpha", last_update=same),
+            "mid": agent(last_update=same),
+        }
+        rows = table_rows(render_pew(ledger(agents), NOW, fetcher({})))
+        self.assertEqual([row[0].split()[1] for row in rows], ["alpha", "alpha-rev", "mid", "zeta"])
+
+    def test_footnote_text_is_escaped(self):
+        state = ledger({"a|b": agent(author_action="x|y\nz")}, author_actions=["a|b\nc"])
+        self.assertEqual(footnotes(render_pew(state, NOW, fetcher({}))), ["🙋 campaign: a\\|b c", "🙋 a\\|b: x\\|y z"])
+
+    def test_campaign_author_actions_are_footnotes(self):
+        state = ledger({"a": agent(author_action="review the Draft")}, author_actions=["delete retired worktrees", "pick a merge window"])
+        output = render_pew(state, NOW, fetcher({}))
+        self.assertEqual(
+            footnotes(output),
+            ["🙋 campaign: delete retired worktrees", "🙋 campaign: pick a merge window", "🙋 a: review the Draft"],
+        )
 
     def test_header_timezone_and_watch(self):
         cases = [
@@ -231,17 +563,54 @@ class RenderPewTest(unittest.TestCase):
             "yesterday": agent(last_update="2026-11-25T07:59:00Z"),
         }
         rows = table_rows(render_pew(ledger(agents), NOW, fetcher({})))
-        self.assertEqual([row[3].rsplit(" ", 2)[-2:] for row in rows], [["pushed", "00:05"], ["11-24", "23:59"]])
+        self.assertEqual([row[2].rsplit(" ", 2)[-2:] for row in rows], [["pushed", "00:05"], ["11-24", "23:59"]])
 
     def test_invalid_ledger_fails(self):
         cases = [
             ("no display timezone", {"agents": {}}),
             ("relative artifact path", ledger({"a": agent(artifacts={"report": {"path": "r.md", "at": ""}})})),
             ("artifact without an object", ledger({"a": agent(artifacts={"report": "/r.md"})})),
+            ("artifact holding a review URL", ledger({"a": agent(artifacts={"review": {"path": "https://github.com/o/r/pull/1#pullrequestreview-1", "at": "2026-11-25T18:00:00Z"}})})),
+            ("verdict ref not a string", ledger({}, prs={"1": {"review_verdict": {**SATISFIED, "ref": 5}}})),
+            ("review_history not a list", ledger({}, prs={"1": {"review_history": {"round": 1}}})),
+            ("review_history with a short head", ledger({}, prs={"1": {"review_history": [{"round": 1, "head": "abcdef1", "verdict": "satisfied"}]}})),
+            ("review_history with an unknown verdict", ledger({}, prs={"1": {"review_history": [{"round": 1, "head": HEAD, "verdict": "lgtm"}]}})),
             ("agents not an object", ledger([])),
             ("agent not an object", ledger({"a": "implementer"})),
             ("prs not a list", ledger({"a": agent(prs="1138")})),
             ("watch without deadline", ledger({}, watch={"phase": "watching"})),
+            ("reviews a list", ledger({"a": agent(role="reviewer", reviews=["b"])})),
+            ("reviews zero", ledger({"a": agent(role="reviewer", reviews=0)})),
+            ("reviews false", ledger({"a": agent(role="reviewer", reviews=False)})),
+            ("reviews empty object", ledger({"a": agent(role="reviewer", reviews={})})),
+            ("reviews empty string", ledger({"a": agent(role="reviewer", reviews="")})),
+            ("author_actions a string", ledger({}, author_actions="delete worktrees")),
+            ("author_actions empty string", ledger({}, author_actions="")),
+            ("author_actions empty object", ledger({}, author_actions={})),
+            ("author_actions with an empty entry", ledger({}, author_actions=["delete worktrees", ""])),
+            ("author_action_at not a string", ledger({"a": agent(author_action_at=5)})),
+            ("author_action_at not a timestamp", ledger({"a": agent(author_action_at="yesterday")})),
+            ("author_action_at without a zone", ledger({"a": agent(author_action_at="2026-11-25T18:00:00")})),
+            ("prs not an object", ledger({}, prs=[])),
+            ("unknown gate", ledger({}, prs={"1": {"gate": "approved"}})),
+            ("negative round", ledger({}, prs={"1": {"gate": "agent_review", "review_round": -1}})),
+            ("boolean round", ledger({}, prs={"1": {"gate": "agent_review", "review_round": True}})),
+            ("string round", ledger({}, prs={"1": {"gate": "agent_review", "review_round": "2"}})),
+            ("approval without head", ledger({}, prs={"1": {"gate": "owner_approved", "owner_approval": {**APPROVAL, "head": ""}}})),
+            ("approval with unknown source", ledger({}, prs={"1": {"gate": "owner_approved", "owner_approval": {**APPROVAL, "source": "slack"}}})),
+            ("approval without time", ledger({}, prs={"1": {"gate": "owner_approved", "owner_approval": {**APPROVAL, "at": None}}})),
+            ("owner_approved without approval", ledger({}, prs={"1": {"gate": "owner_approved"}})),
+            ("ready without approval", ledger({}, prs={"1": {"gate": "ready"}})),
+            ("approval head is a prefix", ledger({}, prs={"1": {"gate": "owner_approved", "owner_approval": {**APPROVAL, "head": "8"}}})),
+            ("approval head is uppercase", ledger({}, prs={"1": {"gate": "owner_approved", "owner_approval": {**APPROVAL, "head": HEAD.upper()}}})),
+            ("validation with unknown result", ledger({}, prs={"1": {"local_validation": {"head": HEAD, "result": "ok", "at": "2026-11-25T18:00:00Z"}}})),
+            ("validation without head", ledger({}, prs={"1": {"local_validation": {"result": "pass", "at": "2026-11-25T18:00:00Z"}}})),
+            ("validation head is short", ledger({}, prs={"1": {"local_validation": {"head": "abcdef1", "result": "pass", "at": "2026-11-25T18:00:00Z"}}})),
+            ("verdict with unknown value", ledger({}, prs={"1": {"review_verdict": {**SATISFIED, "verdict": "lgtm"}}})),
+            ("verdict head is short", ledger({}, prs={"1": {"review_verdict": {**SATISFIED, "head": "abcdef1"}}})),
+            ("zero round cap", ledger({}, parameters={"display_timezone": "UTC", "agent_review_rounds": 0})),
+            ("boolean round cap", ledger({}, parameters={"display_timezone": "UTC", "agent_review_rounds": True})),
+            ("string round cap", ledger({}, parameters={"display_timezone": "UTC", "agent_review_rounds": "5"})),
             ("unknown timezone", {"parameters": {"display_timezone": "Mars/Olympus"}, "agents": {}}),
         ]
         for name, state in cases:
@@ -340,7 +709,7 @@ class RenderPewTest(unittest.TestCase):
             with mock.patch.dict("os.environ", {"BUILD_WORKING_DIRECTORY": str(repo / "sub")}), mock.patch("sys.stdout", stdout):
                 code = main(["--now", "2026-11-25T20:50:00Z"], lambda cwd: fetcher({}))
             self.assertEqual(code, 0)
-            self.assertEqual([row[0] for row in table_rows(stdout.getvalue())], ["🧑‍💻 a (opus-5.5) ISSUE-1"])
+            self.assertEqual([row[0] for row in table_rows(stdout.getvalue())], ["🔨 a (opus-5.5) ISSUE-1"])
 
 
 if __name__ == "__main__":

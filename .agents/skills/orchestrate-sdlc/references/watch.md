@@ -4,9 +4,56 @@
 
 Keep one campaign ledger outside tracked files, at `.sdlc/campaign.json` in the main checkout (see Worktrees in [workflow.md](workflow.md)). The orchestrator is its writer; workers receive the absolute path and their operation/run IDs. Preserve the agent/issue/PR registry, permissions, exact heads/readiness/dependencies, feedback revisions and reply IDs, event cursors, retry budgets, and per-PR operation ownership. Keep tokens and other secrets out of it.
 
-Keep these records separate: `agents` is keyed by agent name, and each entry holds its agent ID, task, worktree path and branch, `reviews` (a reviewer's bound implementer name), and the fields the [PEW renderer](../scripts/pew.py) reads: `role` (`investigator`, `implementer`, or `reviewer`), `model` (concrete model name: spawn-time resolution, replaced by the agent's self-report), `issue` (issue ID), `prs` (PR numbers), `artifacts` (kind to `{"path": absolute path, "at": UTC delivery time}`), `state` (`working` or `idle`), `archived` (boolean), `next_step` and `last_action` (short phrases), `last_update` (UTC time of the last meaningful event), and `author_action` (the pending change-author action, or null); `prs` includes the current head, readiness, dependencies, and owner; `parameters` (`display_timezone` and any per-role models), `permissions`, `feedback`, `reply_ids`, `cursors`, `budgets`, and `operations` retain their corresponding evidence. Register watcher/receiver identities and verification evidence under `watch.runtime`, tagged with the current run ID.
+### Ledger schema
 
-Record each agent's `last_update`, `last_action`, and `author_action`; waiting for other reviewers is not operator input. A new event or instruction changes that record; an unchanged poll or `PEW` does not. Store absolute UTC times; render all displayed event/deadline/status output using the ledger's `display_timezone` (see Skill parameters in `SKILL.md`) with date, time, and short timezone abbreviation. A display-timezone change never changes an absolute deadline or watch window. After one week from merge, an inactive implementer with no other/shared ownership or unresolved follow-up may leave the active ledger only after its complete record is preserved in history.
+The ledger is one JSON object shaped like the example below. The [PEW renderer](../scripts/pew.py) validates every ledger against these shapes before rendering, and its test validates and renders this example, so a shape documented here is one PEW accepts. Optional fields may be null or absent. `issues`, `decisions`, `permissions`, `feedback`, `cursors`, `budgets`, `operations`, and `watch.runtime` are free-form evidence the renderer does not check. Records may carry further evidence keys, such as `previous_heads` or merge receipts, which the renderer ignores. It checks the keys it reads; orchestrator bookkeeping shown in the example (`agent_id`, `task`, `worktree`, `branch`, `prs[N].head`, `readiness`, `dependencies`, `url`) is documented but not checked, because PEW reads PR heads and state from GitHub.
+
+```json
+{
+  "parameters": {"display_timezone": "America/Los_Angeles", "agent_review_rounds": 5, "reviewer": "opus"},
+  "author_actions": ["decide whether to delete a retired worktree"],
+  "agents": {
+    "issue-1-implementer": {
+      "agent_id": "a1", "task": "fix ISSUE-1", "worktree": "/repo/.sdlc/worktree/issue-1-implementer", "branch": "topic/issue-1",
+      "role": "implementer", "reviews": null, "model": "opus-5.5", "issue": "ISSUE-1", "prs": [1234], "artifacts": {},
+      "state": "idle", "archived": false, "next_step": "await CI", "last_action": "marked Ready",
+      "last_update": "2026-11-25T19:00:00Z", "author_action": null, "author_action_at": null
+    },
+    "issue-1-reviewer": {
+      "agent_id": "a2", "task": "review ISSUE-1", "worktree": null, "branch": null,
+      "role": "reviewer", "reviews": "issue-1-implementer", "model": "sonnet-5.5", "issue": "ISSUE-1", "prs": [1234],
+      "artifacts": {"review": {"path": "/repo/.sdlc/artifact/ISSUE-1-review.md", "at": "2026-11-25T18:00:00Z"}},
+      "state": "idle", "archived": false, "next_step": "review substantive updates", "last_action": "round 2: satisfied",
+      "last_update": "2026-11-25T18:30:00Z", "author_action": "confirm the follow-up scope", "author_action_at": "2026-11-25T18:30:00Z"
+    }
+  },
+  "prs": {
+    "1234": {
+      "owner": "issue-1-implementer", "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "readiness": "ready", "dependencies": [], "url": "https://github.com/OWNER/REPO/pull/1234",
+      "gate": "ready", "review_round": 2,
+      "review_verdict": {"head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "verdict": "satisfied", "at": "2026-11-25T18:30:00Z", "ref": "https://github.com/OWNER/REPO/pull/1234#pullrequestreview-2"},
+      "review_history": [
+        {"round": 1, "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "verdict": "changes_needed", "ref": "https://github.com/OWNER/REPO/pull/1234#pullrequestreview-1", "must_fix": 2, "reviewer": "issue-1-reviewer", "comments": 3},
+        {"round": 2, "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "verdict": "satisfied", "ref": "https://github.com/OWNER/REPO/pull/1234#pullrequestreview-2", "must_fix": 0, "reviewer": "issue-1-reviewer", "comments": 0}
+      ],
+      "owner_approval": {"head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "source": "pr_comment", "ref": "https://github.com/OWNER/REPO/pull/1234#issuecomment-3", "comment_created_at": "2026-11-25T18:40:00Z", "at": "2026-11-25T18:41:00Z"},
+      "local_validation": {"head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "result": "pass", "at": "2026-11-25T18:20:00Z", "commands": ["./tool/bazel test //affected/...", "make lint", "make check-gazelle", "make check-tidy"]},
+      "outreach": [{"action": "enqueue", "at": "2026-11-25T19:05:00Z", "ref": "link to the queue message"}]
+    }
+  },
+  "reply_ids": [{"pr": 1234, "ids": [101, 102], "by": "issue-1-implementer"}],
+  "watch": {"run_id": "r1", "phase": "stopped", "started_at": "2026-11-25T17:00:00Z", "deadline_at": "2026-11-27T17:00:00Z", "runtime": {}}
+}
+```
+
+- `agents` is keyed by agent name. `model` is the spawn-time resolution, replaced by the agent's self-report. `artifacts` maps a kind to an absolute local file, never a URL. `author_action` is the pending change-author action on that agent's work and `author_action_at` the UTC time it was set or last re-evaluated; top-level `author_actions` holds those tied to no agent's work.
+- `prs` is keyed by PR number; `owner` is the owning implementer's name. Every `head` is a full 40-character lowercase SHA. `review_verdict` is the latest round's verdict, with `ref` linking its GitHub review, and `review_history` lists every reviewer pass oldest first, with the `reviewer` agent's name and `comments`, the number of inline and top-level comments it posted in that pass, not counting the review body. `owner_approval.ref` is the approval comment's URL with `comment_created_at` its creation time, or for `source` `prompt` the quoted instruction with `comment_created_at` null. `outreach` lists one receipt per review-outreach action (`enqueue` or `remove`).
+- `reply_ids` records agent-authored comment and reply IDs per PR and agent; those comments never count as the owner's.
+- `parameters.agent_review_rounds` defaults to 5. Register watcher/receiver identities and verification evidence under `watch.runtime`, tagged with the current run ID.
+
+### Updates and the control helper
+
+Record each agent's `last_update`, `last_action`, `author_action`, and `author_action_at`, and campaign-level `author_actions`; waiting for other reviewers is not operator input. A new event or instruction changes that record; an unchanged poll or `PEW` does not. Store absolute UTC times; render all displayed event/deadline/status output using the ledger's `display_timezone` (see Skill parameters in `SKILL.md`) with date, time, and short timezone abbreviation. A display-timezone change never changes an absolute deadline or watch window. After one week from merge, an inactive implementer with no other/shared ownership or unresolved follow-up may leave the active ledger only after its complete record is preserved in history.
 
 The control helper changes only the ledger's `watch`/`watch_history` fields and preserves other fields. It uses POSIX file locking and atomic replacement; use it from a POSIX checkout such as the repository's supported Linux environment. Run it through Bazel from the repository root:
 
@@ -32,7 +79,7 @@ Codex and Claude Code have different task/background interfaces. Bind to the too
 
 ## Events, budgets, and handoffs
 
-The watcher detects; the orchestrator dispatches; owners correct and publish. Handle current-head CI failures, new/edited feedback, necessary rebases, readiness/approval changes, and terminal PRs. Route one fixer per PR; independent PR work runs concurrently. Suppress only exact recorded agent replies. A candidate event is advisory, not permission to merge.
+The watcher detects; the orchestrator dispatches; owners correct and publish. Handle current-head CI failures, new/edited feedback, necessary rebases, readiness/approval changes, owner comments and `owner-approved <sha>` comments on Drafts at the owner gate (see Review before Ready in [workflow.md](workflow.md)), and terminal PRs. Route one fixer per PR; independent PR work runs concurrently. Suppress only exact recorded agent replies. A candidate event is advisory, not permission to merge.
 
 Use configurable bounded defaults: 20 fixer attempts per PR, at most 3 identical consecutive failures, and at most 3 explicit CI reruns. Count base-refresh/fix turns too. Normalize repeated failure signatures by cause, not changing fixture IDs. A real successful run may clear a consecutive-failure streak; handoffs/restarts never reset budgets or hide failure history. Stop the failing loop and report when a cap is reached.
 
@@ -57,7 +104,7 @@ Immediately before every watch-triggered push, reply, conversation resolution, r
 ./tool/bazel run //.agents/skills/orchestrate-sdlc/scripts:watch-control -- --state /path/to/checkout/.sdlc/campaign.json --run-id CURRENT_RUN CHECK
 ```
 
-Also verify the action's authorization, actual PR state/head, operation ownership, and action-specific gates. The helper's success is a time/run/stop fence, not a permission grant or an atomic transaction with GitHub. Recheck at the final mutation boundary; drain already-started calls before confirming stop.
+Also verify the action's authorization, actual PR state/head, operation ownership, and action-specific gates. A readiness action additionally requires `gate` `owner_approved` with `owner_approval.head` equal to the PR's current head; without it, never mark Ready. The helper's success is a time/run/stop fence, not a permission grant or an atomic transaction with GitHub. Recheck at the final mutation boundary; drain already-started calls before confirming stop.
 
 Internal `ARM`, `CHECK`, and `CONFIRMSTOP` require the exact current run ID. `ARM` records an independently verified runtime, not a promise to create one. Expired or stopped runs cannot arm or mutate. An expired run must be stopped/quiesced before a new one begins.
 
@@ -65,7 +112,7 @@ Internal `ARM`, `CHECK`, and `CONFIRMSTOP` require the exact current run ID. `AR
 
 When merging is authorized, fetch fresh evidence immediately before the operation:
 
-- PR is open and Ready; exact expected head and current reviewed scope.
+- PR is open and Ready, its `gate` is `ready` with a recorded owner approval; exact expected head and current reviewed scope.
 - Actual required approvals and applicable CODEOWNERS are satisfied; no outstanding change request, unaddressed feedback, unresolved required thread, pending batch, or competing fixer.
 - Required CI from the required app is explicitly successful on that head. Skipped/absent/unknown is not passing. Distinguish latest replacement jobs from superseded cancelled attempts. Apply only exact explicitly authorized exceptions, preserving their raw status.
 - Read the actual target/default-branch ref and current repository rules. PR `base.sha`/`baseRefOid` is a historical snapshot, not proof of current target HEAD. Meet strict freshness and genuine stack dependencies.
