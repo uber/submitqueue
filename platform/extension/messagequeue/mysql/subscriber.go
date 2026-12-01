@@ -132,15 +132,11 @@ type subscription struct {
 	deliveryCh chan extqueue.Delivery
 	cancelFunc context.CancelFunc
 
-	// done is closed once managePartitions has exited, which implies
-	// deliveryCh is already closed. Subscribe consults it to tell a live
-	// subscription from one whose ctx was cancelled independently of Close,
-	// so it can replace the stale entry instead of handing a new caller a
-	// closed channel. A channel rather than a flag: signalling it must not
-	// require a lock (see managePartitions).
+	// done closes after every worker has exited and leases are released, and
+	// before deliveryCh closes, so a closed deliveryCh implies a closed done.
 	done chan struct{}
 
-	// workerWg tracks all partition worker goroutines independently of wg.
+	// workerWg tracks all partition worker goroutines.
 	// During shutdown, managePartitions waits on workerWg before closing
 	// deliveryCh to guarantee no worker can send on a closed channel.
 	workerWg sync.WaitGroup
@@ -540,10 +536,9 @@ func (s *subscriber) Subscribe(ctx context.Context, topic string, config extqueu
 
 	subKey := topic + ":" + config.ConsumerGroup
 
-	// A subscription whose supervisor already exited (its ctx was cancelled
-	// without Close, which would have cleared the map) has a closed
-	// deliveryCh. Evicting it here and falling through to build a fresh one
-	// keeps that closed channel from being handed to the next caller.
+	// An entry whose done is closed was cancelled without Close (which would
+	// have cleared the map) and its deliveryCh is, or is about to be, closed.
+	// Evicting it keeps that channel from being handed to the next caller.
 	if sub, exists := s.subscriptions[subKey]; exists {
 		select {
 		case <-sub.done:
@@ -603,16 +598,10 @@ func (s *subscriber) Subscribe(ctx context.Context, topic string, config extqueu
 //  1. stopAllWorkers: cancels each worker's context and removes from map
 //  2. releaseAllLeases: releases DB partition leases (fresh context, not cancelled)
 //  3. workerWg.Wait(): blocks until all workers have fully exited -- this ensures
-//     no worker can send on deliveryCh after step 4
-//  4. close(deliveryCh): safe because step 3 guarantees no senders remain
-//  5. managePartitions returns -> done closes -> Close() unblocks
+//     no worker can send on deliveryCh after step 5
+//  4. close(done): marks the entry stale for Subscribe and unblocks Close
+//  5. close(deliveryCh): safe because step 3 guarantees no senders remain
 func (s *subscriber) managePartitions(ctx context.Context, sub *subscription) {
-	// Deferred so every exit path marks the subscription stale for Subscribe.
-	// Must not take s.subMu: Close holds it across cancelFunc()+wg.Wait() for
-	// every subscription, so locking here would deadlock against the very
-	// Close that triggered this shutdown.
-	defer close(sub.done)
-
 	cfg := sub.config
 	// Common log fields for all operations in this subscription's lifecycle.
 	logFields := []interface{}{
@@ -665,8 +654,10 @@ func (s *subscriber) managePartitions(ctx context.Context, sub *subscription) {
 				s.logger.Errorw("failed to deregister heartbeat during shutdown", append(logFields, "error", err)...)
 			}
 
-			// Wait for all workers to fully exit, then close channel
 			sub.workerWg.Wait()
+			// done first: a caller that sees deliveryCh close and resubscribes
+			// must find this entry stale (see Subscribe).
+			close(sub.done)
 			close(sub.deliveryCh)
 			return
 
