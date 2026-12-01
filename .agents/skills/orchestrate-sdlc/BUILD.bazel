@@ -8,3 +8,8 @@ filegroup(
     ],
     visibility = ["//visibility:public"],
 )
+
+exports_files(
+    ["references/watch.md"],
+    visibility = [":__subpackages__"],
+)
