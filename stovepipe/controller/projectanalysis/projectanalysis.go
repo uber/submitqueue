@@ -145,16 +145,20 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 		return fmt.Errorf("read project analysis completion: %w", err)
 	}
 	buildAnalysisCompletedLog := requestlog.NewRequestEventLog(request, entity.RequestEventBuildAnalysisCompleted, request.TerminalBuildID, nil)
-	if _, err := history.Get(ctx, request.ID, buildAnalysisCompletedLog.ID); err != nil {
+	buildAnalysis, err := history.Get(ctx, request.ID, buildAnalysisCompletedLog.ID)
+	if err != nil {
 		return fmt.Errorf("require completed terminal build analysis: %w", err)
 	}
 
-	if err := c.recordIssueAttribution(ctx, store, request); err != nil {
-		return err
+	if buildAnalysis.Metadata[requestlog.MetadataKeyValidationComplete] == "true" {
+		if err := c.recordIssueAttribution(ctx, store, request); err != nil {
+			return err
+		}
+		if err := c.recordProjectStatuses(ctx, store, request); err != nil {
+			return err
+		}
 	}
-	if err := c.recordProjectStatuses(ctx, store, request); err != nil {
-		return err
-	}
+
 	if err := c.requestLogMaterializer.PersistLog(ctx, store, projectAnalysisCompletedLog); err != nil {
 		return fmt.Errorf("record project analysis completion: %w", err)
 	}
