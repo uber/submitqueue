@@ -62,7 +62,8 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	request.Version++
 	history := requestlog.NewMaterializer(tally.NoopScope)
 	require.NoError(t, history.PersistLog(s.ctx, stores, requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonBuildFailed)))
-	require.NoError(t, history.PersistLog(s.ctx, stores, requestlog.NewRequestEventLog(request, entity.RequestEventBuildAnalysisCompleted, request.TerminalBuildID, nil)))
+	require.NoError(t, history.PersistLog(s.ctx, stores, requestlog.NewRequestEventLog(request, entity.RequestEventBuildAnalysisCompleted, request.TerminalBuildID,
+		map[string]string{requestlog.MetadataKeyValidationComplete: "true"})))
 
 	statuses := make([]projectstatus.Result, 501)
 	for i := range statuses {
@@ -156,7 +157,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	require.Equal(t, 2, indexCalls)
 }
 
-func (s *StovepipeE2ESuite) TestProjectAnalysisRecordsBeforeRepository() {
+func (s *StovepipeE2ESuite) TestProjectAnalysisSkipsIncompleteValidationBeforeRepository() {
 	t := s.T()
 	id := s.ingest(projectAnalysisQueue)
 	stores, err := s.appStorage.For(projectAnalysisQueue)
@@ -174,17 +175,20 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisRecordsBeforeRepository() {
 			projectAnalysisCompletedAtMs = log.TimestampMs
 		}
 	}
-	for _, event := range []entity.RequestEvent{entity.RequestEventBuildAnalysisCompleted, entity.RequestEventProjectFactsRecorded, entity.RequestEventProjectIssuesRecorded, entity.RequestEventProjectAnalysisCompleted, entity.RequestEventValidationFactRecorded} {
+	for _, event := range []entity.RequestEvent{entity.RequestEventBuildAnalysisCompleted, entity.RequestEventProjectAnalysisCompleted, entity.RequestEventValidationFactRecorded} {
 		require.True(t, events[event], "missing event %s", event)
 	}
+	require.False(t, events[entity.RequestEventProjectFactsRecorded])
+	require.False(t, events[entity.RequestEventProjectIssuesRecorded])
 	require.False(t, events[entity.RequestEventProjectAnalysisAbandoned])
 	summary, err := stores.GetRequestSummaryStore().Get(s.ctx, id)
 	require.NoError(t, err)
 	require.Positive(t, summary.ProjectResultsCompletedAtMs)
 	require.Equal(t, projectAnalysisCompletedAtMs, summary.ProjectResultsCompletedAtMs)
+	require.Zero(t, summary.ProjectCount)
 	result, err := s.client.ListRequestIssuesByProject(s.ctx, &pb.ListRequestIssuesByProjectRequest{Queue: projectAnalysisQueue, RequestId: id, Project: "project"})
 	require.NoError(t, err)
-	require.True(t, result.GetAttributionComplete())
+	require.False(t, result.GetAttributionComplete())
 	require.Empty(t, result.GetAttributions())
 }
 
