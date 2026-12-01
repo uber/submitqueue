@@ -210,7 +210,7 @@ func TestFailRequest_UpdateFailureLeavesRequestUnchanged(t *testing.T) {
 	controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, consumer.TopicRegistry{},
 		runwaymq.TopicKeyMergeConflictCheckSignal, "orchestrator-landconflictsignal")
 
-	err := controller.failRequest(context.Background(), store, request, "conflict")
+	err := controller.failRequest(context.Background(), store, request, &runwaymq.MergeResult{Id: testRequestID, Outcome: runwaypb.Outcome_FAILED, Reason: "conflict"})
 	require.Error(t, err)
 	assert.Equal(t, entity.RequestStateStarted, request.State)
 	assert.Equal(t, int32(1), request.Version)
@@ -251,11 +251,13 @@ func TestProcess_ErrorRequestResendsTerminalLog(t *testing.T) {
 		name          string
 		result        runwaymq.MergeResult
 		wantLastError string
+		wantCategory  entity.FailureCategory
 	}{
 		{
 			name:          "a redelivered failure says why",
 			result:        runwaymq.MergeResult{Id: testRequestID, Outcome: runwaypb.Outcome_FAILED, Reason: "conflict in foo.go"},
 			wantLastError: "conflict in foo.go",
+			wantCategory:  entity.FailureCategoryLandFailed,
 		},
 		{
 			name:   "a success cannot say why the request failed",
@@ -298,6 +300,7 @@ func TestProcess_ErrorRequestResendsTerminalLog(t *testing.T) {
 			assert.Equal(t, int32(2), logs[0].RequestVersion)
 			assert.Equal(t, tt.wantLastError, logs[0].LastError)
 			assert.Equal(t, "true", logs[0].Metadata[entity.RequestLogMetadataKeyResent])
+			assert.Equal(t, string(tt.wantCategory), logs[0].Metadata[entity.RequestLogMetadataKeyFailureCategory])
 		})
 	}
 }

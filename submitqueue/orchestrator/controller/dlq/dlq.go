@@ -142,6 +142,12 @@ func flattenDetail(prefix string, detail map[string]any, out map[string]string) 
 // metadata and is exposed through Status and History for diagnosis, alongside
 // metadata carrying the rest of the failure context.
 //
+// A known gap: a request already in Error gets this dead letter's details on
+// its resend. When the original log never reached the gateway, for example a
+// rejection whose log publish kept failing until the message dead-lettered,
+// they become its only record, internal_error included. When it did, the
+// gateway keeps it and only adds the dlq.* keys the summary lacked.
+//
 // A request in RequestStateCancelling is reconciled to RequestStateError, not
 // left in place: DLQ means the pipeline failed to converge, so we cannot
 // confirm the cancel completed cleanly. Writing Error is the honest signal and
@@ -186,7 +192,11 @@ func failRequest(ctx context.Context, store orchstorage.Storage, registry consum
 // attempt may have crashed after updating the batch. Succeeded and Cancelled
 // are different terminal outcomes and do not fan out errors.
 // lastError and metadata are propagated to each member request's terminal
-// Error log.
+// Error log. A known gap: a batch that already failed but whose conclude has
+// not run yet gets this dead letter's details, internal_error included, and the
+// conclude that follows only resends, so its category does not replace them.
+// The batch's failure travels only on its conclude message, so nothing better
+// is available here.
 //
 // It reports whether it transitioned the batch. A caller that only wants to act
 // on real progress — republishing to wake the queue, say — can then tell a

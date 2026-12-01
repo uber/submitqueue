@@ -827,8 +827,9 @@ func TestRun_ProviderCancellationExhaustsHead(t *testing.T) {
 
 	require.NoError(t, h.run(head))
 	assert.Equal(t, []string{"conclude"}, h.published)
-	assert.Equal(t, "no speculation path could pass; every viable build failed or was cancelled", h.messages[0].Metadata[topickey.MetadataKeyFailureReason])
-	assert.Equal(t, string(entity.FailureCategoryBuildFailed), h.messages[0].Metadata[topickey.MetadataKeyFailureCategory])
+	// No build showed the change broken, so the author is not told to fix it.
+	assert.Equal(t, "no speculation path could pass; every viable build was cancelled", h.messages[0].Metadata[topickey.MetadataKeyFailureReason])
+	assert.Equal(t, string(entity.FailureCategoryInternalError), h.messages[0].Metadata[topickey.MetadataKeyFailureCategory])
 	assert.Zero(t, h.spec.calls)
 }
 

@@ -117,11 +117,11 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	// The failed conflict check may be terminal even though its final log was never
 	// published. A redelivered failure carries the same result, so the resend can say why.
 	if request.State == entity.RequestStateError {
-		var reason string
-		if result.Outcome != runwaypb.Outcome_SUCCEEDED {
-			reason = result.Reason
+		if result.Outcome == runwaypb.Outcome_SUCCEEDED {
+			return corerequest.ResendTerminalRequestLog(ctx, c.registry, request, "", nil)
 		}
-		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request, reason, nil)
+		reason, metadata := failure(result)
+		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request, reason, metadata)
 	}
 
 	if entity.IsRequestStateHalted(request.State) {
@@ -139,7 +139,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 			"request_id", request.ID,
 			"reason", result.Reason,
 		)
-		if err := c.failRequest(ctx, store, request, result.Reason); err != nil {
+		if err := c.failRequest(ctx, store, request, result); err != nil {
 			metrics.NamedCounter(c.metricsScope, opName, "fail_errors", 1, metrics.TagsFromContext(ctx)...)
 			return fmt.Errorf("failed to fail request %s: %w", request.ID, err)
 		}
@@ -169,9 +169,15 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	return nil // Success - message will be acked
 }
 
-func (c *Controller) failRequest(ctx context.Context, store orchstorage.Storage, request entity.Request, reason string) error {
-	_, err := corerequest.TerminateRequest(ctx, store, c.registry, request.ID, entity.RequestStateError, reason, entity.FailureCategoryMetadata(nil, entity.FailureCategoryLandFailed))
+func (c *Controller) failRequest(ctx context.Context, store orchstorage.Storage, request entity.Request, result *runwaymq.MergeResult) error {
+	reason, metadata := failure(result)
+	_, err := corerequest.TerminateRequest(ctx, store, c.registry, request.ID, entity.RequestStateError, reason, metadata)
 	return err
+}
+
+// failure is the reason and request log metadata a failed check result gives its request.
+func failure(result *runwaymq.MergeResult) (string, map[string]string) {
+	return result.Reason, entity.FailureCategoryMetadata(nil, entity.FailureCategoryLandFailed)
 }
 
 // publishRequestID publishes a request ID to the given topic key, stamped with

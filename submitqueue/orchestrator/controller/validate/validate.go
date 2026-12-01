@@ -135,6 +135,9 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 
 	// The rejection may be terminal even though its final log was never published.
 	// This delivery cannot tell why the request was rejected, so the resend has no reason.
+	// A known gap: when the rejection's own log never went out, this resend is the
+	// only one, and the request finishes with no reason or category.
+	// The orchestrator does not store the verdict.
 	if request.State == entity.RequestStateError {
 		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request, "", nil)
 	}
