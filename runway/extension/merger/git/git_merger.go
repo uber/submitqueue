@@ -646,13 +646,14 @@ func (m *gitMerger) promote(ctx context.Context, req *runwaymq.MergeRequest, rs 
 			return promoteResult(req, rs, sha, commit), nil
 		}
 
-		// Only a true fast-forward is allowed; divergence is a terminal conflict.
+		// Only a true fast-forward is allowed; divergence is terminal. It is not a
+		// conflict: the target moved, and the change may still apply to it.
 		fastForward, err := m.isAncestor(ctx, tip, sha)
 		if err != nil {
 			return nil, err
 		}
 		if !fastForward {
-			return nil, fmt.Errorf("%w: promote target %s is not a fast-forward of %s", merger.ErrConflict, sha, tip)
+			return nil, fmt.Errorf("%w: promote target %s is not a fast-forward of %s", merger.ErrRejected, sha, tip)
 		}
 
 		if !commit {

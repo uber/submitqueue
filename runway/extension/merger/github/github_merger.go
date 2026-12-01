@@ -312,8 +312,9 @@ func (m *githubMerger) mergeStack(ctx context.Context, step *runwaymq.MergeStep,
 		return nil
 	case mergeStatusFailed:
 		// GitHub does not separate a conflict from a rule or head-moved
-		// failure here; all are terminal, and its message is the reason.
-		return fmt.Errorf("%w: step %q: GitHub failed to merge %s: %s", merger.ErrConflict, step.GetStepId(), top.ref.Label, status.Details.Message)
+		// failure here; all are terminal, none is known to be a conflict, and
+		// its message is the reason.
+		return fmt.Errorf("%w: step %q: GitHub failed to merge %s: %s", merger.ErrRejected, step.GetStepId(), top.ref.Label, status.Details.Message)
 	default:
 		return fmt.Errorf("unexpected merge status %q for %s", status.Status, top.ref.Label)
 	}

@@ -430,13 +430,13 @@ func TestMerge(t *testing.T) {
 			},
 		},
 		{
-			name: "failed merge is a conflict",
+			name: "failed merge is rejected, not a conflict",
 			setup: func(f *fakeGitHub) {
 				f.addPull(1, testTarget)
 				f.finalStatus = mergeStatusFailed
 			},
 			req:            request(step("s1", mergestrategypb.Strategy_REBASE, uri(1))),
-			wantErr:        merger.ErrConflict,
+			wantErr:        merger.ErrRejected,
 			wantFailedStep: "s1",
 			wantSubmits:    []submitCall{{number: 1, req: asyncMergeRequest{SHA: headSHA(1), MergeMethod: "rebase", MergeAction: mergeActionDirect}}},
 		},
@@ -498,7 +498,7 @@ func TestMerge(t *testing.T) {
 			wantSubmits:    []submitCall{{number: 1, req: asyncMergeRequest{SHA: headSHA(1), MergeMethod: "rebase", MergeAction: mergeActionDirect}}},
 		},
 		{
-			name: "merge GitHub fails after a landed step is a conflict",
+			name: "merge GitHub fails after a landed step is rejected",
 			setup: func(f *fakeGitHub) {
 				f.addPull(1, testTarget)
 				f.addPull(2, testTarget)
@@ -508,7 +508,7 @@ func TestMerge(t *testing.T) {
 				step("s1", mergestrategypb.Strategy_REBASE, uri(1)),
 				step("s2", mergestrategypb.Strategy_REBASE, uri(2)),
 			),
-			wantErr:        merger.ErrConflict,
+			wantErr:        merger.ErrRejected,
 			wantOutputs:    map[string][]string{"s1": {mergeSHA(1)}},
 			wantFailedStep: "s2",
 			wantSubmits: []submitCall{
@@ -529,7 +529,7 @@ func TestMerge(t *testing.T) {
 				step("s2", mergestrategypb.Strategy_REBASE, uri(2)),
 				step("s3", mergestrategypb.Strategy_REBASE, uri(3)),
 			),
-			wantErr:        merger.ErrConflict,
+			wantErr:        merger.ErrRejected,
 			wantOutputs:    map[string][]string{"s1": {mergeSHA(1)}},
 			wantFailedStep: "s2",
 			wantSubmits: []submitCall{

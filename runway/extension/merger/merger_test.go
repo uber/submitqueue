@@ -25,25 +25,29 @@ import (
 
 func TestFailureKind(t *testing.T) {
 	tests := []struct {
-		name      string
-		err       error
-		wantKind  runwaypb.FailureKind
-		wantFiles []string
+		name         string
+		err          error
+		wantKind     runwaypb.FailureKind
+		wantFiles    []string
+		wantTerminal bool
 	}{
-		{name: "conflict", err: fmt.Errorf("%w: git merge abc", ErrConflict), wantKind: runwaypb.FailureKind_FAILURE_KIND_CONFLICT},
+		{name: "conflict", err: fmt.Errorf("%w: git merge abc", ErrConflict), wantKind: runwaypb.FailureKind_FAILURE_KIND_CONFLICT, wantTerminal: true},
 		{
-			name:      "conflict naming its files",
-			err:       fmt.Errorf("step 1: %w", &ConflictError{Files: []string{"a.go", "b/c.go"}, Err: fmt.Errorf("%w: git merge abc", ErrConflict)}),
-			wantKind:  runwaypb.FailureKind_FAILURE_KIND_CONFLICT,
-			wantFiles: []string{"a.go", "b/c.go"},
+			name:         "conflict naming its files",
+			err:          fmt.Errorf("step 1: %w", &ConflictError{Files: []string{"a.go", "b/c.go"}, Err: fmt.Errorf("%w: git merge abc", ErrConflict)}),
+			wantKind:     runwaypb.FailureKind_FAILURE_KIND_CONFLICT,
+			wantFiles:    []string{"a.go", "b/c.go"},
+			wantTerminal: true,
 		},
-		{name: "invalid request", err: fmt.Errorf("%w: unknown strategy", ErrInvalidRequest), wantKind: runwaypb.FailureKind_FAILURE_KIND_INVALID_REQUEST},
+		{name: "invalid request", err: fmt.Errorf("%w: unknown strategy", ErrInvalidRequest), wantKind: runwaypb.FailureKind_FAILURE_KIND_INVALID_REQUEST, wantTerminal: true},
+		{name: "rejected", err: fmt.Errorf("%w: promote target is not a fast-forward", ErrRejected), wantKind: runwaypb.FailureKind_FAILURE_KIND_UNSPECIFIED, wantTerminal: true},
 		{name: "other error", err: errors.New("push rejected"), wantKind: runwaypb.FailureKind_FAILURE_KIND_UNSPECIFIED},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.wantKind, FailureKind(tt.err))
 			assert.Equal(t, tt.wantFiles, ConflictingFiles(tt.err))
+			assert.Equal(t, tt.wantTerminal, IsTerminal(tt.err))
 		})
 	}
 }

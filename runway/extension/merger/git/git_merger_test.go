@@ -466,7 +466,9 @@ func TestMerge_Promote_Divergent(t *testing.T) {
 	m := f.newMerger(t, mergestrategypb.Strategy_REBASE)
 	_, err := m.Merge(context.Background(), req("b", stepOf(mergestrategypb.Strategy_PROMOTE, "s1", uri(divSHA))))
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, merger.ErrConflict))
+	assert.True(t, errors.Is(err, merger.ErrRejected))
+	assert.False(t, errors.Is(err, merger.ErrConflict), "the target moved; the change may still apply")
+	assert.True(t, merger.IsTerminal(err))
 	assert.Equal(t, mainBefore, f.remoteHEAD(t))
 }
 
@@ -1281,7 +1283,9 @@ func TestCheckMergeability_PromoteDivergent(t *testing.T) {
 	m := f.newMerger(t, mergestrategypb.Strategy_REBASE)
 	_, err := m.CheckMergeability(context.Background(), req("b", stepOf(mergestrategypb.Strategy_PROMOTE, "s1", uri(divSHA))))
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, merger.ErrConflict))
+	assert.True(t, errors.Is(err, merger.ErrRejected))
+	assert.False(t, errors.Is(err, merger.ErrConflict), "the target moved; the change may still apply")
+	assert.True(t, merger.IsTerminal(err))
 	assert.Equal(t, mainBefore, f.remoteHEAD(t))
 }
 

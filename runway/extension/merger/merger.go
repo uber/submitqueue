@@ -40,6 +40,13 @@ var ErrConflict = errors.New("merge conflict")
 // failure result rather than nacking into an infinite retry / dead-letter.
 var ErrInvalidRequest = errors.New("invalid merge request")
 
+// ErrRejected signals that the merge backend refused the steps without saying
+// they conflict: the target moved past the commit to promote, or the backend
+// reported a failure it does not separate from a rule or a moved head. Like
+// ErrConflict it is terminal, but the change may still apply cleanly, so it is
+// not classified as a conflict.
+var ErrRejected = errors.New("merge rejected")
+
 // ConflictError is an ErrConflict that names the paths that did not apply, for a
 // merger that can tell. Files are repository-relative; empty when unknown.
 type ConflictError struct {
@@ -78,7 +85,7 @@ func ConflictingFiles(err error) []string {
 // must be told about via a FAILED result rather than retried. Controllers use
 // it to decide between publishing a FAILED result (ack) and nacking for retry.
 func IsTerminal(err error) bool {
-	return errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalidRequest)
+	return errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrRejected)
 }
 
 // Merger performs version-control operations against a single merge target.
