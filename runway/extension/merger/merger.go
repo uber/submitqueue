@@ -25,6 +25,7 @@ import (
 	"errors"
 
 	runwaymq "github.com/uber/submitqueue/api/runway/messagequeue"
+	runwaypb "github.com/uber/submitqueue/api/runway/messagequeue/protopb"
 )
 
 // ErrConflict signals that the ordered steps could not be applied cleanly.
@@ -38,6 +39,40 @@ var ErrConflict = errors.New("merge conflict")
 // terminal outcome: retrying never succeeds, so controllers ack and publish a
 // failure result rather than nacking into an infinite retry / dead-letter.
 var ErrInvalidRequest = errors.New("invalid merge request")
+
+// ConflictError is an ErrConflict that names the paths that did not apply, for a
+// merger that can tell. Files are repository-relative; empty when unknown.
+type ConflictError struct {
+	// Files are the conflicting paths, relative to the repository root.
+	Files []string
+	// Err is the underlying conflict error; it must wrap ErrConflict.
+	Err error
+}
+
+func (e *ConflictError) Error() string { return e.Err.Error() }
+
+func (e *ConflictError) Unwrap() error { return e.Err }
+
+// FailureKind classifies a terminal merge error for a FAILED result.
+func FailureKind(err error) runwaypb.FailureKind {
+	switch {
+	case errors.Is(err, ErrConflict):
+		return runwaypb.FailureKind_FAILURE_KIND_CONFLICT
+	case errors.Is(err, ErrInvalidRequest):
+		return runwaypb.FailureKind_FAILURE_KIND_INVALID_REQUEST
+	default:
+		return runwaypb.FailureKind_FAILURE_KIND_UNSPECIFIED
+	}
+}
+
+// ConflictingFiles returns the paths a ConflictError in err's chain names, or nil.
+func ConflictingFiles(err error) []string {
+	var conflict *ConflictError
+	if errors.As(err, &conflict) {
+		return conflict.Files
+	}
+	return nil
+}
 
 // IsTerminal reports whether err is a terminal merge outcome — one the client
 // must be told about via a FAILED result rather than retried. Controllers use

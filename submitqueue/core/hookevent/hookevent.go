@@ -27,8 +27,9 @@
 // retries one change's failed side effect never repeats the others'. Payloads
 // carry the queue, the request id, and that change's URI. A request.failed
 // payload also carries the failure's category, its reason, and the details a
-// category has (such as the request a duplicate repeats), when the request has
-// them, so a hook can say why without asking for the summary. The gateway
+// category has (the request a duplicate repeats, a merge conflict's paths),
+// when the request has them, so a hook can say why without asking for the
+// summary. The gateway
 // publishes these events and the orchestrator's hook stage consumes them, and a
 // hook there cannot read the gateway's store, so the payload carries what a
 // hook needs to reach the change. A request's URIs never change, so they cannot
@@ -100,14 +101,18 @@ const (
 	PayloadKeyFailureReason = "failure_reason"
 	// PayloadKeyDuplicateOf holds the id of the in-flight request a duplicate repeats.
 	PayloadKeyDuplicateOf = "duplicate_of"
+	// PayloadKeyConflictingFiles holds a merge conflict's paths, one per line
+	// (see entity.SplitConflictingFiles), at most entity.MaxConflictingFiles.
+	PayloadKeyConflictingFiles = "conflicting_files"
 )
 
 // failureMetadataPayloadKeys maps the summary metadata a failed payload may carry
 // to its payload key. Anything else in the metadata, such as dead-letter
 // diagnostics, stays out of hook events.
 var failureMetadataPayloadKeys = map[string]string{
-	entity.RequestLogMetadataKeyFailureCategory: PayloadKeyFailureCategory,
-	entity.RequestLogMetadataKeyDuplicateOf:     PayloadKeyDuplicateOf,
+	entity.RequestLogMetadataKeyFailureCategory:  PayloadKeyFailureCategory,
+	entity.RequestLogMetadataKeyDuplicateOf:      PayloadKeyDuplicateOf,
+	entity.RequestLogMetadataKeyConflictingFiles: PayloadKeyConflictingFiles,
 }
 
 // maxFailureReasonRunes bounds a failure reason in a payload. A reason can be

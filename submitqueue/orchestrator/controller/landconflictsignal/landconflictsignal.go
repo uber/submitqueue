@@ -177,7 +177,8 @@ func (c *Controller) failRequest(ctx context.Context, store orchstorage.Storage,
 
 // failure is the reason and request log metadata a failed check result gives its request.
 func failure(result *runwaymq.MergeResult) (string, map[string]string) {
-	return result.Reason, entity.FailureCategoryMetadata(nil, entity.FailureCategoryLandFailed)
+	category, details := corerequest.LandFailure(result)
+	return result.Reason, entity.FailureCategoryMetadata(details, category)
 }
 
 // publishRequestID publishes a request ID to the given topic key, stamped with

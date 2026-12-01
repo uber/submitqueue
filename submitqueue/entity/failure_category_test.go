@@ -15,6 +15,7 @@
 package entity
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,6 +43,27 @@ func TestFailureCategoryMetadata(t *testing.T) {
 			if tt.metadata != nil {
 				assert.Equal(t, original, tt.metadata)
 			}
+		})
+	}
+}
+
+func TestConflictingFiles(t *testing.T) {
+	many := make([]string, MaxConflictingFiles+2)
+	for i := range many {
+		many[i] = fmt.Sprintf("f%d.go", i)
+	}
+	tests := []struct {
+		name  string
+		files []string
+		want  []string
+	}{
+		{name: "none"},
+		{name: "a few", files: []string{"a.go", "dir/b.go"}, want: []string{"a.go", "dir/b.go"}},
+		{name: "capped", files: many, want: many[:MaxConflictingFiles]},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, SplitConflictingFiles(JoinConflictingFiles(tt.files)))
 		})
 	}
 }

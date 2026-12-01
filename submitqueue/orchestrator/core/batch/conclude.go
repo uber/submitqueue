@@ -21,6 +21,7 @@ import (
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/storage"
 	corerequest "github.com/uber/submitqueue/submitqueue/orchestrator/core/request"
@@ -28,11 +29,63 @@ import (
 	"go.uber.org/zap"
 )
 
+// Failure describes why a batch failed, for its members' terminal logs. It
+// travels on the conclude message's metadata, never as durable batch state.
+type Failure struct {
+	// Reason is the human-readable reason; empty on the landed and cancelled paths.
+	Reason string
+	// Category classifies the failure; unknown when not classified.
+	Category entity.FailureCategory
+	// Details holds request log metadata beyond the category, such as conflicting files.
+	Details map[string]string
+}
+
+// failureDetailKeys maps the conclude metadata a Failure's details may carry to
+// the request log metadata key it lands under.
+var failureDetailKeys = map[string]string{
+	topickey.MetadataKeyConflictingFiles: entity.RequestLogMetadataKeyConflictingFiles,
+}
+
+// FailureFromConcludeMetadata reads the Failure a conclude message carries.
+func FailureFromConcludeMetadata(metadata map[string]string) Failure {
+	failure := Failure{
+		Reason:   metadata[topickey.MetadataKeyFailureReason],
+		Category: entity.FailureCategory(metadata[topickey.MetadataKeyFailureCategory]),
+	}
+	for messageKey, logKey := range failureDetailKeys {
+		if value := metadata[messageKey]; value != "" {
+			if failure.Details == nil {
+				failure.Details = map[string]string{}
+			}
+			failure.Details[logKey] = value
+		}
+	}
+	return failure
+}
+
+// ConcludeMetadata encodes the Failure for a conclude message; nil when there is
+// no reason, which is the landed and cancelled paths.
+func (f Failure) ConcludeMetadata() map[string]string {
+	if f.Reason == "" {
+		return nil
+	}
+	metadata := map[string]string{topickey.MetadataKeyFailureReason: f.Reason}
+	if f.Category != entity.FailureCategoryUnknown {
+		metadata[topickey.MetadataKeyFailureCategory] = string(f.Category)
+	}
+	for messageKey, logKey := range failureDetailKeys {
+		if value := f.Details[logKey]; value != "" {
+			metadata[messageKey] = value
+		}
+	}
+	return metadata
+}
+
 // ConcludeBatchRequests reconciles each member with the authoritative terminal batch outcome.
 // Matching terminal requests repair their status logs; different terminal winners remain unchanged.
 // A missing member or failed write/publish is an error so redelivery retains unfinished work.
-// failureReason and failureCategory apply only to Failed batches, not successful or cancelled outcomes.
-func ConcludeBatchRequests(ctx context.Context, store orchstorage.Storage, registry consumer.TopicRegistry, logger *zap.SugaredLogger, scope tally.Scope, batch entity.Batch, failureReason string, failureCategory entity.FailureCategory) error {
+// failure applies only to Failed batches, not successful or cancelled outcomes.
+func ConcludeBatchRequests(ctx context.Context, store orchstorage.Storage, registry consumer.TopicRegistry, logger *zap.SugaredLogger, scope tally.Scope, batch entity.Batch, failure Failure) error {
 	requestState, err := batchStateToRequestState(batch.State)
 	if err != nil {
 		metrics.NamedCounter(scope, "process", "unexpected_state_errors", 1, metrics.TagsFromContext(ctx)...)
@@ -40,11 +93,15 @@ func ConcludeBatchRequests(ctx context.Context, store orchstorage.Storage, regis
 	}
 
 	if requestState != entity.RequestStateError {
-		failureReason, failureCategory = "", entity.FailureCategoryUnknown
+		failure = Failure{}
 	}
-	metadata := entity.FailureCategoryMetadata(map[string]string{"batch_id": batch.ID}, failureCategory)
+	base := map[string]string{"batch_id": batch.ID}
+	for key, value := range failure.Details {
+		base[key] = value
+	}
+	metadata := entity.FailureCategoryMetadata(base, failure.Category)
 	for _, requestID := range batch.Contains {
-		res, err := corerequest.TerminateRequest(ctx, store, registry, requestID, requestState, failureReason, metadata)
+		res, err := corerequest.TerminateRequest(ctx, store, registry, requestID, requestState, failure.Reason, metadata)
 		if err != nil {
 			metrics.NamedCounter(scope, "process", "terminate_errors", 1, metrics.TagsFromContext(ctx)...)
 			return fmt.Errorf("failed to terminate request %s for batch %s: %w", requestID, batch.ID, err)

@@ -398,3 +398,54 @@ func TestProcess_DeserializeError(t *testing.T) {
 
 	require.Error(t, controller.Process(context.Background(), delivery))
 }
+
+func TestProcess_FailureKind(t *testing.T) {
+	tests := []struct {
+		name      string
+		err       error
+		wantKind  runwaypb.FailureKind
+		wantFiles []string
+	}{
+		{
+			name:      "conflict naming its files",
+			err:       &merger.ConflictError{Files: []string{"foo.go"}, Err: fmt.Errorf("conflict in foo.go: %w", merger.ErrConflict)},
+			wantKind:  runwaypb.FailureKind_FAILURE_KIND_CONFLICT,
+			wantFiles: []string{"foo.go"},
+		},
+		{name: "conflict without files", err: fmt.Errorf("conflict: %w", merger.ErrConflict), wantKind: runwaypb.FailureKind_FAILURE_KIND_CONFLICT},
+		{name: "invalid request", err: fmt.Errorf("bad strategy: %w", merger.ErrInvalidRequest), wantKind: runwaypb.FailureKind_FAILURE_KIND_INVALID_REQUEST},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			m := mergermock.NewMockMerger(ctrl)
+			m.EXPECT().Merge(gomock.Any(), gomock.Any()).Return(nil, tt.err)
+			factory := mergermock.NewMockFactory(ctrl)
+			factory.EXPECT().For(merger.Config{QueueName: testQueue}).Return(m, nil)
+			var gotPayload []byte
+			pub := queuemock.NewMockPublisher(ctrl)
+			pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ string, msg entityqueue.Message) error {
+					gotPayload = msg.Payload
+					return nil
+				},
+			)
+			q := queuemock.NewMockQueue(ctrl)
+			q.EXPECT().Publisher().Return(pub).AnyTimes()
+			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
+				{Key: runwaymq.TopicKeyMergeSignal, Name: "merge-signal", Queue: q},
+			})
+			require.NoError(t, err)
+			controller := newController(t, factory, registry)
+			req := &runwaymq.MergeRequest{Id: testID, QueueName: testQueue, Steps: []*runwaymq.MergeStep{{StepId: "step-1"}}}
+
+			require.NoError(t, controller.Process(context.Background(), newDelivery(t, ctrl, requestPayload(t, req))))
+
+			result := &runwaymq.MergeResult{}
+			require.NoError(t, runwaymq.Unmarshal(gotPayload, result))
+			assert.Equal(t, runwaypb.Outcome_FAILED, result.Outcome)
+			assert.Equal(t, tt.wantKind, result.FailureKind)
+			assert.Equal(t, tt.wantFiles, result.ConflictingFiles)
+		})
+	}
+}

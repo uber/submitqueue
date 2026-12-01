@@ -126,9 +126,11 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 			)
 		}
 		failed := &runwaymq.MergeResult{
-			Id:      request.GetId(),
-			Outcome: runwaypb.Outcome_FAILED,
-			Reason:  err.Error(),
+			Id:               request.GetId(),
+			Outcome:          runwaypb.Outcome_FAILED,
+			Reason:           err.Error(),
+			FailureKind:      merger.FailureKind(err),
+			ConflictingFiles: merger.ConflictingFiles(err),
 		}
 		// A merger that lands step by step reports the steps that landed before
 		// the failure; they stay landed, so the caller must see them.

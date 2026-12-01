@@ -121,6 +121,7 @@ func TestCherryPickRange_RealConflictIsErrConflict(t *testing.T) {
 	err := m.cherryPickRange(context.Background(), conflictingSHA+"^", conflictingSHA)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, merger.ErrConflict))
+	assert.Equal(t, []string{"hello.txt"}, merger.ConflictingFiles(err))
 	assert.True(t, f.checkoutClean(t), "the aborted pick must leave no conflicted index behind")
 }
 
@@ -492,26 +493,24 @@ func TestClassifyMergeFailure(t *testing.T) {
 	tests := []struct {
 		name         string
 		out          string
-		conflicted   bool
+		conflicted   []string
 		wantConflict bool
 		wantInvalid  bool
 	}{
 		{
 			name:         "content conflict",
 			out:          "CONFLICT (content): Merge conflict in a.txt",
-			conflicted:   true,
+			conflicted:   []string{"a.txt"},
 			wantConflict: true,
 		},
 		{
 			name:        "unrelated histories",
 			out:         "fatal: refusing to merge unrelated histories",
-			conflicted:  false,
 			wantInvalid: true,
 		},
 		{
-			name:       "infrastructure failure",
-			out:        "fatal: unable to read tree",
-			conflicted: false,
+			name: "infrastructure failure",
+			out:  "fatal: unable to read tree",
 		},
 	}
 
@@ -522,9 +521,34 @@ func TestClassifyMergeFailure(t *testing.T) {
 			require.Error(t, err)
 			assert.Equal(t, tt.wantConflict, errors.Is(err, merger.ErrConflict))
 			assert.Equal(t, tt.wantInvalid, errors.Is(err, merger.ErrInvalidRequest))
+			if tt.wantConflict {
+				assert.Equal(t, tt.conflicted, merger.ConflictingFiles(err))
+			}
 			if !tt.wantConflict && !tt.wantInvalid {
 				assert.ErrorIs(t, err, cause)
 			}
+		})
+	}
+}
+
+func TestParseUnmergedPaths(t *testing.T) {
+	tests := []struct {
+		name string
+		out  string
+		want []string
+	}{
+		{name: "nothing unmerged", out: ""},
+		{
+			name: "each path once, sorted",
+			out: "100644 1111111111111111111111111111111111111111 1\tz.txt\n" +
+				"100644 2222222222222222222222222222222222222222 2\tz.txt\n" +
+				"100644 3333333333333333333333333333333333333333 3\tdir/a b.txt\n",
+			want: []string{"dir/a b.txt", "z.txt"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, parseUnmergedPaths([]byte(tt.out)))
 		})
 	}
 }

@@ -65,10 +65,10 @@
 package git
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -577,7 +577,7 @@ func (m *gitMerger) applyMerge(ctx context.Context, rs resolvedStep) (applied, e
 		if err != nil {
 			// Read the index before aborting clears it; a non-zero exit alone
 			// does not establish that anything collided.
-			conflicted := m.hasUnmergedPaths(ctx)
+			conflicted := m.unmergedPaths(ctx)
 			_, _ = m.run(ctx, "merge", "--abort")
 			return applied{}, m.classifyMergeFailure(ref, o, conflicted, err)
 		}
@@ -677,19 +677,19 @@ func (m *gitMerger) promote(ctx context.Context, req *runwaymq.MergeRequest, rs 
 // classifyMergeFailure distinguishes invalid requests and content conflicts
 // from Git infrastructure failures. A non-conflict preserves its command error
 // so the service error processor can classify the diagnostic.
-func (m *gitMerger) classifyMergeFailure(ref changeRef, out []byte, conflicted bool, cause error) error {
+func (m *gitMerger) classifyMergeFailure(ref changeRef, out []byte, conflicted []string, cause error) error {
 	detail := strings.TrimSpace(string(out))
 	if strings.Contains(detail, "refusing to merge unrelated histories") {
 		coremetrics.NamedCounter(m.metricsScope, "merge", "unrelated_histories", 1)
 		return fmt.Errorf("%w: %s shares no history with the merge target; integrating an imported history requires the merger to allow unrelated histories",
 			merger.ErrInvalidRequest, ref.Label)
 	}
-	if !conflicted {
+	if len(conflicted) == 0 {
 		coremetrics.NamedCounter(m.metricsScope, "merge", "merge_errors", 1)
 		return fmt.Errorf("git merge %s: %w", ref.SHA, cause)
 	}
 	coremetrics.NamedCounter(m.metricsScope, "merge", "merge_conflicts", 1)
-	return fmt.Errorf("%w: git merge %s: %s", merger.ErrConflict, ref.SHA, detail)
+	return &merger.ConflictError{Files: conflicted, Err: fmt.Errorf("%w: git merge %s: %s", merger.ErrConflict, ref.SHA, detail)}
 }
 
 // pickStepChanges applies every change in the step, in order, returning the
@@ -771,26 +771,50 @@ func (m *gitMerger) cherryPickRange(ctx context.Context, base, head string) erro
 		// Ask the index what happened before aborting clears it. A non-zero
 		// exit alone does not establish a conflict; without unmerged paths,
 		// preserve the command error for infrastructure classification.
-		conflicted := m.hasUnmergedPaths(ctx)
+		conflicted := m.unmergedPaths(ctx)
 		_, _ = m.run(ctx, "cherry-pick", "--abort")
 		detail := strings.TrimSpace(string(out))
-		if !conflicted {
+		if len(conflicted) == 0 {
 			coremetrics.NamedCounter(m.metricsScope, "merge", "cherry_pick_errors", 1)
 			return fmt.Errorf("git cherry-pick %s..%s: %w", base, head, err)
 		}
 		coremetrics.NamedCounter(m.metricsScope, "merge", "cherry_pick_conflicts", 1)
-		return fmt.Errorf("%w: git cherry-pick %s..%s: %s", merger.ErrConflict, base, head, detail)
+		return &merger.ConflictError{Files: conflicted, Err: fmt.Errorf("%w: git cherry-pick %s..%s: %s", merger.ErrConflict, base, head, detail)}
 	}
 	return nil
 }
 
-// hasUnmergedPaths reports whether the index holds conflicted entries. That is
+// unmergedPaths returns the paths the index holds as conflicted, if any. That is
 // what separates a genuine content conflict from any other reason a git
 // invocation exited non-zero, and it has to be read before the operation is
 // aborted, since aborting clears the index.
-func (m *gitMerger) hasUnmergedPaths(ctx context.Context) bool {
+func (m *gitMerger) unmergedPaths(ctx context.Context) []string {
 	out, err := m.run(ctx, "ls-files", "--unmerged")
-	return err == nil && len(bytes.TrimSpace(out)) > 0
+	if err != nil {
+		return nil
+	}
+	return parseUnmergedPaths(out)
+}
+
+// parseUnmergedPaths reads `git ls-files --unmerged` output, one
+// "<mode> <object> <stage>\t<path>" line per conflicted stage, into the sorted,
+// distinct paths.
+func parseUnmergedPaths(out []byte) []string {
+	seen := map[string]struct{}{}
+	var paths []string
+	for _, line := range strings.Split(string(out), "\n") {
+		_, path, ok := strings.Cut(line, "\t")
+		if !ok || path == "" {
+			continue
+		}
+		if _, dup := seen[path]; dup {
+			continue
+		}
+		seen[path] = struct{}{}
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	return paths
 }
 
 // mergeBase returns the best common ancestor of two commits, or "" when they
