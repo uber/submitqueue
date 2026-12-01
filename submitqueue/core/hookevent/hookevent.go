@@ -45,6 +45,11 @@
 //     does not hold back the finish, so a hook can see the finish first.
 //   - The queue drops a repeated event id only until the first copy is consumed
 //     and collected, seconds later.
+//   - A request.failed payload is what the summary says when the event is
+//     published. When a later copy of the finish fills in details the first
+//     lacked, its event keeps the same id, so hooks only see them if the queue
+//     forgot the first. Repair resends carry what their caller knows, which
+//     makes this rare.
 package hookevent
 
 import (
