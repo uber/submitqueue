@@ -360,7 +360,6 @@ func (m *gitMerger) applyTransforming(ctx context.Context, req *runwaymq.MergeRe
 				}
 				stripOutputs(stepResults)
 			}
-			m.logger.Debugw("merge complete", "id", req.GetId(), "target", m.target, "commit", commit)
 			return successResult(req, stepResults), nil
 		}
 

@@ -117,12 +117,16 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 				"id", request.GetId(),
 				"queue_name", request.GetQueueName(),
 				"err", err,
+				"attempt", delivery.Attempt(),
+				"revisions", producedRevisions(result),
 			)
 		} else {
 			metrics.NamedCounter(c.metricsScope, opName, "merge_conflicts", 1)
 			c.logger.Infow("merge conflict detected",
 				"id", request.GetId(),
 				"queue_name", request.GetQueueName(),
+				"attempt", delivery.Attempt(),
+				"revisions", producedRevisions(result),
 			)
 		}
 		failed := &runwaymq.MergeResult{
@@ -136,6 +140,17 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 			failed.Steps = result.GetSteps()
 		}
 		result = failed
+	} else {
+		// Logged before publish so a publish failure cannot drop the audit line;
+		// a redelivery logs again and is told apart by attempt.
+		c.logger.Infow("merge completed",
+			"id", request.GetId(),
+			"queue_name", request.GetQueueName(),
+			"step_count", len(request.GetSteps()),
+			"strategies", distinctStrategies(request.GetSteps()),
+			"attempt", delivery.Attempt(),
+			"revisions", producedRevisions(result),
+		)
 	}
 
 	// Echo the request's queue name so the consumer can route the result by
@@ -148,6 +163,30 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	}
 
 	return nil
+}
+
+func distinctStrategies(steps []*runwaymq.MergeStep) []string {
+	seen := make(map[string]struct{}, len(steps))
+	strategies := make([]string, 0, len(steps))
+	for _, step := range steps {
+		name := step.GetStrategy().String()
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		strategies = append(strategies, name)
+	}
+	return strategies
+}
+
+func producedRevisions(result *runwaymq.MergeResult) []string {
+	revisions := []string{}
+	for _, step := range result.GetSteps() {
+		for _, output := range step.GetOutputs() {
+			revisions = append(revisions, output.GetId())
+		}
+	}
+	return revisions
 }
 
 // publish serializes a MergeResult and publishes it to the given signal topic.

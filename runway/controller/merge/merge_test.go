@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	mergestrategypb "github.com/uber/submitqueue/api/base/mergestrategy/protopb"
 	runwaymq "github.com/uber/submitqueue/api/runway/messagequeue"
 	runwaypb "github.com/uber/submitqueue/api/runway/messagequeue/protopb"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
@@ -31,7 +32,10 @@ import (
 	"github.com/uber/submitqueue/runway/extension/merger"
 	mergermock "github.com/uber/submitqueue/runway/extension/merger/mock"
 	"go.uber.org/mock/gomock"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 const (
@@ -397,4 +401,124 @@ func TestProcess_DeserializeError(t *testing.T) {
 	delivery := newDelivery(t, ctrl, []byte(`{"id": not json}`))
 
 	require.Error(t, controller.Process(context.Background(), delivery))
+}
+
+func TestProcess_LogsMergeOutcomeAtInfo(t *testing.T) {
+	steps := []*runwaymq.MergeStep{
+		{StepId: "step-1", Strategy: mergestrategypb.Strategy_SQUASH_REBASE},
+		{StepId: "step-2", Strategy: mergestrategypb.Strategy_SQUASH_REBASE},
+	}
+	tests := []struct {
+		name          string
+		mergeResult   *runwaymq.MergeResult
+		mergeErr      error
+		publishErr    error
+		wantErr       bool
+		wantCompleted int
+		wantLanded    []interface{}
+		wantLandedMsg string
+	}{
+		{
+			name: "success logs one line with identifying fields",
+			mergeResult: &runwaymq.MergeResult{
+				Id:      testID,
+				Outcome: runwaypb.Outcome_SUCCEEDED,
+				Steps: []*runwaymq.StepResult{
+					{StepId: "step-1", Outputs: []*runwaymq.StepOutput{{Id: "abc123"}}},
+					{StepId: "step-2", Outputs: []*runwaymq.StepOutput{{Id: "def456"}}},
+				},
+			},
+			wantCompleted: 1,
+		},
+		{
+			name: "success with publish failure still logs the completed line",
+			mergeResult: &runwaymq.MergeResult{
+				Id:      testID,
+				Outcome: runwaypb.Outcome_SUCCEEDED,
+				Steps: []*runwaymq.StepResult{
+					{StepId: "step-1", Outputs: []*runwaymq.StepOutput{{Id: "abc123"}}},
+					{StepId: "step-2", Outputs: []*runwaymq.StepOutput{{Id: "def456"}}},
+				},
+			},
+			publishErr:    fmt.Errorf("publish failed"),
+			wantErr:       true,
+			wantCompleted: 1,
+		},
+		{
+			name:     "conflict logs no completed line",
+			mergeErr: fmt.Errorf("conflict: %w", merger.ErrConflict),
+		},
+		{
+			name: "conflict after partial landing reports the landed revisions",
+			mergeResult: &runwaymq.MergeResult{
+				Steps: []*runwaymq.StepResult{
+					{StepId: "step-1", Outputs: []*runwaymq.StepOutput{{Id: "abc123"}}},
+				},
+			},
+			mergeErr:      fmt.Errorf("conflict: %w", merger.ErrConflict),
+			wantLanded:    []interface{}{"abc123"},
+			wantLandedMsg: "merge conflict detected",
+		},
+		{
+			name: "invalid request after partial landing reports the landed revisions",
+			mergeResult: &runwaymq.MergeResult{
+				Steps: []*runwaymq.StepResult{
+					{StepId: "step-1", Outputs: []*runwaymq.StepOutput{{Id: "abc123"}}},
+				},
+			},
+			mergeErr:      fmt.Errorf("head moved: %w", merger.ErrInvalidRequest),
+			wantLanded:    []interface{}{"abc123"},
+			wantLandedMsg: "invalid merge request",
+		},
+		{
+			name:     "invalid request logs no completed line",
+			mergeErr: fmt.Errorf("bad: %w", merger.ErrInvalidRequest),
+		},
+		{
+			name:     "infra error logs no completed line",
+			mergeErr: fmt.Errorf("boom"),
+			wantErr:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			m := mergermock.NewMockMerger(ctrl)
+			m.EXPECT().Merge(gomock.Any(), gomock.Any()).Return(tt.mergeResult, tt.mergeErr)
+			factory := mergermock.NewMockFactory(ctrl)
+			factory.EXPECT().For(merger.Config{QueueName: testQueue}).Return(m, nil)
+			registry, _ := newRegistry(t, ctrl, tt.publishErr)
+
+			core, logs := observer.New(zapcore.DebugLevel)
+			controller := newController(t, factory, registry)
+			controller.logger = zap.New(core).Sugar()
+
+			req := &runwaymq.MergeRequest{Id: testID, QueueName: testQueue, Steps: steps}
+			delivery := newDelivery(t, ctrl, requestPayload(t, req))
+			err := controller.Process(context.Background(), delivery)
+			require.Equal(t, tt.wantErr, err != nil)
+
+			if tt.wantLanded != nil {
+				failures := logs.FilterMessage(tt.wantLandedMsg).All()
+				require.Len(t, failures, 1)
+				assert.Equal(t, zapcore.InfoLevel, failures[0].Level)
+				assert.Equal(t, tt.wantLanded, failures[0].ContextMap()["revisions"])
+				assert.EqualValues(t, 1, failures[0].ContextMap()["attempt"])
+			}
+
+			completed := logs.FilterMessage("merge completed").All()
+			require.Len(t, completed, tt.wantCompleted)
+			if tt.wantCompleted == 0 {
+				return
+			}
+			assert.Equal(t, zapcore.InfoLevel, completed[0].Level)
+			fields := completed[0].ContextMap()
+			assert.Equal(t, testID, fields["id"])
+			assert.Equal(t, testQueue, fields["queue_name"])
+			assert.EqualValues(t, 2, fields["step_count"])
+			assert.EqualValues(t, 1, fields["attempt"])
+			assert.Equal(t, []interface{}{"SQUASH_REBASE"}, fields["strategies"])
+			assert.Equal(t, []interface{}{"abc123", "def456"}, fields["revisions"])
+		})
+	}
 }
