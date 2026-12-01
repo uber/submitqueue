@@ -132,7 +132,7 @@ Each subscription has a **supervisor goroutine** (`managePartitions`) that disco
 
 ```
 Subscribe()
-  └── managePartitions (supervisor)       ← tracked by sub.wg
+  └── managePartitions (supervisor)       ← tracked by sub.done
         ├── partitionWorker("part-1")     ← tracked by sub.workerWg
         ├── partitionWorker("part-2")
         └── partitionWorker("part-3")
@@ -142,16 +142,7 @@ Each partition worker runs independently — polls the DB on a ticker, checks de
 
 ### Shutdown Sequence
 
-When `Close()` is called:
-1. Subscription context is cancelled
-2. `managePartitions` calls `stopAllWorkers` — cancels each worker's context, waits up to 30s
-3. Partition leases are released (fresh context, not cancelled)
-4. Subscriber heartbeat is deregistered
-5. `workerWg.Wait()` — blocks until all workers have fully exited
-6. `deliveryCh` is closed — safe because no senders remain after step 5
-7. `managePartitions` returns → `wg.Done()` → `Close()` unblocks
-
-The `workerWg.Wait()` before `close(deliveryCh)` prevents a race where a slow worker could send on a closed channel.
+Cancelling a subscription stops its workers, releases leases, deregisters the heartbeat, and closes `done` and then `deliveryCh` once no worker can send. The ordered steps and their rationale are in the `managePartitions` doc comment in `subscriber.go`.
 
 ### Worker Stop Behavior
 
