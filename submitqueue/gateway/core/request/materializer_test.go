@@ -362,6 +362,48 @@ func TestMaterializer_HookPublishFailures(t *testing.T) {
 	}
 }
 
+func TestMaterializer_AnnouncesTheReceiptWhenAMappingWriteFails(t *testing.T) {
+	accepting := testRequestSummary()
+	accepted := entity.RequestLog{Queue: accepting.Queue, RequestID: accepting.RequestID, Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusAccepted, TimestampMs: 20}
+	writeErr := errors.New("storage unavailable")
+
+	tests := []struct {
+		name               string
+		uriErr, receiptErr error
+	}{
+		{name: "change URI mapping", uriErr: writeErr},
+		{name: "receipt mapping", receiptErr: writeErr},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			var published []string
+			registry := newHookRegistry(t, ctrl, func(msg entityqueue.Message) error {
+				published = append(published, msg.ID)
+				return nil
+			})
+			f := newMaterializerReceiptFixture(ctrl, WithHookPublishing(registry))
+			f.logs.EXPECT().Insert(gomock.Any(), accepted).Return(nil)
+			f.summaries.EXPECT().Get(gomock.Any(), accepting.RequestID).Return(accepting, nil)
+			f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), accepting.Version, accepting.Version+1).Return(nil)
+			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(tt.uriErr).MinTimes(1)
+			if tt.uriErr == nil {
+				f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(tt.receiptErr)
+			}
+
+			require.ErrorIs(t, f.materializer.PersistLog(context.Background(), accepted), writeErr)
+
+			received := accepting
+			received.Status, received.StatusTimestampMs = entity.RequestStatusAccepted, accepted.TimestampMs
+			want := []string{}
+			for _, event := range hookevent.NewRequestReceived(received) {
+				want = append(want, event.GetId())
+			}
+			assert.Equal(t, want, published, "the redelivery does not repeat the update that left accepting")
+		})
+	}
+}
+
 func TestMaterializer_PublishesTheWinningTransitionAcrossAVersionConflict(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	var published []string

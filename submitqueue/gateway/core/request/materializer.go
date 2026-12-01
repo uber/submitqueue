@@ -118,13 +118,18 @@ func (m *Materializer) PersistLog(ctx context.Context, log entity.RequestLog) er
 		if summary.Status == entity.RequestStatusAccepting {
 			return nil
 		}
+		// Before the mapping writes: a redelivery after a failed write does not
+		// repeat this update, so the receipt would never be announced.
+		if updatedSummary && beforeUpdate.Status == entity.RequestStatusAccepting {
+			m.announceReceipt(ctx, summary)
+		}
 		if err := ensureRequestURIMappings(ctx, stores.GetRequestURIStore(), summary); err != nil {
 			return err
 		}
 		if err := ensureRequestReceiptMapping(ctx, stores.GetRequestReceiptStore(), summary); err != nil {
 			return err
 		}
-		return m.publishRequestHookEvents(ctx, log, beforeUpdate, summary, updatedSummary)
+		return m.announceFinish(ctx, log, summary)
 	}
 }
 
@@ -156,29 +161,30 @@ func (m *Materializer) recordLifecycleTransition(before, after entity.RequestSum
 		queueTag, statusTag).RecordDuration(elapsed)
 }
 
-// publishRequestHookEvents announces what log did to the request: the receipt
-// when this delivery's update took the summary out of accepting, and the finish
-// whenever log restates a finished summary.
+// announceReceipt announces the receipt on the update that took the summary
+// out of accepting.
 //
 // The receipt is announced once. Nothing redelivers the accepting step, so a
 // failed receipt publish is only counted: returning it would retry nothing, and
-// on Land it would read as a failed accepted log. The finish is announced on
-// every delivery of its log, so a failed publish is returned and the log's
-// redelivery repairs it.
-func (m *Materializer) publishRequestHookEvents(ctx context.Context, log entity.RequestLog, before, after entity.RequestSummary, updated bool) error {
+// on Land it would read as a failed accepted log.
+func (m *Materializer) announceReceipt(ctx context.Context, summary entity.RequestSummary) {
 	if !m.publishesHooks {
+		return
+	}
+	for _, event := range hookevent.NewRequestReceived(summary) {
+		_ = m.publishRequestHookEvent(ctx, summary, event)
+	}
+}
+
+// announceFinish announces the finish whenever log restates a finished summary.
+// It is announced on every delivery of its log, so a failed publish is returned
+// and the log's redelivery repairs it.
+func (m *Materializer) announceFinish(ctx context.Context, log entity.RequestLog, summary entity.RequestSummary) error {
+	if !m.publishesHooks || !logRestatesSummary(log, summary) {
 		return nil
 	}
-	if updated && before.Status == entity.RequestStatusAccepting && after.Status != entity.RequestStatusAccepting {
-		for _, event := range hookevent.NewRequestReceived(after) {
-			_ = m.publishRequestHookEvent(ctx, after, event)
-		}
-	}
-	if !logRestatesSummary(log, after) {
-		return nil
-	}
-	for _, event := range hookevent.NewRequestFinished(after) {
-		if err := m.publishRequestHookEvent(ctx, after, event); err != nil {
+	for _, event := range hookevent.NewRequestFinished(summary) {
+		if err := m.publishRequestHookEvent(ctx, summary, event); err != nil {
 			return err
 		}
 	}
