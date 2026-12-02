@@ -419,7 +419,7 @@ func (c *Controller) processIssue(ctx context.Context, store storage.Storage, qu
 	next := progress
 	next.CursorTaskID, next.CursorUnitID = key.task, key.unit
 	if !missing && current.LastProcessedBuildID == progress.BuildID && current.Status == desired {
-		if key == (issueKey{progress.CursorTaskID, progress.CursorUnitID}) {
+		if current.LastChangedBuildID == progress.BuildID && key == (issueKey{progress.CursorTaskID, progress.CursorUnitID}) {
 			if err := c.recordIssueTransition(ctx, store, queue, current); err != nil {
 				return entity.IssueTrackingState{}, err
 			}
@@ -435,7 +435,7 @@ func (c *Controller) processIssue(ctx context.Context, store storage.Storage, qu
 	}
 
 	if !missing {
-		if current.LastProcessedBuildID == progress.BuildID {
+		if current.LastProcessedBuildID == progress.BuildID && current.LastChangedBuildID == progress.BuildID {
 			if err := c.recordIssueTransition(ctx, store, queue, current); err != nil {
 				return entity.IssueTrackingState{}, err
 			}
