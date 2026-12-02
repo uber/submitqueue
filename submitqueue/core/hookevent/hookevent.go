@@ -99,9 +99,10 @@ const (
 	PayloadKeyFailureReason = "failure_reason"
 )
 
-// maxFailureReasonRunes bounds a failure reason in a payload; a reason can be
-// long free text from a validator or a merge backend.
-const maxFailureReasonRunes = 512
+// maxFailureReasonRunes bounds a failure reason in a payload. A reason can be
+// long free text from a validator or a merge backend; the bound keeps enough of
+// a merge backend's command output for a hook to show the author.
+const maxFailureReasonRunes = 8192
 
 // finishedTypeByStatus maps each finished status that has an event to its type.
 var finishedTypeByStatus = map[entity.RequestStatus]Type{
