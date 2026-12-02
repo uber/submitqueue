@@ -71,6 +71,50 @@ func TestIssueHookLifecycle(t *testing.T) {
 	require.Equal(t, "build/104", f.states[key].FirstSeenBuildID)
 }
 
+func TestIssueHookDoesNotReplayOlderTransitionsAtCursor(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		status   entity.IssueStatus
+		reported bool
+		reopen   bool
+	}{
+		{name: "still failing", status: entity.IssueStatusOpen, reported: true},
+		{name: "still closed", status: entity.IssueStatusClosed},
+		{name: "reopens after unchanged closed result", status: entity.IssueStatusClosed, reopen: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			key := issueKey{"task", "unit"}
+			f.source("build/100", "100", entity.BuildStatusSucceeded)
+			f.seedIssue(key.task, key.unit, tt.status)
+			progress := currentCursor()
+			progress.Phase, progress.Finalize = entity.IssueTrackingPhaseFinalizing, true
+			progress.CursorTaskID, progress.CursorUnitID = "", ""
+			f.retain(progress)
+
+			ctx := context.Background()
+			_, err := f.controller.processIssue(ctx, f.store, testQueue, progress, key, tt.reported)
+			require.NoError(t, err)
+			require.Empty(t, f.hookMessages)
+
+			_, err = f.controller.processIssue(ctx, f.store, testQueue, f.progress, key, tt.reported || tt.reopen)
+			require.NoError(t, err)
+			if tt.reopen {
+				require.Len(t, f.hookMessages, 1)
+				event := &basehook.HookEvent{}
+				require.NoError(t, basehook.Unmarshal(f.hookMessages[0].Payload, event))
+				require.Equal(t, "issue.opened", event.GetType())
+				require.Equal(t, "build/100", event.GetPayload().GetFields()["opening_build_id"].GetStringValue())
+			} else {
+				require.Empty(t, f.hookMessages)
+			}
+			if tt.reported {
+				require.Contains(t, f.logs, logKey{key, "build/100", entity.IssueEventReported})
+			}
+		})
+	}
+}
+
 func TestIssueHookRetriesAfterDurableHistory(t *testing.T) {
 	for _, closed := range []bool{false, true} {
 		for _, failedStep := range []string{"history/create", "hook/publish"} {
