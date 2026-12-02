@@ -210,3 +210,30 @@ func metricsDelivery(t *testing.T, ctrl *gomock.Controller) *consumermock.MockDe
 	delivery.EXPECT().Message().Return(entityqueue.Message{Tenant: _testQueue, PartitionKey: _testQueue, Payload: payload})
 	return delivery
 }
+
+func TestScheduleUsesIndependentTopicsAndTaskIdentities(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	queue := queuemock.NewMockQueue(ctrl)
+	publisher := queuemock.NewMockPublisher(ctrl)
+	queue.EXPECT().Publisher().Return(publisher).Times(2)
+	published := make(map[string]entityqueue.Message)
+	publisher.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, topic string, message entityqueue.Message) error {
+			published[topic] = message
+			return nil
+		}).Times(2)
+	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
+		{Key: stovepipemq.TopicKeyQueueHealthMetrics, Name: "queuehealthmetrics", Queue: queue},
+		{Key: stovepipemq.TopicKeyIssueAgeMetrics, Name: "issueagemetrics", Queue: queue},
+	})
+	require.NoError(t, err)
+	for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyIssueAgeMetrics} {
+		require.NoError(t, Schedule(context.Background(), registry, key, _testQueue))
+	}
+	require.Len(t, published, 2)
+	assert.NotEqual(t, published["queuehealthmetrics"].ID, published["issueagemetrics"].ID)
+	for _, message := range published {
+		assert.Equal(t, _testQueue, message.PartitionKey)
+		assert.Equal(t, _testQueue, message.Tenant)
+	}
+}

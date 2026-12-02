@@ -124,7 +124,7 @@ func TestValidationStagesHaveRecovery(t *testing.T) {
 	_, primary, deadLetter := registeredControllers(t)
 	recoveryKeys := topicKeys(deadLetter)
 	for _, controller := range primary {
-		if controller.TopicKey() == stovepipemq.TopicKeyQueueHealthMetrics {
+		if controller.TopicKey() == stovepipemq.TopicKeyQueueHealthMetrics || controller.TopicKey() == stovepipemq.TopicKeyIssueAgeMetrics {
 			continue
 		}
 		t.Run(controller.Name(), func(t *testing.T) {
@@ -135,46 +135,54 @@ func TestValidationStagesHaveRecovery(t *testing.T) {
 
 func TestMetricsWorkersShareRecurringTask(t *testing.T) {
 	registry, primary, _ := registeredControllers(t)
-	assert.Contains(t, topicKeys(primary), stovepipemq.TopicKeyQueueHealthMetrics)
-	topic, ok := registry.TopicName(stovepipemq.TopicKeyQueueHealthMetrics)
-	require.True(t, ok)
-	assert.Equal(t, "queuehealthmetrics", topic)
-
-	for _, controller := range primary {
-		if controller.TopicKey() == stovepipemq.TopicKeyQueueHealthMetrics {
-			assert.Equal(t, "queuehealthmetrics", controller.Name())
-		}
-	}
-
-	first, ok := registry.SubscriptionConfig(stovepipemq.TopicKeyQueueHealthMetrics, "stovepipe-queuehealthmetrics")
-	require.True(t, ok)
 	otherRegistry, err := newTopicRegistry(nil, "other-worker")
 	require.NoError(t, err)
-	second, ok := otherRegistry.SubscriptionConfig(stovepipemq.TopicKeyQueueHealthMetrics, "stovepipe-queuehealthmetrics")
-	require.True(t, ok)
-	assert.Equal(t, first.ConsumerGroup, second.ConsumerGroup)
-	assert.NotEqual(t, first.SubscriberName, second.SubscriberName)
-	assert.Zero(t, first.Retry.MaxAttempts)
-	assert.False(t, first.DLQ.Enabled)
-	assert.Equal(t, 1, first.BatchSize)
+	for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyIssueAgeMetrics} {
+		t.Run(key.String(), func(t *testing.T) {
+			assert.Contains(t, topicKeys(primary), key)
+			name, ok := registry.TopicName(key)
+			require.True(t, ok)
+			assert.Equal(t, key.String(), name)
+
+			group := "stovepipe-" + key.String()
+			first, ok := registry.SubscriptionConfig(key, group)
+			require.True(t, ok)
+			second, ok := otherRegistry.SubscriptionConfig(key, group)
+			require.True(t, ok)
+			assert.Equal(t, first.ConsumerGroup, second.ConsumerGroup)
+			assert.NotEqual(t, first.SubscriberName, second.SubscriberName)
+			assert.Zero(t, first.Retry.MaxAttempts)
+			assert.False(t, first.DLQ.Enabled)
+			assert.Equal(t, 1, first.BatchSize)
+		})
+	}
 }
 
 func TestSeedPeriodicMetricsReturnsWhenQueuePublishStalls(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		queue := queuemock.NewMockQueue(ctrl)
-		publisher := queuemock.NewMockPublisher(ctrl)
-		queue.EXPECT().Publisher().Return(publisher)
-		publisher.EXPECT().Publish(gomock.Any(), "queuehealthmetrics", gomock.Any()).
-			DoAndReturn(func(ctx context.Context, _ string, _ entityqueue.Message) error {
-				<-ctx.Done()
-				return ctx.Err()
-			})
-		registry, err := newTopicRegistry(queue, "subscriber")
-		require.NoError(t, err)
+	for _, topic := range []string{"queuehealthmetrics", "issueagemetrics"} {
+		t.Run(topic, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctrl := gomock.NewController(t)
+				queue := queuemock.NewMockQueue(ctrl)
+				publisher := queuemock.NewMockPublisher(ctrl)
+				calls := 1
+				if topic == "issueagemetrics" {
+					calls++
+					publisher.EXPECT().Publish(gomock.Any(), "queuehealthmetrics", gomock.Any()).Return(nil)
+				}
+				queue.EXPECT().Publisher().Return(publisher).Times(calls)
+				publisher.EXPECT().Publish(gomock.Any(), topic, gomock.Any()).
+					DoAndReturn(func(ctx context.Context, _ string, _ entityqueue.Message) error {
+						<-ctx.Done()
+						return ctx.Err()
+					})
+				registry, err := newTopicRegistry(queue, "subscriber")
+				require.NoError(t, err)
 
-		require.ErrorIs(t, seedPeriodicMetrics(context.Background(), registry, []string{"monorepo/main"}), context.DeadlineExceeded)
-	})
+				require.ErrorIs(t, seedPeriodicMetrics(context.Background(), registry, []string{"monorepo/main"}), context.DeadlineExceeded)
+			})
+		})
+	}
 }
 
 func TestFixRegistration(t *testing.T) {
@@ -402,4 +410,26 @@ func TestFakeSourceControlFactorySharesPromotionPerQueue(t *testing.T) {
 	current, err = other.PromotionRef(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, current)
+}
+
+func TestSeedPeriodicMetricsSchedulesBothTasksForEveryQueue(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	queue := queuemock.NewMockQueue(ctrl)
+	publisher := queuemock.NewMockPublisher(ctrl)
+	queue.EXPECT().Publisher().Return(publisher).Times(4)
+	for _, topic := range []string{"queuehealthmetrics", "issueagemetrics"} {
+		for _, tenant := range []string{"first-queue", "second-queue"} {
+			publisher.EXPECT().Publish(gomock.Any(), topic, gomock.Any()).
+				DoAndReturn(func(_ context.Context, _ string, message entityqueue.Message) error {
+					assert.Equal(t, tenant, message.Tenant)
+					assert.Equal(t, tenant, message.PartitionKey)
+					assert.Equal(t, topic, message.ID)
+					return nil
+				})
+		}
+	}
+	registry, err := newTopicRegistry(queue, "subscriber")
+	require.NoError(t, err)
+
+	require.NoError(t, seedPeriodicMetrics(context.Background(), registry, []string{"first-queue", "second-queue"}))
 }
