@@ -31,6 +31,8 @@ Tests use **zero `time.Sleep` calls**. Instead, they use the subscriber's `OnSig
 | `SignalDeliveryCheck` | A partition was checked for deliverable messages (including watermark advancement) |
 | `SignalPartitionUpdate` | Partition ownership was evaluated (discovery, rebalance, lease renewal) |
 
+Emission never blocks: a signal is dropped while the channel is full, so a received signal means at least one such event completed since the channel was last drained.
+
 Signal names describe behavioral concerns, not implementation details, so they remain stable across internal refactors.
 
 ### Test helpers

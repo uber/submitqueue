@@ -121,8 +121,7 @@ type subscriber struct {
 	subscriptions map[string]*subscription
 	subMu         sync.Mutex
 
-	// OnSignal receives typed lifecycle signals. Nil in production.
-	// Consumers filter by signal type to wait for specific events.
+	// OnSignal receives typed lifecycle signals. Nil in production; see emitSignal.
 	OnSignal chan HookSignal
 }
 
@@ -455,12 +454,14 @@ func NewSubscriber(logger *zap.SugaredLogger, scope tally.Scope, messageStore me
 	}
 }
 
-// emitSignal sends a signal on OnSignal if set. Blocks until the signal is
-// received, allowing tests to synchronize by controlling when signals are drained.
-// Production code does not set OnSignal, so this is a no-op outside tests.
+// emitSignal drops sig while OnSignal is full: an unread hook must never stall
+// a worker or the supervisor, so a receiver learns "at least one", not "every".
 func (s *subscriber) emitSignal(sig HookSignal) {
 	if ch := s.OnSignal; ch != nil {
-		ch <- sig
+		select {
+		case ch <- sig:
+		default:
+		}
 	}
 }
 
