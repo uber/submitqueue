@@ -464,6 +464,22 @@ func (m *consumer) processDelivery(ctx context.Context, controller Controller, d
 		// carried structure.
 		controllerFailure := errs.Attribution(err)
 
+		var deadline errs.RetryDeadline
+		if errs.IsRetryable(err) && errors.As(err, &deadline) {
+			if now, retryAt := time.Now().UnixMilli(), deadline.RetryAtMs(); retryAt > now {
+				delayMs := retryAt - now
+				postponeOp := metrics.Begin(controllerScope, "postpone", metrics.StorageLatencyBuckets, metrics.TagsFromContext(ctx)...)
+				postponeErr := delivery.Postpone(ctx, delayMs)
+				postponeOp.Complete(postponeErr)
+				if postponeErr != nil {
+					m.logger.Errorw("failed to postpone dependency cooldown", "controller", controller.Name(), "message_id", msg.ID, "error", postponeErr)
+				} else {
+					m.logger.Warnw("dependency cooldown, postponed delivery", "controller", controller.Name(), "message_id", msg.ID, "delay_ms", delayMs, "error", err)
+				}
+				return
+			}
+		}
+
 		// Check if the error is non-retryable (poison pill message)
 		if !errs.IsRetryable(err) {
 			rejectLog := m.logger.Errorw

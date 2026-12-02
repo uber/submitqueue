@@ -1,0 +1,12 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "go_default_library",
+    srcs = ["github.go"],
+    importpath = "github.com/uber/submitqueue/platform/errs/github",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//platform/errs:go_default_library",
+        "//platform/githubapi:go_default_library",
+    ],
+)

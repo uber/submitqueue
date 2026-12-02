@@ -25,6 +25,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "consumer_test.go",
+        "cooldown_test.go",
         "registry_test.go",
     ],
     embed = [":go_default_library"],
