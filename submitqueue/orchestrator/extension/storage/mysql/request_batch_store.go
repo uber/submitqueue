@@ -70,7 +70,7 @@ func (s *requestBatchStore) GetByRequestID(ctx context.Context, requestID string
 
 func (s *requestBatchStore) Create(ctx context.Context, association entity.RequestBatch) (retErr error) {
 	op := metrics.Begin(s.scope, "create", metrics.StorageLatencyBuckets)
-	defer func() { op.Complete(retErr) }()
+	defer func() { storage.CompleteCreateMetricsOp(op, retErr) }()
 
 	_, err := s.db.ExecContext(ctx,
 		"INSERT INTO request_batch (queue, request_id, batch_id, version) VALUES (?, ?, ?, ?)",

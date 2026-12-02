@@ -44,7 +44,7 @@ func NewSignatureStore(db *sql.DB, scope tally.Scope, queue string) tango.Signat
 // Create inserts a signature. Returns ErrAlreadyExists if the batch already has one.
 func (s *signatureStore) Create(ctx context.Context, signature tango.TargetSignature) (retErr error) {
 	op := metrics.Begin(s.scope, "create", metrics.StorageLatencyBuckets)
-	defer func() { op.Complete(retErr) }()
+	defer func() { storage.CompleteCreateMetricsOp(op, retErr) }()
 
 	if signature.Queue != s.queue {
 		return fmt.Errorf("target signature batch_id=%s queue %q does not match the store's bound queue %q", signature.BatchID, signature.Queue, s.queue)

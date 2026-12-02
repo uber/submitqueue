@@ -73,7 +73,7 @@ func (s *speculationPathSetStore) Get(ctx context.Context, head string) (ret ent
 // Create stores a head's first path set. Returns ErrAlreadyExists if the head already has one.
 func (s *speculationPathSetStore) Create(ctx context.Context, set entity.SpeculationPathSet) (retErr error) {
 	op := metrics.Begin(s.scope, "create", metrics.StorageLatencyBuckets)
-	defer func() { op.Complete(retErr) }()
+	defer func() { storage.CompleteCreateMetricsOp(op, retErr) }()
 
 	if set.Queue != s.queue {
 		return fmt.Errorf("speculation path set head=%s queue %q does not match the store's bound queue %q", set.Head, set.Queue, s.queue)
