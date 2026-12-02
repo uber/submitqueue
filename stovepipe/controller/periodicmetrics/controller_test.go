@@ -28,14 +28,19 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
+	periodicmetricsmock "github.com/uber/submitqueue/stovepipe/controller/periodicmetrics/mock"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
-	"github.com/uber/submitqueue/stovepipe/entity"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
 
-func TestTaskReusesDeliveryAtMinuteCadence(t *testing.T) {
+const (
+	_testNowMs = int64(1_700_000_000_123)
+	_testQueue = "example-queue"
+)
+
+func TestControllerReusesDeliveryAtMinuteCadence(t *testing.T) {
 	for _, tt := range []struct {
 		name           string
 		elapsed        time.Duration
@@ -48,17 +53,15 @@ func TestTaskReusesDeliveryAtMinuteCadence(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
-			observerController, mocks, scope := newTestController(t, ctrl)
+			metricsTask := periodicmetricsmock.NewMockTask(ctrl)
 			core, logs := observer.New(zap.ErrorLevel)
-			worker := NewTask(zap.New(core).Sugar(), observerController, stovepipemq.TopicKeyPeriodicMetrics, "metrics-workers").(*task)
+			worker := NewController(zap.New(core).Sugar(), metricsTask, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers").(*controller)
 			now := time.UnixMilli(_testNowMs)
 			worker.now = func() time.Time { return now }
 			for range 2 {
-				mocks.stores.EXPECT().For(gomock.Any()).Return(mocks.store, nil)
-				mocks.store.EXPECT().GetQueueStore().Return(mocks.queueStore)
-				mocks.queueStore.EXPECT().Get(gomock.Any(), _testQueue).DoAndReturn(func(context.Context, string) (entity.Queue, error) {
+				metricsTask.EXPECT().Observe(gomock.Any(), _testQueue).DoAndReturn(func(context.Context, string) error {
 					now = now.Add(tt.elapsed)
-					return entity.Queue{}, tt.observationErr
+					return tt.observationErr
 				})
 				delivery := metricsDelivery(t, ctrl)
 				delivery.EXPECT().Hold(tt.wantDelay.Milliseconds())
@@ -67,48 +70,76 @@ func TestTaskReusesDeliveryAtMinuteCadence(t *testing.T) {
 			if tt.observationErr != nil {
 				assert.Equal(t, 2, logs.Len())
 			} else {
-				assert.EqualValues(t, 2, scope.Snapshot().Counters()[_counterPrefix+"observed"+_queueTagSuffix].Value())
+				assert.Zero(t, logs.Len())
 			}
 		})
 	}
 }
 
-func TestTaskObservationTimeoutKeepsRecurringTask(t *testing.T) {
+func TestControllerObservationTimeoutKeepsRecurringTask(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		observerController, mocks, _ := newTestController(t, ctrl)
-		mocks.stores.EXPECT().For(gomock.Any()).Return(mocks.store, nil)
-		mocks.store.EXPECT().GetQueueStore().Return(mocks.queueStore)
-		mocks.queueStore.EXPECT().Get(gomock.Any(), _testQueue).DoAndReturn(func(ctx context.Context, _ string) (entity.Queue, error) {
+		metricsTask := periodicmetricsmock.NewMockTask(ctrl)
+		metricsTask.EXPECT().Observe(gomock.Any(), _testQueue).DoAndReturn(func(ctx context.Context, _ string) error {
 			<-ctx.Done()
 			assert.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
-			return entity.Queue{}, ctx.Err()
+			return ctx.Err()
 		})
 		delivery := metricsDelivery(t, ctrl)
 		delivery.EXPECT().Hold(int64(15_000))
-		worker := NewTask(zap.NewNop().Sugar(), observerController, stovepipemq.TopicKeyPeriodicMetrics, "metrics-workers")
+		worker := NewController(zap.NewNop().Sugar(), metricsTask, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers")
 		started := time.Now()
 		require.NoError(t, worker.Process(context.Background(), delivery))
 		assert.Equal(t, 45*time.Second, time.Since(started))
 	})
 }
 
-func TestTaskShutdownPreservesDelivery(t *testing.T) {
+func TestControllerShutdownPreservesDelivery(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	observerController, mocks, _ := newTestController(t, ctrl)
+	metricsTask := periodicmetricsmock.NewMockTask(ctrl)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	mocks.stores.EXPECT().For(gomock.Any()).Return(mocks.store, nil)
-	mocks.store.EXPECT().GetQueueStore().Return(mocks.queueStore)
-	mocks.queueStore.EXPECT().Get(gomock.Any(), _testQueue).DoAndReturn(func(context.Context, string) (entity.Queue, error) {
+	metricsTask.EXPECT().Observe(gomock.Any(), _testQueue).DoAndReturn(func(context.Context, string) error {
 		cancel()
-		return entity.Queue{}, ctx.Err()
+		return ctx.Err()
 	})
-	worker := NewTask(zap.NewNop().Sugar(), observerController, stovepipemq.TopicKeyPeriodicMetrics, "metrics-workers")
+	worker := NewController(zap.NewNop().Sugar(), metricsTask, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers")
 	require.ErrorIs(t, worker.Process(ctx, metricsDelivery(t, ctrl)), context.Canceled)
 }
 
-func TestTaskRejectsInvalidPayload(t *testing.T) {
+func TestControllerInstancesRunTasksIndependently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		slowTask := periodicmetricsmock.NewMockTask(ctrl)
+		fastTask := periodicmetricsmock.NewMockTask(ctrl)
+		slowStarted := make(chan struct{})
+		slowTask.EXPECT().Observe(gomock.Any(), _testQueue).
+			DoAndReturn(func(ctx context.Context, _ string) error {
+				close(slowStarted)
+				<-ctx.Done()
+				return ctx.Err()
+			})
+		fastTask.EXPECT().Observe(gomock.Any(), _testQueue).Return(nil)
+		slowDelivery := metricsDelivery(t, ctrl)
+		slowDelivery.EXPECT().Hold(int64(15_000))
+		fastDelivery := metricsDelivery(t, ctrl)
+		fastDelivery.EXPECT().Hold(int64(60_000))
+
+		slow := NewController(zap.NewNop().Sugar(), slowTask, stovepipemq.TopicKeyQueueHealthMetrics, "slow-metrics")
+		fast := NewController(zap.NewNop().Sugar(), fastTask, consumer.TopicKey("other-metrics"), "fast-metrics")
+		done := make(chan error)
+		go func() { done <- slow.Process(context.Background(), slowDelivery) }()
+		<-slowStarted
+
+		started := time.Now()
+		require.NoError(t, fast.Process(context.Background(), fastDelivery))
+		assert.Zero(t, time.Since(started))
+		require.NoError(t, <-done)
+		assert.Equal(t, 45*time.Second, time.Since(started))
+	})
+}
+
+func TestControllerRejectsInvalidPayload(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		payload []byte
@@ -119,10 +150,10 @@ func TestTaskRejectsInvalidPayload(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
-			observerController, _, _ := newTestController(t, ctrl)
+			metricsTask := periodicmetricsmock.NewMockTask(ctrl)
 			delivery := consumermock.NewMockDelivery(ctrl)
 			delivery.EXPECT().Message().Return(entityqueue.Message{Tenant: _testQueue, Payload: tt.payload})
-			worker := NewTask(zap.NewNop().Sugar(), observerController, stovepipemq.TopicKeyPeriodicMetrics, "metrics-workers")
+			worker := NewController(zap.NewNop().Sugar(), metricsTask, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers")
 			require.Error(t, worker.Process(context.Background(), delivery))
 		})
 	}
@@ -134,22 +165,22 @@ func TestScheduleSharesTaskIdentityAcrossReplicas(t *testing.T) {
 	publisher := queuemock.NewMockPublisher(ctrl)
 	queue.EXPECT().Publisher().Return(publisher).Times(3)
 	var messages []entityqueue.Message
-	publisher.EXPECT().Publish(gomock.Any(), "periodicmetrics", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, message entityqueue.Message) error {
+	publisher.EXPECT().Publish(gomock.Any(), "queuehealthmetrics", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, message entityqueue.Message) error {
 		messages = append(messages, message)
 		return nil
 	}).Times(3)
 	longQueue := strings.Repeat("q", 255)
 	for _, name := range []string{longQueue, longQueue, _testQueue} {
-		registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: stovepipemq.TopicKeyPeriodicMetrics, Name: "periodicmetrics", Queue: queue}})
+		registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: stovepipemq.TopicKeyQueueHealthMetrics, Name: "queuehealthmetrics", Queue: queue}})
 		require.NoError(t, err)
-		require.NoError(t, Schedule(context.Background(), registry, stovepipemq.TopicKeyPeriodicMetrics, name))
+		require.NoError(t, Schedule(context.Background(), registry, stovepipemq.TopicKeyQueueHealthMetrics, name))
 	}
 	assert.Equal(t, messages[0].ID, messages[1].ID)
 	assert.Equal(t, messages[0].PartitionKey, messages[1].PartitionKey)
 	assert.Equal(t, messages[0].Tenant, messages[1].Tenant)
 	assert.NotEqual(t, messages[0].Tenant, messages[2].Tenant)
 	for _, message := range messages {
-		assert.NotEmpty(t, message.ID)
+		assert.Equal(t, "queuehealthmetrics", message.ID)
 		assert.LessOrEqual(t, len(message.ID), 255)
 		request := &stovepipemq.PeriodicMetrics{}
 		require.NoError(t, stovepipemq.Unmarshal(message.Payload, request))
@@ -164,11 +195,11 @@ func TestSchedulePublicationFailure(t *testing.T) {
 	publisher := queuemock.NewMockPublisher(ctrl)
 	queue.EXPECT().Publisher().Return(publisher)
 	publishErr := errors.New("unavailable")
-	publisher.EXPECT().Publish(gomock.Any(), "periodicmetrics", gomock.Any()).Return(publishErr)
-	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: stovepipemq.TopicKeyPeriodicMetrics, Name: "periodicmetrics", Queue: queue}})
+	publisher.EXPECT().Publish(gomock.Any(), "queuehealthmetrics", gomock.Any()).Return(publishErr)
+	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: stovepipemq.TopicKeyQueueHealthMetrics, Name: "queuehealthmetrics", Queue: queue}})
 	require.NoError(t, err)
-	require.ErrorIs(t, Schedule(context.Background(), registry, stovepipemq.TopicKeyPeriodicMetrics, _testQueue), publishErr)
-	require.Error(t, Schedule(context.Background(), registry, stovepipemq.TopicKeyPeriodicMetrics, ""))
+	require.ErrorIs(t, Schedule(context.Background(), registry, stovepipemq.TopicKeyQueueHealthMetrics, _testQueue), publishErr)
+	require.Error(t, Schedule(context.Background(), registry, stovepipemq.TopicKeyQueueHealthMetrics, ""))
 }
 
 func metricsDelivery(t *testing.T, ctrl *gomock.Controller) *consumermock.MockDelivery {

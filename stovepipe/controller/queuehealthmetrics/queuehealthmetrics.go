@@ -12,10 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package periodicmetrics samples last-green and ref-head health even when the
-// pipeline is idle. Gauges use Unix seconds or elapsed seconds and are tagged by
-// queue. A ref-head lookup failure leaves the last-green gauges available.
-package periodicmetrics
+// Package queuehealthmetrics implements the last-green/ref-head collection task.
+// Gauges use Unix seconds or elapsed seconds and are tagged by queue.
+// A ref-head lookup failure leaves the last-green gauges available.
+package queuehealthmetrics
 
 import (
 	"context"
@@ -24,30 +24,26 @@ import (
 
 	tally "github.com/uber-go/tally"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
 
-const _metricsName = "periodicmetrics"
+const _metricsName = "queuehealthmetrics"
 
-// Controller samples queue health independently of pipeline traffic.
-type Controller interface {
-	Observe(ctx context.Context, queue string) error
-}
-
-type controller struct {
+type task struct {
 	scope          tally.Scope
 	stores         storage.Factory
 	sourceControls sourcecontrol.Factory
 	now            func() time.Time
 }
 
-func New(
+func NewTask(
 	scope tally.Scope,
 	stores storage.Factory,
 	sourceControls sourcecontrol.Factory,
-) Controller {
-	return &controller{
+) periodicmetrics.Task {
+	return &task{
 		scope:          scope,
 		stores:         stores,
 		sourceControls: sourceControls,
@@ -55,7 +51,7 @@ func New(
 	}
 }
 
-func (c *controller) Observe(ctx context.Context, queue string) error {
+func (c *task) Observe(ctx context.Context, queue string) error {
 	if queue == "" {
 		return fmt.Errorf("cannot observe an unnamed queue")
 	}
@@ -68,7 +64,7 @@ func (c *controller) Observe(ctx context.Context, queue string) error {
 	return nil
 }
 
-func (c *controller) observeQueue(ctx context.Context, queue string) error {
+func (c *task) observeQueue(ctx context.Context, queue string) error {
 	queueTag := metrics.NewTag("queue", queue)
 
 	store, err := c.stores.For(storage.Config{QueueName: queue})
@@ -103,7 +99,7 @@ func (c *controller) observeQueue(ctx context.Context, queue string) error {
 	return c.observeRefHead(ctx, sourceControl, queue, lastGreen)
 }
 
-func (c *controller) observeLastGreen(
+func (c *task) observeLastGreen(
 	ctx context.Context,
 	sourceControl sourcecontrol.SourceControl,
 	queue string,
@@ -137,7 +133,7 @@ func (c *controller) observeLastGreen(
 	return createdAt, nil
 }
 
-func (c *controller) observeRefHead(
+func (c *task) observeRefHead(
 	ctx context.Context,
 	sourceControl sourcecontrol.SourceControl,
 	queue string,

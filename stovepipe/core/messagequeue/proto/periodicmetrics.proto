@@ -23,10 +23,11 @@ option java_multiple_files = true;
 option java_outer_classname = "PeriodicMetricsProto";
 option java_package = "com.uber.submitqueue.stovepipe.messagequeue";
 
-// PeriodicMetrics identifies a recurring queue-health observation.
+// PeriodicMetrics triggers a registered metrics task for a queue.
+// The carrying topic selects the task; the payload is shared scheduling data.
 message PeriodicMetrics {
-    option (uber.base.messagequeue.topic_keys) = "periodicmetrics";
+    option (uber.base.messagequeue.topic_keys) = "queuehealthmetrics";
 
-    // queue_name is the queue whose health is sampled.
+    // queue_name is the queue whose metrics are sampled.
     string queue_name = 1;
 }

@@ -124,7 +124,7 @@ func TestValidationStagesHaveRecovery(t *testing.T) {
 	_, primary, deadLetter := registeredControllers(t)
 	recoveryKeys := topicKeys(deadLetter)
 	for _, controller := range primary {
-		if controller.TopicKey() == stovepipemq.TopicKeyPeriodicMetrics {
+		if controller.TopicKey() == stovepipemq.TopicKeyQueueHealthMetrics {
 			continue
 		}
 		t.Run(controller.Name(), func(t *testing.T) {
@@ -135,12 +135,22 @@ func TestValidationStagesHaveRecovery(t *testing.T) {
 
 func TestMetricsWorkersShareRecurringTask(t *testing.T) {
 	registry, primary, _ := registeredControllers(t)
-	assert.Contains(t, topicKeys(primary), stovepipemq.TopicKeyPeriodicMetrics)
-	first, ok := registry.SubscriptionConfig(stovepipemq.TopicKeyPeriodicMetrics, "stovepipe-periodicmetrics")
+	assert.Contains(t, topicKeys(primary), stovepipemq.TopicKeyQueueHealthMetrics)
+	topic, ok := registry.TopicName(stovepipemq.TopicKeyQueueHealthMetrics)
+	require.True(t, ok)
+	assert.Equal(t, "queuehealthmetrics", topic)
+
+	for _, controller := range primary {
+		if controller.TopicKey() == stovepipemq.TopicKeyQueueHealthMetrics {
+			assert.Equal(t, "queuehealthmetrics", controller.Name())
+		}
+	}
+
+	first, ok := registry.SubscriptionConfig(stovepipemq.TopicKeyQueueHealthMetrics, "stovepipe-queuehealthmetrics")
 	require.True(t, ok)
 	otherRegistry, err := newTopicRegistry(nil, "other-worker")
 	require.NoError(t, err)
-	second, ok := otherRegistry.SubscriptionConfig(stovepipemq.TopicKeyPeriodicMetrics, "stovepipe-periodicmetrics")
+	second, ok := otherRegistry.SubscriptionConfig(stovepipemq.TopicKeyQueueHealthMetrics, "stovepipe-queuehealthmetrics")
 	require.True(t, ok)
 	assert.Equal(t, first.ConsumerGroup, second.ConsumerGroup)
 	assert.NotEqual(t, first.SubscriberName, second.SubscriberName)
@@ -155,7 +165,7 @@ func TestSeedPeriodicMetricsReturnsWhenQueuePublishStalls(t *testing.T) {
 		queue := queuemock.NewMockQueue(ctrl)
 		publisher := queuemock.NewMockPublisher(ctrl)
 		queue.EXPECT().Publisher().Return(publisher)
-		publisher.EXPECT().Publish(gomock.Any(), "periodicmetrics", gomock.Any()).
+		publisher.EXPECT().Publish(gomock.Any(), "queuehealthmetrics", gomock.Any()).
 			DoAndReturn(func(ctx context.Context, _ string, _ entityqueue.Message) error {
 				<-ctx.Done()
 				return ctx.Err()
