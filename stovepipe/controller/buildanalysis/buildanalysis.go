@@ -240,7 +240,9 @@ func (c *Controller) retainCompletedAnalysis(ctx context.Context, store storage.
 			return persistErr
 		}
 		if err != nil {
-			return errors.Join(persistErr, fmt.Errorf("reload completed analysis history: %w", err))
+			// Until the reload succeeds, the write outcome is unknown. Classify the
+			// reload failure and keep the original write error for diagnosis.
+			return fmt.Errorf("reload completed analysis history after persistence failure (%v): %w", persistErr, err)
 		}
 	}
 	if err != nil {
