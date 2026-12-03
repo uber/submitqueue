@@ -149,6 +149,7 @@ go_test(
         "//platform/errs:go_default_library",
         "//platform/extension/consumergate:go_default_library",
         "//platform/extension/consumergate/mock:go_default_library",
+        "//platform/git/exec:go_default_library",
         "//platform/git/exectest:go_default_library",
         "//platform/git/repo:go_default_library",
         "//platform/githubactions:go_default_library",
