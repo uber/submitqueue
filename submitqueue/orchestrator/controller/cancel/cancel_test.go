@@ -37,16 +37,6 @@ import (
 	"go.uber.org/zap/zaptest"
 )
 
-// newQueueBatchStateStore returns a QueueBatchStateStore mock that accepts any
-// membership-record write; cancel never lists record buckets.
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
-}
-
 func newQueueBatchStateStore(ctrl *gomock.Controller) *storagemock.MockQueueBatchStateStore {
 	s := storagemock.NewMockQueueBatchStateStore(ctrl)
 	s.EXPECT().Put(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
@@ -91,7 +81,10 @@ func newRegistry(t *testing.T, ctrl *gomock.Controller) (consumer.TopicRegistry,
 }
 
 func newController(t *testing.T, store orchstorage.Storage, registry consumer.TopicRegistry) *Controller {
-	return NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, staticStorageFactory{store: store}, registry, topickey.TopicKeyCancel, "orchestrator-cancel")
+	storageFactory := orchstoragemock.NewMockFactory(gomock.NewController(t))
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	return NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, registry, topickey.TopicKeyCancel, "orchestrator-cancel")
 }
 
 func newDelivery(t *testing.T, ctrl *gomock.Controller, payload []byte, partitionKey string) consumer.Delivery {
@@ -171,6 +164,48 @@ func TestProcess_AlreadyTerminal_NoOp(t *testing.T) {
 	controller := newController(t, store, registry)
 	err := controller.Process(context.Background(), newDelivery(t, ctrl, cancelPayload(t, "1", ""), "1"))
 	require.NoError(t, err)
+}
+
+func TestProcess_AlreadyCancelled_ResendsTerminalLog(t *testing.T) {
+	tests := []struct {
+		name         string
+		reason       string
+		wantMetadata map[string]string
+	}{
+		{name: "with the cancel reason", reason: "user asked", wantMetadata: map[string]string{"reason": "user asked", entity.RequestLogMetadataKeyResent: "true"}},
+		{name: "without a reason", wantMetadata: map[string]string{entity.RequestLogMetadataKeyResent: "true"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			registry, pub := newRegistry(t, ctrl)
+			var logs []entity.RequestLog
+			pub.EXPECT().Publish(gomock.Any(), "log", gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ string, msg entityqueue.Message) error {
+					logEntry, err := sqmq.UnmarshalRequestLog(msg.Payload)
+					require.NoError(t, err)
+					logs = append(logs, logEntry)
+					return nil
+				},
+			)
+
+			reqStore := storagemock.NewMockRequestStore(ctrl)
+			reqStore.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{
+				ID: "1", Queue: "q", State: entity.RequestStateCancelled, Version: 5,
+			}, nil)
+			store := orchstoragemock.NewMockStorage(ctrl)
+			store.EXPECT().GetQueueBatchStateStore().Return(newQueueBatchStateStore(ctrl)).AnyTimes()
+			store.EXPECT().GetRequestStore().Return(reqStore).AnyTimes()
+
+			controller := newController(t, store, registry)
+			require.NoError(t, controller.Process(context.Background(), newDelivery(t, ctrl, cancelPayload(t, "1", tt.reason), "1")))
+
+			require.Len(t, logs, 1)
+			assert.Equal(t, entity.RequestStatusCancelled, logs[0].Status)
+			assert.Equal(t, int32(5), logs[0].RequestVersion)
+			assert.Equal(t, tt.wantMetadata, logs[0].Metadata)
+		})
+	}
 }
 
 func TestProcess_RequestNotFound_Retryable(t *testing.T) {

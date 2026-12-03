@@ -38,17 +38,8 @@ import (
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
 )
-
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
-}
 
 func batchIDPayload(t *testing.T, id, queue string) []byte {
 	payload, err := sqmq.MarshalID(sqmq.TopicKeyLand, id, queue)
@@ -86,10 +77,13 @@ func newDelivery(t *testing.T, ctrl *gomock.Controller, batchID, partitionKey st
 }
 
 func newController(t *testing.T, store *orchstoragemock.MockStorage, registry consumer.TopicRegistry) *Controller {
+	storageFactory := orchstoragemock.NewMockFactory(gomock.NewController(t))
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
 	return NewController(
 		zaptest.NewLogger(t).Sugar(),
 		tally.NoopScope,
-		staticStorageFactory{store: store},
+		storageFactory,
 		registry,
 		runwaymq.TopicKeyMerge,
 		topickey.TopicKeyLand,

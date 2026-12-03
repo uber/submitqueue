@@ -90,7 +90,8 @@ func newFixture(t *testing.T) *fixture {
 		logs:         map[string]entity.RequestLog{},
 		failures:     map[string]error{},
 	}
-	analysis := requestlog.NewRequestEventLog(f.request, entity.RequestEventBuildAnalysisCompleted, f.request.TerminalBuildID, nil)
+	analysis := requestlog.NewRequestEventLog(f.request, entity.RequestEventBuildAnalysisCompleted, f.request.TerminalBuildID,
+		map[string]string{requestlog.MetadataKeyValidationComplete: "true"})
 	f.logs[analysis.ID] = analysis
 	stores := storagemock.NewMockFactory(ctrl)
 	store := storagemock.NewMockStorage(ctrl)
@@ -191,7 +192,8 @@ func newFixture(t *testing.T) *fixture {
 	reverse.EXPECT().Create(gomock.Any(), "7", gomock.Any()).DoAndReturn(f.retainAttribution(f.reverse, "reverse/create")).AnyTimes()
 	requestLogMaterializer := requestlogmock.NewMockMaterializer(ctrl)
 	requestLogMaterializer.EXPECT().PersistLog(gomock.Any(), store, gomock.Any()).DoAndReturn(func(_ context.Context, _ storage.Storage, log entity.RequestLog) error {
-		if log.Event == entity.RequestEventProjectFactsRecorded || log.Event == entity.RequestEventProjectAnalysisCompleted {
+		validationComplete := f.logs[analysis.ID].Metadata[requestlog.MetadataKeyValidationComplete] == "true"
+		if validationComplete && (log.Event == entity.RequestEventProjectFactsRecorded || log.Event == entity.RequestEventProjectAnalysisCompleted) {
 			for _, status := range f.projectStatuses {
 				_, exists := f.facts[status.ProjectInfo.Name]
 				require.True(t, exists)
@@ -535,6 +537,65 @@ func TestProcessRequiresFinalAnalysis(t *testing.T) {
 			require.Empty(t, f.records)
 		})
 	}
+}
+
+func TestProcessSkipsProjectResultsForIncompleteValidation(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		metadata map[string]string
+	}{
+		{name: "incomplete", metadata: map[string]string{requestlog.MetadataKeyValidationComplete: "false"}},
+		{name: "unknown", metadata: map[string]string{requestlog.MetadataKeyValidationComplete: "unknown"}},
+		{name: "missing metadata"},
+	} {
+		for _, state := range []entity.RequestState{entity.RequestStateFailed, entity.RequestStateSucceeded} {
+			t.Run(test.name+"/"+string(state), func(t *testing.T) {
+				f := newFixture(t)
+				f.request.State = state
+				analysis := requestlog.NewRequestEventLog(f.request, entity.RequestEventBuildAnalysisCompleted, f.request.TerminalBuildID, test.metadata)
+				f.logs[analysis.ID] = analysis
+				f.failures["attributer/for"] = assert.AnError
+				f.failures["resolver/for"] = assert.AnError
+
+				require.NoError(t, f.deliver(context.Background(), f.message(t)))
+				require.Zero(t, f.attributerCalls)
+				require.Zero(t, f.resolverCalls)
+				require.Empty(t, f.source)
+				require.Empty(t, f.reverse)
+				require.Empty(t, f.facts)
+				require.Empty(t, f.indexes)
+				require.Equal(t, f.completion(), f.logs[f.completion().ID])
+				require.NotContains(t, f.logs, requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectIssuesRecorded, f.request.TerminalBuildID, nil).ID)
+				require.NotContains(t, f.logs, requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectFactsRecorded, "all", nil).ID)
+				require.Len(t, f.hookAttempts, 1)
+				require.Len(t, f.records, 1)
+
+				record := &stovepipemq.Record{}
+				require.NoError(t, stovepipemq.Unmarshal(f.records[0].Payload, record))
+				require.Equal(t, f.request.ID, record.GetId())
+				require.Equal(t, testQueue, record.GetQueueName())
+			})
+		}
+	}
+}
+
+func TestIncompleteValidationRetriesRepositoryRecording(t *testing.T) {
+	f := newFixture(t)
+	analysis := requestlog.NewRequestEventLog(f.request, entity.RequestEventBuildAnalysisCompleted, f.request.TerminalBuildID,
+		map[string]string{requestlog.MetadataKeyValidationComplete: "false"})
+	f.logs[analysis.ID] = analysis
+	f.failures["record/publish"] = assert.AnError
+
+	require.ErrorIs(t, f.deliver(context.Background(), f.message(t)), assert.AnError)
+	require.Equal(t, f.completion(), f.logs[f.completion().ID])
+	require.Empty(t, f.records)
+
+	require.NoError(t, f.deliver(context.Background(), f.message(t)))
+	require.Zero(t, f.attributerCalls)
+	require.Zero(t, f.resolverCalls)
+	require.Empty(t, f.facts)
+	require.Empty(t, f.source)
+	require.Len(t, f.records, 1)
 }
 
 func TestProcessRejectsInvalidProviderOutput(t *testing.T) {

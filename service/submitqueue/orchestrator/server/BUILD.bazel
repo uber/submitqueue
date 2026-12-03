@@ -40,6 +40,7 @@ go_library(
         "//platform/githubactions:go_default_library",
         "//platform/http:go_default_library",
         "//platform/pipeline:go_default_library",
+        "//service/logging:go_default_library",
         "//service/messagequeue:go_default_library",
         "//service/submitqueue/core:go_default_library",
         "//submitqueue/core/changeset:go_default_library",
@@ -127,6 +128,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "config_test.go",
+        "http_mock_test.go",
         "main_test.go",
         "profiles_test.go",
         "queuepausegate_test.go",
@@ -158,6 +160,7 @@ go_test(
         "//submitqueue/extension/conflict/tango/tangoclient:go_default_library",
         "//submitqueue/extension/queuepause/fake:go_default_library",
         "//submitqueue/extension/speculation/scorer:go_default_library",
+        "//submitqueue/extension/speculation/scorer/mock:go_default_library",
         "//submitqueue/extension/speculation/speculator:go_default_library",
         "//submitqueue/extension/validator:go_default_library",
         "//submitqueue/orchestrator/extension/storage:go_default_library",

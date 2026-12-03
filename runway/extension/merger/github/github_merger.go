@@ -225,7 +225,7 @@ func (m *githubMerger) mergeStep(ctx context.Context, step *runwaymq.MergeStep) 
 	if len(pending) > 0 {
 		top := pending[len(pending)-1]
 		method := mergeMethods[m.resolveStrategy(step)]
-		m.logger.Infow("merging github stack",
+		m.logger.Debugw("merging github stack",
 			"step_id", step.GetStepId(),
 			"top_pull", top.ref.PRNumber,
 			"pull_count", len(pending),
@@ -335,6 +335,9 @@ func (m *githubMerger) checkPullMergeable(ctx context.Context, step *runwaymq.Me
 		pr, err = m.client.getPull(ctx, p.ref.PRNumber)
 		if err != nil {
 			return err
+		}
+		if pr.Head.SHA != p.ref.SHA {
+			return fmt.Errorf("%w: step %q: %s head moved from %s to %s", merger.ErrInvalidRequest, step.GetStepId(), p.ref.Label, p.ref.SHA, pr.Head.SHA)
 		}
 	}
 	if !*pr.Mergeable || pr.MergeableState == mergeableStateDirty {

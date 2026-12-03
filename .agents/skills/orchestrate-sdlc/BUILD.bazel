@@ -1,0 +1,15 @@
+filegroup(
+    name = "orchestrate-sdlc",
+    srcs = [
+        "SKILL.md",
+        "references/watch.md",
+        "references/workflow.md",
+        "//.agents/skills/orchestrate-sdlc/scripts:control-source",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+exports_files(
+    ["references/watch.md"],
+    visibility = [":__subpackages__"],
+)

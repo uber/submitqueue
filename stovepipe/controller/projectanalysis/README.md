@@ -4,11 +4,13 @@ Project analysis consumes request IDs after terminal build analysis has retained
 
 The controller materializes both directions of each issue/project association and records attribution completion before resolving project statuses and recording their facts and lookup entries. Each step retains its own event after its writes. Once both steps finish, the controller records `project_analysis_completed`, updates the request-summary completion timestamp, publishes `project.analysis.completed`, and queues repository recording. Project-fact and attribution events do not set that timestamp; attribution queries still require the successful attribution event.
 
+Only terminal build analysis that confirms complete validation runs the attribution and status providers. Incomplete or unknown coverage skips both providers and their result events, but still completes project analysis and queues repository recording.
+
 Retries adopt immutable facts and repair missing lookup entries. A completed request skips provider calls, repairs its summary if needed, and retries hook publication followed by the recording handoff. Empty results still record completion. Cancelled requests bypass project analysis; superseded requests require no work.
 
 ## Completion hook
 
-The `project.analysis.completed` payload contains only `queue` and `request_id`. Consumers resolve project counts from the request summary and project details from the retained facts and associations. Completion is published even when no projects are affected. Cancelled, superseded, abandoned, and incomplete analyses do not publish this hook.
+The `project.analysis.completed` payload contains only `queue` and `request_id`. Consumers resolve project counts from the request summary and project details from the retained facts and associations. Completion is published even when no projects are affected or incomplete validation skips project results. Cancelled, superseded, abandoned, and unfinished project analyses do not publish this hook.
 
 Publication follows the durable completion log and its summary projection, and precedes the recording handoff. The event ID hashes the queue/request identity and the timestamp comes from the retained completion log. A failed publication is retried without calling providers again. Delivery is at least once; consumers performing external side effects must durably deduplicate by event ID.
 

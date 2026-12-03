@@ -39,7 +39,10 @@ const (
 )
 
 func newDependencyAnalysisController(t *testing.T, store *orchstoragemock.MockStorage, registry consumer.TopicRegistry) consumer.Controller {
-	return NewDLQDependencyAnalysisController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store}, registry,
+	storageFactory := orchstoragemock.NewMockFactory(gomock.NewController(t))
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	return NewDLQDependencyAnalysisController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, registry,
 		TopicKey(topickey.TopicKeyDependencyAnalysis), dependencyAnalysisDLQGroup)
 }
 

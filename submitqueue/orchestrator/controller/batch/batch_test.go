@@ -30,7 +30,6 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
-	"github.com/uber/submitqueue/platform/extension/counter"
 	countermock "github.com/uber/submitqueue/platform/extension/counter/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
@@ -68,12 +67,6 @@ func storageFactoryFor(ctrl *gomock.Controller, store orchstorage.Storage) *orch
 	f.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
 	return f
 }
-
-// staticCounterFactory resolves every queue to the same counter, so tests can keep
-// setting expectations on one mock regardless of which queue the controller resolves.
-type staticCounterFactory struct{ counter counter.Counter }
-
-func (f staticCounterFactory) For(counter.Config) (counter.Counter, error) { return f.counter, nil }
 
 // testRequest returns a standard test request for batch tests.
 func testRequest() entity.Request {
@@ -123,7 +116,10 @@ func newTestController(t *testing.T, ctrl *gomock.Controller, cnt *countermock.M
 	mockPub := queuemock.NewMockPublisher(ctrl)
 	mockPub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).Return(handoffPublishErr).AnyTimes()
 
-	return NewController(logger, scope, newTestRegistry(t, mockPub, ctrl), staticCounterFactory{counter: cnt},
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(cnt, nil).AnyTimes()
+
+	return NewController(logger, scope, newTestRegistry(t, mockPub, ctrl), counterFactory,
 		storageFactoryFor(ctrl, mockStorage), topickey.TopicKeyBatch, "orchestrator-batch")
 }
 
@@ -222,9 +218,12 @@ func TestController_Process_StampsQueueOnHandoffPayload(t *testing.T) {
 	store.EXPECT().GetBatchStore().Return(batchStore).AnyTimes()
 	store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
 
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(newSequentialCounter(ctrl), nil).AnyTimes()
+
 	controller := NewController(
 		zaptest.NewLogger(t).Sugar(), tally.NoopScope, newTestRegistry(t, publisher, ctrl),
-		staticCounterFactory{counter: newSequentialCounter(ctrl)},
+		counterFactory,
 		storageFactoryFor(ctrl, store), topickey.TopicKeyBatch, "orchestrator-batch",
 	)
 
@@ -360,9 +359,12 @@ func TestController_Process_WritesBatchBeforeHandoff(t *testing.T) {
 	store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
 	store.EXPECT().GetBatchStore().Return(batchStore).AnyTimes()
 
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(cnt, nil).AnyTimes()
+
 	controller := NewController(
 		zaptest.NewLogger(t).Sugar(), tally.NoopScope, newTestRegistry(t, publisher, ctrl),
-		staticCounterFactory{counter: cnt}, storageFactoryFor(ctrl, store),
+		counterFactory, storageFactoryFor(ctrl, store),
 		topickey.TopicKeyBatch, "orchestrator-batch",
 	)
 
@@ -432,9 +434,12 @@ func TestController_Process_PublishesBatchingStatus(t *testing.T) {
 		},
 	).AnyTimes()
 
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(newSequentialCounter(ctrl), nil).AnyTimes()
+
 	controller := NewController(
 		zaptest.NewLogger(t).Sugar(), tally.NoopScope, newTestRegistry(t, publisher, ctrl),
-		staticCounterFactory{counter: newSequentialCounter(ctrl)},
+		counterFactory,
 		storageFactoryFor(ctrl, store), topickey.TopicKeyBatch, "orchestrator-batch",
 	)
 

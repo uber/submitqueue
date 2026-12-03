@@ -25,6 +25,7 @@ go_test(
         "//submitqueue/entity:go_default_library",
         "//submitqueue/gateway/core/request:go_default_library",
         "//submitqueue/gateway/extension/storage:go_default_library",
+        "//submitqueue/gateway/extension/storage/mock:go_default_library",
         "//submitqueue/gateway/extension/storage/mysql:go_default_library",
         "//submitqueue/orchestrator/core/request:go_default_library",
         "//test/testutil:go_default_library",
@@ -35,6 +36,7 @@ go_test(
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
+        "@org_uber_go_mock//gomock:go_default_library",
         "@org_uber_go_zap//:go_default_library",
     ],
 )

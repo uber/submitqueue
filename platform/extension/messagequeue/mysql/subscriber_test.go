@@ -1998,7 +1998,7 @@ func TestPartitionWorker_RunPollErrorLogging(t *testing.T) {
 		expectedLogError string
 	}{
 		{
-			name: "worker cancellation is informational",
+			name: "worker cancellation during stop is not an error",
 			pollError: func(ctx context.Context) error {
 				<-ctx.Done()
 				return ctx.Err()
@@ -2040,7 +2040,7 @@ func TestPartitionWorker_RunPollErrorLogging(t *testing.T) {
 				},
 			).AnyTimes()
 
-			core, logs := observer.New(zap.InfoLevel)
+			core, logs := observer.New(zap.DebugLevel)
 			s := NewSubscriber(
 				zap.New(core).Sugar(),
 				tally.NoopScope,
@@ -2091,7 +2091,7 @@ func TestPartitionWorker_RunPollErrorLogging(t *testing.T) {
 			} else {
 				assert.Empty(t, pollFailures)
 				require.Len(t, stoppedPolls, 1)
-				assert.Equal(t, zap.InfoLevel, stoppedPolls[0].Level)
+				assert.Equal(t, zap.DebugLevel, stoppedPolls[0].Level)
 			}
 		})
 	}
@@ -2230,6 +2230,45 @@ func TestReportedFairShareCap(t *testing.T) {
 	owned, cap := 1, reportedFairShareCap(0, []string{"part-1"}, []string{"part-1"})
 	assert.Equal(t, 1, cap)
 	assert.LessOrEqual(t, owned, cap)
+}
+
+func TestDeliverableSince(t *testing.T) {
+	const publishedAt int64 = 1_000_000
+
+	tests := []struct {
+		name  string
+		state DeliveryState
+		found bool
+		want  int64
+	}{
+		{
+			name: "first delivery counts from publish",
+			want: publishedAt,
+		},
+		{
+			name:  "postponed redelivery counts from the end of the postpone",
+			state: DeliveryState{InvisibleUntil: publishedAt + 120_000, Postponed: true},
+			found: true,
+			want:  publishedAt + 120_000,
+		},
+		{
+			name:  "nacked redelivery counts from the end of the backoff",
+			state: DeliveryState{InvisibleUntil: publishedAt + 5_000, RetryCount: 1},
+			found: true,
+			want:  publishedAt + 5_000,
+		},
+		{
+			name:  "state without an invisibility window counts from publish",
+			found: true,
+			want:  publishedAt,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, deliverableSince(publishedAt, tt.state, tt.found))
+		})
+	}
 }
 
 // partitionKeysN generates n distinct partition keys.

@@ -54,8 +54,10 @@ type Params struct {
 	// MetricsScope for metrics collection (required)
 	MetricsScope tally.Scope
 
-	// OnSignal receives typed subscriber lifecycle signals (HookSignal).
-	// Nil in production; used by integration tests for event-driven waits.
+	// OnSignal lets tests wait on subscriber cycles without sleeping: one
+	// HookSignal per completed delivery check or ownership pass. Not for
+	// production: signals carry no data and are dropped while the channel is
+	// full (see emitSignal), so never treat one as a specific event or count them.
 	OnSignal chan HookSignal
 
 	// Tenants is the configured shard isolation list. Empty permits publishing
@@ -84,7 +86,14 @@ func NewQueue(params Params) (extqueue.Queue, error) {
 		level = parsed
 	}
 
-	logger := params.Logger.WithOptions(zap.IncreaseLevel(level)).Sugar().Named("queue_mysql")
+	// zap.IncreaseLevel cannot lower a level and reports an error to stderr when asked to.
+	baseLogger := params.Logger
+	if current := zapcore.LevelOf(baseLogger.Core()); level > current {
+		baseLogger = baseLogger.WithOptions(zap.IncreaseLevel(level))
+	} else {
+		level = current
+	}
+	logger := baseLogger.Sugar().Named("queue_mysql")
 	logger.Infow("created SQL queue", "log_level", level.String())
 
 	// Create stores

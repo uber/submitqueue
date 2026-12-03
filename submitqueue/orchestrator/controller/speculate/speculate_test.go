@@ -19,8 +19,6 @@ import (
 	"fmt"
 	"testing"
 
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
@@ -33,40 +31,13 @@ import (
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
-	"github.com/uber/submitqueue/submitqueue/extension/speculation/speculator"
+	speculatormock "github.com/uber/submitqueue/submitqueue/extension/speculation/speculator/mock"
 	"github.com/uber/submitqueue/submitqueue/extension/storage"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
 	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap/zaptest"
 )
-
-// quietSpeculator proposes nothing, which is what tests of the message-level
-// branches want: the run happens but changes no paths. It records the batches
-// it was offered, so a test can assert that a run reached them at all.
-type quietSpeculator struct {
-	saw []entity.Batch
-}
-
-func (s *quietSpeculator) Speculate(_ context.Context, batches []entity.Batch, _ []entity.SpeculationPathSet) ([]entity.Speculation, error) {
-	s.saw = append(s.saw, batches...)
-	return nil, nil
-}
-
-// staticSpeculatorFactory returns a fixed Speculator for any queue.
-type staticSpeculatorFactory struct{ s speculator.Speculator }
-
-func (f staticSpeculatorFactory) For(speculator.Config) (speculator.Speculator, error) {
-	return f.s, nil
-}
-
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
-}
 
 // listsInFlight makes the queue read return exactly these batches: each is
 // filed under its state's membership bucket and hydrated back through the
@@ -116,7 +87,7 @@ type procHarness struct {
 	pathSets    *storagemock.MockSpeculationPathSetStore
 	pathBuilds  *storagemock.MockPathBuildStore
 	builds      *storagemock.MockBuildStore
-	spec        *quietSpeculator
+	saw         []entity.Batch
 	published   []string
 	// logs holds the request-log entries this run reported to batch members,
 	// kept apart from published so pipeline assertions stay about the pipeline.
@@ -125,7 +96,12 @@ type procHarness struct {
 
 func newProcHarness(t *testing.T, ctrl *gomock.Controller, publishErr error) *procHarness {
 	t.Helper()
-	h := &procHarness{spec: &quietSpeculator{}}
+	h := &procHarness{}
+	spec := speculatormock.NewMockSpeculator(ctrl)
+	spec.EXPECT().Speculate(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, batches []entity.Batch, _ []entity.SpeculationPathSet) ([]entity.Speculation, error) {
+		h.saw = append(h.saw, batches...)
+		return nil, nil
+	}).AnyTimes()
 
 	h.batches = storagemock.NewMockBatchStore(ctrl)
 	h.queueStates = storagemock.NewMockQueueBatchStateStore(ctrl)
@@ -170,9 +146,15 @@ func newProcHarness(t *testing.T, ctrl *gomock.Controller, publishErr error) *pr
 	})
 	require.NoError(t, err)
 
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	speculatorFactory := speculatormock.NewMockFactory(ctrl)
+	speculatorFactory.EXPECT().For(gomock.Any()).Return(spec, nil).AnyTimes()
+
 	h.controller = NewController(
-		zaptest.NewLogger(t).Sugar(), tally.NoopScope, staticStorageFactory{store: store},
-		staticSpeculatorFactory{s: h.spec}, registry,
+		zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory,
+		speculatorFactory, registry,
 		topickey.TopicKeySpeculate, "orchestrator-speculate",
 	)
 	return h
@@ -292,7 +274,7 @@ func TestProcess_TerminalReplansQueue(t *testing.T) {
 		Return(entity.SpeculationPathSet{}, storage.ErrNotFound)
 
 	require.NoError(t, h.process(t, ctrl, batch.ID))
-	assert.ElementsMatch(t, []entity.Batch{batch, dependent}, h.spec.saw,
+	assert.ElementsMatch(t, []entity.Batch{batch, dependent}, h.saw,
 		"the dependent must be re-planned against the terminal outcome, which it can only be weighed against if the terminal batch comes too")
 }
 

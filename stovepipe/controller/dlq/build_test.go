@@ -48,7 +48,10 @@ func newBuildController(t *testing.T, ctrl *gomock.Controller) (consumer.Control
 	m.store.EXPECT().GetRequestLogStore().Return(history).AnyTimes()
 	history.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).Return(entity.RequestLog{}, storage.ErrNotFound).AnyTimes()
 
-	c := NewDLQBuildController(zap.NewNop().Sugar(), scope, staticStorageFactory{store: m.store}, m.materializer, TopicKey(stovepipemq.TopicKeyBuild), "stovepipe-build-dlq")
+	storeFactory := storagemock.NewMockFactory(gomock.NewController(t))
+	storeFactory.EXPECT().For(gomock.Any()).Return(m.store, nil).AnyTimes()
+
+	c := NewDLQBuildController(zap.NewNop().Sugar(), scope, storeFactory, m.materializer, TopicKey(stovepipemq.TopicKeyBuild), "stovepipe-build-dlq")
 	return c, m
 }
 

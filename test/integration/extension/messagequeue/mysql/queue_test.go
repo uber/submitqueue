@@ -2321,8 +2321,6 @@ func (s *SQLQueueIntegrationSuite) TestGCReclaimsAckedRowsUnderContinuousTraffic
 			testMessage(fmt.Sprintf("gc-busy-%d", i), []byte("y"), partition, nil)))
 		delivery := receive(t, deliveryChan)
 		require.NoError(t, delivery.Ack(s.ctx))
-		// Drain signals so the worker's blocking send cannot stall the traffic loop.
-		drainSignals(signalCh)
 	}
 
 	waitForCondition(t, signalCh, func() bool {

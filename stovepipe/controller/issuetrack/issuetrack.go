@@ -229,12 +229,9 @@ func (c *Controller) trackRequest(ctx context.Context, delivery consumer.Deliver
 				return fmt.Errorf("start issue tracking pass: %w", err)
 			}
 			if progress.RequestID != request.ID {
-				c.logger.Infow("tracking validation", "queue", queue, "request_id", request.ID, "build_id", build.ID, "notification_id", notificationID)
+				c.logger.Debugw("tracking validation", "queue", queue, "request_id", request.ID, "build_id", build.ID, "notification_id", notificationID)
 			}
 			progress = next
-			if finalize {
-				c.logger.Infow("starting issue finalization", "queue", queue, "request_id", request.ID, "build_id", build.ID)
-			}
 		}
 		checkpoint, err := c.reconcileBatch(ctx, store, queue, progress, analysis.Metadata[requestlog.MetadataKeyValidationComplete] == "true")
 		if err != nil {
@@ -358,7 +355,7 @@ func (c *Controller) reconcileBatch(ctx context.Context, store storage.Storage, 
 		}
 		checkpoint, err := saveProgress(ctx, store.GetIssueTrackingStore(), next)
 		if err == nil && checkpoint.Phase == entity.IssueTrackingPhaseFinalized {
-			c.logger.Infow("completed issue finalization", "queue", queue, "request_id", checkpoint.RequestID, "build_id", checkpoint.BuildID,
+			c.logger.Debugw("completed issue finalization", "queue", queue, "request_id", checkpoint.RequestID, "build_id", checkpoint.BuildID,
 				"has_task_wide_issues", checkpoint.HasTaskWideIssues, "status", build.Status)
 		}
 		return checkpoint, err
@@ -422,7 +419,7 @@ func (c *Controller) processIssue(ctx context.Context, store storage.Storage, qu
 	next := progress
 	next.CursorTaskID, next.CursorUnitID = key.task, key.unit
 	if !missing && current.LastProcessedBuildID == progress.BuildID && current.Status == desired {
-		if key == (issueKey{progress.CursorTaskID, progress.CursorUnitID}) {
+		if current.LastChangedBuildID == progress.BuildID && key == (issueKey{progress.CursorTaskID, progress.CursorUnitID}) {
 			if err := c.recordIssueTransition(ctx, store, queue, current); err != nil {
 				return entity.IssueTrackingState{}, err
 			}
@@ -438,7 +435,7 @@ func (c *Controller) processIssue(ctx context.Context, store storage.Storage, qu
 	}
 
 	if !missing {
-		if current.LastProcessedBuildID == progress.BuildID {
+		if current.LastProcessedBuildID == progress.BuildID && current.LastChangedBuildID == progress.BuildID {
 			if err := c.recordIssueTransition(ctx, store, queue, current); err != nil {
 				return entity.IssueTrackingState{}, err
 			}

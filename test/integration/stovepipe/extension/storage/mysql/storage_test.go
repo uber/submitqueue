@@ -31,9 +31,11 @@ import (
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
+	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
 	mysqlstorage "github.com/uber/submitqueue/stovepipe/extension/storage/mysql"
 	storagesuite "github.com/uber/submitqueue/test/integration/stovepipe/extension/storage"
 	"github.com/uber/submitqueue/test/testutil"
+	"go.uber.org/mock/gomock"
 )
 
 func TestMySQLStorage(t *testing.T) {
@@ -58,7 +60,10 @@ func TestMySQLStorage(t *testing.T) {
 
 	backend, err := mysqlstorage.NewStorage(db, tally.NoopScope)
 	require.NoError(t, err, "failed to create storage")
-	factory := mysqlFactory{backend: backend}
+	factory := storagemock.NewMockFactory(gomock.NewController(t))
+	factory.EXPECT().For(gomock.Any()).DoAndReturn(func(config storage.Config) (storage.Storage, error) {
+		return backend.For(config.QueueName)
+	}).AnyTimes()
 
 	t.Run("ValidationFactBatchRetry", func(t *testing.T) {
 		resetStorage(t, db)
@@ -497,17 +502,6 @@ type MySQLBuildStoreSuite struct {
 // MySQLRequestLogStoreSuite exercises the MySQL-backed RequestLogStore against a real MySQL instance.
 type MySQLRequestLogStoreSuite struct {
 	storagesuite.RequestLogStoreContractSuite
-}
-
-// mysqlFactory adapts the MySQL storage backend's queue binding to the
-// storage.Factory seam for the contract suite, mirroring the host wiring.
-type mysqlFactory struct {
-	backend *mysqlstorage.Storage
-}
-
-// For returns the queue-scoped store aggregate bound to the queue named in config.
-func (f mysqlFactory) For(config storage.Config) (storage.Storage, error) {
-	return f.backend.For(config.QueueName)
 }
 
 func (s *MySQLRequestStoreSuite) TestMetadataUsesRequestVersion() {

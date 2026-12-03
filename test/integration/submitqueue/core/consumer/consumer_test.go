@@ -12,41 +12,18 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/uber-go/tally"
+	"go.uber.org/mock/gomock"
 	"go.uber.org/zap/zaptest"
 
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
+	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	"github.com/uber/submitqueue/platform/errs"
 	consumergatenoop "github.com/uber/submitqueue/platform/extension/consumergate/noop"
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queueMySQL "github.com/uber/submitqueue/platform/extension/messagequeue/mysql"
 	"github.com/uber/submitqueue/test/testutil"
 )
-
-// testController implements consumer.Controller for integration tests.
-// Each test configures the processFunc to control behavior per partition.
-type testController struct {
-	name          string
-	topicKey      consumer.TopicKey
-	consumerGroup string
-	processFunc   func(ctx context.Context, delivery consumer.Delivery) error
-}
-
-func (c *testController) Process(ctx context.Context, delivery consumer.Delivery) error {
-	return c.processFunc(ctx, delivery)
-}
-
-func (c *testController) Name() string {
-	return c.name
-}
-
-func (c *testController) TopicKey() consumer.TopicKey {
-	return c.topicKey
-}
-
-func (c *testController) ConsumerGroup() string {
-	return c.consumerGroup
-}
 
 // testTimeout is the safety-net duration for channel waits in integration tests.
 const testTimeout = 10 * time.Second
@@ -178,28 +155,29 @@ func (s *ConsumerIntegrationSuite) TestConsumerPerPartitionIsolation() {
 	partAUnblock := make(chan struct{})   // unblocks partition-a processing
 	partBProcessed := make(chan struct{}) // signals partition-b was processed
 
-	ctrl := &testController{
-		name:          "isolation-controller",
-		topicKey:      topicKey,
-		consumerGroup: consumerGroup,
-		processFunc: func(ctx context.Context, delivery consumer.Delivery) error {
-			partition := delivery.Message().PartitionKey
-			t.Logf("Controller processing: partition=%s id=%s", partition, delivery.Message().ID)
+	controller := consumermock.NewMockController(gomock.NewController(t))
+	controller.EXPECT().Name().Return("isolation-controller").AnyTimes()
+	controller.EXPECT().TopicKey().Return(topicKey).AnyTimes()
+	controller.EXPECT().ConsumerGroup().Return(consumerGroup).AnyTimes()
+	controller.EXPECT().Process(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, delivery consumer.Delivery) error {
+		partition := delivery.Message().PartitionKey
+		t.Logf("Controller processing: partition=%s id=%s", partition, delivery.Message().ID)
 
-			if partition == "partition-a" {
-				close(partAStarted)
-				// Block until test unblocks us
-				select {
-				case <-partAUnblock:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			} else if partition == "partition-b" {
-				close(partBProcessed)
+		if partition == "partition-a" {
+			close(partAStarted)
+			// Block until test unblocks us
+			select {
+			case <-partAUnblock:
+			case <-ctx.Done():
+				return ctx.Err()
 			}
-			return nil
-		},
-	}
+		} else if partition == "partition-b" {
+			close(partBProcessed)
+		}
+		return nil
+	}).AnyTimes()
+
+	ctrl := controller
 
 	c := s.newConsumer(t, q, topicKey, topicName, consumerGroup)
 	require.NoError(t, c.Register(ctrl))
@@ -262,27 +240,28 @@ func (s *ConsumerIntegrationSuite) TestConsumerPartitionOrdering() {
 	processedIDs := make([]string, 0, numMessages)
 	allDone := make(chan struct{})
 
-	ctrl := &testController{
-		name:          "ordering-controller",
-		topicKey:      topicKey,
-		consumerGroup: consumerGroup,
-		processFunc: func(ctx context.Context, delivery consumer.Delivery) error {
-			msgID := delivery.Message().ID
-			t.Logf("Processing: %s", msgID)
+	controller := consumermock.NewMockController(gomock.NewController(t))
+	controller.EXPECT().Name().Return("ordering-controller").AnyTimes()
+	controller.EXPECT().TopicKey().Return(topicKey).AnyTimes()
+	controller.EXPECT().ConsumerGroup().Return(consumerGroup).AnyTimes()
+	controller.EXPECT().Process(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, delivery consumer.Delivery) error {
+		msgID := delivery.Message().ID
+		t.Logf("Processing: %s", msgID)
 
-			// Record this message's ID; when all expected messages
-			// have been processed, signal completion via allDone.
-			mu.Lock()
-			processedIDs = append(processedIDs, msgID)
-			done := len(processedIDs) == numMessages
-			mu.Unlock()
+		// Record this message's ID; when all expected messages
+		// have been processed, signal completion via allDone.
+		mu.Lock()
+		processedIDs = append(processedIDs, msgID)
+		done := len(processedIDs) == numMessages
+		mu.Unlock()
 
-			if done {
-				close(allDone)
-			}
-			return nil
-		},
-	}
+		if done {
+			close(allDone)
+		}
+		return nil
+	}).AnyTimes()
+
+	ctrl := controller
 
 	c := s.newConsumer(t, q, topicKey, topicName, consumerGroup)
 	require.NoError(t, c.Register(ctrl))
@@ -338,18 +317,19 @@ func (s *ConsumerIntegrationSuite) TestConsumerMultiPartitionThroughput() {
 	var done sync.WaitGroup
 	done.Add(numPartitions)
 
-	ctrl := &testController{
-		name:          "throughput-controller",
-		topicKey:      topicKey,
-		consumerGroup: consumerGroup,
-		processFunc: func(ctx context.Context, delivery consumer.Delivery) error {
-			t.Logf("Processing partition=%s", delivery.Message().PartitionKey)
-			barrier.Done() // signal: this partition started
-			barrier.Wait() // block until all partitions are processing concurrently
-			done.Done()
-			return nil
-		},
-	}
+	controller := consumermock.NewMockController(gomock.NewController(t))
+	controller.EXPECT().Name().Return("throughput-controller").AnyTimes()
+	controller.EXPECT().TopicKey().Return(topicKey).AnyTimes()
+	controller.EXPECT().ConsumerGroup().Return(consumerGroup).AnyTimes()
+	controller.EXPECT().Process(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, delivery consumer.Delivery) error {
+		t.Logf("Processing partition=%s", delivery.Message().PartitionKey)
+		barrier.Done() // signal: this partition started
+		barrier.Wait() // block until all partitions are processing concurrently
+		done.Done()
+		return nil
+	}).AnyTimes()
+
+	ctrl := controller
 
 	c := s.newConsumer(t, q, topicKey, topicName, consumerGroup)
 	require.NoError(t, c.Register(ctrl))

@@ -22,6 +22,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "connection_test.go",
+        "tango_mock_test.go",
         "tangoclient_test.go",
     ],
     embed = [":go_default_library"],
@@ -31,6 +32,7 @@ go_test(
         "@com_github_stretchr_testify//require:go_default_library",
         "@com_github_uber_go_tally//:go_default_library",
         "@com_github_uber_tango//tangopb:go_default_library",
+        "@org_uber_go_mock//gomock:go_default_library",
         "@org_uber_go_yarpc//:go_default_library",
     ],
 )

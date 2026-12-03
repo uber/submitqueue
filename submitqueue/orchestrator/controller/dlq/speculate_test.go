@@ -34,8 +34,11 @@ import (
 )
 
 func newSpeculateController(registry consumer.TopicRegistry, store *orchstoragemock.MockStorage, t *testing.T) consumer.Controller {
+	storageFactory := orchstoragemock.NewMockFactory(gomock.NewController(t))
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
 	return NewDLQSpeculateController(
-		zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store},
+		zaptest.NewLogger(t).Sugar(), testScope(), storageFactory,
 		registry, TopicKey(topickey.TopicKeySpeculate), "orchestrator-speculate-dlq",
 	)
 }

@@ -14,6 +14,8 @@
 
 package client
 
+//go:generate mockgen -source=watch.go -destination=watch_mock_test.go -package=client
+
 import (
 	"context"
 	"fmt"

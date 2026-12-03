@@ -22,19 +22,13 @@ import (
 	pb "github.com/uber/submitqueue/api/stovepipe/protopb"
 	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/stovepipe/controller"
+	controllermock "github.com/uber/submitqueue/stovepipe/controller/mock"
 	"github.com/uber/submitqueue/stovepipe/core/queuelog"
 	"github.com/uber/submitqueue/stovepipe/entity"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
-
-type fakeQueueStatusController struct {
-	get func(context.Context, entity.GetQueueStatusRequest) (entity.GetQueueStatusResult, error)
-}
-
-func (f fakeQueueStatusController) GetQueueStatus(ctx context.Context, req entity.GetQueueStatusRequest) (entity.GetQueueStatusResult, error) {
-	return f.get(ctx, req)
-}
 
 func TestGetQueueStatus(t *testing.T) {
 	for _, tt := range []struct {
@@ -49,11 +43,12 @@ func TestGetQueueStatus(t *testing.T) {
 		if wantErr == controller.ErrQueueStateNotFound || wantErr == controller.ErrCommitStateUnresolved {
 			wantErr = errs.NewUserError(wantErr)
 		}
-		fake := fakeQueueStatusController{get: func(ctx context.Context, req entity.GetQueueStatusRequest) (entity.GetQueueStatusResult, error) {
+		fake := controllermock.NewMockGetQueueStatusController(gomock.NewController(t))
+		fake.EXPECT().GetQueueStatus(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, req entity.GetQueueStatusRequest) (entity.GetQueueStatusResult, error) {
 			require.Equal(t, entity.GetQueueStatusRequest{Queue: "repo/main", ChangeURI: "C"}, req)
 			return entity.GetQueueStatusResult{Queue: "repo/main", Enablement: entity.QueueState{Version: 1, State: entity.QueueEnablementDisabled}}, wantErr
-		}}
-		server := NewStovepipeServer(nil, nil, nil, nil, nil, fake, nil, nil, nil)
+		}).AnyTimes()
+		server := NewStovepipeServer(nil, nil, nil, nil, nil, fake, nil, nil, nil, nil)
 		response, err := server.GetQueueStatus(context.Background(), &pb.GetQueueStatusRequest{Queue: "repo/main", ChangeUri: "C"})
 		if wantErr != nil {
 			require.Equal(t, tt.code, status.Code(err))

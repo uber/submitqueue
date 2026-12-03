@@ -45,6 +45,7 @@ import (
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queueMySQL "github.com/uber/submitqueue/platform/extension/messagequeue/mysql"
 	platformhook "github.com/uber/submitqueue/platform/hook"
+	"github.com/uber/submitqueue/service/logging"
 	servicemq "github.com/uber/submitqueue/service/messagequeue"
 	"github.com/uber/submitqueue/service/stovepipe/server/handler"
 	"github.com/uber/submitqueue/stovepipe/controller"
@@ -53,9 +54,12 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/buildsignal"
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
 	"github.com/uber/submitqueue/stovepipe/controller/fix"
+	"github.com/uber/submitqueue/stovepipe/controller/issueagemetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/issuetrack"
+	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/process"
 	"github.com/uber/submitqueue/stovepipe/controller/projectanalysis"
+	"github.com/uber/submitqueue/stovepipe/controller/queuehealthmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/record"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
@@ -148,8 +152,7 @@ func run(configPath string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	// Initialize development logger (human-readable console output)
-	logger, err := zap.NewDevelopment()
+	logger, err := logging.New()
 	if err != nil {
 		return fmt.Errorf("failed to create logger: %w", err)
 	}
@@ -169,34 +172,6 @@ func run(configPath string) error {
 
 	// Initialize metrics scope
 	scope := tally.NewTestScope("stovepipe", nil)
-	metricsStopCh := make(chan interface{}, 1)
-	metricsWgDone := sync.WaitGroup{}
-	metricsWgDone.Add(1)
-	go func() {
-		defer metricsWgDone.Done()
-
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-metricsStopCh:
-				return
-			case <-ticker.C:
-				snapshot := scope.Snapshot()
-				logger.Info("metrics snapshot",
-					zap.Any("counters", snapshot.Counters()),
-					zap.Any("gauges", snapshot.Gauges()),
-					zap.Any("timers", snapshot.Timers()),
-				)
-			}
-		}
-	}()
-
-	defer func() {
-		close(metricsStopCh)
-		metricsWgDone.Wait()
-	}()
 
 	// Storage database (request + request_uri tables).
 	storageDSN := os.Getenv("STORAGE_MYSQL_DSN")
@@ -250,6 +225,9 @@ func run(configPath string) error {
 	registry, err := newTopicRegistry(mysqlQueue, subscriberName)
 	if err != nil {
 		return fmt.Errorf("failed to create topic registry: %w", err)
+	}
+	if err := seedPeriodicMetrics(ctx, registry, tenants); err != nil {
+		return err
 	}
 
 	// Two consumers share the topic registry but apply different error classification
@@ -340,10 +318,11 @@ func run(configPath string) error {
 	openIssuesController := controller.NewListOpenIssuesController(logger.Sugar(), scope, storageFty, tenants)
 	requestIssuesController := controller.NewGetIssuesByRequestIDController(logger.Sugar(), scope, storageFty, tenants)
 	projectIssuesController := controller.NewProjectIssuesController(logger.Sugar(), scope, storageFty, tenants)
+	issueHistoryController := controller.NewListIssueHistoryController(logger.Sugar(), scope, storageFty, tenants)
 	srv := handler.NewStovepipeServer(
 		pingController, ingestController, requestHistoryController, projectStatusController,
 		listController, queueStatusController, openIssuesController,
-		requestIssuesController, projectIssuesController,
+		requestIssuesController, projectIssuesController, issueHistoryController,
 	)
 	pb.RegisterStovepipeServer(grpcServer, srv)
 
@@ -424,6 +403,20 @@ func logEffectiveQueueConfigurations(ctx context.Context, logger *zap.Logger, co
 	}
 }
 
+func seedPeriodicMetrics(ctx context.Context, registry consumer.TopicRegistry, tenants []string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	for _, queue := range tenants {
+		for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyIssueAgeMetrics} {
+			if err := periodicmetrics.Schedule(ctx, registry, key, queue); err != nil {
+				return fmt.Errorf("schedule %s for queue %q: %w", key, queue, err)
+			}
+		}
+	}
+	return nil
+}
+
 // registerPrimaryControllers creates the primary-pipeline queue controllers and
 // registers them with c, returning how many were registered.
 func registerPrimaryControllers(
@@ -441,6 +434,23 @@ func registerPrimaryControllers(
 	repairExecutors fixer.Factory,
 ) (int, error) {
 	var count int
+	queueHealthController := periodicmetrics.NewController(
+		logger, queuehealthmetrics.NewTask(scope, store, sourceControl),
+		stovepipemq.TopicKeyQueueHealthMetrics, "stovepipe-queuehealthmetrics",
+	)
+	if err := c.Register(queueHealthController); err != nil {
+		return count, fmt.Errorf("failed to register queue health metrics controller: %w", err)
+	}
+	count++
+
+	issueAgeController := periodicmetrics.NewController(
+		logger, issueagemetrics.NewTask(scope, store),
+		stovepipemq.TopicKeyIssueAgeMetrics, "stovepipe-issueagemetrics",
+	)
+	if err := c.Register(issueAgeController); err != nil {
+		return count, fmt.Errorf("failed to register issue age metrics controller: %w", err)
+	}
+	count++
 
 	processController := process.NewController(
 		logger,
@@ -581,7 +591,30 @@ func registerDLQControllers(
 
 // Hook topics are domain-qualified because several domains share the logical hook key.
 func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRegistry, error) {
+	metricsSubscription := extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-queuehealthmetrics")
+	// The recurring task must survive crashes and failed postponements indefinitely.
+	metricsSubscription.Retry.MaxAttempts = 0
+	metricsSubscription.DLQ.Enabled = false
+
+	issueAgeSubscription := extqueue.SingleMessageSubscriptionConfig(
+		subscriberName, "stovepipe-issueagemetrics",
+	)
+	issueAgeSubscription.Retry.MaxAttempts = 0
+	issueAgeSubscription.DLQ.Enabled = false
+
 	return consumer.NewTopicRegistry([]consumer.TopicConfig{
+		{
+			Key:          stovepipemq.TopicKeyQueueHealthMetrics,
+			Name:         "queuehealthmetrics",
+			Queue:        q,
+			Subscription: metricsSubscription,
+		},
+		{
+			Key:          stovepipemq.TopicKeyIssueAgeMetrics,
+			Name:         "issueagemetrics",
+			Queue:        q,
+			Subscription: issueAgeSubscription,
+		},
 		{
 			Key:   stovepipemq.TopicKeyProcess,
 			Name:  "process",

@@ -17,6 +17,8 @@
 // the calling command.
 package demo
 
+//go:generate mockgen -source=demo.go -destination=demo_mock_test.go -package=demo
+
 import (
 	"context"
 
