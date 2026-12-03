@@ -2,7 +2,7 @@
 
 import { ErrorState } from "./error-state.js";
 import { useLastSuccessfulData } from "./last-successful-data.js";
-import { Fact, PagedRequests, selectOverrides, Table, Timestamp, useWebNavigation } from "@submitqueue/web-platform";
+import { Fact, PagedRequests, selectOverrides, Table, Timestamp, useNow, useWebNavigation } from "@submitqueue/web-platform";
 import { styled, withStyle } from "baseui";
 import { Block } from "baseui/block";
 import { Button, KIND as BUTTON_KIND, SIZE } from "baseui/button";
@@ -12,13 +12,14 @@ import { Tag } from "baseui/tag";
 import { StyledTableBodyCell, StyledTableBodyRow } from "baseui/table-semantic";
 import { HeadingMedium, HeadingXSmall, LabelXSmall, ParagraphSmall, ParagraphXSmall } from "baseui/typography";
 import { AccentLink, useWebApp, WebLink } from "./web-app.js";
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import type {
   ChangeDetailModel, HistoryEventModel, LoadResult, QueueModel, QueueRequestsModel, RequestDetailModel, RequestSummaryModel,
 } from "../entity/index.js";
 import { requestChangeLabels, requestChangeLinks } from "../core/change.js";
+import { formatElapsed, quantizeElapsed, requestDurationMs } from "../core/duration.js";
 import { WebPaths } from "../core/paths.js";
-import { knownRequestStatuses, statusDisplay } from "../core/status.js";
+import { isTerminalStatus, knownRequestStatuses, statusDisplay } from "../core/status.js";
 
 const MetadataRow = styled("div", ({ $theme }) => ({
   display: "grid",
@@ -150,13 +151,14 @@ export function RequestList({ queue, requests, basePath, complete = true, filter
       {filtered ? "No requests on this queue have the selected statuses." : "No requests have been received on this queue."}
     </ParagraphSmall> : null;
   }
-  return <Table label={`Requests in ${queue}`} headers={["Request ID", "Status", "Changes", "Received", "Updated"].map(header => <Secondary key={header}>{header}</Secondary>)}>
+  return <Table label={`Requests in ${queue}`} headers={["Request ID", "Status", "Changes", "Received", "Updated", "Duration"].map(header => <Secondary key={header}>{header}</Secondary>)}>
     {requests.map(request => <StyledTableBodyRow className="sq-request-list__item" key={request.sqid}>
       <StyledTableBodyCell><WebLink href={paths.request(queue, request.sqid)}>{request.sqid}</WebLink></StyledTableBodyCell>
       <StyledTableBodyCell><RequestStatus status={request.status} />{request.lastError ? <ParagraphXSmall color="contentNegative">{request.lastError}</ParagraphXSmall> : null}</StyledTableBodyCell>
       <StyledTableBodyCell><RequestChanges request={request} links={changeLinks} labels={changeLabels} /></StyledTableBodyCell>
       <StyledTableBodyCell><Secondary><Timestamp value={request.receivedAtMs} /></Secondary></StyledTableBodyCell>
       <StyledTableBodyCell><Secondary>{request.updatedAtMs === null ? "—" : <Timestamp value={request.updatedAtMs} />}</Secondary></StyledTableBodyCell>
+      <StyledTableBodyCell><Secondary><RequestDuration request={request} /></Secondary></StyledTableBodyCell>
     </StyledTableBodyRow>)}
   </Table>;
 }
@@ -207,14 +209,19 @@ function HistoryValue({ item }: { item: HistoryEventModel }) {
   return <Tag closeable={false} kind="accent" size="small">{item.type === "event" && item.event !== null ? statusDisplay(item.event).label : "Unknown event"}</Tag>;
 }
 
-/** Compact duration such as `45s`, `3m 05s`, `2h 10m`, or `4d 3h`; negative spans read as zero. */
-function formatElapsed(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1_000));
-  const [days, hours, minutes] = [Math.floor(seconds / 86_400), Math.floor(seconds / 3_600) % 24, Math.floor(seconds / 60) % 60];
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  if (minutes > 0) return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
-  return `${seconds}s`;
+function LiveDuration({ request }: { request: RequestSummaryModel }) {
+  const select = useCallback((nowMs: number) => quantizeElapsed(requestDurationMs(request, nowMs) ?? 0), [request]);
+  const ms = useNow(select);
+  return ms === null ? "—" : formatElapsed(ms);
+}
+
+/** Time from receipt to the terminal status, ticking while the request is in flight; `—` when unknown. */
+export function RequestDuration({ request }: { request: RequestSummaryModel }) {
+  if (!isTerminalStatus(request.status)) {
+    return <LiveDuration request={request} />;
+  }
+  const ms = requestDurationMs(request, 0);
+  return ms === null ? "—" : formatElapsed(ms);
 }
 
 export function RequestHistory({ events }: { events: HistoryEventModel[] }) {
@@ -313,6 +320,7 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
         <Fact label="Queue">{request.queue}</Fact><Fact label="Request ID">{request.sqid}</Fact>
         <Fact label="Received"><Timestamp value={request.receivedAtMs} /></Fact>
         <Fact label="Updated">{request.updatedAtMs === null ? "Not reported" : <Timestamp value={request.updatedAtMs} />}</Fact>
+        <Fact label="Duration"><RequestDuration request={request} /></Fact>
         <Fact label="Last recorded event">{model.historyError ? "History unavailable" : latest ? <><HistoryValue item={latest} /> <Timestamp value={latest.timestampMs} /></> : "No retained events"}</Fact>
         <Fact label="Last error">{request.lastError ?? "None reported"}</Fact>
       </Block><div><Block as="section" padding="scale600" backgroundColor="backgroundSecondary" marginBottom="scale600"><HeadingXSmall as="h2" marginTop="0">Changes</HeadingXSmall><RequestChanges request={request} {...(changeLinks ? { links: changeLinks } : {})} {...(changeLabels ? { labels: changeLabels } : {})} /></Block>
