@@ -190,7 +190,10 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 func (c *Controller) fanout(ctx context.Context, batchID, queue, failureReason string) error {
 	var concludeMeta map[string]string
 	if failureReason != "" {
-		concludeMeta = map[string]string{topickey.MetadataKeyFailureReason: failureReason}
+		concludeMeta = map[string]string{
+			topickey.MetadataKeyFailureReason:   failureReason,
+			topickey.MetadataKeyFailureCategory: string(entity.FailureCategoryLandFailed),
+		}
 	}
 	if err := c.publish(ctx, topickey.TopicKeyConclude, publish.IntentID(batchID, "conclude", "landed"), batchID, queue, concludeMeta); err != nil {
 		metrics.NamedCounter(c.metricsScope, "process", "publish_conclude_errors", 1, metrics.TagsFromContext(ctx)...)

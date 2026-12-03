@@ -158,6 +158,7 @@ func TestDLQStartController_ReconcilesOnlyError(t *testing.T) {
 				assert.Zero(t, writes)
 				assert.Zero(t, logs[0].RequestVersion)
 				assert.Equal(t, "boom", logs[0].LastError)
+				assert.Equal(t, string(entity.FailureCategoryInternalError), logs[0].Metadata[entity.RequestLogMetadataKeyFailureCategory])
 				return
 			}
 			assert.Equal(t, landRequest.Change, persisted.Change)

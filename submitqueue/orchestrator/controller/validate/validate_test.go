@@ -802,6 +802,7 @@ func TestController_Process_CustomValidatorFails(t *testing.T) {
 	assert.Equal(t, entity.RequestStatusError, gotLog.Status)
 	assert.Equal(t, int32(2), gotLog.RequestVersion)
 	assert.Contains(t, gotLog.LastError, "some validation error")
+	assert.Equal(t, string(entity.FailureCategoryValidationRejected), gotLog.Metadata[entity.RequestLogMetadataKeyFailureCategory])
 }
 
 // A validator that could not validate has said nothing about the request, so
@@ -973,4 +974,43 @@ func TestController_Process_CustomValidatorFailure_TerminationPublishFails(t *te
 	err = controller.Process(context.Background(), delivery)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "failed to terminate rejected request")
+}
+
+func TestController_Reject_RecordsFailureCategory(t *testing.T) {
+	tests := []struct {
+		name     string
+		category entity.FailureCategory
+	}{
+		{name: "duplicate", category: entity.FailureCategoryDuplicate},
+		{name: "validation rejected", category: entity.FailureCategoryValidationRejected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			request := entity.Request{ID: "7", Queue: "q", State: entity.RequestStateStarted, Version: 1}
+			requests := storagemock.NewMockRequestStore(ctrl)
+			requests.EXPECT().Get(gomock.Any(), request.ID).Return(request, nil)
+			requests.EXPECT().Update(gomock.Any(), requestWithState(request, entity.RequestStateError), int32(1), int32(2)).Return(nil)
+			store := orchstoragemock.NewMockStorage(ctrl)
+			store.EXPECT().GetRequestStore().Return(requests).AnyTimes()
+			var gotLog entity.RequestLog
+			pub := queuemock.NewMockPublisher(ctrl)
+			pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
+				log, err := sqmq.UnmarshalRequestLog(msg.Payload)
+				require.NoError(t, err)
+				gotLog = log
+				return nil
+			})
+			q := queuemock.NewMockQueue(ctrl)
+			q.EXPECT().Publisher().Return(pub).AnyTimes()
+			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: topickey.TopicKeyLog, Name: "log", Queue: q}})
+			require.NoError(t, err)
+			controller := &Controller{registry: registry, metricsScope: tally.NoopScope}
+
+			require.NoError(t, controller.reject(context.Background(), store, request.ID, "rejected", tt.category))
+
+			assert.Equal(t, "rejected", gotLog.LastError)
+			assert.Equal(t, string(tt.category), gotLog.Metadata[entity.RequestLogMetadataKeyFailureCategory])
+		})
+	}
 }

@@ -137,6 +137,7 @@ func TestDLQRequestController_Process_RequestIDPayload(t *testing.T) {
 
 	registry := newTestLogRegistry(t, ctrl, 1, func(log entity.RequestLog) error {
 		assert.Equal(t, "boom", log.LastError)
+		assert.Equal(t, string(entity.FailureCategoryInternalError), log.Metadata[entity.RequestLogMetadataKeyFailureCategory])
 		return nil
 	})
 

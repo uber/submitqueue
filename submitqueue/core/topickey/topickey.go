@@ -47,4 +47,6 @@ const (
 	TopicKeyLog = messagequeue.TopicKeyLog
 	// MetadataKeyFailureReason is the conclude message metadata attribute for a failed batch's reason.
 	MetadataKeyFailureReason = messagequeue.MetadataKeyFailureReason
+	// MetadataKeyFailureCategory is the conclude message metadata attribute for a failed batch's failure category.
+	MetadataKeyFailureCategory = messagequeue.MetadataKeyFailureCategory
 )

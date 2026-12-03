@@ -11,6 +11,7 @@ go_library(
         "change_provider.go",
         "change_record.go",
         "conflict.go",
+        "failure_category.go",
         "land.go",
         "list.go",
         "path_build.go",
@@ -40,6 +41,7 @@ go_test(
     srcs = [
         "batch_test.go",
         "build_test.go",
+        "failure_category_test.go",
         "request_log_test.go",
         "request_test.go",
         "speculation_test.go",

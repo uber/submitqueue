@@ -31,8 +31,8 @@ import (
 // ConcludeBatchRequests reconciles each member with the authoritative terminal batch outcome.
 // Matching terminal requests repair their status logs; different terminal winners remain unchanged.
 // A missing member or failed write/publish is an error so redelivery retains unfinished work.
-// failureReason applies only to Failed batches, not successful or cancelled outcomes.
-func ConcludeBatchRequests(ctx context.Context, store orchstorage.Storage, registry consumer.TopicRegistry, logger *zap.SugaredLogger, scope tally.Scope, batch entity.Batch, failureReason string) error {
+// failureReason and failureCategory apply only to Failed batches, not successful or cancelled outcomes.
+func ConcludeBatchRequests(ctx context.Context, store orchstorage.Storage, registry consumer.TopicRegistry, logger *zap.SugaredLogger, scope tally.Scope, batch entity.Batch, failureReason string, failureCategory entity.FailureCategory) error {
 	requestState, err := batchStateToRequestState(batch.State)
 	if err != nil {
 		metrics.NamedCounter(scope, "process", "unexpected_state_errors", 1, metrics.TagsFromContext(ctx)...)
@@ -40,12 +40,11 @@ func ConcludeBatchRequests(ctx context.Context, store orchstorage.Storage, regis
 	}
 
 	if requestState != entity.RequestStateError {
-		failureReason = ""
+		failureReason, failureCategory = "", entity.FailureCategoryUnknown
 	}
+	metadata := entity.FailureCategoryMetadata(map[string]string{"batch_id": batch.ID}, failureCategory)
 	for _, requestID := range batch.Contains {
-		res, err := corerequest.TerminateRequest(ctx, store, registry, requestID, requestState, failureReason, map[string]string{
-			"batch_id": batch.ID,
-		})
+		res, err := corerequest.TerminateRequest(ctx, store, registry, requestID, requestState, failureReason, metadata)
 		if err != nil {
 			metrics.NamedCounter(scope, "process", "terminate_errors", 1, metrics.TagsFromContext(ctx)...)
 			return fmt.Errorf("failed to terminate request %s for batch %s: %w", requestID, batch.ID, err)

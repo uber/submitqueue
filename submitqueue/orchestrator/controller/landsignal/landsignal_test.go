@@ -265,6 +265,7 @@ func TestProcess_NotLandedMarksBatchFailed(t *testing.T) {
 	// the request's terminal log; the speculate wake-up carries none.
 	assert.Equal(t, "conflict in foo.go", byTopic["conclude"].Metadata[topickey.MetadataKeyFailureReason])
 	assert.Empty(t, byTopic["speculate"].Metadata[topickey.MetadataKeyFailureReason])
+	assert.Equal(t, string(entity.FailureCategoryLandFailed), byTopic["conclude"].Metadata[topickey.MetadataKeyFailureCategory])
 }
 
 func TestProcess_CancellingShortCircuit(t *testing.T) {
