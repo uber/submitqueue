@@ -197,7 +197,7 @@ test("shows newest requests and an accessible readable detail history", async ({
   expect(actionBoxes.map(box => box!.y)).toEqual([actionBoxes[0]!.y, actionBoxes[0]!.y]);
   expect(actionBoxes.map(box => box!.height)).toEqual([actionBoxes[0]!.height, actionBoxes[0]!.height]);
   const facts = page.locator(".sq-request-detail dl").first().locator(":scope > div");
-  await expect(facts).toHaveCount(6);
+  await expect(facts).toHaveCount(7);
   const factLayout = await facts.evaluateAll(rows => rows.map(row => {
     const label = row.querySelector("dt")!.getBoundingClientRect();
     const value = row.querySelector("dd")!.getBoundingClientRect();
