@@ -15,3 +15,19 @@ Each iteration reads the open-issue row before the summary. Otherwise, a worker 
 The two projections are not updated atomically. A future list reader must still verify that each referenced summary is open and its opening matches. No status filtering, cross-record transaction, or queue-wide scan is required to maintain one open-issue row.
 
 This materializer does not backfill existing history. The [open-issues API](../../../doc/rfc/stovepipe/open-issues-api.md) reads the lookup and validates referenced summaries. Source builds must remain readable while their transitions can be replayed.
+
+## Lifecycle metrics
+
+Under `issue_log_materializer.issue_lifecycle`, `opened` counts openings, including
+reopenings, and `closed` counts closures. Repeated reports do not change these counters.
+Metrics carry the processing context's queue tag, not issue identities.
+
+`time_to_resolution` records opening-to-closure duration when the preceding summary
+is open and belongs to the same occurrence. Reopenings start a new duration;
+clock skew is clamped to zero. Missing or superseded openings produce no duration.
+Buckets span 1 minute to 30 days, with finer bands below an hour.
+
+Emission follows a successful conditional summary write, so retries and projection
+repairs do not repeat observations. Metrics are best-effort: a crash or ambiguous
+storage response between persistence and emission can lose a sample. Older history
+that cannot advance the summary is not backfilled into metrics.

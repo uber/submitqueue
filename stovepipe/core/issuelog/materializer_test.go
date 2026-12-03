@@ -18,10 +18,12 @@ import (
 	"context"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
@@ -617,4 +619,186 @@ func TestLegacyHistoryDoesNotInventRequestSummary(t *testing.T) {
 	require.NoError(t, f.m.PersistLog(context.Background(), f.stores, log, log.BuildID))
 	require.Equal(t, entity.IssueStatusOpen, f.summary.Status)
 	require.Empty(t, f.requestSummaries)
+}
+
+func TestMaterializerLifecycleMetrics(t *testing.T) {
+	f := newMaterializerFixture(t)
+	scope := tally.NewTestScope("", nil)
+	f.m = NewMaterializer(scope)
+	ctx := metrics.WithContextTags(context.Background(), metrics.NewTag("queue", "q"))
+
+	opened := testIssueLog("build/z", entity.IssueStatusOpen)
+	closed := testIssueLog("build/a", entity.IssueStatusClosed)
+	closed.TimestampMs = opened.TimestampMs + (10 * time.Minute).Milliseconds()
+	reopened := testIssueLog("build/m", entity.IssueStatusOpen)
+	reopened.TimestampMs = closed.TimestampMs + (5 * time.Minute).Milliseconds()
+	resolved := testIssueLog("build/m", entity.IssueStatusClosed)
+	resolved.TimestampMs = reopened.TimestampMs + (2 * time.Hour).Milliseconds()
+	reported := entity.IssueLog{TaskID: opened.TaskID, UnitID: opened.UnitID, BuildID: closed.BuildID,
+		Event: entity.IssueEventReported, TimestampMs: opened.TimestampMs + (5 * time.Minute).Milliseconds()}
+
+	for _, step := range []struct {
+		log     entity.IssueLog
+		opening string
+	}{
+		{opened, opened.BuildID},
+		{reported, opened.BuildID},
+		{closed, opened.BuildID},
+		{reopened, reopened.BuildID},
+		{resolved, reopened.BuildID},
+		{opened, opened.BuildID},
+		{closed, opened.BuildID},
+		{reopened, reopened.BuildID},
+	} {
+		for range 2 {
+			require.NoError(t, f.m.PersistLog(ctx, f.stores, step.log, step.opening))
+		}
+	}
+
+	snapshot := scope.Snapshot()
+	for name, want := range map[string]int64{"opened": 2, "closed": 2} {
+		key := "issue_log_materializer.issue_lifecycle." + name + "+queue=q"
+		require.Contains(t, snapshot.Counters(), key)
+		assert.Equal(t, want, snapshot.Counters()[key].Value())
+	}
+	key := "issue_log_materializer.issue_lifecycle.time_to_resolution+queue=q"
+	require.Contains(t, snapshot.Histograms(), key)
+	counts := snapshot.Histograms()[key].Durations()
+	assert.EqualValues(t, 1, counts[10*time.Minute])
+	assert.EqualValues(t, 1, counts[2*time.Hour])
+	var samples int64
+	for _, count := range counts {
+		samples += count
+	}
+	assert.EqualValues(t, 2, samples)
+}
+
+func TestLifecycleMetricsProjectionRetry(t *testing.T) {
+	for _, failedWrite := range []string{"summary/create", "open_issue/create", "request-summary/create"} {
+		t.Run(failedWrite, func(t *testing.T) {
+			f := newMaterializerFixture(t)
+			scope := tally.NewTestScope("", nil)
+			f.m = NewMaterializer(scope)
+			opened := testIssueLog("build/z", entity.IssueStatusOpen)
+			key := "issue_log_materializer.issue_lifecycle.opened+"
+
+			f.failures[failedWrite] = assert.AnError
+			require.ErrorIs(t, f.m.PersistLog(context.Background(), f.stores, opened, opened.BuildID), assert.AnError)
+			if failedWrite == "summary/create" {
+				assert.NotContains(t, scope.Snapshot().Counters(), key)
+			} else {
+				require.Contains(t, scope.Snapshot().Counters(), key)
+				assert.EqualValues(t, 1, scope.Snapshot().Counters()[key].Value())
+			}
+
+			delete(f.failures, failedWrite)
+			for range 2 {
+				require.NoError(t, f.m.PersistLog(context.Background(), f.stores, opened, opened.BuildID))
+			}
+			require.Contains(t, scope.Snapshot().Counters(), key)
+			assert.EqualValues(t, 1, scope.Snapshot().Counters()[key].Value())
+		})
+	}
+}
+
+func TestLifecycleMetricsConditionalWriteConflict(t *testing.T) {
+	for _, write := range []string{"create", "update"} {
+		t.Run(write, func(t *testing.T) {
+			f := newMaterializerFixture(t)
+			scope := tally.NewTestScope("", nil)
+			f.m = NewMaterializer(scope)
+			opened := testIssueLog("build/z", entity.IssueStatusOpen)
+			incoming := opened
+			counter := "opened"
+			if write == "update" {
+				require.NoError(t, f.m.PersistLog(context.Background(), f.stores, opened, opened.BuildID))
+				incoming = testIssueLog("build/a", entity.IssueStatusClosed)
+				counter = "closed"
+			}
+			winner := func() {
+				require.NoError(t, f.m.PersistLog(context.Background(), f.stores, incoming, opened.BuildID))
+			}
+			if write == "create" {
+				f.beforeCreate = winner
+			} else {
+				f.beforeUpdate = winner
+			}
+
+			require.NoError(t, f.m.PersistLog(context.Background(), f.stores, incoming, opened.BuildID))
+			key := "issue_log_materializer.issue_lifecycle." + counter + "+"
+			require.Contains(t, scope.Snapshot().Counters(), key)
+			assert.EqualValues(t, 1, scope.Snapshot().Counters()[key].Value())
+			if write == "update" {
+				key := "issue_log_materializer.issue_lifecycle.time_to_resolution+"
+				require.Contains(t, scope.Snapshot().Histograms(), key)
+				assert.EqualValues(t, 1, scope.Snapshot().Histograms()[key].Durations()[time.Minute])
+			}
+		})
+	}
+}
+
+func TestLifecycleResolutionDuration(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		missingOpen bool
+		opening     string
+		elapsed     time.Duration
+		wantSample  bool
+		wantBucket  time.Duration
+	}{
+		{name: "missing opening", missingOpen: true},
+		{name: "different opening", opening: "build/a"},
+		{name: "clock skew", elapsed: -time.Millisecond, wantSample: true, wantBucket: time.Minute},
+		{name: "long-lived issue", elapsed: 45 * 24 * time.Hour, wantSample: true, wantBucket: time.Duration(math.MaxInt64)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newMaterializerFixture(t)
+			scope := tally.NewTestScope("", nil)
+			f.m = NewMaterializer(scope)
+			opened := testIssueLog("build/z", entity.IssueStatusOpen)
+			if !test.missingOpen {
+				require.NoError(t, f.m.PersistLog(context.Background(), f.stores, opened, opened.BuildID))
+			}
+			closed := testIssueLog("build/a", entity.IssueStatusClosed)
+			closed.TimestampMs = opened.TimestampMs + test.elapsed.Milliseconds()
+			opening := opened.BuildID
+			if test.opening != "" {
+				opening = test.opening
+			}
+
+			require.NoError(t, f.m.PersistLog(context.Background(), f.stores, closed, opening))
+			snapshot := scope.Snapshot()
+			counterKey := "issue_log_materializer.issue_lifecycle.closed+"
+			require.Contains(t, snapshot.Counters(), counterKey)
+			assert.EqualValues(t, 1, snapshot.Counters()[counterKey].Value())
+			key := "issue_log_materializer.issue_lifecycle.time_to_resolution+"
+			if !test.wantSample {
+				assert.NotContains(t, snapshot.Histograms(), key)
+				return
+			}
+			require.Contains(t, snapshot.Histograms(), key)
+			assert.EqualValues(t, 1, snapshot.Histograms()[key].Durations()[test.wantBucket])
+		})
+	}
+}
+
+func TestLifecycleMetricsIgnoreRepeatedClosure(t *testing.T) {
+	f := newMaterializerFixture(t)
+	scope := tally.NewTestScope("", nil)
+	f.m = NewMaterializer(scope)
+	opened := testIssueLog("build/z", entity.IssueStatusOpen)
+	require.NoError(t, f.m.PersistLog(context.Background(), f.stores, opened, opened.BuildID))
+	for _, build := range []string{"build/a", "build/m"} {
+		closed := testIssueLog(build, entity.IssueStatusClosed)
+		require.NoError(t, f.m.PersistLog(context.Background(), f.stores, closed, opened.BuildID))
+	}
+
+	require.Equal(t, "build/m", f.summary.BuildID)
+	snapshot := scope.Snapshot()
+	counter := "issue_log_materializer.issue_lifecycle.closed+"
+	require.Contains(t, snapshot.Counters(), counter)
+	assert.EqualValues(t, 1, snapshot.Counters()[counter].Value())
+	histogram := "issue_log_materializer.issue_lifecycle.time_to_resolution+"
+	require.Contains(t, snapshot.Histograms(), histogram)
+	assert.EqualValues(t, 1, snapshot.Histograms()[histogram].Durations()[time.Minute])
 }
