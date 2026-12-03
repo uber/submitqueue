@@ -22,8 +22,6 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
-	"github.com/uber/submitqueue/submitqueue/core/topickey"
-	"github.com/uber/submitqueue/submitqueue/entity"
 	corebatch "github.com/uber/submitqueue/submitqueue/orchestrator/core/batch"
 	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 	"go.uber.org/zap"
@@ -77,7 +75,7 @@ func (c *concludeController) Process(ctx context.Context, delivery consumer.Deli
 	if err := corebatch.EnsureRecord(ctx, store, batch); err != nil {
 		return err
 	}
-	return corebatch.ConcludeBatchRequests(ctx, store, c.registry, c.logger, c.metricsScope, batch, msg.Metadata[topickey.MetadataKeyFailureReason], entity.FailureCategory(msg.Metadata[topickey.MetadataKeyFailureCategory]))
+	return corebatch.ConcludeBatchRequests(ctx, store, c.registry, c.logger, c.metricsScope, batch, corebatch.FailureFromConcludeMetadata(msg.Metadata))
 }
 
 func (c *concludeController) Name() string                { return string(c.topicKey) }

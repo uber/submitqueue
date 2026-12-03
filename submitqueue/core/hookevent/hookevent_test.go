@@ -177,6 +177,17 @@ func TestNewRequestFinished_FailureFields(t *testing.T) {
 			},
 		},
 		{
+			name:      "a merge conflict names its files",
+			status:    entity.RequestStatusError,
+			lastError: "merge conflict: foo.go",
+			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "merge_conflict", entity.RequestLogMetadataKeyConflictingFiles: "foo.go\nbar.go"},
+			wantFields: map[string]string{
+				PayloadKeyFailureCategory:  "merge_conflict",
+				PayloadKeyFailureReason:    "merge conflict: foo.go",
+				PayloadKeyConflictingFiles: "foo.go\nbar.go",
+			},
+		},
+		{
 			name:       "failed without a category",
 			status:     entity.RequestStatusError,
 			lastError:  "land failed",

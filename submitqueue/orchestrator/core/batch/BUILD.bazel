@@ -13,6 +13,7 @@ go_library(
     deps = [
         "//platform/consumer:go_default_library",
         "//platform/metrics:go_default_library",
+        "//submitqueue/core/topickey:go_default_library",
         "//submitqueue/entity:go_default_library",
         "//submitqueue/extension/storage:go_default_library",
         "//submitqueue/orchestrator/core/request:go_default_library",
@@ -26,12 +27,14 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "failure_test.go",
         "find_test.go",
         "list_test.go",
         "transition_test.go",
     ],
     embed = [":go_default_library"],
     deps = [
+        "//submitqueue/core/topickey:go_default_library",
         "//submitqueue/entity:go_default_library",
         "//submitqueue/extension/storage:go_default_library",
         "//submitqueue/extension/storage/mock:go_default_library",

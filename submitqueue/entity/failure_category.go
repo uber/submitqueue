@@ -14,6 +14,8 @@
 
 package entity
 
+import "strings"
+
 // FailureCategory is the kind of failure that ended a request in error, as a
 // user would act on it. The empty value means the failure was not classified.
 type FailureCategory string
@@ -27,8 +29,11 @@ const (
 	FailureCategoryValidationRejected FailureCategory = "validation_rejected"
 	// FailureCategoryBuildFailed means no build that could land the request passed.
 	FailureCategoryBuildFailed FailureCategory = "build_failed"
-	// FailureCategoryLandFailed means merging the request into the target branch failed or was refused,
-	// whether by a conflict or another merge failure.
+	// FailureCategoryMergeConflict means the request's changes do not apply cleanly onto the target
+	// branch; the author has to rebase before it can land.
+	FailureCategoryMergeConflict FailureCategory = "merge_conflict"
+	// FailureCategoryLandFailed means merging the request into the target branch failed or was refused
+	// for a reason other than a conflict.
 	FailureCategoryLandFailed FailureCategory = "land_failed"
 	// FailureCategoryInternalError means SubmitQueue itself could not finish processing the request.
 	FailureCategoryInternalError FailureCategory = "internal_error"
@@ -41,6 +46,31 @@ const RequestLogMetadataKeyFailureCategory = "failure_category"
 // RequestLogMetadataKeyDuplicateOf is the request log metadata key holding the
 // ID of the in-flight request that a FailureCategoryDuplicate request duplicates.
 const RequestLogMetadataKeyDuplicateOf = "duplicate_of"
+
+// RequestLogMetadataKeyConflictingFiles is the request log metadata key holding
+// a FailureCategoryMergeConflict request's conflicting paths, as written by
+// JoinConflictingFiles. It is absent when the merge backend could not tell.
+const RequestLogMetadataKeyConflictingFiles = "conflicting_files"
+
+// MaxConflictingFiles bounds how many conflicting paths a request records.
+const MaxConflictingFiles = 10
+
+// JoinConflictingFiles encodes at most MaxConflictingFiles paths, one per line,
+// for RequestLogMetadataKeyConflictingFiles.
+func JoinConflictingFiles(files []string) string {
+	if len(files) > MaxConflictingFiles {
+		files = files[:MaxConflictingFiles]
+	}
+	return strings.Join(files, "\n")
+}
+
+// SplitConflictingFiles decodes a JoinConflictingFiles value.
+func SplitConflictingFiles(value string) []string {
+	if value == "" {
+		return nil
+	}
+	return strings.Split(value, "\n")
+}
 
 // FailureCategoryMetadata returns metadata with category recorded under
 // RequestLogMetadataKeyFailureCategory, leaving metadata itself unchanged. An

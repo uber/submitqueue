@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "go_default_library",
@@ -8,5 +8,18 @@ go_library(
     ],
     importpath = "github.com/uber/submitqueue/runway/extension/merger",
     visibility = ["//visibility:public"],
-    deps = ["//api/runway/messagequeue:go_default_library"],
+    deps = [
+        "//api/runway/messagequeue:go_default_library",
+        "//api/runway/messagequeue/protopb:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["merger_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//api/runway/messagequeue/protopb:go_default_library",
+        "@com_github_stretchr_testify//assert:go_default_library",
+    ],
 )

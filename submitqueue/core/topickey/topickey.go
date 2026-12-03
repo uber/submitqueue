@@ -49,4 +49,6 @@ const (
 	MetadataKeyFailureReason = messagequeue.MetadataKeyFailureReason
 	// MetadataKeyFailureCategory is the conclude message metadata attribute for a failed batch's failure category.
 	MetadataKeyFailureCategory = messagequeue.MetadataKeyFailureCategory
+	// MetadataKeyConflictingFiles is the conclude message metadata attribute for a merge-conflicted batch's paths.
+	MetadataKeyConflictingFiles = messagequeue.MetadataKeyConflictingFiles
 )
