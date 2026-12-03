@@ -18,11 +18,13 @@ package handler
 import (
 	"context"
 	"errors"
+	"net"
 
 	"github.com/uber/submitqueue/stovepipe/core/queuelog"
 	"github.com/uber/submitqueue/stovepipe/core/queuestate"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
 	pb "github.com/uber/submitqueue/api/stovepipe/protopb"
@@ -43,6 +45,7 @@ type StovepipeServer struct {
 	projectIssuesController  controller.ProjectIssuesController
 	queueStatusController    controller.GetQueueStatusController
 	issueHistoryController   controller.ListIssueHistoryController
+	fixResultController      controller.RecordFixResultController
 }
 
 // NewStovepipeServer creates a gRPC service handler from Stovepipe controllers.
@@ -57,6 +60,7 @@ func NewStovepipeServer(
 	requestIssuesController controller.GetIssuesByRequestIDController,
 	projectIssuesController controller.ProjectIssuesController,
 	issueHistoryController controller.ListIssueHistoryController,
+	fixResultController controller.RecordFixResultController,
 ) *StovepipeServer {
 	return &StovepipeServer{
 		pingController:           pingController,
@@ -69,6 +73,7 @@ func NewStovepipeServer(
 		projectIssuesController:  projectIssuesController,
 		queueStatusController:    queueStatusController,
 		issueHistoryController:   issueHistoryController,
+		fixResultController:      fixResultController,
 	}
 }
 
@@ -89,6 +94,29 @@ func (s *StovepipeServer) Ingest(ctx context.Context, req *pb.IngestRequest) (*p
 		return nil, err
 	}
 	return mapper.IngestResultToProto(result), nil
+}
+
+func (s *StovepipeServer) RecordFixResult(ctx context.Context, req *pb.RecordFixResultRequest) (*pb.RecordFixResultResponse, error) {
+	// The reference host has no workload authorizer. Never trust forwarded caller headers here.
+	remote, ok := peer.FromContext(ctx)
+	if !ok || remote.Addr == nil {
+		return nil, status.Error(codes.PermissionDenied, "local executor connection required")
+	}
+	addr, ok := remote.Addr.(*net.TCPAddr)
+	if !ok || !addr.IP.IsLoopback() {
+		return nil, status.Error(codes.PermissionDenied, "local executor connection required")
+	}
+	if err := s.fixResultController.RecordFixResult(ctx, mapper.ProtoToFixResult(req)); err != nil {
+		switch {
+		case controller.IsInvalidRequest(err):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case errors.Is(err, storage.ErrAlreadyExists):
+			return nil, status.Error(codes.AlreadyExists, err.Error())
+		default:
+			return nil, err
+		}
+	}
+	return &pb.RecordFixResultResponse{}, nil
 }
 
 // GetRequestHistoryByID returns retained history for one request ID.

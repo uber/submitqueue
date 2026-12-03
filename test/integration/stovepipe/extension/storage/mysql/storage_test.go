@@ -65,6 +65,36 @@ func TestMySQLStorage(t *testing.T) {
 		return backend.For(config.QueueName)
 	}).AnyTimes()
 
+	t.Run("FixResult", func(t *testing.T) {
+		result := entity.FixResult{Queue: "result/main", ExecutorID: "repair", FixID: "AbC", ResultJSON: json.RawMessage(`{"results":[]}`)}
+		bound, err := backend.For(result.Queue)
+		require.NoError(t, err)
+		results := bound.GetFixResultStore()
+		require.NoError(t, results.Create(t.Context(), result))
+		require.ErrorIs(t, results.Create(t.Context(), result), storage.ErrAlreadyExists)
+		got, err := results.Get(t.Context(), result.ExecutorID, result.FixID)
+		require.NoError(t, err)
+		require.Equal(t, result, got)
+
+		_, err = results.Get(t.Context(), result.ExecutorID, "abc")
+		require.ErrorIs(t, err, storage.ErrNotFound)
+		other, err := backend.For("result/other")
+		require.NoError(t, err)
+		otherQueue := result
+		otherQueue.Queue, otherQueue.ResultJSON = "result/other", json.RawMessage(`{"queue":2}`)
+		require.NoError(t, other.GetFixResultStore().Create(t.Context(), otherQueue))
+		otherExecutor := result
+		otherExecutor.ExecutorID, otherExecutor.ResultJSON = "second", json.RawMessage(`{"executor":2}`)
+		require.NoError(t, results.Create(t.Context(), otherExecutor))
+		for _, row := range []entity.FixResult{result, otherQueue, otherExecutor} {
+			bound, err := backend.For(row.Queue)
+			require.NoError(t, err)
+			got, err := bound.GetFixResultStore().Get(t.Context(), row.ExecutorID, row.FixID)
+			require.NoError(t, err)
+			require.Equal(t, row, got)
+		}
+	})
+
 	t.Run("ValidationFactBatchRetry", func(t *testing.T) {
 		resetStorage(t, db)
 		testValidationFactBatchRetry(t, ctx, backend)

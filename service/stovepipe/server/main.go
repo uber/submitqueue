@@ -293,10 +293,11 @@ func run() error {
 	requestIssuesController := controller.NewGetIssuesByRequestIDController(logger.Sugar(), scope, storageFty, tenants)
 	projectIssuesController := controller.NewProjectIssuesController(logger.Sugar(), scope, storageFty, tenants)
 	issueHistoryController := controller.NewListIssueHistoryController(logger.Sugar(), scope, storageFty, tenants)
+	fixResultController := controller.NewRecordFixResultController(storageFty, tenants)
 	srv := handler.NewStovepipeServer(
 		pingController, ingestController, requestHistoryController, projectStatusController,
 		listController, queueStatusController, openIssuesController,
-		requestIssuesController, projectIssuesController, issueHistoryController,
+		requestIssuesController, projectIssuesController, issueHistoryController, fixResultController,
 	)
 	pb.RegisterStovepipeServer(grpcServer, srv)
 

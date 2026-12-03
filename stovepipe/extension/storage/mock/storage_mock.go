@@ -107,6 +107,20 @@ func (mr *MockStorageMockRecorder) GetBuildStore() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetBuildStore", reflect.TypeOf((*MockStorage)(nil).GetBuildStore))
 }
 
+// GetFixResultStore mocks base method.
+func (m *MockStorage) GetFixResultStore() storage.FixResultStore {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetFixResultStore")
+	ret0, _ := ret[0].(storage.FixResultStore)
+	return ret0
+}
+
+// GetFixResultStore indicates an expected call of GetFixResultStore.
+func (mr *MockStorageMockRecorder) GetFixResultStore() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetFixResultStore", reflect.TypeOf((*MockStorage)(nil).GetFixResultStore))
+}
+
 // GetIssueLogStore mocks base method.
 func (m *MockStorage) GetIssueLogStore() storage.IssueLogStore {
 	m.ctrl.T.Helper()

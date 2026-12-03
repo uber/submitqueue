@@ -72,6 +72,9 @@ type Storage interface {
 	// GetIssueRepairStore returns per-executor repair dispositions.
 	GetIssueRepairStore() IssueRepairStore
 
+	// GetFixResultStore returns immutable executor results.
+	GetFixResultStore() FixResultStore
+
 	// GetRequestStore returns the RequestStore instance.
 	GetRequestStore() RequestStore
 

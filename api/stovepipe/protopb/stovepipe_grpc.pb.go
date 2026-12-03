@@ -36,6 +36,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	Stovepipe_Ping_FullMethodName                       = "/uber.submitqueue.stovepipe.Stovepipe/Ping"
 	Stovepipe_Ingest_FullMethodName                     = "/uber.submitqueue.stovepipe.Stovepipe/Ingest"
+	Stovepipe_RecordFixResult_FullMethodName            = "/uber.submitqueue.stovepipe.Stovepipe/RecordFixResult"
 	Stovepipe_GetRequestHistoryByID_FullMethodName      = "/uber.submitqueue.stovepipe.Stovepipe/GetRequestHistoryByID"
 	Stovepipe_GetRequestHistoryByURI_FullMethodName     = "/uber.submitqueue.stovepipe.Stovepipe/GetRequestHistoryByURI"
 	Stovepipe_GetProjectStatusByID_FullMethodName       = "/uber.submitqueue.stovepipe.Stovepipe/GetProjectStatusByID"
@@ -60,6 +61,10 @@ type StovepipeClient interface {
 	// Ingest admits a queue's newly observed commit into the validation pipeline and returns
 	// the minted request ID. The caller hands off asynchronously; validation happens later.
 	Ingest(ctx context.Context, in *IngestRequest, opts ...grpc.CallOption) (*IngestResponse, error)
+	// RecordFixResult stores a result even if its associated submission has not yet been recorded.
+	// Repeating the same payload succeeds; a different result for the same key returns ALREADY_EXISTS.
+	// Only trusted executor workloads should be authorized to call this method.
+	RecordFixResult(ctx context.Context, in *RecordFixResultRequest, opts ...grpc.CallOption) (*RecordFixResultResponse, error)
 	// GetRequestHistoryByID returns retained history for one request ID.
 	GetRequestHistoryByID(ctx context.Context, in *GetRequestHistoryByIDRequest, opts ...grpc.CallOption) (*GetRequestHistoryByIDResponse, error)
 	// GetRequestHistoryByURI returns retained histories for an exact commit URI.
@@ -106,6 +111,16 @@ func (c *stovepipeClient) Ingest(ctx context.Context, in *IngestRequest, opts ..
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(IngestResponse)
 	err := c.cc.Invoke(ctx, Stovepipe_Ingest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *stovepipeClient) RecordFixResult(ctx context.Context, in *RecordFixResultRequest, opts ...grpc.CallOption) (*RecordFixResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RecordFixResultResponse)
+	err := c.cc.Invoke(ctx, Stovepipe_RecordFixResult_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -233,6 +248,10 @@ type StovepipeServer interface {
 	// Ingest admits a queue's newly observed commit into the validation pipeline and returns
 	// the minted request ID. The caller hands off asynchronously; validation happens later.
 	Ingest(context.Context, *IngestRequest) (*IngestResponse, error)
+	// RecordFixResult stores a result even if its associated submission has not yet been recorded.
+	// Repeating the same payload succeeds; a different result for the same key returns ALREADY_EXISTS.
+	// Only trusted executor workloads should be authorized to call this method.
+	RecordFixResult(context.Context, *RecordFixResultRequest) (*RecordFixResultResponse, error)
 	// GetRequestHistoryByID returns retained history for one request ID.
 	GetRequestHistoryByID(context.Context, *GetRequestHistoryByIDRequest) (*GetRequestHistoryByIDResponse, error)
 	// GetRequestHistoryByURI returns retained histories for an exact commit URI.
@@ -270,6 +289,9 @@ func (UnimplementedStovepipeServer) Ping(context.Context, *PingRequest) (*PingRe
 }
 func (UnimplementedStovepipeServer) Ingest(context.Context, *IngestRequest) (*IngestResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Ingest not implemented")
+}
+func (UnimplementedStovepipeServer) RecordFixResult(context.Context, *RecordFixResultRequest) (*RecordFixResultResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RecordFixResult not implemented")
 }
 func (UnimplementedStovepipeServer) GetRequestHistoryByID(context.Context, *GetRequestHistoryByIDRequest) (*GetRequestHistoryByIDResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetRequestHistoryByID not implemented")
@@ -357,6 +379,24 @@ func _Stovepipe_Ingest_Handler(srv interface{}, ctx context.Context, dec func(in
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(StovepipeServer).Ingest(ctx, req.(*IngestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Stovepipe_RecordFixResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecordFixResultRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StovepipeServer).RecordFixResult(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Stovepipe_RecordFixResult_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StovepipeServer).RecordFixResult(ctx, req.(*RecordFixResultRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -573,6 +613,10 @@ var Stovepipe_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Ingest",
 			Handler:    _Stovepipe_Ingest_Handler,
+		},
+		{
+			MethodName: "RecordFixResult",
+			Handler:    _Stovepipe_RecordFixResult_Handler,
 		},
 		{
 			MethodName: "GetRequestHistoryByID",

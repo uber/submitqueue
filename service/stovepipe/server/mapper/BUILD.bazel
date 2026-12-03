@@ -11,6 +11,7 @@ go_library(
         "project_issues.go",
         "project_status.go",
         "queue_status.go",
+        "record_fix_result.go",
         "request_history.go",
     ],
     importpath = "github.com/uber/submitqueue/service/stovepipe/server/mapper",

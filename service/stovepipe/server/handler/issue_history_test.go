@@ -56,7 +56,7 @@ func TestListIssueHistory(t *testing.T) {
 			ctx := context.Background()
 			c := controllermock.NewMockListIssueHistoryController(gomock.NewController(t))
 			c.EXPECT().ListIssueHistory(ctx, request).Return(result, tt.err)
-			server := NewStovepipeServer(nil, nil, nil, nil, nil, nil, nil, nil, nil, c)
+			server := NewStovepipeServer(nil, nil, nil, nil, nil, nil, nil, nil, nil, c, nil)
 
 			response, err := server.ListIssueHistory(ctx, &pb.ListIssueHistoryRequest{Queue: "queue", TaskId: "task", UnitId: "unit", PageSize: 2, PageToken: "token"})
 			require.Equal(t, tt.code, status.Code(err))

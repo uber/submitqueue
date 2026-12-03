@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "build.go",
         "build_issue.go",
+        "fix_result.go",
         "get_issues_by_request_id.go",
         "ingest.go",
         "issue_history.go",

@@ -566,6 +566,20 @@ message ListRequestProjectIssuesResponse {
     string next_page_token = 3;
 }
 
+// RecordFixResultRequest reports an executor's asynchronous result for a submitted fix.
+message RecordFixResultRequest {
+    // Configured queue for the fix submission (at most 255 bytes).
+    string queue = 1;
+    // Executor identifier from the fix submission (at most 128 bytes).
+    string executor_id = 2;
+    // Opaque executor-issued fix identifier from the submission (at most 255 bytes).
+    string fix_id = 3;
+    // Executor-owned JSON object (at most 256 KiB). Its presence does not imply a published change.
+    string result_json = 4;
+}
+
+message RecordFixResultResponse {}
+
 // Stovepipe provides the Stovepipe API.
 service Stovepipe {
     // Ping returns a response indicating the service is alive
@@ -573,6 +587,10 @@ service Stovepipe {
     // Ingest admits a queue's newly observed commit into the validation pipeline and returns
     // the minted request ID. The caller hands off asynchronously; validation happens later.
     rpc Ingest(IngestRequest) returns (IngestResponse) {}
+    // RecordFixResult stores a result even if its associated submission has not yet been recorded.
+    // Repeating the same payload succeeds; a different result for the same key returns ALREADY_EXISTS.
+    // Only trusted executor workloads should be authorized to call this method.
+    rpc RecordFixResult(RecordFixResultRequest) returns (RecordFixResultResponse) {}
     // GetRequestHistoryByID returns retained history for one request ID.
     rpc GetRequestHistoryByID(GetRequestHistoryByIDRequest) returns (GetRequestHistoryByIDResponse) {}
     // GetRequestHistoryByURI returns retained histories for an exact commit URI.
