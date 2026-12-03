@@ -32,7 +32,34 @@ describe("request components", () => {
   it("shows an unreported update time as a dash", () => {
     render(<RequestList queue="demo-queue" requests={[{ ...request, updatedAtMs: null }]} />);
     const row = screen.getAllByRole("row")[1]!;
-    expect(within(row).getAllByRole("cell").at(-1)?.textContent).toBe("—");
+    expect(within(row).getAllByRole("cell")[4]?.textContent).toBe("—");
+  });
+
+  it.each([
+    { name: "a landed request stops at its update time", status: "landed", updatedAtMs: 1_700_000_065_000, expected: "1m 05s" },
+    { name: "a cancelled request stops at its update time", status: "cancelled", updatedAtMs: 1_700_007_800_000, expected: "2h 10m" },
+    { name: "a finished request with no update time has no duration", status: "error", updatedAtMs: null, expected: "—" },
+  ])("shows the duration of $name", ({ status, updatedAtMs, expected }) => {
+    render(<RequestList queue="demo-queue" requests={[{ ...request, status, updatedAtMs }]} />);
+    const row = screen.getAllByRole("row")[1]!;
+    expect(within(row).getAllByRole("cell")[5]?.textContent).toBe(expected);
+  });
+
+  it("ticks the duration of an active request and leaves a finished one fixed", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(request.receivedAtMs + 5_000);
+      render(<RequestList queue="demo-queue" requests={[
+        request,
+        { ...request, sqid: "demo-queue/2", status: "landed", updatedAtMs: request.receivedAtMs + 9_000 },
+      ]} />);
+      const durations = () => screen.getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell")[5]?.textContent);
+      expect(durations()).toEqual(["5s", "9s"]);
+      act(() => { vi.advanceTimersByTime(3_000); });
+      expect(durations()).toEqual(["8s", "9s"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([

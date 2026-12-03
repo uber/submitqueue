@@ -436,6 +436,7 @@ test.describe("time zone selection", () => {
     await expectTimeZone("UTC");
     await closeTimeZones();
     await expect(page.getByText("Received", { exact: true })).toBeVisible();
+    await expect(page.getByText("Duration", { exact: true })).toBeVisible();
     await page.getByRole("link", { name: /^History/ }).click();
     await expect(page.getByRole("list", { name: "Request history", exact: true })).toBeVisible();
     await openTimeZones();
