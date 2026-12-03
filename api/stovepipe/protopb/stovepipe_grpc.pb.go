@@ -61,7 +61,7 @@ type StovepipeClient interface {
 	// Ingest admits a queue's newly observed commit into the validation pipeline and returns
 	// the minted request ID. The caller hands off asynchronously; validation happens later.
 	Ingest(ctx context.Context, in *IngestRequest, opts ...grpc.CallOption) (*IngestResponse, error)
-	// RecordFixResult stores a result even if its associated submission has not yet been recorded.
+	// RecordFixResult stores the result and schedules a status check, even if the submission is not yet recorded.
 	// Repeating the same payload succeeds; a different result for the same key returns ALREADY_EXISTS.
 	// Only trusted executor workloads should be authorized to call this method.
 	RecordFixResult(ctx context.Context, in *RecordFixResultRequest, opts ...grpc.CallOption) (*RecordFixResultResponse, error)
@@ -248,7 +248,7 @@ type StovepipeServer interface {
 	// Ingest admits a queue's newly observed commit into the validation pipeline and returns
 	// the minted request ID. The caller hands off asynchronously; validation happens later.
 	Ingest(context.Context, *IngestRequest) (*IngestResponse, error)
-	// RecordFixResult stores a result even if its associated submission has not yet been recorded.
+	// RecordFixResult stores the result and schedules a status check, even if the submission is not yet recorded.
 	// Repeating the same payload succeeds; a different result for the same key returns ALREADY_EXISTS.
 	// Only trusted executor workloads should be authorized to call this method.
 	RecordFixResult(context.Context, *RecordFixResultRequest) (*RecordFixResultResponse, error)

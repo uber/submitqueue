@@ -24,6 +24,8 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	"github.com/uber/submitqueue/platform/consumer"
+	"github.com/uber/submitqueue/stovepipe/controller/fixreconcile"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
@@ -36,17 +38,18 @@ type RecordFixResultController interface {
 }
 
 type recordFixResultController struct {
-	stores storage.Factory
-	queues map[string]struct{}
+	stores   storage.Factory
+	registry consumer.TopicRegistry
+	queues   map[string]struct{}
 }
 
 // NewRecordFixResultController restricts result writes to configured queues.
-func NewRecordFixResultController(stores storage.Factory, configuredQueues []string) RecordFixResultController {
+func NewRecordFixResultController(stores storage.Factory, configuredQueues []string, registry consumer.TopicRegistry) RecordFixResultController {
 	queues := make(map[string]struct{}, len(configuredQueues))
 	for _, queue := range configuredQueues {
 		queues[queue] = struct{}{}
 	}
-	return &recordFixResultController{stores: stores, queues: queues}
+	return &recordFixResultController{stores: stores, queues: queues, registry: registry}
 }
 
 func (c *recordFixResultController) RecordFixResult(ctx context.Context, result entity.FixResult) error {
@@ -84,6 +87,9 @@ func (c *recordFixResultController) RecordFixResult(ctx context.Context, result 
 		if !bytes.Equal(current.ResultJSON, result.ResultJSON) {
 			return fmt.Errorf("different result already recorded for executor %q fix %q: %w", result.ExecutorID, result.FixID, storage.ErrAlreadyExists)
 		}
+	}
+	if err := fixreconcile.Schedule(ctx, c.registry, result.Queue, result.ExecutorID, result.FixID); err != nil {
+		return fmt.Errorf("enqueue fix reconciliation: %w", err)
 	}
 	return nil
 }

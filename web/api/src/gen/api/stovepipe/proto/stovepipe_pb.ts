@@ -1989,7 +1989,7 @@ export const Stovepipe: GenService<{
     output: typeof IngestResponseSchema;
   },
   /**
-   * RecordFixResult stores a result even if its associated submission has not yet been recorded.
+   * RecordFixResult stores the result and schedules a status check, even if the submission is not yet recorded.
    * Repeating the same payload succeeds; a different result for the same key returns ALREADY_EXISTS.
    * Only trusted executor workloads should be authorized to call this method.
    *

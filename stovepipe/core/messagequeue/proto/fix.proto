@@ -32,3 +32,12 @@ message FixRequest {
     // id is the opaque runner-assigned build identifier.
     string id = 1;
 }
+
+// ReconcileFix identifies a persisted executor result whose status should be checked.
+message ReconcileFix {
+    option (uber.base.messagequeue.topic_keys) = "fixreconcile";
+
+    string queue_name = 1;
+    string executor_id = 2;
+    string fix_id = 3;
+}

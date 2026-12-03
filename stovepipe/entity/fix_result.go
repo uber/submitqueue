@@ -27,3 +27,36 @@ type FixResult struct {
 	// ResultJSON is an executor-owned JSON object, at most 256 KiB.
 	ResultJSON json.RawMessage
 }
+
+// FixState is the observed lifecycle of one accepted fix.
+type FixState string
+
+const (
+	FixStateSkipped      FixState = "skipped"
+	FixStatePending      FixState = "pending"
+	FixStateSucceeded    FixState = "succeeded"
+	FixStateFailed       FixState = "failed"
+	FixStateInconclusive FixState = "inconclusive"
+)
+
+// FixObservation is a complete snapshot of an executor's known outcome.
+type FixObservation struct {
+	// State is pending until the executor has a terminal outcome.
+	State FixState `json:"state"`
+	// ChangeURLs contains all known published or existing changes for this fix.
+	ChangeURLs []string `json:"change_urls,omitempty"`
+	// ExistingChangeURLs is the subset identified as pre-existing rather than newly published.
+	ExistingChangeURLs []string `json:"existing_change_urls,omitempty"`
+	// Reason is a stable outcome detail, empty when none is available.
+	Reason string `json:"reason,omitempty"`
+}
+
+// FixReconciliation is the versioned progress for an immutable fix result.
+type FixReconciliation struct {
+	// FixObservation is the most recently recorded outcome.
+	FixObservation
+	// NextCheckAt is the earliest time for another check, in Unix milliseconds. Zero for terminal outcomes.
+	NextCheckAt int64 `json:"next_check_at,omitempty"`
+	// Version is the number of recorded observations. Zero means no observation has been recorded.
+	Version int32 `json:"-"`
+}

@@ -53,6 +53,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/buildsignal"
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
 	"github.com/uber/submitqueue/stovepipe/controller/fix"
+	"github.com/uber/submitqueue/stovepipe/controller/fixreconcile"
 	"github.com/uber/submitqueue/stovepipe/controller/issuetrack"
 	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/process"
@@ -293,7 +294,7 @@ func run() error {
 	requestIssuesController := controller.NewGetIssuesByRequestIDController(logger.Sugar(), scope, storageFty, tenants)
 	projectIssuesController := controller.NewProjectIssuesController(logger.Sugar(), scope, storageFty, tenants)
 	issueHistoryController := controller.NewListIssueHistoryController(logger.Sugar(), scope, storageFty, tenants)
-	fixResultController := controller.NewRecordFixResultController(storageFty, tenants)
+	fixResultController := controller.NewRecordFixResultController(storageFty, tenants, registry)
 	srv := handler.NewStovepipeServer(
 		pingController, ingestController, requestHistoryController, projectStatusController,
 		listController, queueStatusController, openIssuesController,
@@ -442,6 +443,11 @@ func registerPrimaryControllers(
 	}
 	count++
 
+	if err := c.Register(fixreconcile.NewController(store, repairExecutors, "stovepipe-fixreconcile")); err != nil {
+		return count, fmt.Errorf("failed to register fix reconciliation controller: %w", err)
+	}
+	count++
+
 	projectController := projectanalysis.NewController(logger, scope, store, materializer, projectstatusnoop.New(), projectissuesnoop.New(), registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	if err := c.Register(projectController); err != nil {
 		return count, fmt.Errorf("failed to register projectanalysis controller: %w", err)
@@ -506,6 +512,11 @@ func registerDLQControllers(
 	}
 	count++
 
+	if err := c.Register(fixreconcile.NewDLQController(logger, store, dlq.TopicKey(stovepipemq.TopicKeyFixReconcile), "stovepipe-fixreconcile-dlq")); err != nil {
+		return count, fmt.Errorf("register fix reconciliation DLQ: %w", err)
+	}
+	count++
+
 	fixDLQController := fix.NewDLQController(logger, scope, store, materializer, repairExecutors, dlq.TopicKey(stovepipemq.TopicKeyFix), "stovepipe-fix-dlq")
 	if err := c.Register(fixDLQController); err != nil {
 		return count, fmt.Errorf("failed to register fix dlq controller: %w", err)
@@ -539,6 +550,7 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 	// The recurring task must survive crashes and failed postponements indefinitely.
 	metricsSubscription.Retry.MaxAttempts = 0
 	metricsSubscription.DLQ.Enabled = false
+	reconcileSubscription := extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-fixreconcile")
 	return consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{
 			Key:          stovepipemq.TopicKeyPeriodicMetrics,
@@ -631,6 +643,14 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 			Name:         "issuetrack_dlq",
 			Queue:        q,
 			Subscription: extqueue.DLQSubscriptionConfig(subscriberName, "stovepipe-issuetrack-dlq"),
+		},
+		{Key: dlq.TopicKey(stovepipemq.TopicKeyFixReconcile), Name: "fixreconcile_dlq", Queue: q,
+			Subscription: extqueue.DLQSubscriptionConfig(subscriberName, "stovepipe-fixreconcile-dlq")},
+		{
+			Key:          stovepipemq.TopicKeyFixReconcile,
+			Name:         "fixreconcile",
+			Queue:        q,
+			Subscription: reconcileSubscription,
 		},
 		{
 			Key:          stovepipemq.TopicKeyFix,

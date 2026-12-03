@@ -69,3 +69,32 @@ func (mr *MockFixResultStoreMockRecorder) Get(ctx, executorID, fixID any) *gomoc
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockFixResultStore)(nil).Get), ctx, executorID, fixID)
 }
+
+// GetReconciliation mocks base method.
+func (m *MockFixResultStore) GetReconciliation(ctx context.Context, executorID, fixID string) (entity.FixReconciliation, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetReconciliation", ctx, executorID, fixID)
+	ret0, _ := ret[0].(entity.FixReconciliation)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetReconciliation indicates an expected call of GetReconciliation.
+func (mr *MockFixResultStoreMockRecorder) GetReconciliation(ctx, executorID, fixID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetReconciliation", reflect.TypeOf((*MockFixResultStore)(nil).GetReconciliation), ctx, executorID, fixID)
+}
+
+// UpdateReconciliation mocks base method.
+func (m *MockFixResultStore) UpdateReconciliation(ctx context.Context, executorID, fixID string, snapshot entity.FixReconciliation, oldVersion, newVersion int32) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateReconciliation", ctx, executorID, fixID, snapshot, oldVersion, newVersion)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateReconciliation indicates an expected call of UpdateReconciliation.
+func (mr *MockFixResultStoreMockRecorder) UpdateReconciliation(ctx, executorID, fixID, snapshot, oldVersion, newVersion any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateReconciliation", reflect.TypeOf((*MockFixResultStore)(nil).UpdateReconciliation), ctx, executorID, fixID, snapshot, oldVersion, newVersion)
+}

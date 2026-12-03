@@ -62,6 +62,9 @@ type (
 	// FixRequest identifies the build whose issues should be considered for repair.
 	FixRequest = protopb.FixRequest
 
+	// ReconcileFix identifies a stored executor result.
+	ReconcileFix = protopb.ReconcileFix
+
 	// ProjectAnalysis requests project-status resolution and issue attribution.
 	ProjectAnalysis = protopb.ProjectAnalysis
 

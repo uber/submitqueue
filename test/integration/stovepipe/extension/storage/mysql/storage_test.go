@@ -65,6 +65,11 @@ func TestMySQLStorage(t *testing.T) {
 		return backend.For(config.QueueName)
 	}).AnyTimes()
 
+	t.Run("ReconcileDeadLetter", func(t *testing.T) {
+		testutil.ApplySchema(t, log, db, testutil.SchemaDir("platform/extension/messagequeue/mysql/schema"))
+		testReconcileDeadLetter(t, db, factory)
+	})
+
 	t.Run("FixResult", func(t *testing.T) {
 		result := entity.FixResult{Queue: "result/main", ExecutorID: "repair", FixID: "AbC", ResultJSON: json.RawMessage(`{"results":[]}`)}
 		bound, err := backend.For(result.Queue)
@@ -73,6 +78,20 @@ func TestMySQLStorage(t *testing.T) {
 		require.NoError(t, results.Create(t.Context(), result))
 		require.ErrorIs(t, results.Create(t.Context(), result), storage.ErrAlreadyExists)
 		got, err := results.Get(t.Context(), result.ExecutorID, result.FixID)
+		require.NoError(t, err)
+		require.Equal(t, result, got)
+
+		progress, err := results.GetReconciliation(t.Context(), result.ExecutorID, result.FixID)
+		require.NoError(t, err)
+		require.Zero(t, progress)
+		next := entity.FixReconciliation{FixObservation: entity.FixObservation{State: entity.FixStateSucceeded, ChangeURLs: []string{"https://example.org/repo/pull/2"}}}
+		require.NoError(t, results.UpdateReconciliation(t.Context(), result.ExecutorID, result.FixID, next, 0, 1))
+		require.ErrorIs(t, results.UpdateReconciliation(t.Context(), result.ExecutorID, result.FixID, next, 0, 1), storage.ErrVersionMismatch)
+		progress, err = results.GetReconciliation(t.Context(), result.ExecutorID, result.FixID)
+		require.NoError(t, err)
+		next.Version = 1
+		require.Equal(t, next, progress)
+		got, err = results.Get(t.Context(), result.ExecutorID, result.FixID)
 		require.NoError(t, err)
 		require.Equal(t, result, got)
 

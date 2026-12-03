@@ -21,6 +21,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
+	"github.com/uber/submitqueue/platform/consumer"
+	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
+	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
@@ -36,10 +40,12 @@ func TestRecordFixResult(t *testing.T) {
 		createErr  error
 		storedJSON string
 		getErr     error
+		publishErr error
 		wantErr    error
 	}{
 		{name: "accepts before submission exists"},
-		{name: "same result is replayable", createErr: storage.ErrAlreadyExists, storedJSON: string(compact.ResultJSON)},
+		{name: "same result can recover a missed enqueue", createErr: storage.ErrAlreadyExists, storedJSON: string(compact.ResultJSON)},
+		{name: "failed enqueue is returned after persistence", publishErr: context.DeadlineExceeded, wantErr: context.DeadlineExceeded},
 		{name: "different result cannot overwrite", createErr: storage.ErrAlreadyExists, storedJSON: `{"results":[{}]}`, wantErr: storage.ErrAlreadyExists},
 		{name: "write failure", createErr: context.Canceled, wantErr: context.Canceled},
 		{name: "duplicate lookup failure", createErr: storage.ErrAlreadyExists, getErr: context.Canceled, wantErr: context.Canceled},
@@ -51,11 +57,25 @@ func TestRecordFixResult(t *testing.T) {
 			results := storagemock.NewMockFixResultStore(mocks)
 			factory.EXPECT().For(storage.Config{QueueName: "main"}).Return(queue, nil)
 			queue.EXPECT().GetFixResultStore().Return(results)
-			results.EXPECT().Create(gomock.Any(), compact).Return(tt.createErr)
+			create := results.EXPECT().Create(gomock.Any(), compact).Return(tt.createErr)
+			last := create
 			if tt.createErr == storage.ErrAlreadyExists {
-				results.EXPECT().Get(gomock.Any(), result.ExecutorID, result.FixID).Return(entity.FixResult{ResultJSON: json.RawMessage(tt.storedJSON)}, tt.getErr)
+				last = results.EXPECT().Get(gomock.Any(), result.ExecutorID, result.FixID).After(create).Return(entity.FixResult{ResultJSON: json.RawMessage(tt.storedJSON)}, tt.getErr)
 			}
-			err := NewRecordFixResultController(factory, []string{"main"}).RecordFixResult(t.Context(), result)
+			q := queuemock.NewMockQueue(mocks)
+			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: mq.TopicKeyFixReconcile, Name: "fixreconcile", Queue: q}})
+			require.NoError(t, err)
+			if tt.wantErr == nil || tt.publishErr != nil {
+				publisher := queuemock.NewMockPublisher(mocks)
+				q.EXPECT().Publisher().After(last).Return(publisher)
+				publisher.EXPECT().Publish(gomock.Any(), "fixreconcile", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, message entityqueue.Message) error {
+					require.Equal(t, "main", message.Tenant)
+					require.NotEmpty(t, message.ID)
+					require.JSONEq(t, `{"queue_name":"main","executor_id":"repair","fix_id":"42"}`, string(message.Payload))
+					return tt.publishErr
+				})
+			}
+			err = NewRecordFixResultController(factory, []string{"main"}, registry).RecordFixResult(t.Context(), result)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 			} else {
@@ -80,7 +100,7 @@ func TestRecordFixResultRejectsInvalidInput(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			factory := storagemock.NewMockFactory(gomock.NewController(t))
-			c := NewRecordFixResultController(factory, []string{"main"})
+			c := NewRecordFixResultController(factory, []string{"main"}, consumer.TopicRegistry{})
 			err := c.RecordFixResult(t.Context(), entity.FixResult{Queue: tt.queue, ExecutorID: tt.executor, FixID: tt.fix, ResultJSON: json.RawMessage(tt.payload)})
 			require.ErrorIs(t, err, ErrInvalidRequest)
 		})

@@ -54,6 +54,9 @@ const (
 	// TopicKeyFix carries build IDs for repair submission, partitioned by build ID.
 	TopicKeyFix TopicKey = "fix"
 
+	// TopicKeyFixReconcile carries fix identities, partitioned by executor and fix ID.
+	TopicKeyFixReconcile TopicKey = "fixreconcile"
+
 	// TopicKeyProjectAnalysis queues requests for project-status resolution and issue attribution.
 	TopicKeyProjectAnalysis TopicKey = "projectanalysis"
 

@@ -28,4 +28,8 @@ type FixResultStore interface {
 	Create(context.Context, entity.FixResult) error
 	// Get returns ErrNotFound when the key has no recorded result.
 	Get(ctx context.Context, executorID, fixID string) (entity.FixResult, error)
+	// GetReconciliation yields a zero snapshot for an existing result not yet checked.
+	GetReconciliation(ctx context.Context, executorID, fixID string) (entity.FixReconciliation, error)
+	// UpdateReconciliation replaces progress without changing the callback payload.
+	UpdateReconciliation(ctx context.Context, executorID, fixID string, snapshot entity.FixReconciliation, oldVersion, newVersion int32) error
 }

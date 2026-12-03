@@ -17,6 +17,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -57,4 +58,44 @@ func (s *fixResultStore) Get(ctx context.Context, executorID, fixID string) (ent
 	}
 	result.ResultJSON = payload
 	return result, nil
+}
+
+func (s *fixResultStore) GetReconciliation(ctx context.Context, executorID, fixID string) (entity.FixReconciliation, error) {
+	var snapshot entity.FixReconciliation
+	var encoded []byte
+	err := s.db.QueryRowContext(ctx, `SELECT reconciliation, reconcile_version FROM fix_result WHERE queue=? AND executor_id=? AND fix_id=?`,
+		s.queue, executorID, fixID).Scan(&encoded, &snapshot.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return entity.FixReconciliation{}, storage.WrapNotFound(err)
+	}
+	if err != nil {
+		return entity.FixReconciliation{}, fmt.Errorf("read fix progress: %w", err)
+	}
+	if len(encoded) > 0 {
+		if err := json.Unmarshal(encoded, &snapshot); err != nil {
+			return entity.FixReconciliation{}, fmt.Errorf("decode fix progress: %w", err)
+		}
+	}
+	return snapshot, nil
+}
+
+func (s *fixResultStore) UpdateReconciliation(ctx context.Context, executorID, fixID string, snapshot entity.FixReconciliation, oldVersion, newVersion int32) error {
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		return fmt.Errorf("encode fix progress: %w", err)
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE fix_result SET reconciliation=?, reconcile_version=?
+		WHERE queue=? AND executor_id=? AND fix_id=? AND reconcile_version=?`,
+		encoded, newVersion, s.queue, executorID, fixID, oldVersion)
+	if err != nil {
+		return fmt.Errorf("update fix progress: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read updated fix progress count: %w", err)
+	}
+	if affected == 0 {
+		return storage.ErrVersionMismatch
+	}
+	return nil
 }

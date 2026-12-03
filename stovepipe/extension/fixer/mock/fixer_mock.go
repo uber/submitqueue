@@ -57,6 +57,45 @@ func (mr *MockRepairExecutorMockRecorder) Submit(arg0, arg1 any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Submit", reflect.TypeOf((*MockRepairExecutor)(nil).Submit), arg0, arg1)
 }
 
+// MockResultReconciler is a mock of ResultReconciler interface.
+type MockResultReconciler struct {
+	ctrl     *gomock.Controller
+	recorder *MockResultReconcilerMockRecorder
+	isgomock struct{}
+}
+
+// MockResultReconcilerMockRecorder is the mock recorder for MockResultReconciler.
+type MockResultReconcilerMockRecorder struct {
+	mock *MockResultReconciler
+}
+
+// NewMockResultReconciler creates a new mock instance.
+func NewMockResultReconciler(ctrl *gomock.Controller) *MockResultReconciler {
+	mock := &MockResultReconciler{ctrl: ctrl}
+	mock.recorder = &MockResultReconcilerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockResultReconciler) EXPECT() *MockResultReconcilerMockRecorder {
+	return m.recorder
+}
+
+// ObserveFix mocks base method.
+func (m *MockResultReconciler) ObserveFix(arg0 context.Context, arg1 entity.FixResult) (entity.FixObservation, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ObserveFix", arg0, arg1)
+	ret0, _ := ret[0].(entity.FixObservation)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ObserveFix indicates an expected call of ObserveFix.
+func (mr *MockResultReconcilerMockRecorder) ObserveFix(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ObserveFix", reflect.TypeOf((*MockResultReconciler)(nil).ObserveFix), arg0, arg1)
+}
+
 // MockFactory is a mock of Factory interface.
 type MockFactory struct {
 	ctrl     *gomock.Controller

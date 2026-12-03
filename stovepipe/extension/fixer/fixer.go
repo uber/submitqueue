@@ -33,6 +33,13 @@ type RepairExecutor interface {
 	Submit(context.Context, []entity.OpenIssue) ([]Submission, error)
 }
 
+// ResultReconciler is an optional capability of a registered repair executor.
+// ObserveFix only reads backend state; it must be safe to repeat concurrently.
+// Pending is a normal observation, not an error.
+type ResultReconciler interface {
+	ObserveFix(context.Context, entity.FixResult) (entity.FixObservation, error)
+}
+
 // Submission associates one input item with accepted repair work or a deliberate skip.
 // Acceptance does not indicate repair completion or success.
 type Submission struct {
