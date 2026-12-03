@@ -31,20 +31,40 @@ import (
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	buildissuenoop "github.com/uber/submitqueue/stovepipe/extension/buildissue/noop"
+	queueconfigprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
+	queueconfigmock "github.com/uber/submitqueue/stovepipe/extension/queueconfig/mock"
+	queueconfigyaml "github.com/uber/submitqueue/stovepipe/extension/queueconfig/yaml"
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
 	"go.uber.org/mock/gomock"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest"
+	"go.uber.org/zap/zaptest/observer"
 )
+
+func testQueueConfigs(t *testing.T) queueconfigprovider.Store {
+	t.Helper()
+
+	configs, err := queueconfigyaml.NewStore("", []string{"monorepo/main"})
+	require.NoError(t, err)
+
+	return configs
+}
 
 // registeredControllers runs the host's registration exactly as run() does and
 // returns the registry it registers against, the primary controllers, and the
 // DLQ controllers.
 func registeredControllers(t *testing.T) (consumer.TopicRegistry, []consumer.Controller, []consumer.Controller) {
+	t.Helper()
+	return registeredControllersWithConfig(t, testQueueConfigs(t))
+}
+
+func registeredControllersWithConfig(t *testing.T, configs queueconfigprovider.Store) (consumer.TopicRegistry, []consumer.Controller, []consumer.Controller) {
 	t.Helper()
 
 	registry, err := newTopicRegistry(nil, "subscriber")
@@ -69,8 +89,20 @@ func registeredControllers(t *testing.T) (consumer.TopicRegistry, []consumer.Con
 	deadLetter.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
 	deadLetter.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
 
-	_, err = registerPrimaryControllers(primary, logger, tally.NoopScope, store, requestlog.NewMaterializer(tally.NoopScope), registry,
-		&fakeSourceControlFactory{}, fakeBuildRunnerFactory{}, hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{})
+	_, err = registerPrimaryControllers(
+		primary,
+		logger,
+		tally.NoopScope,
+		store,
+		requestlog.NewMaterializer(tally.NoopScope),
+		configs,
+		registry,
+		&fakeSourceControlFactory{},
+		fakeBuildRunnerFactory{},
+		hookResolver{},
+		buildissuenoop.New(),
+		noopRepairExecutorFactory{},
+	)
 	require.NoError(t, err)
 
 	_, err = registerDLQControllers(deadLetter, logger, tally.NoopScope, store, requestlog.NewMaterializer(tally.NoopScope), registry, noopRepairExecutorFactory{})
@@ -279,7 +311,7 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	primary.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
 	primary.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
 	_, err = registerPrimaryControllers(primary, zaptest.NewLogger(t).Sugar(), tally.NoopScope, stores,
-		requestlog.NewMaterializer(tally.NoopScope), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
+		requestlog.NewMaterializer(tally.NoopScope), testQueueConfigs(t), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
 		hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{})
 	require.NoError(t, err)
 	var fixController consumer.Controller
@@ -410,6 +442,46 @@ func TestFakeSourceControlFactorySharesPromotionPerQueue(t *testing.T) {
 	current, err = other.PromotionRef(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, current)
+}
+
+func TestLogEffectiveQueueConfigurations(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		listError error
+	}{
+		{"resolved settings", nil},
+		{"lookup failure is a warning", assert.AnError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			provider := queueconfigmock.NewMockStore(ctrl)
+			configs := []queueconfig.QueueConfig{
+				{Name: "ordinary", Stages: queueconfig.DefaultStages()},
+				{Name: "fast", Stages: queueconfig.DefaultStages()},
+			}
+			configs[1].Stages.BuildAnalysis.PollDelayMs = 250
+			provider.EXPECT().List(gomock.Any()).Return(configs, tt.listError)
+			core, observed := observer.New(zap.InfoLevel)
+
+			logEffectiveQueueConfigurations(context.Background(), zap.New(core), provider)
+
+			entries := observed.All()
+			if tt.listError != nil {
+				require.Len(t, entries, 1)
+				assert.Equal(t, zap.WarnLevel, entries[0].Level)
+				assert.Contains(t, entries[0].ContextMap(), "error")
+				return
+			}
+
+			require.Len(t, entries, len(configs))
+			for i, cfg := range configs {
+				assert.Equal(t, zap.InfoLevel, entries[i].Level)
+				fields := entries[i].ContextMap()
+				assert.Equal(t, cfg.Name, fields["queue"])
+				assert.Equal(t, cfg.Stages, fields["stages"])
+			}
+		})
+	}
 }
 
 func TestSeedPeriodicMetricsSchedulesBothTasksForEveryQueue(t *testing.T) {
