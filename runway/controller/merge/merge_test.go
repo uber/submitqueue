@@ -17,6 +17,7 @@ package merge
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -401,19 +402,37 @@ func TestProcess_DeserializeError(t *testing.T) {
 
 func TestProcess_FailureKind(t *testing.T) {
 	tests := []struct {
-		name      string
-		err       error
-		wantKind  runwaypb.FailureKind
-		wantFiles []string
+		name        string
+		err         error
+		wantKind    runwaypb.FailureKind
+		wantFiles   []string
+		wantCounter string
 	}{
 		{
-			name:      "conflict naming its files",
-			err:       &merger.ConflictError{Files: []string{"foo.go"}, Err: fmt.Errorf("conflict in foo.go: %w", merger.ErrConflict)},
-			wantKind:  runwaypb.FailureKind_FAILURE_KIND_CONFLICT,
-			wantFiles: []string{"foo.go"},
+			name:        "conflict naming its files",
+			err:         &merger.ConflictError{Files: []string{"foo.go"}, Err: fmt.Errorf("conflict in foo.go: %w", merger.ErrConflict)},
+			wantKind:    runwaypb.FailureKind_FAILURE_KIND_CONFLICT,
+			wantFiles:   []string{"foo.go"},
+			wantCounter: "merge_conflicts",
 		},
-		{name: "conflict without files", err: fmt.Errorf("conflict: %w", merger.ErrConflict), wantKind: runwaypb.FailureKind_FAILURE_KIND_CONFLICT},
-		{name: "invalid request", err: fmt.Errorf("bad strategy: %w", merger.ErrInvalidRequest), wantKind: runwaypb.FailureKind_FAILURE_KIND_INVALID_REQUEST},
+		{
+			name:        "conflict without files",
+			err:         fmt.Errorf("conflict: %w", merger.ErrConflict),
+			wantKind:    runwaypb.FailureKind_FAILURE_KIND_CONFLICT,
+			wantCounter: "merge_conflicts",
+		},
+		{
+			name:        "invalid request",
+			err:         fmt.Errorf("bad strategy: %w", merger.ErrInvalidRequest),
+			wantKind:    runwaypb.FailureKind_FAILURE_KIND_INVALID_REQUEST,
+			wantCounter: "invalid_requests",
+		},
+		{
+			name:        "rejected merge is terminal but not a conflict",
+			err:         fmt.Errorf("promote target moved: %w", merger.ErrRejected),
+			wantKind:    runwaypb.FailureKind_FAILURE_KIND_UNSPECIFIED,
+			wantCounter: "merge_rejections",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -436,7 +455,15 @@ func TestProcess_FailureKind(t *testing.T) {
 				{Key: runwaymq.TopicKeyMergeSignal, Name: "merge-signal", Queue: q},
 			})
 			require.NoError(t, err)
-			controller := newController(t, factory, registry)
+			scope := tally.NewTestScope("", nil)
+			controller := NewController(Params{
+				Logger:        zaptest.NewLogger(t).Sugar(),
+				Scope:         scope,
+				MergerFactory: factory,
+				Registry:      registry,
+				TopicKey:      runwaymq.TopicKeyMerge,
+				ConsumerGroup: "runway-merge",
+			})
 			req := &runwaymq.MergeRequest{Id: testID, QueueName: testQueue, Steps: []*runwaymq.MergeStep{{StepId: "step-1"}}}
 
 			require.NoError(t, controller.Process(context.Background(), newDelivery(t, ctrl, requestPayload(t, req))))
@@ -446,6 +473,15 @@ func TestProcess_FailureKind(t *testing.T) {
 			assert.Equal(t, runwaypb.Outcome_FAILED, result.Outcome)
 			assert.Equal(t, tt.wantKind, result.FailureKind)
 			assert.Equal(t, tt.wantFiles, result.ConflictingFiles)
+			var terminalCounters []string
+			for _, counter := range scope.Snapshot().Counters() {
+				for _, name := range []string{"merge_conflicts", "invalid_requests", "merge_rejections"} {
+					if strings.HasSuffix(counter.Name(), "."+name) {
+						terminalCounters = append(terminalCounters, name)
+					}
+				}
+			}
+			assert.Equal(t, []string{tt.wantCounter}, terminalCounters)
 		})
 	}
 }

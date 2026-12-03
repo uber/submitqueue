@@ -111,14 +111,22 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 			metrics.NamedCounter(c.metricsScope, opName, "merge_errors", 1)
 			return fmt.Errorf("failed to merge for %s: %w", request.GetId(), err)
 		}
-		if errors.Is(err, merger.ErrInvalidRequest) {
+		switch {
+		case errors.Is(err, merger.ErrInvalidRequest):
 			metrics.NamedCounter(c.metricsScope, opName, "invalid_requests", 1)
 			c.logger.Infow("invalid merge request",
 				"id", request.GetId(),
 				"queue_name", request.GetQueueName(),
 				"err", err,
 			)
-		} else {
+		case errors.Is(err, merger.ErrRejected):
+			metrics.NamedCounter(c.metricsScope, opName, "merge_rejections", 1)
+			c.logger.Infow("merge rejected",
+				"id", request.GetId(),
+				"queue_name", request.GetQueueName(),
+				"err", err,
+			)
+		case errors.Is(err, merger.ErrConflict):
 			metrics.NamedCounter(c.metricsScope, opName, "merge_conflicts", 1)
 			c.logger.Infow("merge conflict detected",
 				"id", request.GetId(),
