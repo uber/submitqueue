@@ -12,6 +12,8 @@ go_library(
         "issue_tracking_store.go",
         "open_issue_store.go",
         "project_fact_by_degree_store.go",
+        "project_failure_store.go",
+        "project_summary_store.go",
         "queue_log_store.go",
         "queue_store.go",
         "queue_summary_store.go",
