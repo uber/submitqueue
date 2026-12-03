@@ -382,13 +382,17 @@ func (s *StovepipeIntegrationSuite) TestProjectStatusAPI() {
 	assert.Equal(t, int64(4000), remaining.GetUpdatedAtMs())
 	assert.Empty(t, remaining.NextPageToken)
 	assert.False(t, remaining.ProjectResultsComplete)
-	completion := requestlog.NewRequestEventLog(entity.Request{Queue: queue, ID: id}, entity.RequestEventProjectFactsRecorded, "all", map[string]string{requestlog.MetadataKeyProjectFactCount: "3", requestlog.MetadataKeyBrokenProjectFactCount: "2"})
-	completion.TimestampMs = 6000
+	factsRecorded := requestlog.NewRequestEventLog(entity.Request{Queue: queue, ID: id}, entity.RequestEventProjectFactsRecorded, "all", map[string]string{requestlog.MetadataKeyProjectFactCount: "3", requestlog.MetadataKeyBrokenProjectFactCount: "2"})
+	factsRecorded.TimestampMs = 6000
 	backend, err := mysqlstorage.NewStorage(s.db, tally.NoopScope)
 	require.NoError(t, err)
 	stores, err := backend.For(queue)
 	require.NoError(t, err)
-	require.NoError(t, requestlog.NewMaterializer(tally.NoopScope).PersistLog(s.ctx, stores, completion))
+	materializer := requestlog.NewMaterializer(tally.NoopScope)
+	require.NoError(t, materializer.PersistLog(s.ctx, stores, factsRecorded))
+	analysisCompleted := requestlog.NewRequestEventLog(entity.Request{Queue: queue, ID: id}, entity.RequestEventProjectAnalysisCompleted, "build-1", nil)
+	analysisCompleted.TimestampMs = 6000
+	require.NoError(t, materializer.PersistLog(s.ctx, stores, analysisCompleted))
 	completed, err := s.client.GetProjectStatusByURI(s.ctx, &pb.GetProjectStatusByURIRequest{
 		Queue: queue, ChangeUri: uri, PageSize: 1,
 	})
@@ -412,7 +416,7 @@ func (s *StovepipeIntegrationSuite) TestProjectStatusAPI() {
 	}
 }
 
-func (s *StovepipeIntegrationSuite) TestAbandonedProjectResultsAreComplete() {
+func (s *StovepipeIntegrationSuite) TestAbandonedProjectAnalysisCompletesProjectResults() {
 	for _, recordedProject := range []bool{false, true} {
 		name := "empty"
 		if recordedProject {
@@ -444,7 +448,7 @@ func (s *StovepipeIntegrationSuite) TestAbandonedProjectResultsAreComplete() {
 			require.NoError(t, err)
 			assert.False(t, pending.ProjectResultsComplete)
 
-			abandonment := requestlog.NewRequestEventLog(entity.Request{Queue: queue, ID: id}, entity.RequestEventRecordAbandoned, "repository", nil)
+			abandonment := requestlog.NewRequestEventLog(entity.Request{Queue: queue, ID: id}, entity.RequestEventProjectAnalysisAbandoned, "projects", nil)
 			abandonment.TimestampMs = 4000
 			materializer := requestlog.NewMaterializer(tally.NoopScope)
 			require.NoError(t, materializer.PersistLog(s.ctx, stores, abandonment))
