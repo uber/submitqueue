@@ -107,6 +107,7 @@ func TestTrigger_SubmitsCorrectPayloadAndReturnsBuildkiteNumber(t *testing.T) {
 	assert.Equal(t, `["github://github.example.com/org/repo/pull/1/aaa111"]`, req.Env[EnvKeyBaseURIs])
 	assert.Equal(t, `["github://github.example.com/org/repo/pull/2/bbb222"]`, req.Env[EnvKeyHeadURIs])
 	assert.Equal(t, "my-queue", req.Env[EnvKeyQueue])
+	assert.Equal(t, "SubmitQueue speculative build: github://github.example.com/org/repo/pull/1/aaa111, github://github.example.com/org/repo/pull/2/bbb222", req.Message)
 }
 
 func TestTrigger_EmptyBase_ProducesJSONArray(t *testing.T) {
@@ -298,4 +299,43 @@ func TestCancel_AlreadyTerminal_Noop(t *testing.T) {
 	}))
 
 	require.NoError(t, r.Cancel(context.Background(), entity.BuildID{ID: platformbuildkite.EncodeBuildNumber(5)}))
+}
+
+func TestBuildTitle(t *testing.T) {
+	const sha = "c42c92434bd9dd82f6b0c62b7c815db8a2c2050e"
+	tests := []struct {
+		name string
+		base []change.Change
+		head []change.Change
+		want string
+	}{
+		{
+			name: "mixed providers, base before head",
+			base: []change.Change{
+				{URIs: []string{"phab://phab.example.com/D74919989/28158763"}},
+				{URIs: []string{"phab://phab.example.com/D74813647/31534537", "github://github.example.com/org/repo/pull/421007/" + sha}},
+			},
+			head: []change.Change{{URIs: []string{"github://github.example.com/org/repo/pull/421171/" + sha}}},
+			want: "SubmitQueue speculative build: DIFF: 74919989, DIFF: 74813647, PR: 421007, PR: 421171",
+		},
+		{
+			name: "empty base",
+			head: []change.Change{{URIs: []string{"phab://phab.example.com/D1/2"}}},
+			want: "SubmitQueue speculative build: DIFF: 1",
+		},
+		{
+			name: "unrecognised URI shown verbatim",
+			head: []change.Change{{URIs: []string{"u"}}},
+			want: "SubmitQueue speculative build: u",
+		},
+		{
+			name: "no changes",
+			want: "SubmitQueue speculative build",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, buildTitle(tt.base, tt.head))
+		})
+	}
 }

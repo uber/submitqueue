@@ -134,3 +134,8 @@ func (c ChangeID) String() string {
 func (c ChangeID) Revision() string {
 	return fmt.Sprintf("%s%d", revisionPrefix, c.RevisionID)
 }
+
+// Label returns the short human-readable form "DIFF: {revision_id}".
+func (c ChangeID) Label() string {
+	return fmt.Sprintf("DIFF: %d", c.RevisionID)
+}

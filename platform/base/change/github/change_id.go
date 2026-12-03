@@ -158,3 +158,8 @@ func (c ChangeID) String() string {
 func (c ChangeID) OwnerRepo() string {
 	return fmt.Sprintf("%s/%s", c.Org, c.Repo)
 }
+
+// Label returns the short human-readable form "PR: {pr_number}".
+func (c ChangeID) Label() string {
+	return fmt.Sprintf("PR: %d", c.PRNumber)
+}
