@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package periodicmetrics
+package queuehealthmetrics
 
 import (
 	"context"
@@ -38,15 +38,15 @@ const (
 	_testURI     = "git://github.com/example/repo/refs%2Fheads%2Fmain/abc"
 	_testHeadURI = "git://github.com/example/repo/refs%2Fheads%2Fmain/def"
 
-	_timestampSeconds     = "stovepipe.periodicmetrics.last_green_timestamp_seconds+queue=example-queue"
-	_durationSeconds      = "stovepipe.periodicmetrics.last_green_duration_seconds+queue=example-queue"
-	_headTimestampSeconds = "stovepipe.periodicmetrics.ref_head_timestamp_seconds+queue=example-queue"
-	_behindHeadSeconds    = "stovepipe.periodicmetrics.last_green_behind_head_seconds+queue=example-queue"
-	_counterPrefix        = "stovepipe.periodicmetrics."
+	_timestampSeconds     = "stovepipe.queuehealthmetrics.last_green_timestamp_seconds+queue=example-queue"
+	_durationSeconds      = "stovepipe.queuehealthmetrics.last_green_duration_seconds+queue=example-queue"
+	_headTimestampSeconds = "stovepipe.queuehealthmetrics.ref_head_timestamp_seconds+queue=example-queue"
+	_behindHeadSeconds    = "stovepipe.queuehealthmetrics.last_green_behind_head_seconds+queue=example-queue"
+	_counterPrefix        = "stovepipe.queuehealthmetrics."
 	_queueTagSuffix       = "+queue=example-queue"
 )
 
-type controllerMocks struct {
+type taskMocks struct {
 	stores         *storagemock.MockFactory
 	store          *storagemock.MockStorage
 	queueStore     *storagemock.MockQueueStore
@@ -54,27 +54,27 @@ type controllerMocks struct {
 	sourceControl  *sourcecontrolmock.MockSourceControl
 }
 
-func (m controllerMocks) expectQueue(lastGreenURI string) {
+func (m taskMocks) expectQueue(lastGreenURI string) {
 	m.stores.EXPECT().For(storage.Config{QueueName: _testQueue}).Return(m.store, nil)
 	m.store.EXPECT().GetQueueStore().Return(m.queueStore)
 	m.queueStore.EXPECT().Get(gomock.Any(), _testQueue).
 		Return(entity.Queue{Name: _testQueue, LastGreenURI: lastGreenURI}, nil)
 }
 
-func (m controllerMocks) expectChangeInfo(info sourcecontrol.ChangeInfo, err error) {
+func (m taskMocks) expectChangeInfo(info sourcecontrol.ChangeInfo, err error) {
 	m.sourceControls.EXPECT().For(sourcecontrol.Config{QueueName: _testQueue}).Return(m.sourceControl, nil)
 	m.sourceControl.EXPECT().ChangeInfo(gomock.Any(), _testURI).Return(info, err)
 }
 
-func (m controllerMocks) expectRefHead(info sourcecontrol.ChangeInfo, err error) {
+func (m taskMocks) expectRefHead(info sourcecontrol.ChangeInfo, err error) {
 	m.sourceControl.EXPECT().Latest(gomock.Any()).Return(_testHeadURI, nil)
 	m.sourceControl.EXPECT().ChangeInfo(gomock.Any(), _testHeadURI).Return(info, err)
 }
 
-func newTestController(t *testing.T, ctrl *gomock.Controller) (*controller, controllerMocks, tally.TestScope) {
+func newTestTask(t *testing.T, ctrl *gomock.Controller) (*task, taskMocks, tally.TestScope) {
 	t.Helper()
 
-	m := controllerMocks{
+	m := taskMocks{
 		stores:         storagemock.NewMockFactory(ctrl),
 		store:          storagemock.NewMockStorage(ctrl),
 		queueStore:     storagemock.NewMockQueueStore(ctrl),
@@ -83,16 +83,16 @@ func newTestController(t *testing.T, ctrl *gomock.Controller) (*controller, cont
 	}
 
 	scope := tally.NewTestScope("stovepipe", nil)
-	observer := New(scope, m.stores, m.sourceControls).(*controller)
-	observer.now = func() time.Time { return time.UnixMilli(_testNowMs) }
-	return observer, m, scope
+	metricsTask := NewTask(scope, m.stores, m.sourceControls).(*task)
+	metricsTask.now = func() time.Time { return time.UnixMilli(_testNowMs) }
+	return metricsTask, m, scope
 }
 
 func TestObserve_ReportsLastGreen(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
-	c, m, scope := newTestController(t, ctrl)
+	c, m, scope := newTestTask(t, ctrl)
 	createdAt := time.UnixMilli(_testNowMs).Add(-time.Hour)
 
 	m.expectQueue(_testURI)
@@ -118,7 +118,7 @@ func TestObserve_ReportsRefHead(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
-	c, m, scope := newTestController(t, ctrl)
+	c, m, scope := newTestTask(t, ctrl)
 	createdAt := time.UnixMilli(_testNowMs).Add(-time.Hour)
 	headCreatedAt := time.UnixMilli(_testNowMs).Add(-20 * time.Minute)
 
@@ -145,7 +145,7 @@ func TestObserve_ReportsNothingBehindACaughtUpRef(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
-	c, m, scope := newTestController(t, ctrl)
+	c, m, scope := newTestTask(t, ctrl)
 	createdAt := time.UnixMilli(_testNowMs).Add(-72 * time.Hour)
 
 	m.expectQueue(_testURI)
@@ -169,7 +169,7 @@ func TestObserve_ReportsNoNegativeDistance(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
-	c, m, scope := newTestController(t, ctrl)
+	c, m, scope := newTestTask(t, ctrl)
 	createdAt := time.UnixMilli(_testNowMs).Add(-time.Minute)
 	headCreatedAt := time.UnixMilli(_testNowMs).Add(-time.Hour)
 
@@ -198,26 +198,26 @@ func TestObserve_RefHeadErrors(t *testing.T) {
 	tests := []struct {
 		name    string
 		counter string
-		setup   func(m controllerMocks)
+		setup   func(m taskMocks)
 	}{
 		{
 			name:    "the ref head cannot be resolved",
 			counter: "ref_head_timestamp_errors",
-			setup: func(m controllerMocks) {
+			setup: func(m taskMocks) {
 				m.sourceControl.EXPECT().Latest(gomock.Any()).Return("", errors.New("boom"))
 			},
 		},
 		{
 			name:    "dating the ref head fails",
 			counter: "ref_head_timestamp_errors",
-			setup: func(m controllerMocks) {
+			setup: func(m taskMocks) {
 				m.expectRefHead(sourcecontrol.ChangeInfo{}, errors.New("boom"))
 			},
 		},
 		{
 			name:    "the ref head is undated",
 			counter: "ref_head_timestamp_invalid",
-			setup: func(m controllerMocks) {
+			setup: func(m taskMocks) {
 				m.expectRefHead(sourcecontrol.ChangeInfo{}, nil)
 			},
 		},
@@ -228,7 +228,7 @@ func TestObserve_RefHeadErrors(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			c, m, scope := newTestController(t, ctrl)
+			c, m, scope := newTestTask(t, ctrl)
 
 			m.expectQueue(_testURI)
 			m.expectChangeInfo(sourcecontrol.ChangeInfo{CreatedAt: _testNowMs}, nil)
@@ -250,7 +250,7 @@ func TestObserve_ReportsNoNegativeDuration(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
-	c, m, scope := newTestController(t, ctrl)
+	c, m, scope := newTestTask(t, ctrl)
 	createdAt := time.UnixMilli(_testNowMs).Add(time.Hour)
 
 	m.expectQueue(_testURI)
@@ -276,7 +276,7 @@ func TestObserve_ReportsMissingLastGreen(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
-	c, m, scope := newTestController(t, ctrl)
+	c, m, scope := newTestTask(t, ctrl)
 
 	m.expectQueue("")
 
@@ -294,19 +294,19 @@ func TestObserve_Errors(t *testing.T) {
 	tests := []struct {
 		name    string
 		counter string
-		setup   func(m controllerMocks)
+		setup   func(m taskMocks)
 	}{
 		{
 			name:    "storage cannot be resolved",
 			counter: "last_green_timestamp_storage_errors",
-			setup: func(m controllerMocks) {
+			setup: func(m taskMocks) {
 				m.stores.EXPECT().For(gomock.Any()).Return(nil, errors.New("boom"))
 			},
 		},
 		{
 			name:    "the queue cannot be read",
 			counter: "last_green_timestamp_storage_errors",
-			setup: func(m controllerMocks) {
+			setup: func(m taskMocks) {
 				m.stores.EXPECT().For(gomock.Any()).Return(m.store, nil)
 				m.store.EXPECT().GetQueueStore().Return(m.queueStore)
 				m.queueStore.EXPECT().Get(gomock.Any(), _testQueue).
@@ -316,7 +316,7 @@ func TestObserve_Errors(t *testing.T) {
 		{
 			name:    "source control cannot be resolved",
 			counter: "last_green_timestamp_resolve_errors",
-			setup: func(m controllerMocks) {
+			setup: func(m taskMocks) {
 				m.expectQueue(_testURI)
 				m.sourceControls.EXPECT().For(gomock.Any()).Return(nil, errors.New("boom"))
 			},
@@ -324,7 +324,7 @@ func TestObserve_Errors(t *testing.T) {
 		{
 			name:    "dating the change fails",
 			counter: "last_green_timestamp_errors",
-			setup: func(m controllerMocks) {
+			setup: func(m taskMocks) {
 				m.expectQueue(_testURI)
 				m.expectChangeInfo(sourcecontrol.ChangeInfo{}, errors.New("boom"))
 			},
@@ -332,7 +332,7 @@ func TestObserve_Errors(t *testing.T) {
 		{
 			name:    "the change is undated",
 			counter: "last_green_timestamp_invalid",
-			setup: func(m controllerMocks) {
+			setup: func(m taskMocks) {
 				m.expectQueue(_testURI)
 				m.expectChangeInfo(sourcecontrol.ChangeInfo{}, nil)
 			},
@@ -344,7 +344,7 @@ func TestObserve_Errors(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			c, m, scope := newTestController(t, ctrl)
+			c, m, scope := newTestTask(t, ctrl)
 			tt.setup(m)
 
 			require.Error(t, c.Observe(context.Background(), _testQueue))
@@ -361,7 +361,7 @@ func TestObserve_RejectsUnnamedQueue(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
-	c, _, scope := newTestController(t, ctrl)
+	c, _, scope := newTestTask(t, ctrl)
 
 	require.Error(t, c.Observe(context.Background(), ""))
 	assert.Empty(t, scope.Snapshot().Gauges())

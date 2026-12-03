@@ -57,6 +57,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/process"
 	"github.com/uber/submitqueue/stovepipe/controller/projectanalysis"
+	"github.com/uber/submitqueue/stovepipe/controller/queuehealthmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/record"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
@@ -367,7 +368,7 @@ func seedPeriodicMetrics(ctx context.Context, registry consumer.TopicRegistry, t
 	defer cancel()
 
 	for _, queue := range tenants {
-		if err := periodicmetrics.Schedule(ctx, registry, stovepipemq.TopicKeyPeriodicMetrics, queue); err != nil {
+		if err := periodicmetrics.Schedule(ctx, registry, stovepipemq.TopicKeyQueueHealthMetrics, queue); err != nil {
 			return fmt.Errorf("schedule metrics for queue %q: %w", queue, err)
 		}
 	}
@@ -390,8 +391,12 @@ func registerPrimaryControllers(
 	repairExecutors fixer.Factory,
 ) (int, error) {
 	var count int
-	if err := c.Register(periodicmetrics.NewTask(logger, periodicmetrics.New(scope, store, sourceControl), stovepipemq.TopicKeyPeriodicMetrics, "stovepipe-periodicmetrics")); err != nil {
-		return count, fmt.Errorf("failed to register periodic metrics controller: %w", err)
+	queueHealthController := periodicmetrics.NewController(
+		logger, queuehealthmetrics.NewTask(scope, store, sourceControl),
+		stovepipemq.TopicKeyQueueHealthMetrics, "stovepipe-queuehealthmetrics",
+	)
+	if err := c.Register(queueHealthController); err != nil {
+		return count, fmt.Errorf("failed to register queue health metrics controller: %w", err)
 	}
 	count++
 
@@ -534,14 +539,14 @@ func registerDLQControllers(
 
 // Hook topics are domain-qualified because several domains share the logical hook key.
 func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRegistry, error) {
-	metricsSubscription := extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-periodicmetrics")
+	metricsSubscription := extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-queuehealthmetrics")
 	// The recurring task must survive crashes and failed postponements indefinitely.
 	metricsSubscription.Retry.MaxAttempts = 0
 	metricsSubscription.DLQ.Enabled = false
 	return consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{
-			Key:          stovepipemq.TopicKeyPeriodicMetrics,
-			Name:         "periodicmetrics",
+			Key:          stovepipemq.TopicKeyQueueHealthMetrics,
+			Name:         "queuehealthmetrics",
 			Queue:        q,
 			Subscription: metricsSubscription,
 		},
