@@ -8,6 +8,29 @@ Only terminal build analysis that confirms complete validation runs the attribut
 
 Retries adopt immutable facts and repair missing lookup entries. A completed request skips provider calls, repairs its summary if needed, and retries hook publication followed by the recording handoff. Empty results still record completion. Cancelled requests bypass project analysis; superseded requests require no work.
 
+## Result metrics
+
+Metrics under `request_log_materializer.project_analysis` use the processing
+context's queue tag:
+
+| Metric | Type | Value |
+| --- | --- | --- |
+| `project_results` | Counter | Project observations, tagged `status=green` or `status=broken` |
+| `requests_with_broken_projects` | Counter | Requests recording at least one broken project |
+| `project_results_per_request` | Histogram | Number of recorded project results |
+| `broken_projects_per_request` | Histogram | Number of recorded broken results |
+| `broken_project_fraction_per_request` | Histogram | Broken results divided by total results; omitted for an empty result set |
+
+These describe each request's recorded results, not distinct currently broken
+projects or a guaranteed full changed-project inventory. Successful empty results
+contribute zero to the count histograms; skipped validation contributes no samples.
+Fraction buckets range from 0 to 1, with finer bands below 1% broken.
+Count buckets range from 0 to 50,000 with overflow.
+
+Observations follow the first successful creation of the project-facts event.
+Retries and summary repairs do not repeat them. Metrics are best-effort: a crash
+or ambiguous storage response between persistence and emission can lose samples.
+
 ## Completion hook
 
 The `project.analysis.completed` payload contains only `queue` and `request_id`. Consumers resolve project counts from the request summary and project details from the retained facts and associations. Completion is published even when no projects are affected or incomplete validation skips project results. Cancelled, superseded, abandoned, and unfinished project analyses do not publish this hook.

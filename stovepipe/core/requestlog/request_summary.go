@@ -139,14 +139,24 @@ func projectRequestSummaryFacts(summary entity.RequestSummary, log entity.Reques
 }
 
 func projectRequestSummaryProjectCounts(summary entity.RequestSummary, log entity.RequestLog) (entity.RequestSummary, error) {
+	count, broken, err := projectCounts(log)
+	if err != nil {
+		return entity.RequestSummary{}, err
+	}
+
+	summary.ProjectCount = count
+	summary.BrokenProjectCount = broken
+	return summary, nil
+}
+
+func projectCounts(log entity.RequestLog) (int32, int32, error) {
 	count, countErr := strconv.ParseInt(log.Metadata[MetadataKeyProjectFactCount], 10, 32)
 	broken, brokenErr := strconv.ParseInt(log.Metadata[MetadataKeyBrokenProjectFactCount], 10, 32)
 	if countErr != nil || brokenErr != nil || count < 0 || broken < 0 || broken > count {
-		return entity.RequestSummary{}, fmt.Errorf("invalid project outcome counts in retained log request_id=%q", log.RequestID)
+		return 0, 0, fmt.Errorf("invalid project outcome counts in retained log request_id=%q", log.RequestID)
 	}
-	summary.ProjectCount = int32(count)
-	summary.BrokenProjectCount = int32(broken)
-	return summary, nil
+
+	return int32(count), int32(broken), nil
 }
 
 func projectRequestSummaryState(summary entity.RequestSummary, log entity.RequestLog) (entity.RequestSummary, error) {
