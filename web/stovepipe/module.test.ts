@@ -711,3 +711,45 @@ it("requires a history task and authorizes the queue before reading history", as
   expect(await denied.handle({ path: paths.queue("repo/main"), search: new URLSearchParams({ view: "issue-history", task: "task" }) })).toEqual({ kind: "forbidden" });
   expect(service.listIssueHistory).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["request-issues", { issues: "cursor+/=" }, "getIssuesByRequestID"],
+  ["issue-projects", { issueTask: "test", issueUnit: "//pkg:unit", affectedProjects: "cursor+/=" }, "listRequestProjectsByIssue"],
+  ["project-issues", { project: "project/one?#", projectIssues: "cursor+/=" }, "listRequestIssuesByProject"],
+] as const)("reads only the %s section", async (kind, search, target) => {
+  const { app, service, paths } = createPageTestContext();
+  const signal = new AbortController().signal;
+  const result = await app.readRequestSection({ path: paths.request("repo/main", summary.requestId), search: new URLSearchParams(search), signal }, kind);
+  expect(result).toMatchObject({ kind: "section", result: { ok: true } });
+  expect(service[target]).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ queue: "repo/main", requestId: summary.requestId, pageToken: "cursor+/=" }), { signal });
+  for (const [method, rpc] of Object.entries(service)) {
+    if (method !== target) expect(rpc).not.toHaveBeenCalled();
+  }
+});
+
+it("reads a project results page without fetching request history or issues", async () => {
+  const { app, service, paths } = createPageTestContext();
+  const signal = new AbortController().signal;
+  const result = await app.readRequestSection({ path: paths.request("repo/main", summary.requestId),
+    search: new URLSearchParams({ projects: "cursor+/=", projectPageSize: "25", project: "ignored" }), signal }, "project-results");
+  expect(result).toMatchObject({ kind: "section", result: { ok: true, data: { pageSize: 25 } } });
+  expect(service.getProjectStatusByID).toHaveBeenCalledExactlyOnceWith({
+    queue: "repo/main", requestId: summary.requestId, pageToken: "cursor+/=", pageSize: 25, projects: [],
+  }, { signal });
+  for (const [method, rpc] of Object.entries(service)) {
+    if (method !== "getProjectStatusByID") expect(rpc).not.toHaveBeenCalled();
+  }
+});
+
+it("authorizes standalone section reads and rejects an incomplete selection", async () => {
+  const { service, paths } = createPageTestContext();
+  const authorize = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const app = createStovepipeWeb({ service, paths, queues: [{ name: "repo/main" }], authorize });
+  const principal = { name: "reader" };
+  const request = { path: paths.request("repo/main", summary.requestId), search: new URLSearchParams(), principal };
+  await expect(app.readRequestSection(request, "request-issues")).resolves.toEqual({ kind: "forbidden" });
+  expect(authorize).toHaveBeenCalledWith(principal, "repo/main");
+  await expect(app.readRequestSection(request, "project-issues")).resolves.toEqual({ kind: "invalid" });
+  expect(service.getIssuesByRequestID).not.toHaveBeenCalled();
+  expect(service.listRequestIssuesByProject).not.toHaveBeenCalled();
+});

@@ -1,3 +1,4 @@
+import { NextStovepipeViewProvider } from "./view-provider";
 import { forbidden, notFound, redirect } from "next/navigation";
 import { requireAuthorization } from "./authorize";
 import { onLog, resolveHost } from "../server/host";
@@ -29,7 +30,7 @@ export async function StovepipePage({
   if (result.kind === "redirect") redirect(result.href);
   return (
     <NextNavigationProvider>
-      <StovepipeApp model={result.model} />
+      <NextStovepipeViewProvider><StovepipeApp model={result.model} /></NextStovepipeViewProvider>
     </NextNavigationProvider>
   );
 }
