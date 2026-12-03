@@ -27,6 +27,7 @@ option java_package = "com.uber.submitqueue.stovepipe.messagequeue";
 // The carrying topic selects the task; the payload is shared scheduling data.
 message PeriodicMetrics {
     option (uber.base.messagequeue.topic_keys) = "queuehealthmetrics";
+    option (uber.base.messagequeue.topic_keys) = "issueagemetrics";
 
     // queue_name is the queue whose metrics are sampled.
     string queue_name = 1;

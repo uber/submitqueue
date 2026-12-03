@@ -7,6 +7,7 @@ Payloads are defined in proto3 (`proto/`, generated into `protopb/`) and seriali
 ## Stages
 
 - **queuehealthmetrics** (`TopicKeyQueueHealthMetrics`, `PeriodicMetrics`) — a shared periodic trigger delivered to the queue-health task's controller registration. The topic selects the task, and the payload selects the queue. Replicas seed the same identity and hold it between observations. See the [periodic controller](../../controller/periodicmetrics/README.md) and [queue-health task](../../controller/queuehealthmetrics/README.md).
+- **issueagemetrics** (`TopicKeyIssueAgeMetrics`, `PeriodicMetrics`) — the same trigger contract on a separate topic, delivered to the issue-age task's independent controller registration. See [issue-age metrics](../../controller/issueagemetrics/README.md).
 
 - **process** (`TopicKeyProcess`, `ProcessRequest`) — ingest publishes the minted request id here once it accepts a new head; the process controller reloads the `Request` from storage and decides the build strategy. Only the id travels: producer and consumer share the store, so messages stay small and redelivery is idempotent.
 - **build** (`TopicKeyBuild`, `BuildRequest`) — process publishes the request id here once its build scope (`BuildStrategy`/`BaseURI`) is decided; the build controller reloads the `Request`, triggers the build, and persists the resulting `Build`. Partitioned by request id.

@@ -26,6 +26,9 @@ const (
 	// TopicKeyQueueHealthMetrics carries recurring health observations, partitioned by queue.
 	TopicKeyQueueHealthMetrics TopicKey = "queuehealthmetrics"
 
+	// TopicKeyIssueAgeMetrics carries recurring issue-age observations, partitioned by queue.
+	TopicKeyIssueAgeMetrics TopicKey = "issueagemetrics"
+
 	// TopicKeyProcess carries newly accepted requests from ingest to the process
 	// stage. ingest publishes a ProcessRequest (the request id) here; the process
 	// controller consumes it, reloads the Request, and decides the build strategy.
