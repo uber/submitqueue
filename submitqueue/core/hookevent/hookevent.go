@@ -25,7 +25,9 @@
 //
 // Each status announces one event per change of the request, so a hook that
 // retries one change's failed side effect never repeats the others'. Payloads
-// carry the queue, the request id, and that change's URI. The gateway
+// carry the queue, the request id, and that change's URI. A request.failed
+// payload also carries the failure's category and reason, when the request has
+// them, so a hook can say why without asking for the summary. The gateway
 // publishes these events and the orchestrator's hook stage consumes them, and a
 // hook there cannot read the gateway's store, so the payload carries what a
 // hook needs to reach the change. A request's URIs never change, so they cannot
@@ -43,11 +45,17 @@
 //     does not hold back the finish, so a hook can see the finish first.
 //   - The queue drops a repeated event id only until the first copy is consumed
 //     and collected, seconds later.
+//   - A request.failed payload is what the summary says when the event is
+//     published. When a later copy of the finish fills in details the first
+//     lacked, its event keeps the same id, so hooks only see them if the queue
+//     forgot the first. Repair resends carry what their caller knows, which
+//     makes this rare.
 package hookevent
 
 import (
 	"crypto/sha256"
 	"fmt"
+	"unicode/utf8"
 
 	basehook "github.com/uber/submitqueue/api/base/hook"
 	"github.com/uber/submitqueue/submitqueue/entity"
@@ -75,6 +83,26 @@ const (
 	// cancelled before it landed.
 	TypeRequestCancelled Type = "request.cancelled"
 )
+
+// Payload keys. PayloadKeyFailureCategory and PayloadKeyFailureReason appear
+// only on request.failed, and only when the request has a value for them.
+const (
+	// PayloadKeyQueue holds the request's queue.
+	PayloadKeyQueue = "queue"
+	// PayloadKeyRequestID holds the request id, unique within its queue.
+	PayloadKeyRequestID = "request_id"
+	// PayloadKeyChangeURI holds the URI of the change the event is about.
+	PayloadKeyChangeURI = "change_uri"
+	// PayloadKeyFailureCategory holds the failure's entity.FailureCategory.
+	PayloadKeyFailureCategory = "failure_category"
+	// PayloadKeyFailureReason holds the failure's reason, cut to maxFailureReasonRunes.
+	PayloadKeyFailureReason = "failure_reason"
+)
+
+// maxFailureReasonRunes bounds a failure reason in a payload. A reason can be
+// long free text from a validator or a merge backend; the bound keeps enough of
+// a merge backend's command output for a hook to show the author.
+const maxFailureReasonRunes = 8192
 
 // finishedTypeByStatus maps each finished status that has an event to its type.
 var finishedTypeByStatus = map[entity.RequestStatus]Type{
@@ -105,20 +133,43 @@ func NewRequestFinished(summary entity.RequestSummary) []*basehook.HookEvent {
 func newRequestEvents(eventType Type, summary entity.RequestSummary, version int32, timestampMs int64) []*basehook.HookEvent {
 	events := make([]*basehook.HookEvent, 0, len(summary.ChangeURIs))
 	for _, uri := range summary.ChangeURIs {
+		fields := map[string]*structpb.Value{
+			PayloadKeyQueue:     structpb.NewStringValue(summary.Queue),
+			PayloadKeyRequestID: structpb.NewStringValue(summary.RequestID),
+			PayloadKeyChangeURI: structpb.NewStringValue(uri),
+		}
+		if eventType == TypeRequestFailed {
+			addFailureFields(fields, summary)
+		}
 		events = append(events, &basehook.HookEvent{
 			Id:          basehook.NewEventID(Source, string(eventType), changeSubject(summary, uri), version),
 			Source:      Source,
 			Type:        string(eventType),
 			TimestampMs: timestampMs,
 			Version:     version,
-			Payload: &structpb.Struct{Fields: map[string]*structpb.Value{
-				"queue":      structpb.NewStringValue(summary.Queue),
-				"request_id": structpb.NewStringValue(summary.RequestID),
-				"change_uri": structpb.NewStringValue(uri),
-			}},
+			Payload:     &structpb.Struct{Fields: fields},
 		})
 	}
 	return events
+}
+
+// addFailureFields copies only the classified category and the reason, never the
+// rest of the summary's metadata, which can hold internal diagnostics.
+func addFailureFields(fields map[string]*structpb.Value, summary entity.RequestSummary) {
+	if category := summary.Metadata[entity.RequestLogMetadataKeyFailureCategory]; category != "" {
+		fields[PayloadKeyFailureCategory] = structpb.NewStringValue(category)
+	}
+	if summary.LastError != "" {
+		fields[PayloadKeyFailureReason] = structpb.NewStringValue(truncateRunes(summary.LastError, maxFailureReasonRunes))
+	}
+}
+
+func truncateRunes(text string, max int) string {
+	if utf8.RuneCountInString(text) <= max {
+		return text
+	}
+	runes := []rune(text)
+	return string(runes[:max-1]) + "…"
 }
 
 // changeSubject identifies one change of a request across queues. Request IDs
