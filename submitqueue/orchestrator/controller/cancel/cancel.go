@@ -149,7 +149,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 
 	// The cancellation may be terminal even though its final log was never published.
 	if request.State == entity.RequestStateCancelled {
-		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request)
+		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request, "", cancelMetadata(cancelReq.Reason))
 	}
 
 	// Other terminal outcomes belong to their winning writer and are left untouched.
@@ -264,11 +264,7 @@ func (c *Controller) findBatches(ctx context.Context, store orchstorage.Storage,
 // reports TerminationDiverged and we simply ack — the other writer owns the
 // terminal log for the state it wrote.
 func (c *Controller) cancelRequest(ctx context.Context, store orchstorage.Storage, request entity.Request, reason string) error {
-	metadata := map[string]string{}
-	if reason != "" {
-		metadata["reason"] = reason
-	}
-	res, err := corerequest.TerminateRequest(ctx, store, c.registry, request.ID, entity.RequestStateCancelled, "", metadata)
+	res, err := corerequest.TerminateRequest(ctx, store, c.registry, request.ID, entity.RequestStateCancelled, "", cancelMetadata(reason))
 	if err != nil {
 		metrics.NamedCounter(c.metricsScope, opName, "request_terminate_errors", 1, metrics.TagsFromContext(ctx)...)
 		return fmt.Errorf("failed to cancel request %s: %w", request.ID, err)
@@ -384,4 +380,13 @@ func (c *Controller) TopicKey() consumer.TopicKey {
 // ConsumerGroup returns the consumer group for offset tracking.
 func (c *Controller) ConsumerGroup() string {
 	return c.consumerGroup
+}
+
+// cancelMetadata is the cancelled request log's metadata: the caller's reason, when given.
+func cancelMetadata(reason string) map[string]string {
+	metadata := map[string]string{}
+	if reason != "" {
+		metadata["reason"] = reason
+	}
+	return metadata
 }

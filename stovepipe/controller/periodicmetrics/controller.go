@@ -12,7 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Package periodicmetrics runs injected metric-collection tasks on recurring
+// deliveries. Each controller registration owns one task and topic.
 package periodicmetrics
+
+//go:generate mockgen -source=controller.go -destination=mock/controller_mock.go -package=mock
 
 import (
 	"context"
@@ -31,20 +35,29 @@ const (
 	_observeTimeout = 45 * time.Second
 )
 
-type task struct {
+// Task collects one kind of metrics for a queue. The controller owns recurrence
+// and logs Observe errors without terminating the recurring delivery.
+// Observe may run concurrently for different queues.
+type Task interface {
+	Observe(ctx context.Context, queue string) error
+}
+
+type controller struct {
 	logger        *zap.SugaredLogger
-	observer      Controller
+	task          Task
 	topicKey      consumer.TopicKey
 	consumerGroup string
 	now           func() time.Time
 }
 
-func NewTask(logger *zap.SugaredLogger, observer Controller, topicKey consumer.TopicKey, consumerGroup string) consumer.Controller {
-	return &task{logger: logger, observer: observer, topicKey: topicKey, consumerGroup: consumerGroup, now: time.Now}
+// NewController creates a handler for one task and topic. Independent task
+// topics use separately registered instances of this implementation.
+func NewController(logger *zap.SugaredLogger, task Task, topicKey consumer.TopicKey, consumerGroup string) consumer.Controller {
+	return &controller{logger: logger, task: task, topicKey: topicKey, consumerGroup: consumerGroup, now: time.Now}
 }
 
-// Schedule seeds a single recurring task. Concurrent calls for the same queue
-// deduplicate; the task stays unacknowledged while held between observations.
+// Schedule seeds one recurring delivery per queue and task topic. Replicas
+// deduplicate; the delivery stays unacknowledged between observations.
 func Schedule(ctx context.Context, registry consumer.TopicRegistry, topicKey consumer.TopicKey, queue string) error {
 	if queue == "" {
 		return fmt.Errorf("cannot schedule an unnamed queue")
@@ -56,13 +69,13 @@ func Schedule(ctx context.Context, registry consumer.TopicRegistry, topicKey con
 	// Deduplication already scopes the ID to the tenant, topic, and partition.
 	return publish.Message(ctx, registry, topicKey, publish.MessageParams{
 		Tenant:       queue,
-		ID:           "periodicmetrics",
+		ID:           topicKey.String(),
 		Payload:      payload,
 		PartitionKey: queue,
 	})
 }
 
-func (t *task) Process(ctx context.Context, delivery consumer.Delivery) error {
+func (c *controller) Process(ctx context.Context, delivery consumer.Delivery) error {
 	message := delivery.Message()
 	request := &stovepipemq.PeriodicMetrics{}
 	if err := stovepipemq.Unmarshal(message.Payload, request); err != nil {
@@ -74,20 +87,20 @@ func (t *task) Process(ctx context.Context, delivery consumer.Delivery) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	started := t.now()
+	started := c.now()
 	observeCtx, cancel := context.WithTimeout(ctx, _observeTimeout)
 	defer cancel()
-	if err := t.observer.Observe(observeCtx, request.GetQueueName()); err != nil {
-		t.logger.Errorw("failed to observe queue health", "queue", request.GetQueueName(), "error", err)
+	if err := c.task.Observe(observeCtx, request.GetQueueName()); err != nil {
+		c.logger.Errorw("failed to observe periodic metrics", "task", c.Name(), "queue", request.GetQueueName(), "error", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	// Keep the durable task alive after observation failures; the next sample is fresh work.
-	delivery.Hold(max(_observePeriod-t.now().Sub(started), 0).Milliseconds())
+	delivery.Hold(max(_observePeriod-c.now().Sub(started), 0).Milliseconds())
 	return nil
 }
 
-func (t *task) Name() string                { return _metricsName }
-func (t *task) TopicKey() consumer.TopicKey { return t.topicKey }
-func (t *task) ConsumerGroup() string       { return t.consumerGroup }
+func (c *controller) Name() string                { return c.topicKey.String() }
+func (c *controller) TopicKey() consumer.TopicKey { return c.topicKey }
+func (c *controller) ConsumerGroup() string       { return c.consumerGroup }

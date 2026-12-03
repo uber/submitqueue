@@ -37,10 +37,11 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// PeriodicMetrics identifies a recurring queue-health observation.
+// PeriodicMetrics triggers a registered metrics task for a queue.
+// The carrying topic selects the task; the payload is shared scheduling data.
 type PeriodicMetrics struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// queue_name is the queue whose health is sampled.
+	// queue_name is the queue whose metrics are sampled.
 	QueueName     string `protobuf:"bytes,1,opt,name=queue_name,json=queueName,proto3" json:"queue_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -87,10 +88,10 @@ var File_periodicmetrics_proto protoreflect.FileDescriptor
 
 const file_periodicmetrics_proto_rawDesc = "" +
 	"\n" +
-	"\x15periodicmetrics.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"E\n" +
+	"\x15periodicmetrics.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"[\n" +
 	"\x0fPeriodicMetrics\x12\x1d\n" +
 	"\n" +
-	"queue_name\x18\x01 \x01(\tR\tqueueName:\x13\x8a\xb5\x18\x0fperiodicmetricsB\x86\x01\n" +
+	"queue_name\x18\x01 \x01(\tR\tqueueName:)\x8a\xb5\x18\x12queuehealthmetrics\x8a\xb5\x18\x0fissueagemetricsB\x86\x01\n" +
 	"+com.uber.submitqueue.stovepipe.messagequeueB\x14PeriodicMetricsProtoP\x01Z?github.com/uber/submitqueue/stovepipe/core/messagequeue/protopbb\x06proto3"
 
 var (

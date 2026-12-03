@@ -22,7 +22,7 @@ When the Request is absent, Start reports the failed submission through an Error
 
 Conclude repairs terminal queue membership before fan-out and never changes the batch state. Every non-terminal state, including Landing, returns an error, as do missing records and invalid payload identities. The same final delivery retries until member writes and log publication complete; it does not republish a fresh conclude message.
 
-Newly failed members use the original message’s `failure_reason` metadata, not a later DLQ infrastructure error. Newly landed or cancelled members carry no LastError. Already-matching terminal members repair their status logs; a different terminal winner is logged and preserved without overwriting it. Queue-wide dependent reconsideration is outside conclusion’s fan-out contract.
+Newly failed members use the original message’s `failure_reason` and `failure_category` metadata, not a later DLQ infrastructure error. Every other reconciler classifies the request it fails as `internal_error`. Newly landed or cancelled members carry no LastError. Already-matching terminal members repair their status logs; a different terminal winner is logged and preserved without overwriting it. Queue-wide dependent reconsideration is outside conclusion’s fan-out contract.
 
 ## Terminal outputs and ownership
 

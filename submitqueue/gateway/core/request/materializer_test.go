@@ -167,6 +167,148 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 	}
 }
 
+func TestMaterializer_KeepsFinishedDetails(t *testing.T) {
+	failed := testRequestSummary()
+	failed.Status, failed.RequestVersion, failed.StatusTimestampMs, failed.Version = entity.RequestStatusError, 2, 20, 4
+	failed.LastError, failed.Metadata = "build failed", map[string]string{"batch_id": "b1"}
+	started := testRequestSummary()
+	started.Status, started.RequestVersion, started.StatusTimestampMs, started.Version = entity.RequestStatusStarted, 1, 15, 3
+	failedByResend := failed
+	failedByResend.StatusTimestampMs, failedByResend.LastError, failedByResend.Metadata = 30, "", map[string]string{}
+	resend := entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusError, RequestVersion: 2, TimestampMs: 30, LastError: "dead lettered", Metadata: map[string]string{"batch_id": "b9", "dlq.failure_count": "3", "resent": "true"}}
+	bareResend := resend
+	bareResend.LastError, bareResend.Metadata = "", map[string]string{"resent": "true"}
+	original := entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusError, RequestVersion: 2, TimestampMs: 20, LastError: "build failed", Metadata: map[string]string{"batch_id": "b1"}}
+	laterVersion := original
+	laterVersion.RequestVersion, laterVersion.TimestampMs, laterVersion.LastError, laterVersion.Metadata = 3, 40, "land failed", map[string]string{"batch_id": "b2"}
+
+	tests := []struct {
+		name          string
+		before        entity.RequestSummary
+		log           entity.RequestLog
+		wantUpdate    bool
+		wantLastError string
+		wantMetadata  map[string]string
+	}{
+		{
+			name:          "a resend after the original keeps its details and only fills what they lack",
+			before:        failed,
+			log:           resend,
+			wantUpdate:    true,
+			wantLastError: "build failed",
+			wantMetadata:  map[string]string{"batch_id": "b1", "dlq.failure_count": "3"},
+		},
+		{
+			name:          "a resend without details after the original keeps them",
+			before:        failed,
+			log:           bareResend,
+			wantUpdate:    true,
+			wantLastError: "build failed",
+			wantMetadata:  map[string]string{"batch_id": "b1"},
+		},
+		{
+			name:          "a resend whose original never arrived records its details without the resent marker",
+			before:        started,
+			log:           resend,
+			wantUpdate:    true,
+			wantLastError: "dead lettered",
+			wantMetadata:  map[string]string{"batch_id": "b9", "dlq.failure_count": "3"},
+		},
+		{
+			name:          "the original after a bare resend fills the missing reason despite its older timestamp",
+			before:        failedByResend,
+			log:           original,
+			wantUpdate:    true,
+			wantLastError: "build failed",
+			wantMetadata:  map[string]string{"batch_id": "b1"},
+		},
+		{
+			name:   "a redelivered original changes nothing",
+			before: failed,
+			log:    original,
+		},
+		{
+			name:          "a later finished version replaces the details",
+			before:        failed,
+			log:           laterVersion,
+			wantUpdate:    true,
+			wantLastError: "land failed",
+			wantMetadata:  map[string]string{"batch_id": "b2"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newMaterializerReceiptFixture(gomock.NewController(t))
+			f.logs.EXPECT().Insert(gomock.Any(), tt.log).Return(nil)
+			f.summaries.EXPECT().Get(gomock.Any(), tt.before.RequestID).Return(tt.before, nil)
+			var got entity.RequestSummary
+			if tt.wantUpdate {
+				f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), tt.before.Version, tt.before.Version+1).DoAndReturn(func(_ context.Context, updated entity.RequestSummary, _, _ int32) error {
+					got = updated
+					return nil
+				})
+			}
+			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
+
+			if tt.wantUpdate {
+				assert.Equal(t, tt.wantLastError, got.LastError)
+				assert.Equal(t, tt.wantMetadata, got.Metadata)
+			}
+		})
+	}
+}
+
+func TestMaterializer_RepublishesTheSameFailedPayload(t *testing.T) {
+	failed := testRequestSummary()
+	failed.Status, failed.RequestVersion, failed.StatusTimestampMs, failed.Version = entity.RequestStatusError, 2, 20, 4
+	failed.LastError = "no build passed"
+	failed.Metadata = map[string]string{entity.RequestLogMetadataKeyFailureCategory: string(entity.FailureCategoryBuildFailed), "batch_id": "b1"}
+	statusLog := func(timestampMs int64, lastError string, metadata map[string]string) entity.RequestLog {
+		return entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusError, RequestVersion: 2, TimestampMs: timestampMs, LastError: lastError, Metadata: metadata}
+	}
+
+	tests := []struct {
+		name       string
+		log        entity.RequestLog
+		wantUpdate bool
+	}{
+		{name: "a resend", log: statusLog(30, "", map[string]string{"resent": "true"}), wantUpdate: true},
+		{name: "a redelivered original", log: statusLog(20, failed.LastError, failed.Metadata)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			var messages []entityqueue.Message
+			registry := newHookRegistry(t, ctrl, func(msg entityqueue.Message) error {
+				messages = append(messages, msg)
+				return nil
+			})
+			f := newMaterializerReceiptFixture(ctrl, WithHookPublishing(registry))
+			f.logs.EXPECT().Insert(gomock.Any(), tt.log).Return(nil)
+			f.summaries.EXPECT().Get(gomock.Any(), failed.RequestID).Return(failed, nil)
+			if tt.wantUpdate {
+				f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), failed.Version, failed.Version+1).Return(nil)
+			}
+			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
+
+			want := hookevent.NewRequestFinished(failed)
+			require.Len(t, messages, len(want))
+			for i, msg := range messages {
+				event := &basehook.HookEvent{}
+				require.NoError(t, basehook.Unmarshal(msg.Payload, event))
+				assert.Equal(t, want[i].GetId(), event.GetId())
+				assert.Equal(t, want[i].GetPayload().AsMap(), event.GetPayload().AsMap())
+			}
+		})
+	}
+}
+
 func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 	accepting := testRequestSummary()
 	accepted := accepting

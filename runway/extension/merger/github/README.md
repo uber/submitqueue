@@ -49,7 +49,8 @@ A redelivered request converges instead of merging twice. Already-merged pull re
 ## Failure classification
 
 - `merger.ErrInvalidRequest` (terminal): a malformed or foreign URI, an unsupported strategy, a stale head, a closed or draft pull request, a step that is not a stack based on the target, or GitHub refusing the merge as asked (HTTP 400/422, e.g. required checks not satisfied).
-- `merger.ErrConflict` (terminal): a pull request that is not mergeable at the check, or a merge GitHub reports as failed. GitHub does not separate a conflict from other merge failures there; its message is the reason.
+- `merger.ErrConflict` (terminal): a pull request that is not mergeable at the check.
+- `merger.ErrRejected` (terminal): a merge GitHub reports as failed. GitHub does not separate a conflict from a rule or a moved head there, so it is not classified as a conflict; its message is the reason.
 - `ErrMergePending` (retryable, via this package's `Classifier`): GitHub had not settled a merge, or a pull request's mergeability, within the poll budget. The work is still in flight on GitHub's side.
 - Anything else is a plain error. HTTP rejections keep their status code (`platform/http.StatusError`) so `platform/errs/http` can retry a 5xx or 429 and dead-letter a 403 or 404. A 404 is not treated as terminal here: GitHub answers 404 for a repository the token cannot see, and that is a deployment fault, not a property of the request.
 

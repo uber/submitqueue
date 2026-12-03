@@ -466,51 +466,76 @@ func TestController_Process(t *testing.T) {
 // reaches the request's terminal error log, instead of the empty message the
 // request used to carry.
 func TestController_Process_FailedBatchCarriesReasonToRequestLog(t *testing.T) {
-	ctrl := gomock.NewController(t)
-
-	const reason = "merge failed: conflict in pkg/a/foo.go"
-	batch := entity.Batch{
-		ID:       "9",
-		Queue:    "test-queue",
-		Contains: []string{"9"},
-		State:    entity.BatchStateFailed,
-		Version:  2,
-	}
-
-	batchStore := storagemock.NewMockBatchStore(ctrl)
-	batchStore.EXPECT().Get(gomock.Any(), batch.ID).Return(batch, nil)
-
-	request := entity.Request{ID: "9", Queue: "test-queue", Version: 1, State: entity.RequestStateProcessing}
-	requestStore := storagemock.NewMockRequestStore(ctrl)
-	requestStore.EXPECT().Get(gomock.Any(), "9").Return(request, nil)
-	requestStore.EXPECT().Update(gomock.Any(), requestWithState(request, entity.RequestStateError), int32(1), int32(2)).Return(nil)
-
-	store := orchstoragemock.NewMockStorage(ctrl)
-	store.EXPECT().GetBatchStore().Return(batchStore).AnyTimes()
-	store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
-
-	controller, pub := newTestController(t, ctrl, store, false)
-
-	var logged entity.RequestLog
-	pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, msg entityqueue.Message) error {
-			log, err := sqmq.UnmarshalRequestLog(msg.Payload)
-			require.NoError(t, err)
-			logged = log
-			return nil
+	tests := []struct {
+		name     string
+		metadata map[string]string
+	}{
+		{
+			name: "build failed",
+			metadata: map[string]string{
+				topickey.MetadataKeyFailureReason:   "no speculation path could pass",
+				topickey.MetadataKeyFailureCategory: string(entity.FailureCategoryBuildFailed),
+			},
 		},
-	)
+		{
+			name: "merge conflict with its files",
+			metadata: map[string]string{
+				topickey.MetadataKeyFailureReason:    "merge failed: conflict in pkg/a/foo.go",
+				topickey.MetadataKeyFailureCategory:  string(entity.FailureCategoryMergeConflict),
+				topickey.MetadataKeyConflictingFiles: "pkg/a/foo.go",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
 
-	msg := entityqueue.NewMessage(batch.ID, batchIDPayload(t, batch.ID), batch.Queue, map[string]string{topickey.MetadataKeyFailureReason: reason})
-	msg.Tenant = batch.Queue
-	delivery := consumermock.NewMockDelivery(ctrl)
-	delivery.EXPECT().Message().Return(msg).AnyTimes()
-	delivery.EXPECT().Attempt().Return(1).AnyTimes()
+			batch := entity.Batch{
+				ID:       "9",
+				Queue:    "test-queue",
+				Contains: []string{"9"},
+				State:    entity.BatchStateFailed,
+				Version:  2,
+			}
 
-	require.NoError(t, controller.Process(context.Background(), delivery))
+			batchStore := storagemock.NewMockBatchStore(ctrl)
+			batchStore.EXPECT().Get(gomock.Any(), batch.ID).Return(batch, nil)
 
-	assert.Equal(t, entity.RequestStatusError, logged.Status)
-	assert.Equal(t, reason, logged.LastError)
+			request := entity.Request{ID: "9", Queue: "test-queue", Version: 1, State: entity.RequestStateProcessing}
+			requestStore := storagemock.NewMockRequestStore(ctrl)
+			requestStore.EXPECT().Get(gomock.Any(), "9").Return(request, nil)
+			requestStore.EXPECT().Update(gomock.Any(), requestWithState(request, entity.RequestStateError), int32(1), int32(2)).Return(nil)
+
+			store := orchstoragemock.NewMockStorage(ctrl)
+			store.EXPECT().GetBatchStore().Return(batchStore).AnyTimes()
+			store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
+
+			controller, pub := newTestController(t, ctrl, store, false)
+
+			var logged entity.RequestLog
+			pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ string, msg entityqueue.Message) error {
+					log, err := sqmq.UnmarshalRequestLog(msg.Payload)
+					require.NoError(t, err)
+					logged = log
+					return nil
+				},
+			)
+
+			msg := entityqueue.NewMessage(batch.ID, batchIDPayload(t, batch.ID), batch.Queue, tt.metadata)
+			msg.Tenant = batch.Queue
+			delivery := consumermock.NewMockDelivery(ctrl)
+			delivery.EXPECT().Message().Return(msg).AnyTimes()
+			delivery.EXPECT().Attempt().Return(1).AnyTimes()
+
+			require.NoError(t, controller.Process(context.Background(), delivery))
+
+			assert.Equal(t, entity.RequestStatusError, logged.Status)
+			assert.Equal(t, tt.metadata[topickey.MetadataKeyFailureReason], logged.LastError)
+			assert.Equal(t, tt.metadata[topickey.MetadataKeyFailureCategory], logged.Metadata[entity.RequestLogMetadataKeyFailureCategory])
+			assert.Equal(t, tt.metadata[topickey.MetadataKeyConflictingFiles], logged.Metadata[entity.RequestLogMetadataKeyConflictingFiles])
+		})
+	}
 }
 
 func TestController_Process_StorageFailure(t *testing.T) {

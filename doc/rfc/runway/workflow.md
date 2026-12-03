@@ -67,7 +67,7 @@ Runway is stateless and the sole responder on the client's correlation id: Submi
 
 Failures split into two classes:
 
-- **Named terminal outcomes** — a merge conflict or an invalid request (an unknown/unsupported strategy, a malformed change URI, or an invalid `PROMOTE` composition). These can never succeed on retry, so the controller publishes a `FAILED` `MergeResult` (with a reason) and acks, rather than nacking. The merger surfaces them as the `ErrConflict` / `ErrInvalidRequest` sentinels; `IsTerminal` is the single classification point.
+- **Named terminal outcomes** — a merge conflict, an invalid request (an unknown/unsupported strategy, a malformed change URI, or an invalid `PROMOTE` composition), or a merge the backend rejected without calling it a conflict (a `PROMOTE` target the branch moved past, a merge GitHub reports as failed). These can never succeed on retry, so the controller publishes a `FAILED` `MergeResult` (with a reason) and acks, rather than nacking. The merger surfaces them as the `ErrConflict` / `ErrInvalidRequest` / `ErrRejected` sentinels; `IsTerminal` is the single classification point. Only `ErrConflict` is classified as `FAILURE_KIND_CONFLICT`.
 
 - **Infrastructure faults** — fetch/network/auth failures, a push rejected for a reason other than a moved tip, and so on. These are nacked for retry.
 

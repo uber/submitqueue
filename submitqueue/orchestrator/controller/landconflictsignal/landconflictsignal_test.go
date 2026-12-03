@@ -139,57 +139,80 @@ func TestProcess_LandablePublishesToBatch(t *testing.T) {
 }
 
 func TestProcess_NotLandableMarksRequestError(t *testing.T) {
-	ctrl := gomock.NewController(t)
-
-	reqStore := storagemock.NewMockRequestStore(ctrl)
-	request := entity.Request{ID: testRequestID, Queue: testQueue, State: entity.RequestStateStarted, Version: 1}
-	reqStore.EXPECT().Get(gomock.Any(), testRequestID).Return(request, nil).Times(2)
-	// The request is driven to terminal Error inline (version 1 -> 2).
-	reqStore.EXPECT().Update(gomock.Any(), requestWithState(request, entity.RequestStateError), int32(1), int32(2)).Return(nil)
-
-	store := orchstoragemock.NewMockStorage(ctrl)
-	store.EXPECT().GetRequestStore().Return(reqStore).AnyTimes()
-
-	// One publish is expected — the terminal log entry to the log topic. A publish
-	// to the batch topic would be a bug (gomock fails on the unexpected 2nd call).
-	var gotTopic string
-	var gotPayload []byte
-	pub := queuemock.NewMockPublisher(ctrl)
-	pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, topic string, msg entityqueue.Message) error {
-			gotTopic = topic
-			gotPayload = msg.Payload
-			return nil
+	tests := []struct {
+		name         string
+		kind         runwaypb.FailureKind
+		files        []string
+		wantCategory entity.FailureCategory
+		wantFiles    string
+	}{
+		{name: "unclassified failure", wantCategory: entity.FailureCategoryLandFailed},
+		{name: "invalid request", kind: runwaypb.FailureKind_FAILURE_KIND_INVALID_REQUEST, wantCategory: entity.FailureCategoryLandFailed},
+		{
+			name:         "conflict naming its files",
+			kind:         runwaypb.FailureKind_FAILURE_KIND_CONFLICT,
+			files:        []string{"foo.go", "bar.go"},
+			wantCategory: entity.FailureCategoryMergeConflict,
+			wantFiles:    "foo.go\nbar.go",
 		},
-	)
-	q := queuemock.NewMockQueue(ctrl)
-	q.EXPECT().Publisher().Return(pub).AnyTimes()
-	registry, err := consumer.NewTopicRegistry(
-		[]consumer.TopicConfig{
-			{Key: topickey.TopicKeyBatch, Name: "batch", Queue: q},
-			{Key: topickey.TopicKeyLog, Name: "log", Queue: q},
-		},
-	)
-	require.NoError(t, err)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
 
-	storageFactory := orchstoragemock.NewMockFactory(ctrl)
-	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+			reqStore := storagemock.NewMockRequestStore(ctrl)
+			request := entity.Request{ID: testRequestID, Queue: testQueue, State: entity.RequestStateStarted, Version: 1}
+			reqStore.EXPECT().Get(gomock.Any(), testRequestID).Return(request, nil).Times(2)
+			// The request is driven to terminal Error inline (version 1 -> 2).
+			reqStore.EXPECT().Update(gomock.Any(), requestWithState(request, entity.RequestStateError), int32(1), int32(2)).Return(nil)
 
-	controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, registry,
-		runwaymq.TopicKeyMergeConflictCheckSignal, "orchestrator-landconflictsignal")
+			store := orchstoragemock.NewMockStorage(ctrl)
+			store.EXPECT().GetRequestStore().Return(reqStore).AnyTimes()
 
-	res := runwaymq.MergeResult{Id: testRequestID, Outcome: runwaypb.Outcome_FAILED, Reason: "conflict in foo.go"}
-	msg := entityqueue.NewMessage(testRequestID, resultPayload(t, res), testQueue, nil)
-	// Not-landable is an expected terminal outcome, so Process acks (no error).
-	require.NoError(t, controller.Process(context.Background(), newDelivery(ctrl, msg)))
+			// One publish is expected — the terminal log entry to the log topic. A publish
+			// to the batch topic would be a bug (gomock fails on the unexpected 2nd call).
+			var gotTopic string
+			var gotPayload []byte
+			pub := queuemock.NewMockPublisher(ctrl)
+			pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, topic string, msg entityqueue.Message) error {
+					gotTopic = topic
+					gotPayload = msg.Payload
+					return nil
+				},
+			)
+			q := queuemock.NewMockQueue(ctrl)
+			q.EXPECT().Publisher().Return(pub).AnyTimes()
+			registry, err := consumer.NewTopicRegistry(
+				[]consumer.TopicConfig{
+					{Key: topickey.TopicKeyBatch, Name: "batch", Queue: q},
+					{Key: topickey.TopicKeyLog, Name: "log", Queue: q},
+				},
+			)
+			require.NoError(t, err)
 
-	// The single publish is the terminal log entry carrying the conflict reason.
-	assert.Equal(t, "log", gotTopic)
-	logEntry, err := sqmq.UnmarshalRequestLog(gotPayload)
-	require.NoError(t, err)
-	assert.Equal(t, entity.RequestStatusError, logEntry.Status)
-	assert.Equal(t, int32(2), logEntry.RequestVersion)
-	assert.Equal(t, "conflict in foo.go", logEntry.LastError)
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+			controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, registry,
+				runwaymq.TopicKeyMergeConflictCheckSignal, "orchestrator-landconflictsignal")
+
+			res := runwaymq.MergeResult{Id: testRequestID, Outcome: runwaypb.Outcome_FAILED, Reason: "conflict in foo.go", FailureKind: tt.kind, ConflictingFiles: tt.files}
+			msg := entityqueue.NewMessage(testRequestID, resultPayload(t, res), testQueue, nil)
+			// Not-landable is an expected terminal outcome, so Process acks (no error).
+			require.NoError(t, controller.Process(context.Background(), newDelivery(ctrl, msg)))
+
+			// The single publish is the terminal log entry carrying the conflict reason.
+			assert.Equal(t, "log", gotTopic)
+			logEntry, err := sqmq.UnmarshalRequestLog(gotPayload)
+			require.NoError(t, err)
+			assert.Equal(t, entity.RequestStatusError, logEntry.Status)
+			assert.Equal(t, int32(2), logEntry.RequestVersion)
+			assert.Equal(t, "conflict in foo.go", logEntry.LastError)
+			assert.Equal(t, string(tt.wantCategory), logEntry.Metadata[entity.RequestLogMetadataKeyFailureCategory])
+			assert.Equal(t, tt.wantFiles, logEntry.Metadata[entity.RequestLogMetadataKeyConflictingFiles])
+		})
+	}
 }
 
 func TestFailRequest_UpdateFailureLeavesRequestUnchanged(t *testing.T) {
@@ -209,7 +232,7 @@ func TestFailRequest_UpdateFailureLeavesRequestUnchanged(t *testing.T) {
 	controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, consumer.TopicRegistry{},
 		runwaymq.TopicKeyMergeConflictCheckSignal, "orchestrator-landconflictsignal")
 
-	err := controller.failRequest(context.Background(), store, request, "conflict")
+	err := controller.failRequest(context.Background(), store, request, &runwaymq.MergeResult{Id: testRequestID, Outcome: runwaypb.Outcome_FAILED, Reason: "conflict"})
 	require.Error(t, err)
 	assert.Equal(t, entity.RequestStateStarted, request.State)
 	assert.Equal(t, int32(1), request.Version)
@@ -243,4 +266,75 @@ func TestProcess_HaltedRequestSkips(t *testing.T) {
 	res := runwaymq.MergeResult{Id: testRequestID, Outcome: runwaypb.Outcome_SUCCEEDED}
 	msg := entityqueue.NewMessage(testRequestID, resultPayload(t, res), testQueue, nil)
 	require.NoError(t, controller.Process(context.Background(), newDelivery(ctrl, msg)))
+}
+
+func TestProcess_ErrorRequestResendsTerminalLog(t *testing.T) {
+	tests := []struct {
+		name          string
+		result        runwaymq.MergeResult
+		wantLastError string
+		wantCategory  entity.FailureCategory
+		wantFiles     string
+	}{
+		{
+			name:          "a redelivered failure says why",
+			result:        runwaymq.MergeResult{Id: testRequestID, Outcome: runwaypb.Outcome_FAILED, Reason: "conflict in foo.go"},
+			wantLastError: "conflict in foo.go",
+			wantCategory:  entity.FailureCategoryLandFailed,
+		},
+		{
+			name: "a redelivered conflict names its files",
+			result: runwaymq.MergeResult{
+				Id: testRequestID, Outcome: runwaypb.Outcome_FAILED, Reason: "merge conflict",
+				FailureKind: runwaypb.FailureKind_FAILURE_KIND_CONFLICT, ConflictingFiles: []string{"a.go", "b.go"},
+			},
+			wantLastError: "merge conflict",
+			wantCategory:  entity.FailureCategoryMergeConflict,
+			wantFiles:     "a.go\nb.go",
+		},
+		{
+			name:   "a success cannot say why the request failed",
+			result: runwaymq.MergeResult{Id: testRequestID, Outcome: runwaypb.Outcome_SUCCEEDED},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			reqStore := storagemock.NewMockRequestStore(ctrl)
+			reqStore.EXPECT().Get(gomock.Any(), testRequestID).Return(
+				entity.Request{ID: testRequestID, Queue: testQueue, State: entity.RequestStateError, Version: 2}, nil)
+			store := orchstoragemock.NewMockStorage(ctrl)
+			store.EXPECT().GetRequestStore().Return(reqStore).AnyTimes()
+
+			var logs []entity.RequestLog
+			pub := queuemock.NewMockPublisher(ctrl)
+			pub.EXPECT().Publish(gomock.Any(), "log", gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ string, msg entityqueue.Message) error {
+					logEntry, err := sqmq.UnmarshalRequestLog(msg.Payload)
+					require.NoError(t, err)
+					logs = append(logs, logEntry)
+					return nil
+				},
+			)
+			q := queuemock.NewMockQueue(ctrl)
+			q.EXPECT().Publisher().Return(pub).AnyTimes()
+			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: topickey.TopicKeyLog, Name: "log", Queue: q}})
+			require.NoError(t, err)
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+			controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, registry,
+				runwaymq.TopicKeyMergeConflictCheckSignal, "orchestrator-landconflictsignal")
+
+			msg := entityqueue.NewMessage(testRequestID, resultPayload(t, tt.result), testQueue, nil)
+			require.NoError(t, controller.Process(context.Background(), newDelivery(ctrl, msg)))
+
+			require.Len(t, logs, 1)
+			assert.Equal(t, entity.RequestStatusError, logs[0].Status)
+			assert.Equal(t, int32(2), logs[0].RequestVersion)
+			assert.Equal(t, tt.wantLastError, logs[0].LastError)
+			assert.Equal(t, "true", logs[0].Metadata[entity.RequestLogMetadataKeyResent])
+			assert.Equal(t, string(tt.wantCategory), logs[0].Metadata[entity.RequestLogMetadataKeyFailureCategory])
+			assert.Equal(t, tt.wantFiles, logs[0].Metadata[entity.RequestLogMetadataKeyConflictingFiles])
+		})
+	}
 }

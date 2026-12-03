@@ -218,53 +218,75 @@ func TestProcess_FanoutDoesNotCollideWithTheBatchAnnouncement(t *testing.T) {
 }
 
 func TestProcess_NotLandedMarksBatchFailed(t *testing.T) {
-	ctrl := gomock.NewController(t)
-
-	batchStore := storagemock.NewMockBatchStore(ctrl)
-	batch := entity.Batch{
-		ID:           testBatchID,
-		Queue:        testQueue,
-		Contains:     []string{"1"},
-		Dependencies: []string{"0"},
-		State:        entity.BatchStateLanding,
-		Version:      3,
-	}
-	batchStore.EXPECT().Get(gomock.Any(), testBatchID).Return(batch, nil)
-	// The failed transition records only the terminal state; the reason travels
-	// to conclude on the message, not on the batch.
-	batchStore.EXPECT().Update(gomock.Any(), batchWithState(batch, entity.BatchStateFailed), int32(3), int32(4)).Return(nil)
-
-	store := orchstoragemock.NewMockStorage(ctrl)
-	store.EXPECT().GetQueueBatchStateStore().Return(newQueueBatchStateStore(ctrl)).AnyTimes()
-	store.EXPECT().GetBatchStore().Return(batchStore).AnyTimes()
-
-	byTopic := map[string]entityqueue.Message{}
-	pub := queuemock.NewMockPublisher(ctrl)
-	pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, topic string, msg entityqueue.Message) error {
-			byTopic[topic] = msg
-			return nil
+	tests := []struct {
+		name         string
+		kind         runwaypb.FailureKind
+		files        []string
+		wantCategory entity.FailureCategory
+		wantFiles    string
+	}{
+		{name: "unclassified failure", wantCategory: entity.FailureCategoryLandFailed},
+		{
+			name:         "conflict naming its files",
+			kind:         runwaypb.FailureKind_FAILURE_KIND_CONFLICT,
+			files:        []string{"foo.go"},
+			wantCategory: entity.FailureCategoryMergeConflict,
+			wantFiles:    "foo.go",
 		},
-	).AnyTimes()
-	q := queuemock.NewMockQueue(ctrl)
-	q.EXPECT().Publisher().Return(pub).AnyTimes()
-	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
-		{Key: topickey.TopicKeyConclude, Name: "conclude", Queue: q},
-		{Key: topickey.TopicKeySpeculate, Name: "speculate", Queue: q},
-	})
-	require.NoError(t, err)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
 
-	res := runwaymq.MergeResult{Id: testBatchID, Outcome: runwaypb.Outcome_FAILED, Reason: "conflict in foo.go"}
-	msg := entityqueue.NewMessage(testBatchID, resultPayload(t, res), testQueue, nil)
-	// Not-landed is an expected terminal outcome, so Process acks (no error).
-	require.NoError(t, newController(t, store, registry).Process(context.Background(), newDelivery(ctrl, msg)))
+			batchStore := storagemock.NewMockBatchStore(ctrl)
+			batch := entity.Batch{
+				ID:           testBatchID,
+				Queue:        testQueue,
+				Contains:     []string{"1"},
+				Dependencies: []string{"0"},
+				State:        entity.BatchStateLanding,
+				Version:      3,
+			}
+			batchStore.EXPECT().Get(gomock.Any(), testBatchID).Return(batch, nil)
+			// The failed transition records only the terminal state; the reason travels
+			// to conclude on the message, not on the batch.
+			batchStore.EXPECT().Update(gomock.Any(), batchWithState(batch, entity.BatchStateFailed), int32(3), int32(4)).Return(nil)
 
-	require.Contains(t, byTopic, "conclude")
-	require.Contains(t, byTopic, "speculate")
-	// The land failure reason rides the conclude message so conclude can stamp it on
-	// the request's terminal log; the speculate wake-up carries none.
-	assert.Equal(t, "conflict in foo.go", byTopic["conclude"].Metadata[topickey.MetadataKeyFailureReason])
-	assert.Empty(t, byTopic["speculate"].Metadata[topickey.MetadataKeyFailureReason])
+			store := orchstoragemock.NewMockStorage(ctrl)
+			store.EXPECT().GetQueueBatchStateStore().Return(newQueueBatchStateStore(ctrl)).AnyTimes()
+			store.EXPECT().GetBatchStore().Return(batchStore).AnyTimes()
+
+			byTopic := map[string]entityqueue.Message{}
+			pub := queuemock.NewMockPublisher(ctrl)
+			pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, topic string, msg entityqueue.Message) error {
+					byTopic[topic] = msg
+					return nil
+				},
+			).AnyTimes()
+			q := queuemock.NewMockQueue(ctrl)
+			q.EXPECT().Publisher().Return(pub).AnyTimes()
+			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
+				{Key: topickey.TopicKeyConclude, Name: "conclude", Queue: q},
+				{Key: topickey.TopicKeySpeculate, Name: "speculate", Queue: q},
+			})
+			require.NoError(t, err)
+
+			res := runwaymq.MergeResult{Id: testBatchID, Outcome: runwaypb.Outcome_FAILED, Reason: "conflict in foo.go", FailureKind: tt.kind, ConflictingFiles: tt.files}
+			msg := entityqueue.NewMessage(testBatchID, resultPayload(t, res), testQueue, nil)
+			// Not-landed is an expected terminal outcome, so Process acks (no error).
+			require.NoError(t, newController(t, store, registry).Process(context.Background(), newDelivery(ctrl, msg)))
+
+			require.Contains(t, byTopic, "conclude")
+			require.Contains(t, byTopic, "speculate")
+			// The land failure reason rides the conclude message so conclude can stamp it on
+			// the request's terminal log; the speculate wake-up carries none.
+			assert.Equal(t, "conflict in foo.go", byTopic["conclude"].Metadata[topickey.MetadataKeyFailureReason])
+			assert.Empty(t, byTopic["speculate"].Metadata[topickey.MetadataKeyFailureReason])
+			assert.Equal(t, string(tt.wantCategory), byTopic["conclude"].Metadata[topickey.MetadataKeyFailureCategory])
+			assert.Equal(t, tt.wantFiles, byTopic["conclude"].Metadata[topickey.MetadataKeyConflictingFiles])
+		})
+	}
 }
 
 func TestProcess_CancellingShortCircuit(t *testing.T) {

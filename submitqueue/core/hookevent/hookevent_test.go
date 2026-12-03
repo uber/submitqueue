@@ -15,6 +15,7 @@
 package hookevent
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -143,4 +144,89 @@ func eventIDs(events []*basehook.HookEvent) []string {
 		ids = append(ids, event.GetId())
 	}
 	return ids
+}
+
+func TestNewRequestFinished_FailureFields(t *testing.T) {
+	longReason := strings.Repeat("é", maxFailureReasonRunes+10)
+	tests := []struct {
+		name       string
+		status     entity.RequestStatus
+		lastError  string
+		metadata   map[string]string
+		wantFields map[string]string
+	}{
+		{
+			name:      "failed with a category and a reason",
+			status:    entity.RequestStatusError,
+			lastError: "custom validation failed: missing approval",
+			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "validation_rejected", "dlq.original_topic": "validate"},
+			wantFields: map[string]string{
+				PayloadKeyFailureCategory: "validation_rejected",
+				PayloadKeyFailureReason:   "custom validation failed: missing approval",
+			},
+		},
+		{
+			name:      "a duplicate names the request it repeats",
+			status:    entity.RequestStatusError,
+			lastError: "request 94 is a duplicate of in-flight request 93",
+			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "duplicate", entity.RequestLogMetadataKeyDuplicateOf: "93"},
+			wantFields: map[string]string{
+				PayloadKeyFailureCategory: "duplicate",
+				PayloadKeyFailureReason:   "request 94 is a duplicate of in-flight request 93",
+				PayloadKeyDuplicateOf:     "93",
+			},
+		},
+		{
+			name:      "a merge conflict names its files",
+			status:    entity.RequestStatusError,
+			lastError: "merge conflict: foo.go",
+			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "merge_conflict", entity.RequestLogMetadataKeyConflictingFiles: "foo.go\nbar.go"},
+			wantFields: map[string]string{
+				PayloadKeyFailureCategory:  "merge_conflict",
+				PayloadKeyFailureReason:    "merge conflict: foo.go",
+				PayloadKeyConflictingFiles: "foo.go\nbar.go",
+			},
+		},
+		{
+			name:       "failed without a category",
+			status:     entity.RequestStatusError,
+			lastError:  "land failed",
+			wantFields: map[string]string{PayloadKeyFailureReason: "land failed"},
+		},
+		{
+			name:       "a long reason is cut",
+			status:     entity.RequestStatusError,
+			lastError:  longReason,
+			wantFields: map[string]string{PayloadKeyFailureReason: strings.Repeat("é", maxFailureReasonRunes-1) + "…"},
+		},
+		{
+			name:     "failed with no details",
+			status:   entity.RequestStatusError,
+			metadata: map[string]string{"resent": "true"},
+		},
+		{
+			name:      "landed carries no failure fields",
+			status:    entity.RequestStatusLanded,
+			lastError: "ignored",
+			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "build_failed", entity.RequestLogMetadataKeyDuplicateOf: "93"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			summary := entity.RequestSummary{RequestID: "1", Queue: "q", ChangeURIs: []string{"uri/1"}, Status: tt.status, RequestVersion: 2, LastError: tt.lastError, Metadata: tt.metadata}
+
+			events := NewRequestFinished(summary)
+
+			require.Len(t, events, 1)
+			got := map[string]string{}
+			for key, value := range events[0].GetPayload().GetFields() {
+				got[key] = value.GetStringValue()
+			}
+			want := map[string]string{PayloadKeyQueue: "q", PayloadKeyRequestID: "1", PayloadKeyChangeURI: "uri/1"}
+			for key, value := range tt.wantFields {
+				want[key] = value
+			}
+			assert.Equal(t, want, got)
+		})
+	}
 }
