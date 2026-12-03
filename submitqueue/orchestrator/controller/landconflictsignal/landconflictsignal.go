@@ -114,9 +114,14 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		"partition_key", msg.PartitionKey,
 	)
 
-	// The failed conflict check may be terminal even though its final log was never published.
+	// The failed conflict check may be terminal even though its final log was never
+	// published. A redelivered failure carries the same result, so the resend can say why.
 	if request.State == entity.RequestStateError {
-		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request)
+		var reason string
+		if result.Outcome != runwaypb.Outcome_SUCCEEDED {
+			reason = result.Reason
+		}
+		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request, reason, nil)
 	}
 
 	if entity.IsRequestStateHalted(request.State) {
