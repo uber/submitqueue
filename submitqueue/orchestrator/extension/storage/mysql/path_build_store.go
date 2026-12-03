@@ -68,7 +68,7 @@ func (s *pathBuildStore) Get(ctx context.Context, pathID string, attempt int) (r
 // ErrAlreadyExists if the attempt already has a build.
 func (s *pathBuildStore) Create(ctx context.Context, pathBuild entity.PathBuild) (retErr error) {
 	op := metrics.Begin(s.scope, "create", metrics.StorageLatencyBuckets)
-	defer func() { op.Complete(retErr) }()
+	defer func() { storage.CompleteCreateMetricsOp(op, retErr) }()
 
 	if pathBuild.Queue != s.queue {
 		return fmt.Errorf("path build pathID=%s attempt=%d queue %q does not match the store's bound queue %q", pathBuild.PathID, pathBuild.Attempt, pathBuild.Queue, s.queue)

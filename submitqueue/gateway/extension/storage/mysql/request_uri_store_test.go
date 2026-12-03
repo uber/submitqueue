@@ -24,6 +24,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uber-go/tally"
 
 	"github.com/uber/submitqueue/submitqueue/entity"
 	storage "github.com/uber/submitqueue/submitqueue/extension/storage"
@@ -56,6 +57,7 @@ func TestRequestURIStore_Create(t *testing.T) {
 		setup     func(mock sqlmock.Sqlmock)
 		wantErr   bool
 		wantErrIs error
+		result    string
 	}{
 		{
 			name: "success",
@@ -64,6 +66,7 @@ func TestRequestURIStore_Create(t *testing.T) {
 					WithArgs(mapping.Queue, mapping.ChangeURI, mapping.ReceivedAtMs, mapping.RequestID).
 					WillReturnResult(sqlmock.NewResult(0, 1))
 			},
+			result: "success",
 		},
 		{
 			name: "duplicate mapping returns ErrAlreadyExists",
@@ -74,6 +77,7 @@ func TestRequestURIStore_Create(t *testing.T) {
 			},
 			wantErr:   true,
 			wantErrIs: storage.ErrAlreadyExists,
+			result:    storage.MetricsResultAlreadyExists,
 		},
 		{
 			name: "other exec error",
@@ -83,17 +87,21 @@ func TestRequestURIStore_Create(t *testing.T) {
 					WillReturnError(fmt.Errorf("connection reset"))
 			},
 			wantErr: true,
+			result:  "error",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, mock, store := setupRequestURIStoreTest(t)
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
 			defer db.Close()
+			scope := tally.NewTestScope("", nil)
+			store := NewRequestURIStore(db, scope, testURIQueue)
 
 			tt.setup(mock)
 
-			err := store.Create(context.Background(), mapping)
+			err = store.Create(context.Background(), mapping)
 			if tt.wantErr {
 				require.Error(t, err)
 				if tt.wantErrIs != nil {
@@ -103,6 +111,7 @@ func TestRequestURIStore_Create(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.NoError(t, mock.ExpectationsWereMet())
+			assert.Contains(t, scope.Snapshot().Histograms(), "create.finish+result="+tt.result)
 		})
 	}
 }
