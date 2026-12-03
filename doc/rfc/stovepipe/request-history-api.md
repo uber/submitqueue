@@ -38,6 +38,10 @@ Events are returned by `(timestamp_ms ASC, event_id ASC)`. URI histories are ord
 | `build_analysis_abandoned` | `build_analysis_abandoned` | `build_id` |
 | `validation_fact_recorded` | `validation_fact_recorded` | `fact_degree`, a breakage degree in [0, 1] |
 | `project_facts_recorded` | `project_facts_recorded` | `project_fact_count`, an unsigned count |
+| `fix_submitted`, `fix_submission_skipped`, `fix_submission_abandoned` | Corresponding fix payload | Opening `build_id`, `task_id`, `unit_id`, `executor_id`, and `fix_id` or `reason` as applicable |
+| `fix_available` | `fix_available` | `executor_id`, `fix_id`, `change_url`, `reused` |
+
+For `fix_available`, the event timestamp is when the link was recorded for this request, not when the change was created. See [Fix tracking](fix-tracking.md) for a callback arriving before request association.
 
 Build IDs are ordinary strings, with empty meaning unavailable. Baseline metadata is not exposed in event data. Numeric payload presence distinguishes a recorded zero from unavailable metadata. The project-fact count uses protobuf `uint64` (a decimal string in JSON) to preserve precision across clients.
 

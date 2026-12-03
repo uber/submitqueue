@@ -14,6 +14,7 @@ Stovepipe retains an append-only request log for each validation request. Its in
 - `build_analysis_completed`;
 - `issues_reconciled`;
 - `fix_submitted`;
+- `fix_available`;
 - `fix_submission_skipped`;
 - `fix_submission_abandoned`.
 
@@ -34,7 +35,7 @@ State changes alone are insufficient. A request remains processing while a build
 An occurrence belongs in the request log only when it is either:
 
 1. a durable `Request.State` transition; or
-2. an asynchronous durable milestone explaining validation, issue reconciliation, or a repair submission for the request.
+2. an asynchronous durable milestone explaining validation, issue reconciliation, or the acceptance or availability of a fix for the request.
 
 The following remain with their owning entities, metrics, or structured logs:
 
@@ -137,15 +138,16 @@ State entries retain the selected baseline URI when known, including an empty UR
 | `issue_tracking_abandoned` | Issue tracking stopped before completing a pass; existing issue changes remain, but reconciliation may be incomplete. This is not a validation verdict. | Build ID metadata and event retention time |
 | `build_analysis_completed` | Issue analysis for the winning terminal build completed and its detected issues were persisted. | Build ID, first retained completion's issue count, and event retention time |
 | `issues_reconciled` | A final issue-tracking pass completed, including any deliberate suppression of absent-issue closure. | Build ID, closure mode, and event retention time |
-| `fix_submitted` | An identified repair attempt was durably associated with a build issue. It does not imply a patch exists or the issue recovered. | Build, task, unit, and fix IDs and event retention time |
-| `fix_submission_skipped` | No eligible open issue existed for the build. | Build ID, bounded reason, and event retention time |
+| `fix_submitted` | An identified repair attempt was durably associated with a build issue. It does not imply a patch exists or the issue recovered. | Build, task, unit, executor, and fix IDs and event retention time |
+| `fix_available` | A published or reused change has been verified for a fix associated with this request. It does not indicate recovery. | Executor ID, fix ID, canonical change URL, reused flag and event retention time |
+| `fix_submission_skipped` | The executor deliberately skipped an issue opening. | Opening build, task, unit, executor ID, skip reason, and event retention time |
 | `fix_submission_abandoned` | Repair processing stopped without a durable fix ID; external acceptance remains unknown. | Build ID, bounded reason, and event retention time |
 
 Build running and unchanged polls are not retained. Trigger and terminal result explain the request outcome without turning polling into an unbounded log. Individual project facts remain outside the vocabulary; one batch-completion event summarizes their durable recording. Its `project_fact_count` and `broken_project_fact_count` metadata contain the total and the number with degree above zero, counted from persisted facts after their indexes are durable. Project completion projection requires both counts and assigns them together in `RequestSummary` from the retained event.
 
 `build_analysis_completed` and `issues_reconciled` use the build ID as their occurrence key. Per-item `fix_submitted`, `fix_submission_skipped`, and `fix_submission_abandoned` events use a digest of opening build, task, unit, and executor identity, retaining the verbatim fix ID or skip reason and executor ID in metadata. Existing issue-tracking abandonment uses a digest of the failed notification ID to fit the storage key limit. The materializer prefixes each key with its event kind, and request identity scopes all entries. Replays retain the first stored timestamp.
 
-Analysis and repair events do not advance Request state or alter validation facts. Analysis completion is retained only when the Request records the analyzed terminal build as its winning outcome, immediately before the final issue-tracking handoff. Its issue count and timestamp are an immutable snapshot of the first retained completion, including zero for an empty result. Retries still persist detected issues and publish the handoff, but reuse that snapshot if later detector results differ; count discrepancies are logged rather than treated as history conflicts. Other semantic conflicts remain errors. `issues_reconciled` records closure mode `reconciled`, `suppressed_cancelled`, or `suppressed_task_wide_issue`; suppression does not mean reconciliation failed. Skipped repair uses reason `no_eligible_issue`; abandoned repair uses `acceptance_unknown`. Raw dependency errors remain in operational logs.
+Analysis and repair events do not advance Request state or alter validation facts. Analysis completion is retained only when the Request records the analyzed terminal build as its winning outcome, immediately before the final issue-tracking handoff. Its issue count and timestamp are an immutable snapshot of the first retained completion, including zero for an empty result. Retries still persist detected issues and publish the handoff, but reuse that snapshot if later detector results differ; count discrepancies are logged rather than treated as history conflicts. Other semantic conflicts remain errors. `issues_reconciled` records closure mode `reconciled`, `suppressed_cancelled`, or `suppressed_task_wide_issue`; suppression does not mean reconciliation failed. Skipped repair retains the executor’s skip reason; abandoned repair uses `acceptance_unknown`. Raw dependency errors remain in operational logs.
 
 ### Evolution
 
@@ -238,7 +240,8 @@ The `project_facts_recorded` and `record_abandoned` events project completion of
 | Build analysis DLQ | Retain `build_analysis_abandoned` without rerunning detection or changing validation state. | One stable event per build deduplicates recovery deliveries; only state reads and history retention retry. |
 | Issue tracking DLQ | Protect the current cursor from delayed writes, retain its issue history and `issue_tracking_abandoned`, then mark the pass abandoned. | A stable hash of the notification ID deduplicates the event. Recovery retains accepted issue changes and never processes the remaining range. |
 | Issue tracking | Finalize the durable checkpoint, then retain `issues_reconciled`. | Reconstruct history from the finalized checkpoint before it can be replaced by another pass. |
-| Fix | Retain each executor disposition, then retain its submitted or skipped event. | Restore every durable disposition event before skipping that item for that executor. |
+| Fix | Retain the submitted or skipped event for each durable disposition. Associate accepted fixes with the request and record any already verified links. | Repeat the association and history writes without resubmitting. |
+| Fix tracking | Retain new verified URLs on the fix, then append `fix_available` for each associated request. | Reuse the occurrence keyed by executor, fix ID and URL within the request. Redelivery and dead-letter recovery can restore missing history without replacing it; see [Fix tracking](fix-tracking.md). |
 | Fix DLQ | Repair submitted or skipped history from current durable state, or retain `fix_submission_abandoned` when acceptance is unknown. | Only read sources and retain history; never call the executor or change issue state. |
 | Reconciler | CAS an unrecoverable non-terminal Request to failed, then retain failed. | An existing terminal Request is repaired from its persisted outcome without relabeling it. |
 

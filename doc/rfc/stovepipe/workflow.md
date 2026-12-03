@@ -8,6 +8,8 @@ The pipeline is a queue-driven chain of small, single-purpose controllers, in th
 
 The [build issue observation](steps/buildanalysis.md) branch runs alongside this chain. It accumulates issues while builds run and performs final analysis after build completion. Repository recording follows successful project analysis. DLQ recovery retains failure or abandonment history without resuming the normal workflow. The reference host wires a no-op detector; deployments supply a real detector factory.
 
+When a build opens an issue, a registered fixer can submit repair work. [Fix tracking](fix-tracking.md) describes the separate, callback-driven path from backend acceptance to a verified change in request history. Neither step changes the validation verdict.
+
 `projectanalysis` resolves project status and issue attribution after final build issues are durable. It does not start another build; project-scoped revalidation remains a [future design](#future-project-scoped-revalidation).
 
 ## What Stovepipe is agnostic about
