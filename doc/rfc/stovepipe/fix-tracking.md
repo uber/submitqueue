@@ -22,6 +22,6 @@ For example, a formatter accepts two issues from one request under `fix_id=run-4
 
 ## Retry and deployment boundaries
 
-Each report has its own poll budget and terminal outcome (`succeeded`, `failed`, `skipped`, or `inconclusive`). One terminal report does not close the fix to later reports. Progress for the fix is versioned together so concurrent reports cannot erase each other's verified links. An unavailable tracker or an exhausted polling budget yields `inconclusive`; the dead-letter worker preserves verified links without calling the executor again.
+Each report has its own poll budget and terminal outcome (`succeeded`, `failed`, `skipped`, or `inconclusive`). One terminal report does not close the fix to later reports. Progress for the fix is versioned together so concurrent reports cannot erase each other's verified links. An unavailable tracker or an exhausted polling budget yields `inconclusive`; the [dead-letter worker](../../../stovepipe/controller/fixtrack/README.md) preserves verified links without calling the executor again.
 
 The [reference host](../../../service/stovepipe/README.md) uses a no-op fixer and restricts the callback RPC to loopback. A custom host must authorize its executor workloads. Deploy the [storage schema](../../../stovepipe/extension/storage/README.md), RPC writers, and primary and dead-letter workers before enabling callbacks. In particular, drain workers that do not understand `report_id` before sending named reports: they interpret a named task as the unnamed report.
