@@ -32,16 +32,19 @@ import (
 )
 
 type projectStateFixture struct {
-	materializer  Materializer
-	stores        *storagemock.MockStorage
-	queue         entity.Queue
-	facts         map[string][]entity.ValidationFact
-	history       map[string]entity.ProjectFailure
-	summaries     map[string]entity.ProjectSummary
-	failures      map[string]error
-	beforeCreate  func()
-	beforeUpdate  func()
-	factPageLimit int
+	materializer      Materializer
+	stores            *storagemock.MockStorage
+	queue             entity.Queue
+	facts             map[string][]entity.ValidationFact
+	history           map[string]entity.ProjectFailure
+	summaries         map[string]entity.ProjectSummary
+	failures          map[string]error
+	beforeCreate      func()
+	beforeUpdate      func()
+	factPageLimit     int
+	broken            map[entity.BrokenProject]bool
+	beforeIndexCreate func()
+	beforeIndexDelete func()
 }
 
 func newProjectStateFixture(t *testing.T) *projectStateFixture {
@@ -52,6 +55,35 @@ func newProjectStateFixture(t *testing.T) *projectStateFixture {
 		queue: entity.Queue{Name: "queue"}, facts: map[string][]entity.ValidationFact{},
 		history: map[string]entity.ProjectFailure{}, summaries: map[string]entity.ProjectSummary{}, failures: map[string]error{},
 	}
+	f.broken = map[entity.BrokenProject]bool{}
+	index := storagemock.NewMockBrokenProjectStore(ctrl)
+	f.stores.EXPECT().GetBrokenProjectStore().Return(index).AnyTimes()
+	index.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, entry entity.BrokenProject) error {
+		if err := f.failures["index/create"]; err != nil {
+			return err
+		}
+		if hook := f.beforeIndexCreate; hook != nil {
+			f.beforeIndexCreate = nil
+			hook()
+		}
+		if f.broken[entry] {
+			return storage.ErrAlreadyExists
+		}
+		f.broken[entry] = true
+		return nil
+	}).AnyTimes()
+	index.EXPECT().Delete(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, entry entity.BrokenProject) error {
+		if err := f.failures["index/delete"]; err != nil {
+			return err
+		}
+		if hook := f.beforeIndexDelete; hook != nil {
+			f.beforeIndexDelete = nil
+			hook()
+		}
+		delete(f.broken, entry)
+		return nil
+	}).AnyTimes()
+
 	queues := storagemock.NewMockQueueStore(ctrl)
 	facts := storagemock.NewMockValidationFactStore(ctrl)
 	history := storagemock.NewMockProjectFailureStore(ctrl)
@@ -301,4 +333,57 @@ func TestLateGreenSurvivesConcurrentFailure(t *testing.T) {
 	assert.Equal(t, "106", summary.RequestID)
 	assert.Equal(t, "104", summary.LastGreenRequestID)
 	assert.Equal(t, "105", summary.FirstBrokenRequestID)
+}
+
+func TestBrokenProjectIndexTracksLatestSource(t *testing.T) {
+	f := newProjectStateFixture(t)
+	ctx := context.Background()
+	for _, id := range []string{"101", "105", "106"} {
+		require.NoError(t, f.materializer.MaterializeRequest(ctx, f.stores, f.request(id, 1)))
+	}
+	assert.Equal(t, map[entity.BrokenProject]bool{{Project: "service", RequestID: "106"}: true}, f.broken)
+	assert.Equal(t, "101", f.summaries["service"].FirstBrokenRequestID)
+	f.queue.LastGreenRequestID = "104"
+	require.NoError(t, f.materializer.MaterializeRequest(ctx, f.stores, f.request("101", 1)))
+	assert.Equal(t, "105", f.summaries["service"].FirstBrokenRequestID)
+	assert.Equal(t, map[entity.BrokenProject]bool{{Project: "service", RequestID: "106"}: true}, f.broken)
+	require.NoError(t, f.materializer.MaterializeRequest(ctx, f.stores, f.request("107", 0)))
+	require.Empty(t, f.broken)
+	require.NoError(t, f.materializer.MaterializeRequest(ctx, f.stores, f.request("106", 1)))
+	require.Empty(t, f.broken)
+}
+
+func TestBrokenProjectIndexRepairsRetry(t *testing.T) {
+	f := newProjectStateFixture(t)
+	ctx := context.Background()
+	request := f.request("1", 1)
+	f.failures["index/create"] = assert.AnError
+	require.ErrorIs(t, f.materializer.MaterializeRequest(ctx, f.stores, request), assert.AnError)
+	version := f.summaries["service"].Version
+	delete(f.failures, "index/create")
+	require.NoError(t, f.materializer.MaterializeRequest(ctx, f.stores, request))
+	assert.Equal(t, version, f.summaries["service"].Version)
+	assert.True(t, f.broken[entity.BrokenProject{Project: "service", RequestID: "1"}])
+}
+
+func TestBrokenProjectIndexWriteRaces(t *testing.T) {
+	t.Run("late create after project green", func(t *testing.T) {
+		f := newProjectStateFixture(t)
+		ctx := context.Background()
+		older := f.request("1", 1)
+		green := f.request("2", 0)
+		f.beforeIndexCreate = func() { require.NoError(t, f.materializer.MaterializeRequest(ctx, f.stores, green)) }
+		require.NoError(t, f.materializer.MaterializeRequest(ctx, f.stores, older))
+		require.Empty(t, f.broken)
+	})
+	t.Run("old cleanup cannot delete newer failure", func(t *testing.T) {
+		f := newProjectStateFixture(t)
+		ctx := context.Background()
+		require.NoError(t, f.materializer.MaterializeRequest(ctx, f.stores, f.request("1", 1)))
+		green := f.request("2", 0)
+		newer := f.request("3", 1)
+		f.beforeIndexDelete = func() { require.NoError(t, f.materializer.MaterializeRequest(ctx, f.stores, newer)) }
+		require.NoError(t, f.materializer.MaterializeRequest(ctx, f.stores, green))
+		assert.Equal(t, map[entity.BrokenProject]bool{{Project: "service", RequestID: "3"}: true}, f.broken)
+	})
 }

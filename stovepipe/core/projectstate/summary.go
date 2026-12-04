@@ -68,7 +68,7 @@ func materializeProjectSummary(
 		}
 
 		if next == current {
-			return nil
+			return repairBrokenProjectIndex(ctx, stores, current, next)
 		}
 
 		if missing {
@@ -91,7 +91,7 @@ func materializeProjectSummary(
 			return fmt.Errorf("write project summary: %w", err)
 		}
 
-		return nil
+		return repairBrokenProjectIndex(ctx, stores, current, next)
 	}
 }
 

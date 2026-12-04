@@ -72,4 +72,17 @@ func testProjectSummaryMaterialization(t *testing.T, ctx context.Context, factor
 	require.Equal(t, "106", summary.RequestID)
 	require.Equal(t, "105", summary.FirstBrokenRequestID)
 	require.EqualValues(t, 105000, summary.BrokenSinceMs)
+	index := stores.GetBrokenProjectStore()
+	entries, err := index.List(ctx, storage.BrokenProjectRange{AfterRequestID: "104", Limit: 10})
+	require.NoError(t, err)
+	require.Equal(t, []entity.BrokenProject{{Project: "service", RequestID: "106"}}, entries)
+	require.NoError(t, stores.GetQueueStore().Update(ctx, entity.Queue{Name: queue, LastGreenRequestID: "107", LastGreenURI: "git://repo/107"}, 2, 3))
+	entries, err = index.List(ctx, storage.BrokenProjectRange{AfterRequestID: "107", Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	summary, err = stores.GetProjectSummaryStore().Get(ctx, "service")
+	require.NoError(t, err)
+	require.Equal(t, "106", summary.RequestID)
+	require.EqualValues(t, 1, summary.Degree)
+
 }

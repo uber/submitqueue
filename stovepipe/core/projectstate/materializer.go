@@ -32,7 +32,7 @@ import (
 
 const projectPageSize = 200
 
-// Materializer updates project projections without rerunning validation providers.
+// Materializer repairs project summaries and current-broken references from retained facts.
 type Materializer interface {
 	// MaterializeRequest replays the request's retained facts, including on retries.
 	MaterializeRequest(ctx context.Context, stores storage.Storage, request entity.Request) error
