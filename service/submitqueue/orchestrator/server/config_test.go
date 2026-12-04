@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,6 +31,7 @@ import (
 	"go.uber.org/zap/zaptest"
 
 	"github.com/uber/submitqueue/platform/base/change"
+	gitexec "github.com/uber/submitqueue/platform/git/exec"
 	gitexectest "github.com/uber/submitqueue/platform/git/exectest"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/changeprovider"
@@ -709,8 +709,7 @@ func TestNewProfiles_GitChangeProviderReadsARealRepository(t *testing.T) {
 
 	run := func(dir string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command(git, args...)
-		cmd.Dir = dir
+		cmd := gitexec.Command(context.Background(), git, dir, args...)
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, "git %v: %s", args, out)
 		return strings.TrimSpace(string(out))
@@ -1031,8 +1030,7 @@ func TestNewProfiles_TangoQueuesShareTheirCloneWithTheGitProvider(t *testing.T) 
 
 	run := func(dir string, args ...string) {
 		t.Helper()
-		cmd := exec.Command(git, args...)
-		cmd.Dir = dir
+		cmd := gitexec.Command(context.Background(), git, dir, args...)
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, "git %v: %s", args, out)
 	}
@@ -1042,7 +1040,7 @@ func TestNewProfiles_TangoQueuesShareTheirCloneWithTheGitProvider(t *testing.T) 
 	run(work, "config", "user.email", "test@example.invalid")
 	require.NoError(t, os.WriteFile(filepath.Join(work, "seed.txt"), []byte("seed\n"), 0o644))
 	run(work, "add", ".")
-	run(work, "commit", "--no-gpg-sign", "-m", "seed")
+	run(work, "commit", "-m", "seed")
 	run(work, "push", "origin", "main")
 
 	cfg, err := loadProfilesConfig(writeProfiles(t, fmt.Sprintf(`
