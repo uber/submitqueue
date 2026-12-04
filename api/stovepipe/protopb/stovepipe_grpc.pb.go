@@ -62,7 +62,7 @@ type StovepipeClient interface {
 	// the minted request ID. The caller hands off asynchronously; validation happens later.
 	Ingest(ctx context.Context, in *IngestRequest, opts ...grpc.CallOption) (*IngestResponse, error)
 	// RecordFixReport stores the report and schedules a status check, even if the submission is not yet recorded.
-	// Repeating the same payload succeeds; a different payload for the same report key returns ALREADY_EXISTS.
+	// Reports may arrive in any order. Repeating an identical report succeeds; changing the payload for the same queue, executor, fix and report ID returns ALREADY_EXISTS.
 	// Only trusted executor workloads should be authorized to call this method.
 	RecordFixReport(ctx context.Context, in *RecordFixReportRequest, opts ...grpc.CallOption) (*RecordFixReportResponse, error)
 	// GetRequestHistoryByID returns retained history for one request ID.
@@ -249,7 +249,7 @@ type StovepipeServer interface {
 	// the minted request ID. The caller hands off asynchronously; validation happens later.
 	Ingest(context.Context, *IngestRequest) (*IngestResponse, error)
 	// RecordFixReport stores the report and schedules a status check, even if the submission is not yet recorded.
-	// Repeating the same payload succeeds; a different payload for the same report key returns ALREADY_EXISTS.
+	// Reports may arrive in any order. Repeating an identical report succeeds; changing the payload for the same queue, executor, fix and report ID returns ALREADY_EXISTS.
 	// Only trusted executor workloads should be authorized to call this method.
 	RecordFixReport(context.Context, *RecordFixReportRequest) (*RecordFixReportResponse, error)
 	// GetRequestHistoryByID returns retained history for one request ID.

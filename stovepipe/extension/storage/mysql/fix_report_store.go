@@ -34,10 +34,36 @@ func (s *fixReportStore) Create(ctx context.Context, report entity.FixReport) er
 	if report.Queue != s.queue {
 		return fmt.Errorf("fix report queue %q does not match store queue %q", report.Queue, s.queue)
 	}
+	if report.ReportID != "" {
+		_, reportErr := s.db.ExecContext(ctx, `INSERT INTO fix_named_report (queue, executor_id, fix_id, report_id, payload_json) VALUES (?, ?, ?, ?, ?)`, s.queue, report.ExecutorID, report.FixID, report.ReportID, []byte(report.Payload))
+		if reportErr != nil && !isDuplicateEntry(reportErr) {
+			return fmt.Errorf("create named fix report: %w", reportErr)
+		}
+		// Repeat the progress-row insert on replay in case the first delivery stopped after storing the report.
+		_, err := s.db.ExecContext(ctx, `INSERT INTO fix_report (queue, executor_id, fix_id) VALUES (?, ?, ?)`, s.queue, report.ExecutorID, report.FixID)
+		if err != nil && !isDuplicateEntry(err) {
+			return fmt.Errorf("initialize fix progress: %w", err)
+		}
+		if isDuplicateEntry(reportErr) {
+			return storage.ErrAlreadyExists
+		}
+		return nil
+	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO fix_report (queue, executor_id, fix_id, payload_json) VALUES (?, ?, ?, ?)`,
 		s.queue, report.ExecutorID, report.FixID, []byte(report.Payload))
 	if isDuplicateEntry(err) {
-		return storage.ErrAlreadyExists
+		inserted, err := s.db.ExecContext(ctx, `UPDATE fix_report SET payload_json=? WHERE queue=? AND executor_id=? AND fix_id=? AND payload_json IS NULL`, []byte(report.Payload), s.queue, report.ExecutorID, report.FixID)
+		if err != nil {
+			return fmt.Errorf("record unnamed fix report: %w", err)
+		}
+		n, err := inserted.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return storage.ErrAlreadyExists
+		}
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("create fix report: %w", err)
@@ -45,11 +71,16 @@ func (s *fixReportStore) Create(ctx context.Context, report entity.FixReport) er
 	return nil
 }
 
-func (s *fixReportStore) Get(ctx context.Context, executorID, fixID string) (entity.FixReport, error) {
-	report := entity.FixReport{Queue: s.queue, ExecutorID: executorID, FixID: fixID}
+func (s *fixReportStore) Get(ctx context.Context, executorID, fixID, reportID string) (entity.FixReport, error) {
+	report := entity.FixReport{Queue: s.queue, ExecutorID: executorID, FixID: fixID, ReportID: reportID}
 	var payload []byte
-	err := s.db.QueryRowContext(ctx, `SELECT payload_json FROM fix_report WHERE queue=? AND executor_id=? AND fix_id=?`,
-		s.queue, executorID, fixID).Scan(&payload)
+	var row *sql.Row
+	if reportID == "" {
+		row = s.db.QueryRowContext(ctx, `SELECT payload_json FROM fix_report WHERE queue=? AND executor_id=? AND fix_id=? AND payload_json IS NOT NULL`, s.queue, executorID, fixID)
+	} else {
+		row = s.db.QueryRowContext(ctx, `SELECT payload_json FROM fix_named_report WHERE queue=? AND executor_id=? AND fix_id=? AND report_id=?`, s.queue, executorID, fixID, reportID)
+	}
+	err := row.Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return entity.FixReport{}, storage.WrapNotFound(err)
 	}

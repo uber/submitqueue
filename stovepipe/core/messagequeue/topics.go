@@ -57,7 +57,7 @@ const (
 	// TopicKeyFix carries build IDs for repair submission, partitioned by build ID.
 	TopicKeyFix TopicKey = "fix"
 
-	// TopicKeyFixTrack carries fix identities, partitioned by executor and fix ID.
+	// TopicKeyFixTrack carries fix identities, partitioned by executor, fix and report ID.
 	TopicKeyFixTrack TopicKey = "fixtrack"
 
 	// TopicKeyProjectAnalysis queues requests for project-status resolution and issue attribution.

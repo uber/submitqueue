@@ -94,10 +94,12 @@ func (x *FixRequest) GetId() string {
 
 // FixTrack identifies a persisted executor report whose status should be checked.
 type FixTrack struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	QueueName     string                 `protobuf:"bytes,1,opt,name=queue_name,json=queueName,proto3" json:"queue_name,omitempty"`
-	ExecutorId    string                 `protobuf:"bytes,2,opt,name=executor_id,json=executorId,proto3" json:"executor_id,omitempty"`
-	FixId         string                 `protobuf:"bytes,3,opt,name=fix_id,json=fixId,proto3" json:"fix_id,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	QueueName  string                 `protobuf:"bytes,1,opt,name=queue_name,json=queueName,proto3" json:"queue_name,omitempty"`
+	ExecutorId string                 `protobuf:"bytes,2,opt,name=executor_id,json=executorId,proto3" json:"executor_id,omitempty"`
+	FixId      string                 `protobuf:"bytes,3,opt,name=fix_id,json=fixId,proto3" json:"fix_id,omitempty"`
+	// Empty identifies the original singleton report.
+	ReportId      string `protobuf:"bytes,4,opt,name=report_id,json=reportId,proto3" json:"report_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -153,6 +155,13 @@ func (x *FixTrack) GetFixId() string {
 	return ""
 }
 
+func (x *FixTrack) GetReportId() string {
+	if x != nil {
+		return x.ReportId
+	}
+	return ""
+}
+
 var File_fix_proto protoreflect.FileDescriptor
 
 const file_fix_proto_rawDesc = "" +
@@ -162,13 +171,14 @@ const file_fix_proto_rawDesc = "" +
 	"FixRequest\x12\x1d\n" +
 	"\n" +
 	"queue_name\x18\x02 \x01(\tR\tqueueName\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id:\a\x8a\xb5\x18\x03fix\"o\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id:\a\x8a\xb5\x18\x03fix\"\x8c\x01\n" +
 	"\bFixTrack\x12\x1d\n" +
 	"\n" +
 	"queue_name\x18\x01 \x01(\tR\tqueueName\x12\x1f\n" +
 	"\vexecutor_id\x18\x02 \x01(\tR\n" +
 	"executorId\x12\x15\n" +
-	"\x06fix_id\x18\x03 \x01(\tR\x05fixId:\f\x8a\xb5\x18\bfixtrackBz\n" +
+	"\x06fix_id\x18\x03 \x01(\tR\x05fixId\x12\x1b\n" +
+	"\treport_id\x18\x04 \x01(\tR\breportId:\f\x8a\xb5\x18\bfixtrackBz\n" +
 	"+com.uber.submitqueue.stovepipe.messagequeueB\bFixProtoP\x01Z?github.com/uber/submitqueue/stovepipe/core/messagequeue/protopbb\x06proto3"
 
 var (

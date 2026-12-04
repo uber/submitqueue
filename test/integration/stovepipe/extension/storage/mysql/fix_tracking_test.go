@@ -100,3 +100,62 @@ func testFixTrackingDeadLetter(t *testing.T, db *sql.DB, stores storage.Factory)
 		require.EqualValues(t, 1, progress.Version)
 	}
 }
+
+// A postponed delivery blocks a whole partition; the next report must reach history before the held one redelivers.
+func testReadySiblingWhileReportHeld(t *testing.T, db *sql.DB, stores storage.Factory) {
+	const tenant, executorID, fixID, requestID = "report-hold", "repair", "run-7", "1"
+	const link = "https://example.org/pull/17"
+	ctx := t.Context()
+	q, err := sqlqueue.NewQueue(sqlqueue.Params{DB: db, Logger: zaptest.NewLogger(t), MetricsScope: tally.NoopScope, Tenants: []string{tenant}})
+	require.NoError(t, err)
+	defer q.Close()
+	sub := extqueue.SingleMessageSubscriptionConfig("worker", "siblings")
+	sub.PollIntervalMs = 10
+	sub.PartitionDiscoveryIntervalMs = 10
+	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: mq.TopicKeyFixTrack, Name: "fixtrack", Queue: q, Subscription: sub}})
+	require.NoError(t, err)
+	deliveries, err := q.Subscriber().Subscribe(ctx, "fixtrack", sub)
+	require.NoError(t, err)
+	record := controller.NewRecordFixReportController(stores, []string{tenant}, registry)
+	scoped, err := stores.For(storage.Config{QueueName: tenant})
+	require.NoError(t, err)
+	require.NoError(t, scoped.GetFixReportStore().AssociateRequest(ctx, executorID, fixID, requestID))
+	m := gomock.NewController(t)
+	factory := fixermock.NewMockFactory(m)
+	observer := fixermock.NewMockReportTracker(m)
+	executor := struct {
+		fixer.RepairExecutor
+		fixer.ReportTracker
+	}{fixermock.NewMockRepairExecutor(m), observer}
+	factory.EXPECT().For(fixer.Config{QueueName: tenant}).Return([]fixer.Registration{{ID: executorID, Executor: executor}}, nil).Times(2)
+	worker := fixtrack.NewController(stores, factory, requestlog.NewMaterializer(tally.NoopScope), "siblings")
+	for _, id := range []string{"pending-job", "ready-job"} {
+		report := entity.FixReport{Queue: tenant, ExecutorID: executorID, FixID: fixID, ReportID: id, Payload: []byte(`{}`)}
+		require.NoError(t, record.RecordFixReport(ctx, report))
+		delivery := <-deliveries
+		require.NotNil(t, delivery)
+		var msg mq.FixTrack
+		require.NoError(t, mq.Unmarshal(delivery.Message().Payload, &msg))
+		require.Equal(t, id, msg.GetReportId())
+		d := consumermock.NewMockDelivery(m)
+		d.EXPECT().Message().Return(delivery.Message()).AnyTimes()
+		if id == "pending-job" {
+			observer.EXPECT().ObserveFix(gomock.Any(), report).Return(entity.FixObservation{State: entity.FixStatePending}, nil)
+			var delay int64
+			d.EXPECT().Hold(gomock.Any()).Do(func(ms int64) { delay = ms })
+			require.NoError(t, worker.Process(ctx, d))
+			require.Positive(t, delay)
+			require.NoError(t, delivery.Postpone(ctx, delay))
+			continue
+		}
+		observer.EXPECT().ObserveFix(gomock.Any(), report).Return(entity.FixObservation{State: entity.FixStateSucceeded, ChangeURLs: []string{link}}, nil)
+		require.NoError(t, worker.Process(ctx, d))
+		require.NoError(t, worker.Process(ctx, d))
+		require.NoError(t, delivery.Ack(ctx))
+	}
+	events, err := scoped.GetRequestLogStore().List(ctx, requestID)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, entity.RequestEventFixAvailable, events[0].Event)
+	require.Equal(t, link, events[0].Metadata[requestlog.MetadataKeyChangeURL])
+}

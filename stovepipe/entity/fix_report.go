@@ -24,6 +24,8 @@ type FixReport struct {
 	ExecutorID string
 	// FixID is the executor-issued identifier shared by the associated submissions.
 	FixID string
+	// ReportID identifies one immutable occurrence within the fix; empty denotes the original singleton.
+	ReportID string
 	// Payload is an executor-owned JSON object, at most 256 KiB.
 	Payload json.RawMessage
 }
@@ -57,14 +59,28 @@ type FixAvailability struct {
 	Reused bool `json:"reused,omitempty"`
 }
 
-// FixTrackingState is the versioned progress for an immutable fix report.
+// FixReportProgress is the observed outcome and polling budget of one callback occurrence.
+type FixReportProgress struct {
+	// FixObservation contains only the outcome of this report.
+	FixObservation
+	// Checks is the number of observations or terminal dispositions recorded for the report.
+	Checks int32 `json:"checks"`
+	// NextCheckAt is the earliest next observation time in Unix milliseconds; zero when terminal.
+	NextCheckAt int64 `json:"next_check_at,omitempty"`
+}
+
+// FixTrackingState is a versioned snapshot shared by the reports of one fix.
 type FixTrackingState struct {
-	// FixObservation is the most recently recorded outcome.
+	// FixObservation is the most recent outcome of the unnamed report.
 	FixObservation
 	// Availability retains the first observation per distinct change URL, even if a later snapshot omits it.
 	Availability map[string]FixAvailability `json:"availability,omitempty"`
 	// NextCheckAt is the earliest time for another check, in Unix milliseconds. Zero for terminal outcomes.
 	NextCheckAt int64 `json:"next_check_at,omitempty"`
-	// Version is the number of recorded observations. Zero means no observation has been recorded.
+	// Reports contains the independent progress of named reports, keyed by occurrence ID.
+	Reports map[string]FixReportProgress `json:"reports,omitempty"`
+	// UnnamedChecks is the unnamed report’s budget used after named reports begin sharing the version.
+	UnnamedChecks int32 `json:"unnamed_checks,omitempty"`
+	// Version guards replacement of the entire snapshot, including shared availability.
 	Version int32 `json:"-"`
 }

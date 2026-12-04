@@ -64,6 +64,9 @@ func (c *recordFixReportController) RecordFixReport(ctx context.Context, report 
 	if report.ExecutorID == "" || len(report.ExecutorID) > 128 || report.FixID == "" || len(report.FixID) > 255 {
 		return fmt.Errorf("executor and fix IDs must be nonempty and at most 128 and 255 bytes respectively: %w", ErrInvalidRequest)
 	}
+	if len(report.ReportID) > 255 || !utf8.ValidString(report.ReportID) {
+		return fmt.Errorf("report ID must be valid UTF-8 and at most 255 bytes: %w", ErrInvalidRequest)
+	}
 	if len(report.Payload) > maxFixReportBytes {
 		return fmt.Errorf("report payload exceeds %d bytes: %w", maxFixReportBytes, ErrInvalidRequest)
 	}
@@ -82,7 +85,7 @@ func (c *recordFixReportController) RecordFixReport(ctx context.Context, report 
 		if !errors.Is(err, storage.ErrAlreadyExists) {
 			return err
 		}
-		current, err := store.Get(ctx, report.ExecutorID, report.FixID)
+		current, err := store.Get(ctx, report.ExecutorID, report.FixID, report.ReportID)
 		if err != nil {
 			return err
 		}
@@ -97,11 +100,15 @@ func (c *recordFixReportController) RecordFixReport(ctx context.Context, report 
 }
 
 func (c *recordFixReportController) publishFixTracking(ctx context.Context, report entity.FixReport) error {
-	payload, err := mq.Marshal(&mq.FixTrack{QueueName: report.Queue, ExecutorId: report.ExecutorID, FixId: report.FixID})
+	payload, err := mq.Marshal(&mq.FixTrack{QueueName: report.Queue, ExecutorId: report.ExecutorID, FixId: report.FixID, ReportId: report.ReportID})
 	if err != nil {
 		return fmt.Errorf("marshal fix identity: %w", err)
 	}
+	// A held report blocks its partition. Key work by occurrence so sibling jobs can progress independently.
 	encodedID := fmt.Appendf(nil, "%q/%q", report.ExecutorID, report.FixID)
+	if report.ReportID != "" {
+		encodedID = fmt.Appendf(encodedID, "/%q", report.ReportID)
+	}
 	identity := fmt.Sprintf("%x", sha256.Sum256(encodedID))
 	return publish.Message(ctx, c.registry, mq.TopicKeyFixTrack, publish.MessageParams{Tenant: report.Queue, PartitionKey: identity, ID: publish.IntentID(identity, "report-recorded"), Payload: payload})
 }

@@ -70,18 +70,18 @@ func (mr *MockFixReportStoreMockRecorder) Create(arg0, arg1 any) *gomock.Call {
 }
 
 // Get mocks base method.
-func (m *MockFixReportStore) Get(ctx context.Context, executorID, fixID string) (entity.FixReport, error) {
+func (m *MockFixReportStore) Get(ctx context.Context, executorID, fixID, reportID string) (entity.FixReport, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Get", ctx, executorID, fixID)
+	ret := m.ctrl.Call(m, "Get", ctx, executorID, fixID, reportID)
 	ret0, _ := ret[0].(entity.FixReport)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Get indicates an expected call of Get.
-func (mr *MockFixReportStoreMockRecorder) Get(ctx, executorID, fixID any) *gomock.Call {
+func (mr *MockFixReportStoreMockRecorder) Get(ctx, executorID, fixID, reportID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockFixReportStore)(nil).Get), ctx, executorID, fixID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockFixReportStore)(nil).Get), ctx, executorID, fixID, reportID)
 }
 
 // GetTrackingState mocks base method.

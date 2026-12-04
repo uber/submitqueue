@@ -24,10 +24,10 @@ import (
 
 // FixReportStore retains immutable executor reports within one queue.
 type FixReportStore interface {
-	// Create returns ErrAlreadyExists if the executor and fix ID already have a report.
+	// Create returns ErrAlreadyExists if this executor, fix and report ID already have a report.
 	Create(context.Context, entity.FixReport) error
 	// Get returns ErrNotFound when the key has no recorded report.
-	Get(ctx context.Context, executorID, fixID string) (entity.FixReport, error)
+	Get(ctx context.Context, executorID, fixID, reportID string) (entity.FixReport, error)
 	// AssociateRequest retains a request that accepted this fix; identical writes succeed.
 	// This does not create a report. Association and progress reads use the authoritative store.
 	AssociateRequest(ctx context.Context, executorID, fixID, requestID string) error

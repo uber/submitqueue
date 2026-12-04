@@ -60,7 +60,7 @@ func TestRecordFixReport(t *testing.T) {
 			create := reports.EXPECT().Create(gomock.Any(), compact).Return(tt.createErr)
 			last := create
 			if tt.createErr == storage.ErrAlreadyExists {
-				last = reports.EXPECT().Get(gomock.Any(), report.ExecutorID, report.FixID).After(create).Return(entity.FixReport{Payload: json.RawMessage(tt.storedJSON)}, tt.getErr)
+				last = reports.EXPECT().Get(gomock.Any(), report.ExecutorID, report.FixID, "").After(create).Return(entity.FixReport{Payload: json.RawMessage(tt.storedJSON)}, tt.getErr)
 			}
 			q := queuemock.NewMockQueue(mocks)
 			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: mq.TopicKeyFixTrack, Name: "fixtrack", Queue: q}})
@@ -105,4 +105,58 @@ func TestRecordFixReportRejectsInvalidInput(t *testing.T) {
 			require.ErrorIs(t, err, ErrInvalidRequest)
 		})
 	}
+}
+
+func TestNamedFixReportIdentity(t *testing.T) {
+	m := gomock.NewController(t)
+	f := storagemock.NewMockFactory(m)
+	scoped := storagemock.NewMockStorage(m)
+	store := storagemock.NewMockFixReportStore(m)
+	q := queuemock.NewMockQueue(m)
+	pub := queuemock.NewMockPublisher(m)
+	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: mq.TopicKeyFixTrack, Name: "reports", Queue: q}})
+	require.NoError(t, err)
+	c := NewRecordFixReportController(f, []string{"q"}, registry)
+	f.EXPECT().For(storage.Config{QueueName: "q"}).Return(scoped, nil).AnyTimes()
+	scoped.EXPECT().GetFixReportStore().Return(store).AnyTimes()
+	q.EXPECT().Publisher().Return(pub).AnyTimes()
+	type identity struct{ messageID, partition string }
+	seen := map[string]identity{}
+	content := map[string]entity.FixReport{}
+	store.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r entity.FixReport) error {
+		if _, ok := content[r.ReportID]; ok {
+			return storage.ErrAlreadyExists
+		}
+		content[r.ReportID] = r
+		return nil
+	}).AnyTimes()
+	store.EXPECT().Get(gomock.Any(), "e", "f", "refresh/1").DoAndReturn(func(context.Context, string, string, string) (entity.FixReport, error) {
+		return content["refresh/1"], nil
+	}).Times(2)
+	pub.EXPECT().Publish(gomock.Any(), "reports", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
+		id := identity{msg.ID, msg.PartitionKey}
+		require.NotEmpty(t, id.partition)
+		var key mq.FixTrack
+		require.NoError(t, mq.Unmarshal(msg.Payload, &key))
+		if prior, ok := seen[key.ReportId]; ok {
+			require.Equal(t, prior, id)
+		} else {
+			for _, prior := range seen {
+				require.NotEqual(t, prior.messageID, id.messageID)
+				require.NotEqual(t, prior.partition, id.partition)
+			}
+			seen[key.ReportId] = id
+		}
+		return nil
+	}).Times(4)
+	r := entity.FixReport{Queue: "q", ExecutorID: "e", FixID: "f", Payload: []byte(`{}`)}
+	for _, id := range []string{"", "refresh/1", "refresh/2", "refresh/1"} {
+		r.ReportID = id
+		require.NoError(t, c.RecordFixReport(t.Context(), r))
+	}
+	r.Payload = []byte(`{"changed":true}`)
+	require.ErrorIs(t, c.RecordFixReport(t.Context(), r), storage.ErrAlreadyExists)
+	require.Len(t, seen, 3)
+	r.ReportID = strings.Repeat("x", 256)
+	require.ErrorIs(t, c.RecordFixReport(t.Context(), r), ErrInvalidRequest)
 }
