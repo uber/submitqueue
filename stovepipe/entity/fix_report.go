@@ -43,7 +43,7 @@ const (
 type FixObservation struct {
 	// State is pending until the executor has a terminal outcome.
 	State FixState `json:"state"`
-	// ChangeURLs contains all known published or existing changes for this fix.
+	// ChangeURLs contains stable canonical URLs for all known published or existing changes for this fix.
 	ChangeURLs []string `json:"change_urls,omitempty"`
 	// ExistingChangeURLs is the subset identified as pre-existing rather than newly published.
 	ExistingChangeURLs []string `json:"existing_change_urls,omitempty"`
@@ -51,10 +51,18 @@ type FixObservation struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// FixAvailability records the first verified observation of one change URL.
+type FixAvailability struct {
+	// Reused indicates that the executor explicitly identified an existing change.
+	Reused bool `json:"reused,omitempty"`
+}
+
 // FixTrackingState is the versioned progress for an immutable fix report.
 type FixTrackingState struct {
 	// FixObservation is the most recently recorded outcome.
 	FixObservation
+	// Availability retains the first observation per distinct change URL, even if a later snapshot omits it.
+	Availability map[string]FixAvailability `json:"availability,omitempty"`
 	// NextCheckAt is the earliest time for another check, in Unix milliseconds. Zero for terminal outcomes.
 	NextCheckAt int64 `json:"next_check_at,omitempty"`
 	// Version is the number of recorded observations. Zero means no observation has been recorded.

@@ -23,6 +23,7 @@ import (
 	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/platform/hook"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/stovepipe/core/fixhistory"
 	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
@@ -128,12 +129,20 @@ func (c *Controller) recordRepairSubmissions(ctx context.Context, store storage.
 
 func (c *Controller) persistRepairHistory(ctx context.Context, store storage.Storage, request entity.Request, recorded []entity.IssueRepair) error {
 	var failures []error
+	// Each submission batch belongs to one executor; a shared run needs one association per request.
+	associated := make(map[string]bool)
 	for _, repair := range recorded {
 		if err := persistRepairSubmissionLog(ctx, c.materializer, store, request, repair); err != nil {
 			failures = append(failures, fmt.Errorf("persist repair history for task %q unit %q: %w", repair.Issue.TaskID, repair.Issue.UnitID, err))
 			continue
 		}
 		if repair.FixID != "" {
+			if !associated[repair.FixID] {
+				associated[repair.FixID] = true
+				if err := fixhistory.AssociateAcceptedFix(ctx, store, c.materializer, request, repair.ExecutorID, repair.FixID); err != nil {
+					failures = append(failures, fmt.Errorf("associate accepted fix %q with request: %w", repair.FixID, err))
+				}
+			}
 			if err := c.publishFixSubmitted(ctx, store, request, repair); err != nil {
 				failures = append(failures, fmt.Errorf("publish repair submission for task %q unit %q: %w", repair.Issue.TaskID, repair.Issue.UnitID, err))
 			}

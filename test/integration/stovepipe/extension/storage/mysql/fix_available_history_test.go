@@ -1,0 +1,167 @@
+// Copyright (c) 2025 Uber Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package mysql
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/uber-go/tally"
+	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
+	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
+	"github.com/uber/submitqueue/stovepipe/controller/fixtrack"
+	"github.com/uber/submitqueue/stovepipe/core/fixhistory"
+	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/requestlog"
+	logmock "github.com/uber/submitqueue/stovepipe/core/requestlog/mock"
+	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/fixer"
+	fixermock "github.com/uber/submitqueue/stovepipe/extension/fixer/mock"
+	"github.com/uber/submitqueue/stovepipe/extension/storage"
+	"go.uber.org/mock/gomock"
+)
+
+func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
+	const backendID = "repair"
+	const fixID = "run/42"
+	const url = "https://example.org/pull/13"
+	const secondURL = "https://example.org/pull/14"
+	for _, tt := range []struct {
+		name                  string
+		callbackFirst, dryRun bool
+	}{{"acceptance first with interrupted history write", false, false}, {"callback first", true, false}, {"dry run", false, true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			queue := tt.name
+			scoped, err := factory.For(storage.Config{QueueName: queue})
+			require.NoError(t, err)
+			store := scoped.GetFixReportStore()
+			logs := requestlog.NewMaterializer(tally.NoopScope)
+			register := func(requestID, taskID string) {
+				t.Helper()
+				request := entity.Request{Queue: queue, ID: requestID}
+				log := requestlog.NewRequestEventLog(request, entity.RequestEventFixSubmitted, taskID, map[string]string{requestlog.MetadataKeyExecutorID: backendID, requestlog.MetadataKeyFixID: fixID, requestlog.MetadataKeyTaskID: taskID})
+				require.NoError(t, logs.PersistLog(ctx, scoped, log))
+				require.NoError(t, fixhistory.AssociateAcceptedFix(ctx, scoped, logs, request, backendID, fixID))
+			}
+			if !tt.callbackFirst {
+				register("1", "task-A")
+				_, err = store.Get(ctx, backendID, fixID)
+				require.ErrorIs(t, err, storage.ErrNotFound)
+			}
+			result := entity.FixReport{Queue: queue, ExecutorID: backendID, FixID: fixID, Payload: []byte(`{}`)}
+			require.NoError(t, store.Create(ctx, result))
+			m := gomock.NewController(t)
+			executors := fixermock.NewMockFactory(m)
+			obs := fixermock.NewMockReportTracker(m)
+			executor := struct {
+				fixer.RepairExecutor
+				fixer.ReportTracker
+			}{fixermock.NewMockRepairExecutor(m), obs}
+			executors.EXPECT().For(fixer.Config{QueueName: queue}).Return([]fixer.Registration{{ID: backendID, Executor: executor}}, nil)
+			observation := entity.FixObservation{State: entity.FixStatePending, ChangeURLs: []string{url, secondURL, url}, ExistingChangeURLs: []string{secondURL}}
+			if !tt.callbackFirst {
+				observation.State = entity.FixStateSucceeded
+			}
+			if tt.dryRun {
+				observation = entity.FixObservation{State: entity.FixStateSkipped, Reason: "dry_run"}
+			}
+			obs.EXPECT().ObserveFix(gomock.Any(), result).Return(observation, nil)
+			var projector requestlog.Materializer = logs
+			interrupted := errors.New("history write interrupted after CAS")
+			if !tt.callbackFirst && !tt.dryRun {
+				mock := logmock.NewMockMaterializer(m)
+				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Any()).Return(interrupted)
+				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(logs.PersistLog).AnyTimes()
+				projector = mock
+			}
+			worker := fixtrack.NewController(factory, executors, projector, "worker")
+			delivery := consumermock.NewMockDelivery(m)
+			payload, err := mq.Marshal(&mq.FixTrack{QueueName: queue, ExecutorId: backendID, FixId: fixID})
+			require.NoError(t, err)
+			delivery.EXPECT().Message().Return(entityqueue.Message{Tenant: queue, Payload: payload}).AnyTimes()
+			if !tt.dryRun {
+				delivery.EXPECT().Hold(gomock.Any()).AnyTimes()
+			}
+			if !tt.callbackFirst && !tt.dryRun {
+				require.ErrorIs(t, worker.Process(ctx, delivery), interrupted)
+			}
+			require.NoError(t, worker.Process(ctx, delivery))
+			if !tt.callbackFirst && !tt.dryRun { // Assert recovery before a new association gets a chance to backfill.
+				events, err := scoped.GetRequestLogStore().List(ctx, "1")
+				require.NoError(t, err)
+				var links []string
+				for _, event := range events {
+					if event.Event == entity.RequestEventFixAvailable {
+						links = append(links, event.Metadata[requestlog.MetadataKeyChangeURL])
+					}
+				}
+				require.ElementsMatch(t, []string{url, secondURL}, links)
+			}
+			if tt.callbackFirst {
+				_, err := scoped.GetRequestLogStore().List(ctx, "1")
+				require.ErrorIs(t, err, storage.ErrNotFound)
+			}
+			register("1", "task-A")
+			register("1", "task-B")
+			register("2", "task-C")
+			require.NoError(t, worker.Process(ctx, delivery))
+			for _, id := range []string{"1", "2"} {
+				history, err := scoped.GetRequestLogStore().List(ctx, id)
+				require.NoError(t, err)
+				var accepted int
+				found := map[string]bool{}
+				for _, event := range history {
+					if event.Event == entity.RequestEventFixSubmitted {
+						accepted++
+						continue
+					}
+					require.Equal(t, entity.RequestEventFixAvailable, event.Event)
+					require.Equal(t, backendID, event.Metadata[requestlog.MetadataKeyExecutorID])
+					require.Equal(t, fixID, event.Metadata[requestlog.MetadataKeyFixID])
+					link := event.Metadata[requestlog.MetadataKeyChangeURL]
+					_, duplicate := found[link]
+					require.False(t, duplicate)
+					found[link] = event.Metadata[requestlog.MetadataKeyChangeReused] == "true"
+					require.Positive(t, event.TimestampMs)
+				}
+				if id == "1" {
+					require.Equal(t, 2, accepted)
+				} else {
+					require.Equal(t, 1, accepted)
+				}
+				if tt.dryRun {
+					require.Empty(t, found)
+				} else {
+					require.Equal(t, map[string]bool{url: false, secondURL: true}, found)
+				}
+			}
+		})
+	}
+	t.Run("paged membership", func(t *testing.T) {
+		scoped, err := factory.For(storage.Config{QueueName: "paged"})
+		require.NoError(t, err)
+		store := scoped.GetFixReportStore()
+		for i := 0; i < 101; i++ {
+			require.NoError(t, store.AssociateRequest(t.Context(), backendID, fixID, fmt.Sprintf("%03d", i)))
+		}
+		require.NoError(t, fixhistory.ProjectAvailability(t.Context(), scoped, requestlog.NewMaterializer(tally.NoopScope), "paged", backendID, fixID, map[string]entity.FixAvailability{url: {}}))
+		events, err := scoped.GetRequestLogStore().List(t.Context(), "100")
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+	})
+}

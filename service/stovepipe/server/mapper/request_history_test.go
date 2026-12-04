@@ -260,6 +260,11 @@ func TestHistoryMetadataToProto(t *testing.T) {
 			wantData: `{"issuesReconciled":{"buildId":"build/1","closureMode":"suppressed_task_wide_issue"}}`,
 		},
 		{
+			name: "available repair retains verified link", event: entity.RequestEventFixAvailable,
+			metadata: map[string]string{"executor_id": "repair", "fix_id": "42", "change_url": "https://example.com/pull/2", "change_reused": "true"},
+			wantData: `{"fixAvailable":{"executorId":"repair","fixId":"42","changeUrl":"https://example.com/pull/2","reused":true}}`,
+		},
+		{
 			name:     "submitted repair retains opaque identities",
 			event:    entity.RequestEventFixSubmitted,
 			metadata: map[string]string{"build_id": "build/1", "task_id": "test", "unit_id": "//pkg:test", "executor_id": "repair", "fix_id": "fix/7?attempt=2", "reason": "", "private": "hidden"},

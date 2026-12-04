@@ -284,6 +284,21 @@ describe("Stovepipe page loading", () => {
     });
   });
   it.each([
+    { changeUrl: "https://example.com/pull/7", reused: true, label: "Reused change", clickable: true },
+    { changeUrl: "javascript:alert(1)", reused: false, label: "Published change", clickable: false },
+  ])("shows a verified availability occurrence: $changeUrl", async ({ changeUrl, reused, label, clickable }) => {
+    const { app, service, paths } = createPageTestContext();
+    vi.mocked(service.getRequestHistoryByID).mockResolvedValue({ requestSummary: summary, events: [{
+      eventId: "availability", timestampMs: 200n, occurrence: { case: "event", value: "fix_available" }, outcomeReason: "",
+      data: { payload: { case: "fixAvailable", value: { executorId: "repair", fixId: "7", changeUrl, reused } } },
+    }] });
+    const result = await app.handle({ path: paths.request(summary.queue, summary.requestId), search: new URLSearchParams() });
+    expect(result).toMatchObject({ model: { history: { data: { events: [{ label: "Fix available", timestampMs: "200", details: [
+      { label, value: changeUrl, ...(clickable ? { href: changeUrl } : {}) }, { label: "Executor ID", value: "repair" }, { label: "Fix ID", value: "7" },
+    ] }] } } } });
+    if (!clickable) expect(JSON.stringify(result)).not.toContain('"href":"javascript:');
+  });
+  it.each([
     ...(["requestState", "buildTriggered", "buildFinished", "buildAnalysisAbandoned", "issueTrackingAbandoned"] as const).map((eventCase) => ({
       name: eventCase,
       data: { payload: { case: eventCase, value: { buildId: "runner/build/7?attempt=2" } } },

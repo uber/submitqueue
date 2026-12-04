@@ -18,11 +18,16 @@ package fixtrack
 import (
 	"context"
 	"fmt"
+	"maps"
+	"net/url"
+	"slices"
 	"time"
 
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
+	"github.com/uber/submitqueue/stovepipe/core/fixhistory"
 	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -40,13 +45,14 @@ const (
 type trackingController struct {
 	stores        storage.Factory
 	executors     fixer.Factory
+	logs          requestlog.Materializer
 	consumerGroup string
 	now           func() time.Time
 }
 
 // NewController tracks reports with the queue's registered executor.
-func NewController(stores storage.Factory, executors fixer.Factory, consumerGroup string) consumer.Controller {
-	return &trackingController{stores: stores, executors: executors, consumerGroup: consumerGroup, now: time.Now}
+func NewController(stores storage.Factory, executors fixer.Factory, logs requestlog.Materializer, consumerGroup string) consumer.Controller {
+	return &trackingController{stores: stores, executors: executors, logs: logs, consumerGroup: consumerGroup, now: time.Now}
 }
 
 func (c *trackingController) Name() string                { return "fixtrack" }
@@ -75,6 +81,9 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 	if err != nil {
 		return err
 	}
+	if err := fixhistory.ProjectAvailability(ctx, queueStore, c.logs, queue, executorID, fixID, current.Availability); err != nil {
+		return err
+	}
 	if current.State != "" && current.State != entity.FixStatePending {
 		return nil
 	}
@@ -91,7 +100,23 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 		return err
 	}
 
-	next := entity.FixTrackingState{FixObservation: observation}
+	next := entity.FixTrackingState{FixObservation: observation, Availability: maps.Clone(current.Availability)}
+	added := map[string]entity.FixAvailability{}
+	for _, change := range observation.ChangeURLs {
+		if _, ok := next.Availability[change]; ok {
+			continue
+		}
+		u, err := url.Parse(change)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return fmt.Errorf("executor returned a non-HTTP change URL")
+		}
+		if next.Availability == nil {
+			next.Availability = make(map[string]entity.FixAvailability)
+		}
+		first := entity.FixAvailability{Reused: slices.Contains(observation.ExistingChangeURLs, change)}
+		next.Availability[change] = first
+		added[change] = first
+	}
 	newVersion := current.Version + 1
 	switch observation.State {
 	case entity.FixStatePending:
@@ -106,6 +131,9 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 		return fmt.Errorf("invalid observed fix state %q", observation.State)
 	}
 	if err := store.UpdateTrackingState(ctx, executorID, fixID, next, current.Version, newVersion); err != nil {
+		return err
+	}
+	if err := fixhistory.ProjectAvailability(ctx, queueStore, c.logs, queue, executorID, fixID, added); err != nil {
 		return err
 	}
 	if next.State == entity.FixStatePending {

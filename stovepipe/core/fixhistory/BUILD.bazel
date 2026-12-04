@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "go_default_library",
+    srcs = ["availability.go"],
+    importpath = "github.com/uber/submitqueue/stovepipe/core/fixhistory",
+    visibility = [
+        "//stovepipe/controller:__subpackages__",
+        "//test/integration/stovepipe/extension/storage/mysql:__pkg__",
+    ],
+    deps = [
+        "//stovepipe/core/requestlog:go_default_library",
+        "//stovepipe/entity:go_default_library",
+        "//stovepipe/extension/storage:go_default_library",
+    ],
+)

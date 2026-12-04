@@ -57,6 +57,10 @@ const (
 	MetadataKeyFixID = "fix_id"
 	// MetadataKeyExecutorID identifies the queue-local registered repair backend.
 	MetadataKeyExecutorID = "executor_id"
+	// MetadataKeyChangeURL identifies the verified change for an availability event.
+	MetadataKeyChangeURL = "change_url"
+	// MetadataKeyChangeReused indicates the executor identified an existing change.
+	MetadataKeyChangeReused = "change_reused"
 	// MetadataKeyTaskID identifies the validation task associated with a repair attempt.
 	MetadataKeyTaskID = "task_id"
 	// MetadataKeyUnitID identifies the validation unit; empty means a task-wide issue.

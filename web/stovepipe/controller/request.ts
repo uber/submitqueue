@@ -5,17 +5,21 @@ import { mapRequestSummary } from "./mapping.js";
 
 export type BuildUrlResolver = (input: { queue: string; buildId: string }) => string | undefined;
 
+function httpLink(href: string | undefined): { href?: string } {
+  if (!href || !URL.canParse(href)) return {};
+  const { protocol } = new URL(href);
+  return protocol === "https:" || protocol === "http:" ? { href } : {};
+}
+
 function mapHistoryBuildDetails(
   buildId: string,
   queue: string,
   resolveBuildUrl?: BuildUrlResolver,
 ): HistoryEventModel["details"] {
   if (!buildId) return [];
-  const href = resolveBuildUrl?.({ queue, buildId });
-  const protocol = href && URL.canParse(href) ? new URL(href).protocol : "";
   return [{
     label: "Build ID", value: buildId,
-    ...(href && (protocol === "https:" || protocol === "http:") ? { href } : {}),
+    ...httpLink(resolveBuildUrl?.({ queue, buildId })),
   }];
 }
 
@@ -49,6 +53,14 @@ function mapHistoryDetails(
       if (payload.value.closureMode)
         details.push({ label: "Closure mode", value: payload.value.closureMode });
       return details;
+    }
+    case "fixAvailable": {
+      const { changeUrl, executorId, fixId, reused } = payload.value;
+      return [
+        { label: reused ? "Reused change" : "Published change", value: changeUrl,
+          ...httpLink(changeUrl) },
+        { label: "Executor ID", value: executorId }, { label: "Fix ID", value: fixId },
+      ];
     }
     case "fixSubmitted":
     case "fixSubmissionSkipped":
@@ -89,7 +101,9 @@ export async function loadRequestHistory(
       id: event.eventId,
       timestampMs: event.timestampMs.toString(),
       kind: event.occurrence.case ?? "unknown",
-      label: event.occurrence.value ?? "Unknown event",
+      label: event.occurrence.case === "event" && event.occurrence.value === "fix_submitted" ? "Fix accepted"
+        : event.occurrence.case === "event" && event.occurrence.value === "fix_available" ? "Fix available"
+        : event.occurrence.value ?? "Unknown event",
       outcomeReason: event.outcomeReason,
       details: mapHistoryDetails(event, queue, resolveBuildUrl),
     })),

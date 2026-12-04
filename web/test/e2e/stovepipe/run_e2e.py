@@ -54,6 +54,7 @@ def _pagination_fixture_sql() -> str:
         ("analysis-completed", "", "build_analysis_completed", {"build_id": "runner/build/51?attempt=2", "issue_count": "0"}),
         ("legacy-analysis", "", "build_analysis_completed", {"build_id": "runner/build/50"}),
         ("fix-submitted", "", "fix_submitted", {"build_id": "runner/build/51?attempt=2", "task_id": "buildtest", "unit_id": "//pkg:test", "executor_id": "repair", "fix_id": "fix/51?attempt=2"}),
+        ("fix-available", "", "fix_available", {"executor_id": "repair", "fix_id": "fix/51?attempt=2", "change_url": "https://example.org/pull/13", "change_reused": "true"}),
         ("fix-skipped", "", "fix_submission_skipped", {"build_id": "runner/build/51?attempt=2", "task_id": "buildtest", "unit_id": "", "executor_id": "repair", "reason": "no_open_issue"}),
         ("fix-abandoned", "", "fix_submission_abandoned", {"build_id": "runner/build/51?attempt=2", "task_id": "buildtest", "unit_id": "//pkg:test", "executor_id": "repair", "reason": "acceptance_unknown"}),
         ("abandoned", "", "build_analysis_abandoned", {"build_id": "runner/build/51?attempt=2"}),

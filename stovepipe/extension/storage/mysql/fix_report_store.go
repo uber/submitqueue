@@ -99,3 +99,31 @@ func (s *fixReportStore) UpdateTrackingState(ctx context.Context, executorID, fi
 	}
 	return nil
 }
+
+func (s *fixReportStore) AssociateRequest(ctx context.Context, executorID, fixID, requestID string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO fix_request (queue,executor_id,fix_id,request_id) VALUES (?,?,?,?)`, s.queue, executorID, fixID, requestID)
+	if err != nil && !isDuplicateEntry(err) {
+		return fmt.Errorf("associate request with fix: %w", err)
+	}
+	return nil
+}
+
+func (s *fixReportStore) ListRequests(ctx context.Context, executorID, fixID, afterID string, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("fix request page size must be positive")
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT request_id FROM fix_request WHERE queue=? AND executor_id=? AND fix_id=? AND request_id>? ORDER BY request_id LIMIT ?`, s.queue, executorID, fixID, afterID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list requests for fix: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

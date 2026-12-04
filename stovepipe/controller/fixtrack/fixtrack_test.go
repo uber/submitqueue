@@ -46,7 +46,7 @@ func TestFixTrack(t *testing.T) {
 		holdMs     int64
 		writeErr   error
 	}{
-		{name: "persist links and acknowledge", observed: published, want: entity.FixTrackingState{FixObservation: published}},
+		{name: "persist links and acknowledge", observed: published, want: entity.FixTrackingState{FixObservation: published, Availability: map[string]entity.FixAvailability{published.ChangeURLs[0]: {}}}},
 		{name: "persist pending before holding", observed: pending, want: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.Add(30 * time.Second).UnixMilli()}, holdMs: 30000},
 		{name: "increase delay on the next check", current: entity.FixTrackingState{FixObservation: pending, Version: 1}, observed: pending, want: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.Add(time.Minute).UnixMilli()}, holdMs: 60000},
 		{name: "early redelivery retains the persisted delay", current: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.Add(time.Minute).UnixMilli(), Version: 1}, holdMs: 60000},
@@ -66,7 +66,8 @@ func TestFixTrack(t *testing.T) {
 			require.NoError(t, err)
 			delivery.EXPECT().Message().Return(entityqueue.Message{Tenant: report.Queue, Payload: payload})
 			stores.EXPECT().For(storage.Config{QueueName: report.Queue}).Return(queue, nil)
-			queue.EXPECT().GetFixReportStore().Return(store)
+			queue.EXPECT().GetFixReportStore().Return(store).AnyTimes()
+			store.EXPECT().ListRequests(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 			last := store.EXPECT().GetTrackingState(gomock.Any(), report.ExecutorID, report.FixID).Return(tt.current, nil)
 			if tt.want.State != "" {
 				store.EXPECT().Get(gomock.Any(), report.ExecutorID, report.FixID).Return(report, nil)
@@ -129,7 +130,7 @@ func TestDeadLetterRetainsOutcome(t *testing.T) {
 				want.State, want.Reason, want.NextCheckAt = entity.FixStateInconclusive, "tracking_abandoned", 0
 				store.EXPECT().UpdateTrackingState(gomock.Any(), "e", "f", want, tt.current.Version, tt.current.Version+1).Return(tt.err)
 			}
-			c := NewDLQController(zap.NewNop().Sugar(), stores, "fixtrack_dlq", "dlq")
+			c := NewDLQController(zap.NewNop().Sugar(), stores, nil, "fixtrack_dlq", "dlq")
 			require.ErrorIs(t, c.Process(t.Context(), d), tt.err)
 		})
 	}

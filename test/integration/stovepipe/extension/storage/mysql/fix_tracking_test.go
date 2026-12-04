@@ -32,6 +32,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
 	"github.com/uber/submitqueue/stovepipe/controller/fixtrack"
 	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
 	fixermock "github.com/uber/submitqueue/stovepipe/extension/fixer/mock"
@@ -71,11 +72,11 @@ func testFixTrackingDeadLetter(t *testing.T, db *sql.DB, stores storage.Factory)
 	}{fixermock.NewMockRepairExecutor(mocks), observer}
 	factory.EXPECT().For(fixer.Config{QueueName: tenant}).Return([]fixer.Registration{{ID: "rep", Executor: executor}}, nil).AnyTimes()
 	worker := consumer.New(logger.Sugar(), tally.NoopScope, registry, errs.NewClassifierProcessor(yarpcclassifier.Classifier), noop.New())
-	require.NoError(t, worker.Register(fixtrack.NewController(stores, factory, sub.ConsumerGroup)))
+	require.NoError(t, worker.Register(fixtrack.NewController(stores, factory, requestlog.NewMaterializer(tally.NoopScope), sub.ConsumerGroup)))
 	require.NoError(t, worker.Start(t.Context()))
 	defer func() { require.NoError(t, worker.Stop(time.Minute.Milliseconds())) }()
 	record := controller.NewRecordFixReportController(stores, []string{tenant}, registry)
-	recoverer := fixtrack.NewDLQController(logger.Sugar(), stores, dlq.TopicKey(key), dead.ConsumerGroup)
+	recoverer := fixtrack.NewDLQController(logger.Sugar(), stores, requestlog.NewMaterializer(tally.NoopScope), dlq.TopicKey(key), dead.ConsumerGroup)
 	scoped, err := stores.For(storage.Config{QueueName: tenant})
 	require.NoError(t, err)
 	for _, tt := range []struct {

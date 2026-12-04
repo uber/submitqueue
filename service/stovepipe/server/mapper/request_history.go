@@ -142,6 +142,20 @@ func historyEventDataToProto(log entity.RequestLog) *pb.HistoryEventData {
 			return nil
 		}
 		return &pb.HistoryEventData{Payload: &pb.HistoryEventData_IssuesReconciled{IssuesReconciled: reconciliation}}
+	case entity.RequestEventFixAvailable:
+		link := log.Metadata[requestlog.MetadataKeyChangeURL]
+		executorID := log.Metadata[requestlog.MetadataKeyExecutorID]
+		fixID := log.Metadata[requestlog.MetadataKeyFixID]
+		if link == "" || executorID == "" || fixID == "" {
+			return nil
+		}
+		available := &pb.HistoryFixAvailableData{
+			ExecutorId: executorID,
+			FixId:      fixID,
+			ChangeUrl:  link,
+			Reused:     log.Metadata[requestlog.MetadataKeyChangeReused] == "true",
+		}
+		return &pb.HistoryEventData{Payload: &pb.HistoryEventData_FixAvailable{FixAvailable: available}}
 	case entity.RequestEventFixSubmitted, entity.RequestEventFixSubmissionSkipped, entity.RequestEventFixSubmissionAbandoned:
 		fix := &pb.HistoryFixData{
 			BuildId:    log.Metadata[requestlog.MetadataKeyBuildID],

@@ -25,6 +25,7 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/stovepipe/core/fixhistory"
 	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
@@ -95,6 +96,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		open[issue] = true
 	}
 	for _, registration := range registrations {
+		associated := make(map[string]bool)
 		for _, observation := range observations {
 			issue := entity.OpenIssue{TaskID: observation.TaskID, UnitID: observation.UnitID, FirstSeenBuildID: fix.GetId()}
 			result, err := store.GetIssueRepairStore().Get(ctx, issue, registration.ID)
@@ -114,6 +116,12 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 			}
 			if err := persistRepairSubmissionLog(ctx, c.materializer, store, request, result); err != nil {
 				return err
+			}
+			if result.FixID != "" && !associated[result.FixID] {
+				if err := fixhistory.AssociateAcceptedFix(ctx, store, c.materializer, request, result.ExecutorID, result.FixID); err != nil {
+					return err
+				}
+				associated[result.FixID] = true
 			}
 		}
 	}

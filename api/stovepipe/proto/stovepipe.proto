@@ -125,6 +125,8 @@ message HistoryEventData {
         HistoryFixData fix_submission_skipped = 11;
         // Context recorded for an abandoned repair submission.
         HistoryFixData fix_submission_abandoned = 12;
+        // Verified change for an accepted repair. Once per request, executor, fix and URL.
+        HistoryFixAvailableData fix_available = 13;
     }
 }
 
@@ -184,6 +186,14 @@ message HistoryFixData {
     string fix_id = 5;
     // Explanation for a skipped or abandoned submission. Empty on acceptance.
     string reason = 6;
+}
+
+message HistoryFixAvailableData {
+    string executor_id = 1;
+    string fix_id = 2;
+    string change_url = 3;
+    // True for a change explicitly identified as reused rather than published by this run.
+    bool reused = 4;
 }
 
 // RequestHistory identifies one request and contains its ordered events and current summary.

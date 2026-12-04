@@ -28,6 +28,11 @@ type FixReportStore interface {
 	Create(context.Context, entity.FixReport) error
 	// Get returns ErrNotFound when the key has no recorded report.
 	Get(ctx context.Context, executorID, fixID string) (entity.FixReport, error)
+	// AssociateRequest retains a request that accepted this fix; identical writes succeed.
+	// This does not create a report. Association and progress reads use the authoritative store.
+	AssociateRequest(ctx context.Context, executorID, fixID, requestID string) error
+	// ListRequests returns the next page of associated request IDs in bytewise order, strictly after afterID.
+	ListRequests(ctx context.Context, executorID, fixID, afterID string, limit int) ([]string, error)
 	// GetTrackingState yields a zero snapshot for an existing report not yet checked.
 	GetTrackingState(ctx context.Context, executorID, fixID string) (entity.FixTrackingState, error)
 	// UpdateTrackingState replaces progress without changing the callback payload.
