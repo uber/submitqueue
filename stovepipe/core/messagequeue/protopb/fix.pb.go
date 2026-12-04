@@ -92,6 +92,67 @@ func (x *FixRequest) GetId() string {
 	return ""
 }
 
+// FixTrack identifies a persisted executor report whose status should be checked.
+type FixTrack struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	QueueName     string                 `protobuf:"bytes,1,opt,name=queue_name,json=queueName,proto3" json:"queue_name,omitempty"`
+	ExecutorId    string                 `protobuf:"bytes,2,opt,name=executor_id,json=executorId,proto3" json:"executor_id,omitempty"`
+	FixId         string                 `protobuf:"bytes,3,opt,name=fix_id,json=fixId,proto3" json:"fix_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FixTrack) Reset() {
+	*x = FixTrack{}
+	mi := &file_fix_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FixTrack) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FixTrack) ProtoMessage() {}
+
+func (x *FixTrack) ProtoReflect() protoreflect.Message {
+	mi := &file_fix_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FixTrack.ProtoReflect.Descriptor instead.
+func (*FixTrack) Descriptor() ([]byte, []int) {
+	return file_fix_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *FixTrack) GetQueueName() string {
+	if x != nil {
+		return x.QueueName
+	}
+	return ""
+}
+
+func (x *FixTrack) GetExecutorId() string {
+	if x != nil {
+		return x.ExecutorId
+	}
+	return ""
+}
+
+func (x *FixTrack) GetFixId() string {
+	if x != nil {
+		return x.FixId
+	}
+	return ""
+}
+
 var File_fix_proto protoreflect.FileDescriptor
 
 const file_fix_proto_rawDesc = "" +
@@ -101,7 +162,13 @@ const file_fix_proto_rawDesc = "" +
 	"FixRequest\x12\x1d\n" +
 	"\n" +
 	"queue_name\x18\x02 \x01(\tR\tqueueName\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id:\a\x8a\xb5\x18\x03fixBz\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id:\a\x8a\xb5\x18\x03fix\"o\n" +
+	"\bFixTrack\x12\x1d\n" +
+	"\n" +
+	"queue_name\x18\x01 \x01(\tR\tqueueName\x12\x1f\n" +
+	"\vexecutor_id\x18\x02 \x01(\tR\n" +
+	"executorId\x12\x15\n" +
+	"\x06fix_id\x18\x03 \x01(\tR\x05fixId:\f\x8a\xb5\x18\bfixtrackBz\n" +
 	"+com.uber.submitqueue.stovepipe.messagequeueB\bFixProtoP\x01Z?github.com/uber/submitqueue/stovepipe/core/messagequeue/protopbb\x06proto3"
 
 var (
@@ -116,9 +183,10 @@ func file_fix_proto_rawDescGZIP() []byte {
 	return file_fix_proto_rawDescData
 }
 
-var file_fix_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_fix_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_fix_proto_goTypes = []any{
 	(*FixRequest)(nil), // 0: uber.stovepipe.messagequeue.FixRequest
+	(*FixTrack)(nil),   // 1: uber.stovepipe.messagequeue.FixTrack
 }
 var file_fix_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -139,7 +207,7 @@ func file_fix_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_fix_proto_rawDesc), len(file_fix_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   1,
+			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

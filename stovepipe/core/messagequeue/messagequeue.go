@@ -62,6 +62,9 @@ type (
 	// FixRequest identifies the build whose issues should be considered for repair.
 	FixRequest = protopb.FixRequest
 
+	// FixTrack identifies a stored executor result.
+	FixTrack = protopb.FixTrack
+
 	// ProjectAnalysis requests project-status resolution and issue attribution.
 	ProjectAnalysis = protopb.ProjectAnalysis
 
