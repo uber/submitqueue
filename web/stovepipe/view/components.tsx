@@ -18,16 +18,16 @@ export function Section<T>({
   cacheKey,
   children,
 }: {
-  result: ReadResult<T>;
+  result: ReadResult<T> | null;
   cacheKey?: string;
   children(data: T | null): ReactNode;
 }) {
-  const [previous, setPrevious] = useState({ cacheKey, data: result.ok ? result.data : null });
-  const data = result.ok ? result.data : previous.cacheKey === cacheKey ? previous.data : null;
+  const [previous, setPrevious] = useState({ cacheKey, data: result?.ok ? result.data : null });
+  const data = result?.ok ? result.data : previous.cacheKey === cacheKey ? previous.data : null;
   if (previous.cacheKey !== cacheKey || previous.data !== data) setPrevious({ cacheKey, data });
   return (
     <>
-      {!result.ok && (
+      {result && !result.ok && (
         <Notification kind={KIND.negative} overrides={{ Body: { props: { role: "alert" }, style: { width: "auto" } } }}>
           {result.error}
           {data !== null && <ParagraphSmall>Showing the last successful result.</ParagraphSmall>}

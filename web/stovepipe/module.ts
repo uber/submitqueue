@@ -1,8 +1,9 @@
 import { createLogCallback, type LogCallback } from "@submitqueue/web-platform/logging";
 import { parseStovepipeRoute } from "./core/route.js";
 import type { StovepipeService } from "./extension/service/index.js";
-import type { Queue, StovepipePageModel } from "./entity/index.js";
+import type { Queue, ReadResult, StovepipePageModel } from "./entity/index.js";
 import { parseProjectPageSize, StovepipePaths } from "./core/paths.js";
+import { selectIssueProjects, selectProjectIssues, type RequestSections } from "./core/request-sections.js";
 import { readSection } from "./controller/page.js";
 import { loadQueueRequests } from "./controller/queue.js";
 import { loadOpenIssues, loadRequestIssues, loadIssueProjects, loadIssueHistory } from "./controller/issues.js";
@@ -35,12 +36,50 @@ export interface StovepipeWebOptions {
 }
 export function createStovepipeWeb(options: StovepipeWebOptions) {
   const paths = options.paths ?? new StovepipePaths();
+  async function resolveRoute(request: StovepipeWebRequest) {
+    const route = parseStovepipeRoute(request.path, paths, options.queues);
+    if (!route) return { kind: "not-found" } as const;
+    if (options.authorize && !(await options.authorize(request.principal, route.queue.name)))
+      return { kind: "forbidden" } as const;
+    const service = typeof options.service === "function" ? options.service(request) : options.service;
+    return { kind: "route", ...route, service } as const;
+  }
+
+  function sectionReaders(service: StovepipeService, queue: string, requestId: string, request: StovepipeWebRequest, onLog: LogCallback) {
+    const search = request.search;
+    const issuesPage = search.get("issues") ?? "";
+    const projectsPage = search.get("projects") ?? "";
+    const projectPageSize = parseProjectPageSize(search.get("projectPageSize"));
+    const issue = selectIssueProjects(search);
+    const project = selectProjectIssues(search);
+    return {
+      "project-results": () => readSection(() => loadProjectStatus(service, paths, queue, requestId,
+        projectsPage, projectPageSize, request.signal), onLog, "project results"),
+      "request-issues": () => readSection(() => loadRequestIssues(service, paths, queue, requestId, issuesPage, request.signal), onLog, "request issues"),
+      "issue-projects": issue ? () => readSection(() => loadIssueProjects(service, paths, queue, requestId, issue.taskId, issue.unitId,
+        issuesPage, issue.cursor, request.signal), onLog, "affected projects") : null,
+      "project-issues": project ? () => readSection(() => loadProjectIssues(service, paths, queue, requestId, project.project,
+        projectsPage, projectPageSize, project.cursor, request.signal), onLog, "project issues") : null,
+    };
+  }
+
+  function requestLogger(request: StovepipeWebRequest) {
+    return createLogCallback(request.onLog, { requestId: request.requestId ?? globalThis.crypto.randomUUID(), path: request.path });
+  }
   return {
+    async readRequestSection(request: StovepipeWebRequest, section: string): Promise<
+      { kind: "not-found" | "forbidden" | "invalid" } | { kind: "section"; result: ReadResult<RequestSections[keyof RequestSections]> }
+    > {
+      if (section !== "project-results" && section !== "request-issues" && section !== "issue-projects" && section !== "project-issues")
+        return { kind: "invalid" };
+      const route = await resolveRoute(request);
+      if (route.kind !== "route") return route;
+      if (!route.requestId) return { kind: "not-found" };
+      const read = sectionReaders(route.service, route.queue.name, route.requestId, request, requestLogger(request))[section];
+      return read ? { kind: "section", result: await read() } : { kind: "invalid" };
+    },
     async handle(request: StovepipeWebRequest): Promise<StovepipeWebResult> {
-      const onLog = createLogCallback(request.onLog, {
-        requestId: request.requestId ?? globalThis.crypto.randomUUID(),
-        path: request.path,
-      });
+      const onLog = requestLogger(request);
       try {
         if (request.path === (paths.basePath || "/")) {
           const first = options.queues[0];
@@ -48,20 +87,14 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
             ? { kind: "redirect", href: paths.queue(first.name) }
             : { kind: "not-found" };
         }
-        const route = parseStovepipeRoute(request.path, paths, options.queues);
-        if (!route) return { kind: "not-found" };
-        const { queue, requestId } = route;
+        const route = await resolveRoute(request);
+        if (route.kind !== "route") return route;
+        const { queue, requestId, service } = route;
+        const issuesView = !requestId && request.search.get("view") === "issues";
         const issueHistoryView = !requestId && request.search.get("view") === "issue-history";
         const historyTask = request.search.get("task") ?? "";
         const historyUnit = request.search.get("unit") ?? "";
         if (issueHistoryView && !historyTask) return { kind: "not-found" };
-        const issuesView = !requestId && request.search.get("view") === "issues";
-
-        if (options.authorize && !(await options.authorize(request.principal, queue.name)))
-          return { kind: "forbidden" };
-
-        const service =
-          typeof options.service === "function" ? options.service(request) : options.service;
         const common = {
           key: `${request.path}?${request.search}`,
           queue: queue.name,
@@ -116,55 +149,31 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
         }
         const requestIssuesView = request.search.get("view") === "issues";
         const issuesPage = request.search.get("issues") ?? "";
-        const issueTask = request.search.get("issueTask") ?? "";
-        const issueUnit = request.search.get("issueUnit") ?? "";
-        const projectsPage = request.search.get("affectedProjects") ?? "";
-        const selectedIssue = requestIssuesView && issueTask && issueUnit ? {
-          taskId: issueTask, unitId: issueUnit,
-          key: JSON.stringify([issueTask, issueUnit, projectsPage]),
-          closeHref: paths.requestIssues(queue.name, requestId, issuesPage),
-        } : null;
+        const issue = requestIssuesView ? selectIssueProjects(request.search) : null;
         const projectsCursor = request.search.get("projects") ?? "";
         const projectPageSize = parseProjectPageSize(request.search.get("projectPageSize"));
-        const project = request.search.get("project") ?? "";
-        const projectIssuesPage = request.search.get("projectIssues") ?? "";
         const projectResultsView = !["issues", "history", "fix-attempts"].includes(request.search.get("view") ?? "");
-        const selectedProject = projectResultsView && project ? {
-          project, key: JSON.stringify([project, projectIssuesPage]),
-          closeHref: paths.request(queue.name, requestId, projectsCursor, projectPageSize),
-        } : null;
+        const project = projectResultsView ? selectProjectIssues(request.search) : null;
+        const readers = sectionReaders(service, queue.name, requestId, request, onLog);
         const [history, projectStatus, requestIssues, issueProjectsResult, projectIssuesResult] = await Promise.all([
           readSection(
             () => loadRequestHistory(service, paths, queue.name, requestId, options.resolveBuildUrl, request.signal),
             onLog,
             "request history",
           ),
-          readSection(
-            () => loadProjectStatus(
-              service, paths, queue.name, requestId,
-              projectsCursor, projectPageSize, request.signal,
-            ),
-            onLog,
-            "project results",
-          ),
-          requestIssuesView ? readSection(
-            () => loadRequestIssues(service, paths, queue.name, requestId, issuesPage, request.signal),
-            onLog,
-            "request issues",
-          ) : Promise.resolve(null),
-          selectedIssue ? readSection(
-            () => loadIssueProjects(service, paths, queue.name, requestId, issueTask, issueUnit,
-              issuesPage, projectsPage, request.signal),
-            onLog, "affected projects",
-          ) : Promise.resolve(null),
-          selectedProject ? readSection(
-            () => loadProjectIssues(service, paths, queue.name, requestId, project,
-              projectsCursor, projectPageSize, projectIssuesPage, request.signal),
-            onLog, "project issues",
-          ) : Promise.resolve(null),
+          readers["project-results"](),
+          requestIssuesView ? readers["request-issues"]() : null,
+          issue ? readers["issue-projects"]?.() : null,
+          project ? readers["project-issues"]?.() : null,
         ]);
-        const issueProjects = selectedIssue && issueProjectsResult ? { ...selectedIssue, result: issueProjectsResult } : null;
-        const projectIssues = selectedProject && projectIssuesResult ? { ...selectedProject, result: projectIssuesResult } : null;
+        const issueProjects = issue && issueProjectsResult ? {
+          taskId: issue.taskId, unitId: issue.unitId, key: issue.key,
+          closeHref: paths.requestIssues(queue.name, requestId, issuesPage), result: issueProjectsResult,
+        } : null;
+        const projectIssues = project && projectIssuesResult ? {
+          project: project.project, key: project.key,
+          closeHref: paths.request(queue.name, requestId, projectsCursor, projectPageSize), result: projectIssuesResult,
+        } : null;
         return {
           kind: "render",
           model: { ...common, kind: "request", requestId, history, projectStatus, requestIssues, issueProjects, projectIssues },

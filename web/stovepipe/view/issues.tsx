@@ -8,7 +8,9 @@ import { StyledTableBodyCell, StyledTableBodyRow } from "baseui/table-semantic";
 import { Tag } from "baseui/tag";
 import { HeadingSmall, ParagraphSmall } from "baseui/typography";
 import type { OpenIssueModel, OpenIssuesModel, RequestIssuesModel, IssueProjectsSelection, IssueHistoryModel } from "../entity/index.js";
-import { Link, Table, Section } from "./components.js";
+import { issueProjectFields, selectIssueProjects } from "../core/request-sections.js";
+import { ViewSection, viewSectionHref, useViewLinks, useViewSearch, useViewSection } from "./view-sections.js";
+import { Link, Table } from "./components.js";
 
 export type OpenIssuePageLoader = (href: string, signal: AbortSignal) => Promise<OpenIssuesModel>;
 
@@ -97,7 +99,14 @@ export function OpenIssues({ initial }: { initial: OpenIssuesModel }) {
   );
 }
 
-export function RequestIssues({ model, projects }: { model: RequestIssuesModel; projects?: IssueProjectsSelection | null }) {
+export function RequestIssues({ model, projects, routeKey = "", active = true }: { model: RequestIssuesModel; projects?: IssueProjectsSelection | null; routeKey?: string; active?: boolean }) {
+  const search = useViewSearch();
+  const { inlineLink } = useViewLinks();
+  const selection = search ? selectIssueProjects(search) : projects;
+  const href = search && selection && model.issues.some(issue => issue.projectsHref && issue.taskId === selection.taskId && issue.unitId === selection.unitId)
+    ? viewSectionHref(routeKey, search, [...issueProjectFields, "issues"]) : null;
+  const requestPath = routeKey.split("?")[0] ?? "";
+  const projectPage = useViewSection("issue-projects", href, projects?.key === selection?.key ? projects?.result : null, active);
   const status = model.status === "complete" ? "Issue recording complete"
     : model.status === "in_progress" ? "Issue recording in progress. Results may change; return to the first page after recording completes."
       : model.status === "incomplete" ? "Issue recording was abandoned. These results may be incomplete."
@@ -116,7 +125,7 @@ export function RequestIssues({ model, projects }: { model: RequestIssuesModel; 
         <HeadingSmall as="h3" marginTop="0" marginBottom="scale300">{group.label}</HeadingSmall>
         {issues.length ? <Table label={group.label} headers={["Task", "Unit", "First seen build", "Observed build", "Affected projects", "History"]}>
           {issues.map(issue => {
-            const selected = issue.projectsHref && projects?.taskId === issue.taskId && projects.unitId === issue.unitId ? projects : null;
+            const selected = issue.projectsHref && selection?.taskId === issue.taskId && selection.unitId === issue.unitId;
             return <Fragment key={JSON.stringify([issue.taskId, issue.unitId])}>
               <StyledTableBodyRow>
                 <StyledTableBodyCell>{issue.taskId}</StyledTableBodyCell>
@@ -124,19 +133,20 @@ export function RequestIssues({ model, projects }: { model: RequestIssuesModel; 
                   : <Tag closeable={false} size="small" kind="neutral">Task-wide failure</Tag>}</StyledTableBodyCell>
                 <StyledTableBodyCell>{issue.firstSeenBuildId || "Unknown"}</StyledTableBodyCell>
                 <StyledTableBodyCell>{issue.buildId || "Unknown"}</StyledTableBodyCell>
-                <StyledTableBodyCell>{issue.projectsHref ? <Link href={selected ? selected.closeHref : issue.projectsHref} scroll={false} aria-expanded={Boolean(selected)}>{selected ? "Hide projects" : "Show projects"}</Link> : "Not available"}</StyledTableBodyCell>
+                <StyledTableBodyCell>{issue.projectsHref ? <Link {...inlineLink(selected ? (search ? requestPath : projects?.closeHref ?? requestPath) : issue.projectsHref, issueProjectFields)} scroll={false} aria-expanded={Boolean(selected)}>{selected ? "Hide projects" : "Show projects"}</Link> : "Not available"}</StyledTableBodyCell>
                 <StyledTableBodyCell><Link href={issue.historyHref}>View history</Link></StyledTableBodyCell>
               </StyledTableBodyRow>
               {selected && <StyledTableBodyRow><StyledTableBodyCell colSpan={6}>
-                <Section cacheKey={selected.key} result={selected.result}>{page => page && <section aria-label={`Affected projects for ${issue.taskId} ${issue.unitId}`}>
+                <section aria-label={`Affected projects for ${issue.taskId} ${issue.unitId}`}>
+                <ViewSection cacheKey={selection?.key ?? ""} {...projectPage} loading="Loading affected projects…">{page => page && <>
                   {!page.complete ? <ParagraphSmall>Project attribution is not available yet or did not complete.</ParagraphSmall>
                     : page.projects.length ? <ul>{page.projects.map(project => <li key={project}>{project}</li>)}</ul>
                       : <ParagraphSmall>No affected projects recorded for this issue.</ParagraphSmall>}
                   <Block as="nav" aria-label="Affected project pages" display="flex" flexWrap gridGap="scale400">
-                    {page.firstHref && <Link href={page.firstHref} scroll={false}>First affected projects</Link>}
-                    {page.nextHref && <Link href={page.nextHref} scroll={false}>More affected projects →</Link>}
+                    {page.firstHref && <Link {...inlineLink(page.firstHref, issueProjectFields)} scroll={false}>First affected projects</Link>}
+                    {page.nextHref && <Link {...inlineLink(page.nextHref, issueProjectFields)} scroll={false}>More affected projects →</Link>}
                   </Block>
-                </section>}</Section>
+                </>}</ViewSection></section>
               </StyledTableBodyCell></StyledTableBodyRow>}
             </Fragment>;
           })}
@@ -144,8 +154,8 @@ export function RequestIssues({ model, projects }: { model: RequestIssuesModel; 
       </Block>;
     })}
     <Block as="nav" aria-label="Request issue pages" display="flex" flexWrap gridGap="scale500" paddingBottom="scale400">
-      {model.firstHref && <Link href={model.firstHref} scroll={false}>First issues</Link>}
-      {model.nextHref && <Link href={model.nextHref} scroll={false}>Next issues →</Link>}
+      {model.firstHref && <Link {...inlineLink(model.firstHref, ["issues", ...issueProjectFields])} scroll={false}>First issues</Link>}
+      {model.nextHref && <Link {...inlineLink(model.nextHref, ["issues", ...issueProjectFields])} scroll={false}>Next issues →</Link>}
     </Block>
   </Block>;
 }

@@ -85,6 +85,12 @@ test.describe("server-rendered styling", () => {
     await project.getByRole("link", { name: "Show issues" }).click();
     await expect(page.getByRole("table", { name: "Issues affecting project-01" }).locator("tbody tr")).toHaveCount(50);
     await project.getByRole("link", { name: "Hide issues" }).click();
+    const pager = page.getByRole("navigation", { name: "Project pages (bottom)" });
+    const projectRows = page.getByRole("table", { name: "Recorded project results" }).locator("tbody tr");
+    await pager.getByRole("link", { name: "Next projects →" }).click();
+    await expect(projectRows).toHaveCount(1);
+    await pager.getByRole("link", { name: "First projects" }).click();
+    await expect(projectRows).toHaveCount(50);
     await page.getByRole("navigation", { name: "Request views" }).getByRole("link", { name: "History", exact: true }).click();
     await expect(page.getByRole("table", { name: "Request history" })).toBeVisible();
     await page.getByRole("navigation", { name: "Request views" }).getByRole("link", { name: "Build and Test Issues", exact: true }).click();
@@ -178,8 +184,20 @@ test("keeps the timestamp popover themed and aligned while toggling appearance",
   }
 });
 
+// A soft Next route request uses the RSC header even when the browser document survives.
+function trackViewRequests(page: import("@playwright/test").Page) {
+  const requests: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (request.isNavigationRequest() || request.headers().rsc || url.searchParams.has("_rsc")) requests.push("page");
+    else if (url.pathname.startsWith("/api/")) requests.push(url.searchParams.get("section") ?? url.pathname);
+  });
+  return requests;
+}
+
 test("expands request issue projects with paginated links and browser history", async ({ page }) => {
   await page.goto("/web%2Fpagination/request/51?view=issues");
+  const requests = trackViewRequests(page);
   const row = page.getByRole("table", { name: "Reported Issues" }).getByRole("row").filter({ hasText: "//packages/test-01:go_default_test" });
   await row.getByRole("link", { name: "Show projects" }).click();
   const projects = page.getByRole("region", { name: "Affected projects for buildtest //packages/test-01:go_default_test" });
@@ -191,14 +209,30 @@ test("expands request issue projects with paginated links and browser history", 
   await expect(projects.getByRole("listitem")).toHaveCount(50);
   await row.getByRole("link", { name: "Hide projects" }).click();
   await expect(projects).toHaveCount(0);
+  expect(requests).toEqual(["issue-projects", "issue-projects", "issue-projects"]);
 });
 
 test("expands a project's request-scoped issues and pages them independently", async ({ page }) => {
   await page.goto("/web%2Fpagination/request/51?projectPageSize=25");
   const results = page.getByRole("table", { name: "Recorded project results", exact: true });
   const row = results.getByRole("row").filter({ has: page.getByRole("cell", { name: "project-01", exact: true }) }).first();
+  const requests = trackViewRequests(page);
+  let release = () => {};
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url => url.pathname === "/api/request-section" && url.searchParams.get("section") === "project-issues", async route => {
+    await delayed;
+    await route.continue();
+  });
+  const table = await results.elementHandle();
   await row.getByRole("link", { name: "Show issues" }).click();
   const attribution = page.getByRole("region", { name: "Issue attribution for project-01" });
+  try {
+    await expect(row.getByRole("link", { name: "Hide issues" })).toBeFocused();
+    await expect(attribution.getByRole("status")).toHaveText("Loading project issues…");
+    expect(await table?.evaluate(node => node.isConnected)).toBe(true);
+  } finally {
+    release();
+  }
   const issues = attribution.getByRole("table", { name: "Issues affecting project-01" });
   await expect(issues.locator("tbody tr")).toHaveCount(50);
   await expect(issues).toContainText("//packages/test-01:go_default_test");
@@ -210,6 +244,44 @@ test("expands a project's request-scoped issues and pages them independently", a
   await row.getByRole("link", { name: "Hide issues" }).click();
   await expect(attribution).toHaveCount(0);
   expect(new URL(page.url()).searchParams.get("projectPageSize")).toBe("25");
+  expect(requests).toEqual(["project-issues", "project-issues", "project-issues"]);
+});
+
+test("switches request tabs without reloading the request or fetching already displayed views", async ({ page }) => {
+  await page.goto("/web%2Fpagination/request/51?projectPageSize=25");
+  const requests = trackViewRequests(page);
+  const tabs = page.getByRole("navigation", { name: "Request views" });
+  const status = await page.getByRole("region", { name: "Request status" }).elementHandle();
+  const projects = await page.getByRole("table", { name: "Recorded project results" }).elementHandle();
+  for (const name of ["History", "Fix Attempts", "Build and Test Issues", "Project Results"]) {
+    await tabs.getByRole("link", { name, exact: true }).click();
+    await expect(tabs.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("region", { name, exact: true })).toBeVisible();
+  }
+  await page.goBack();
+  await expect(page.getByRole("region", { name: "Build and Test Issues" }).getByText("Issue recording complete")).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("table", { name: "Recorded project results" }).locator("tbody > tr")).toHaveCount(25);
+  expect(await status?.evaluate(node => node.isConnected)).toBe(true);
+  expect(await projects?.evaluate(node => node.isConnected)).toBe(true);
+  expect(requests).toEqual(["request-issues"]);
+});
+
+test("switches queue tabs with only the new view's data request", async ({ page }) => {
+  await page.goto("/web%2Fpagination");
+  const requests = trackViewRequests(page);
+  const tabs = page.getByRole("navigation", { name: "Queue views" });
+  const table = await page.getByRole("table", { name: "Requests", exact: true }).elementHandle();
+  const heading = await page.getByRole("heading", { level: 1 }).elementHandle();
+  await tabs.getByRole("link", { name: "Open issues", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Open issues", exact: true })).toBeVisible();
+  await tabs.getByRole("link", { name: "Requests", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Requests", exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("region", { name: "Open issues", exact: true })).toBeVisible();
+  expect(await table?.evaluate(node => node.isConnected)).toBe(true);
+  expect(await heading?.evaluate(node => node.isConnected)).toBe(true);
+  expect(requests).toEqual(["/api/open-issues"]);
 });
 
 test("loads and retries issue pages, merges task groups, and refreshes from the beginning", async ({ page }) => {
@@ -715,6 +787,14 @@ test("fills the available height and scrolls long results within each tab", asyn
 test("pages through project results without reloading or moving the surrounding page", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 650 });
   await page.goto("/web%2Fpagination/request/51");
+  const requests = trackViewRequests(page);
+  const summary = await page.getByRole("region", { name: "Request status" }).elementHandle();
+  let release = () => {};
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url => url.pathname === "/api/request-section" && url.searchParams.get("section") === "project-results", async route => {
+    await delayed;
+    await route.continue();
+  }, { times: 1 });
   const rows = page.getByRole("table", { name: "Recorded project results" }).locator("tbody tr");
   const projectScroll = page.getByRole("region", { name: "Recorded project results", exact: true });
   const pager = page.getByRole("navigation", { name: "Project pages (bottom)" });
@@ -732,6 +812,13 @@ test("pages through project results without reloading or moving the surrounding 
   await pager.scrollIntoViewIfNeeded();
   const scrollBeforeNext = await page.evaluate(() => window.scrollY);
   await pager.getByRole("link", { name: "Next projects →", exact: true }).click();
+  try {
+    await expect(pager.getByRole("status")).toHaveText("Loading project results…");
+    await expect(rows).toHaveCount(50);
+    await expect(pager.getByRole("link", { name: "Next projects →", exact: true })).toBeFocused();
+  } finally {
+    release();
+  }
   await expect(rows).toHaveCount(1);
   expect(await projectColumns()).toEqual(firstPageColumns);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scrollBeforeNext);
@@ -747,10 +834,30 @@ test("pages through project results without reloading or moving the surrounding 
   await expect(rows).toHaveCount(50);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scrollBeforeFirst);
   expect(await page.evaluate(() => document.documentElement.dataset.pageSession)).toBe("retained");
+  expect(await summary?.evaluate(node => node.isConnected)).toBe(true);
+  expect(requests).toContain("project-results");
+  expect(requests.every(section => section === "project-results")).toBe(true);
+});
+
+test("retries a failed project page in place without showing rows for the wrong cursor", async ({ page }) => {
+  await page.goto("/web%2Fpagination/request/51");
+  const requests = trackViewRequests(page);
+  await page.route(url => url.pathname === "/api/request-section" && url.searchParams.get("section") === "project-results",
+    route => route.fulfill({ status: 503 }), { times: 1 });
+  const summary = page.getByRole("region", { name: "Request status" });
+  const pager = page.getByRole("navigation", { name: "Project pages (bottom)" });
+  await pager.getByRole("link", { name: "Next projects →" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("Could not load these results.");
+  await expect(summary.getByText("Partial Breakage", { exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "project-01", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry project results" }).click();
+  await expect(page.getByRole("cell", { name: "project-51", exact: true })).toBeVisible();
+  expect(requests).toEqual(["project-results", "project-results"]);
 });
 
 test("retains project paging across views and resets the cursor when page size changes", async ({ page }) => {
   await page.goto("/web%2Fpagination/request/51");
+  const requests = trackViewRequests(page);
   const rows = page.getByRole("table", { name: "Recorded project results" }).locator("tbody tr");
   const views = page.getByRole("navigation", { name: "Request views" });
   const pager = page.getByRole("navigation", { name: "Project pages (bottom)" });
@@ -791,6 +898,7 @@ test("retains project paging across views and resets the cursor when page size c
   await expect(rows).toHaveCount(51);
   expect(new URL(page.url()).searchParams.has("projects")).toBe(false);
   expect(await page.evaluate(() => document.documentElement.dataset.pageSession)).toBe("retained");
+  expect(requests).toEqual(["project-results", "project-results", "request-issues", "project-results"]);
   await page.reload();
   await expect(rows).toHaveCount(51);
   expect(new URL(page.url()).searchParams.get("projectPageSize")).toBe("100");

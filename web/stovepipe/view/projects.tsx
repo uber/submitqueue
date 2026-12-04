@@ -9,7 +9,9 @@ import { StatefulTooltip } from "baseui/tooltip";
 import { HeadingSmall, ParagraphSmall } from "baseui/typography";
 import { Fragment, useTransition } from "react";
 import type { ProjectStatusModel, ProjectIssuesSelection } from "../entity/index.js";
-import { Link, Table, Section } from "./components.js";
+import { projectIssueFields, projectPageFields, selectProjectIssues } from "../core/request-sections.js";
+import { ViewSection, viewSectionHref, useViewLinks, useViewSearch, useViewSection } from "./view-sections.js";
+import { Link, Table } from "./components.js";
 
 export function RecordedResult({ degree }: { degree: number | null }) {
   return (
@@ -57,7 +59,22 @@ function projectRecordingStatus(model: ProjectStatusModel): {
   }
 }
 
-export function ProjectResults({ model, pageKey, issues }: { model: ProjectStatusModel; pageKey: string; issues?: ProjectIssuesSelection | null }) {
+const projectPaginationFields = [...projectPageFields, ...projectIssueFields];
+
+export function ProjectResults({ model, pageKey, issues, active = true, loadingPage = false }: {
+  model: ProjectStatusModel;
+  pageKey: string;
+  issues?: ProjectIssuesSelection | null;
+  active?: boolean;
+  loadingPage?: boolean;
+}) {
+  const search = useViewSearch();
+  const { inlineLink, pushView } = useViewLinks();
+  const selection = loadingPage ? null : search ? selectProjectIssues(search) : issues;
+  const href = search && selection && model.projects.some(entry => entry.issuesHref && entry.project === selection.project)
+    ? viewSectionHref(pageKey, search, [...projectIssueFields, ...projectPageFields]) : null;
+  const issuePage = useViewSection("project-issues", href,
+    issues?.key === selection?.key ? issues?.result : null, active);
   const navigation = useWebNavigation();
   const [pending, startTransition] = useTransition();
   const recordingStatus = projectRecordingStatus(model);
@@ -69,25 +86,27 @@ export function ProjectResults({ model, pageKey, issues }: { model: ProjectStatu
   function renderPagination() {
     const id = "project-page-size";
     return <Block as="nav" aria-label="Project pages (bottom)" display="flex" alignItems="center" justifyContent="space-between" flexWrap gridGap="scale400" marginTop="scale300">
-      <ParagraphSmall margin="0" color="contentSecondary">{model.projects.length} projects on this page{model.nextHref ? " · More results available" : " · Last page"}</ParagraphSmall>
+      <ParagraphSmall role={loadingPage ? "status" : undefined} margin="0" color="contentSecondary">{loadingPage
+        ? "Loading project results…" : `${model.projects.length} projects on this page${model.nextHref ? " · More results available" : " · Last page"}`}</ParagraphSmall>
       <Block display="flex" alignItems="center" flexWrap gridGap="scale500">
         <Block display="flex" alignItems="center" gridGap="scale300">
           <label htmlFor={id}>Projects per page</label>
           <Block width="90px">
             <Select id={id} aria-label="Projects per page" size="compact" clearable={false}
               options={options} value={options.filter(option => option.id === model.pageSize)}
-              overrides={selectOverrides} isLoading={pending} disabled={pending}
+              overrides={selectOverrides} isLoading={pending} disabled={loadingPage || pending}
               onChange={({ value }) => {
                 const option = value[0];
                 if (!option || option.id === model.pageSize || typeof option.href !== "string") return;
                 const href = option.href;
-                if (navigation.push) startTransition(() => navigation.push?.(href, { scroll: false }));
+                if (pushView) pushView(href, projectPaginationFields);
+                else if (navigation.push) startTransition(() => navigation.push?.(href, { scroll: false }));
                 else window.location.assign(href);
               }} />
           </Block>
         </Block>
-        {model.firstHref && <Link href={model.firstHref} scroll={false}>First projects</Link>}
-        {model.nextHref && <Link href={model.nextHref} scroll={false}>Next projects →</Link>}
+        {model.firstHref && <Link {...inlineLink(model.firstHref, projectPaginationFields)} scroll={false}>First projects</Link>}
+        {model.nextHref && <Link {...inlineLink(model.nextHref, projectPaginationFields)} scroll={false}>Next projects →</Link>}
       </Block>
     </Block>;
   }
@@ -113,18 +132,19 @@ export function ProjectResults({ model, pageKey, issues }: { model: ProjectStatu
         </Block>
       ) : <Table key={pageKey} label="Recorded project results" headers={["Project", "Project type", "Recorded result", "Issues"]} fill>
         {model.projects.map(entry => {
-          const selected = entry.issuesHref && issues?.project === entry.project ? issues : null;
+          const selected = Boolean(entry.issuesHref) && selection?.project === entry.project;
           return <Fragment key={entry.project}>
             <StyledTableBodyRow>
               <StyledTableBodyCell>{entry.project}</StyledTableBodyCell>
               <StyledTableBodyCell>{entry.projectType || "Unknown"}</StyledTableBodyCell>
               <StyledTableBodyCell><RecordedResult degree={entry.breakageDegree} /></StyledTableBodyCell>
               <StyledTableBodyCell>{entry.issuesHref
-                ? <Link href={selected ? selected.closeHref : entry.issuesHref} scroll={false} aria-expanded={Boolean(selected)}>{selected ? "Hide issues" : "Show issues"}</Link>
+                ? <Link {...inlineLink(selected ? (search ? pageKey : issues?.closeHref ?? pageKey) : entry.issuesHref, projectIssueFields)} scroll={false} aria-expanded={selected}>{selected ? "Hide issues" : "Show issues"}</Link>
                 : entry.breakageDegree === 0 ? "No issues" : "Not available"}</StyledTableBodyCell>
             </StyledTableBodyRow>
             {selected && <StyledTableBodyRow><StyledTableBodyCell colSpan={4}>
-              <Section cacheKey={selected.key} result={selected.result}>{page => page && <section aria-label={`Issue attribution for ${entry.project}`}>
+              <section aria-label={`Issue attribution for ${entry.project}`}>
+              <ViewSection cacheKey={selection?.key ?? ""} {...issuePage} loading="Loading project issues…">{page => page && <>
                 {!page.complete ? <ParagraphSmall>Project attribution is not available yet or did not complete.</ParagraphSmall>
                   : page.issues.length ? <Table label={`Issues affecting ${entry.project}`} headers={["Task", "Unit"]}>
                     {page.issues.map(issue => <StyledTableBodyRow key={JSON.stringify([issue.taskId, issue.unitId])}>
@@ -133,10 +153,10 @@ export function ProjectResults({ model, pageKey, issues }: { model: ProjectStatu
                     </StyledTableBodyRow>)}
                   </Table> : <ParagraphSmall>No issues attributed to this project in this request.</ParagraphSmall>}
                 <Block as="nav" aria-label="Project issue pages" display="flex" flexWrap gridGap="scale400" marginTop="scale300">
-                  {page.firstHref && <Link href={page.firstHref} scroll={false}>First project issues</Link>}
-                  {page.nextHref && <Link href={page.nextHref} scroll={false}>More project issues →</Link>}
+                  {page.firstHref && <Link {...inlineLink(page.firstHref, projectIssueFields)} scroll={false}>First project issues</Link>}
+                  {page.nextHref && <Link {...inlineLink(page.nextHref, projectIssueFields)} scroll={false}>More project issues →</Link>}
                 </Block>
-              </section>}</Section>
+              </>}</ViewSection></section>
             </StyledTableBodyCell></StyledTableBodyRow>}
           </Fragment>;
         })}

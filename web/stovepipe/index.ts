@@ -9,3 +9,4 @@ export {
   type WebLinkProps,
   type WebNavigation,
 } from "@submitqueue/web-platform";
+export { StovepipeViewProvider, type ViewSectionLoader } from "./view/view-sections.js";

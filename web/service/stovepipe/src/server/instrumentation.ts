@@ -8,6 +8,7 @@ export function instrumentStovepipeWeb(
   tracer: Tracer,
 ): ReturnType<typeof createStovepipeWeb> {
   return {
+    readRequestSection: web.readRequestSection,
     handle: request => withSpan(tracer, "stovepipe.web.page_load", async span => {
       const started = performance.now();
       let outcome: string = "exception";
