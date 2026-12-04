@@ -84,14 +84,16 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 	if err := fixhistory.ProjectAvailability(ctx, queueStore, c.logs, queue, executorID, fixID, current.Availability); err != nil {
 		return err
 	}
-	if current.State != "" && current.State != entity.FixStatePending {
+	reportID := request.GetReportId()
+	progress := reportProgress(current, reportID)
+	if progress.State != "" && progress.State != entity.FixStatePending {
 		return nil
 	}
-	if delay := current.NextCheckAt - c.now().UnixMilli(); delay > 0 {
+	if delay := progress.NextCheckAt - c.now().UnixMilli(); delay > 0 {
 		delivery.Hold(delay)
 		return nil
 	}
-	report, err := store.Get(ctx, executorID, fixID)
+	report, err := store.Get(ctx, executorID, fixID, reportID)
 	if err != nil {
 		return err
 	}
@@ -100,7 +102,8 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 		return err
 	}
 
-	next := entity.FixTrackingState{FixObservation: observation, Availability: maps.Clone(current.Availability)}
+	next := current
+	next.Availability = maps.Clone(current.Availability)
 	added := map[string]entity.FixAvailability{}
 	for _, change := range observation.ChangeURLs {
 		if _, ok := next.Availability[change]; ok {
@@ -117,27 +120,29 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 		next.Availability[change] = first
 		added[change] = first
 	}
+	progress = entity.FixReportProgress{FixObservation: observation, Checks: progress.Checks + 1}
 	newVersion := current.Version + 1
 	switch observation.State {
 	case entity.FixStatePending:
-		if newVersion >= maxPendingChecks {
-			next.State, next.Reason = entity.FixStateInconclusive, "poll_budget_exhausted"
+		if progress.Checks >= maxPendingChecks {
+			progress.State, progress.Reason = entity.FixStateInconclusive, "poll_budget_exhausted"
 		} else {
-			delay := min(initialPollDelay<<min(current.Version, maxPollDoublings), maxPollDelay)
-			next.NextCheckAt = c.now().Add(delay).UnixMilli()
+			delay := min(initialPollDelay<<min(progress.Checks-1, maxPollDoublings), maxPollDelay)
+			progress.NextCheckAt = c.now().Add(delay).UnixMilli()
 		}
 	case entity.FixStateSucceeded, entity.FixStateFailed, entity.FixStateSkipped, entity.FixStateInconclusive:
 	default:
 		return fmt.Errorf("invalid observed fix state %q", observation.State)
 	}
+	next = withReportProgress(next, reportID, progress)
 	if err := store.UpdateTrackingState(ctx, executorID, fixID, next, current.Version, newVersion); err != nil {
 		return err
 	}
 	if err := fixhistory.ProjectAvailability(ctx, queueStore, c.logs, queue, executorID, fixID, added); err != nil {
 		return err
 	}
-	if next.State == entity.FixStatePending {
-		delivery.Hold(max(next.NextCheckAt-c.now().UnixMilli(), 0))
+	if progress.State == entity.FixStatePending {
+		delivery.Hold(max(progress.NextCheckAt-c.now().UnixMilli(), 0))
 	}
 	return nil
 }
@@ -156,4 +161,33 @@ func (c *trackingController) observeFix(ctx context.Context, report entity.FixRe
 		}
 	}
 	return entity.FixObservation{State: entity.FixStateInconclusive, Reason: "tracker_unavailable"}, nil
+}
+
+func reportProgress(snapshot entity.FixTrackingState, reportID string) entity.FixReportProgress {
+	if reportID != "" {
+		return snapshot.Reports[reportID]
+	}
+	checks := snapshot.UnnamedChecks
+	if len(snapshot.Reports) == 0 {
+		checks = snapshot.Version
+	}
+	return entity.FixReportProgress{FixObservation: snapshot.FixObservation, NextCheckAt: snapshot.NextCheckAt, Checks: checks}
+}
+
+func withReportProgress(snapshot entity.FixTrackingState, reportID string, progress entity.FixReportProgress) entity.FixTrackingState {
+	if reportID == "" {
+		snapshot.FixObservation, snapshot.NextCheckAt = progress.FixObservation, progress.NextCheckAt
+		if len(snapshot.Reports) != 0 {
+			snapshot.UnnamedChecks = progress.Checks
+		}
+		return snapshot
+	}
+	snapshot.Reports = maps.Clone(snapshot.Reports)
+	if len(snapshot.Reports) == 0 {
+		// Before the first named report, the shared version counted only unnamed observations.
+		snapshot.UnnamedChecks = snapshot.Version
+		snapshot.Reports = make(map[string]entity.FixReportProgress)
+	}
+	snapshot.Reports[reportID] = progress
+	return snapshot
 }

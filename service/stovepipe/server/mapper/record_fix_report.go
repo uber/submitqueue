@@ -27,6 +27,7 @@ func ProtoToFixReport(req *pb.RecordFixReportRequest) entity.FixReport {
 		Queue:      req.GetQueue(),
 		ExecutorID: req.GetExecutorId(),
 		FixID:      req.GetFixId(),
+		ReportID:   req.GetReportId(),
 		Payload:    json.RawMessage(req.GetPayloadJson()),
 	}
 }

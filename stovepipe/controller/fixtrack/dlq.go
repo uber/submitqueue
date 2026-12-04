@@ -54,7 +54,7 @@ func (c *terminalController) Process(ctx context.Context, delivery consumer.Deli
 		return err
 	}
 	store := scoped.GetFixReportStore()
-	progress, err := store.GetTrackingState(ctx, key.ExecutorId, key.FixId)
+	snapshot, err := store.GetTrackingState(ctx, key.ExecutorId, key.FixId)
 	if storage.IsNotFound(err) {
 		c.logger.Warnw("no callback for dead letter", "queue", key.QueueName, "executor_id", key.ExecutorId, "fix_id", key.FixId)
 		return nil
@@ -62,12 +62,20 @@ func (c *terminalController) Process(ctx context.Context, delivery consumer.Deli
 	if err != nil {
 		return err
 	}
-	if err := fixhistory.ProjectAvailability(ctx, scoped, c.logs, key.QueueName, key.ExecutorId, key.FixId, progress.Availability); err != nil {
+	if err := fixhistory.ProjectAvailability(ctx, scoped, c.logs, key.QueueName, key.ExecutorId, key.FixId, snapshot.Availability); err != nil {
 		return err
 	}
+	progress := reportProgress(snapshot, key.ReportId)
 	if progress.State != "" && progress.State != entity.FixStatePending {
 		return nil
 	}
+	// Another report can own the shared snapshot; a dead letter cannot create a missing receipt.
+	if _, err := store.Get(ctx, key.ExecutorId, key.FixId, key.ReportId); storage.IsNotFound(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	progress.Checks++
 	progress.State, progress.Reason, progress.NextCheckAt = entity.FixStateInconclusive, "tracking_abandoned", 0
-	return store.UpdateTrackingState(ctx, key.ExecutorId, key.FixId, progress, progress.Version, progress.Version+1)
+	return store.UpdateTrackingState(ctx, key.ExecutorId, key.FixId, withReportProgress(snapshot, key.ReportId, progress), snapshot.Version, snapshot.Version+1)
 }

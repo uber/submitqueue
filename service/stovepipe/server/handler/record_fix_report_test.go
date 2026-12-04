@@ -43,9 +43,9 @@ func TestRecordFixReport(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := controllermock.NewMockRecordFixReportController(gomock.NewController(t))
-			c.EXPECT().RecordFixReport(gomock.Any(), entity.FixReport{Queue: "main", ExecutorID: "repair", FixID: "42", Payload: json.RawMessage(`{}`)}).Return(tt.err)
+			c.EXPECT().RecordFixReport(gomock.Any(), entity.FixReport{Queue: "main", ExecutorID: "repair", FixID: "42", ReportID: "refresh/12/completed", Payload: json.RawMessage(`{}`)}).Return(tt.err)
 			s := &StovepipeServer{fixReportController: c}
-			resp, err := s.RecordFixReport(peer.NewContext(t.Context(), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1")}}), &pb.RecordFixReportRequest{Queue: "main", ExecutorId: "repair", FixId: "42", PayloadJson: `{}`})
+			resp, err := s.RecordFixReport(peer.NewContext(t.Context(), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1")}}), &pb.RecordFixReportRequest{Queue: "main", ExecutorId: "repair", FixId: "42", ReportId: "refresh/12/completed", PayloadJson: `{}`})
 			require.Equal(t, tt.code, status.Code(err))
 			if tt.err == nil {
 				require.NotNil(t, resp)

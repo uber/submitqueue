@@ -66,10 +66,12 @@ func TestMySQLStorage(t *testing.T) {
 	}).AnyTimes()
 
 	t.Run("FixAvailableHistory", func(t *testing.T) { testFixAvailableHistory(t, factory) })
+	t.Run("MultiPhaseFixReports", func(t *testing.T) { testMultiPhaseFixReports(t, factory) })
 
 	t.Run("FixTrackingDeadLetter", func(t *testing.T) {
 		testutil.ApplySchema(t, log, db, testutil.SchemaDir("platform/extension/messagequeue/mysql/schema"))
 		testFixTrackingDeadLetter(t, db, factory)
+		t.Run("ready sibling while report held", func(t *testing.T) { testReadySiblingWhileReportHeld(t, db, factory) })
 	})
 
 	t.Run("FixReport", func(t *testing.T) {
@@ -79,7 +81,7 @@ func TestMySQLStorage(t *testing.T) {
 		results := bound.GetFixReportStore()
 		require.NoError(t, results.Create(t.Context(), result))
 		require.ErrorIs(t, results.Create(t.Context(), result), storage.ErrAlreadyExists)
-		got, err := results.Get(t.Context(), result.ExecutorID, result.FixID)
+		got, err := results.Get(t.Context(), result.ExecutorID, result.FixID, "")
 		require.NoError(t, err)
 		require.Equal(t, result, got)
 
@@ -93,11 +95,11 @@ func TestMySQLStorage(t *testing.T) {
 		require.NoError(t, err)
 		next.Version = 1
 		require.Equal(t, next, progress)
-		got, err = results.Get(t.Context(), result.ExecutorID, result.FixID)
+		got, err = results.Get(t.Context(), result.ExecutorID, result.FixID, "")
 		require.NoError(t, err)
 		require.Equal(t, result, got)
 
-		_, err = results.Get(t.Context(), result.ExecutorID, "abc")
+		_, err = results.Get(t.Context(), result.ExecutorID, "abc", "")
 		require.ErrorIs(t, err, storage.ErrNotFound)
 		other, err := backend.For("result/other")
 		require.NoError(t, err)
@@ -110,7 +112,7 @@ func TestMySQLStorage(t *testing.T) {
 		for _, row := range []entity.FixReport{result, otherQueue, otherExecutor} {
 			bound, err := backend.For(row.Queue)
 			require.NoError(t, err)
-			got, err := bound.GetFixReportStore().Get(t.Context(), row.ExecutorID, row.FixID)
+			got, err := bound.GetFixReportStore().Get(t.Context(), row.ExecutorID, row.FixID, "")
 			require.NoError(t, err)
 			require.Equal(t, row, got)
 		}

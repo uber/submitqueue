@@ -70,7 +70,7 @@ func TestFixTrack(t *testing.T) {
 			store.EXPECT().ListRequests(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 			last := store.EXPECT().GetTrackingState(gomock.Any(), report.ExecutorID, report.FixID).Return(tt.current, nil)
 			if tt.want.State != "" {
-				store.EXPECT().Get(gomock.Any(), report.ExecutorID, report.FixID).Return(report, nil)
+				store.EXPECT().Get(gomock.Any(), report.ExecutorID, report.FixID, "").Return(report, nil)
 				var registrations []fixer.Registration
 				if !tt.noExecutor {
 					observe := fixermock.NewMockReportTracker(mock)
@@ -82,6 +82,7 @@ func TestFixTrack(t *testing.T) {
 					registrations = []fixer.Registration{{ID: report.ExecutorID, Executor: executor}}
 				}
 				executors.EXPECT().For(fixer.Config{QueueName: report.Queue}).Return(registrations, nil)
+				tt.want.Version = tt.current.Version
 				last = store.EXPECT().UpdateTrackingState(gomock.Any(), report.ExecutorID, report.FixID, tt.want, tt.current.Version, tt.current.Version+1).Return(tt.writeErr)
 			}
 			if tt.holdMs != 0 {
@@ -126,6 +127,7 @@ func TestDeadLetterRetainsOutcome(t *testing.T) {
 			scoped.EXPECT().GetFixReportStore().Return(store)
 			store.EXPECT().GetTrackingState(gomock.Any(), "e", "f").Return(tt.current, nil)
 			if tt.write {
+				store.EXPECT().Get(gomock.Any(), "e", "f", "").Return(entity.FixReport{}, nil)
 				want := tt.current
 				want.State, want.Reason, want.NextCheckAt = entity.FixStateInconclusive, "tracking_abandoned", 0
 				store.EXPECT().UpdateTrackingState(gomock.Any(), "e", "f", want, tt.current.Version, tt.current.Version+1).Return(tt.err)

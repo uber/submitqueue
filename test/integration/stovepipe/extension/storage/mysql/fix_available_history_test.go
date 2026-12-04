@@ -60,7 +60,7 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			}
 			if !tt.callbackFirst {
 				register("1", "task-A")
-				_, err = store.Get(ctx, backendID, fixID)
+				_, err = store.Get(ctx, backendID, fixID, "")
 				require.ErrorIs(t, err, storage.ErrNotFound)
 			}
 			result := entity.FixReport{Queue: queue, ExecutorID: backendID, FixID: fixID, Payload: []byte(`{}`)}
@@ -164,4 +164,60 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 		require.NoError(t, err)
 		require.Len(t, events, 1)
 	})
+}
+
+func testMultiPhaseFixReports(t *testing.T, factory storage.Factory) {
+	const queue, executorID, fixID = "phase-reports", "repair", "42"
+	const shared, second = "https://example.org/pull/5", "https://example.org/pull/6"
+	ctx := t.Context()
+	scoped, err := factory.For(storage.Config{QueueName: queue})
+	require.NoError(t, err)
+	store := scoped.GetFixReportStore()
+	logs := requestlog.NewMaterializer(tally.NoopScope)
+	m := gomock.NewController(t)
+	executors := fixermock.NewMockFactory(m)
+	observer := fixermock.NewMockReportTracker(m)
+	executor := struct {
+		fixer.RepairExecutor
+		fixer.ReportTracker
+	}{fixermock.NewMockRepairExecutor(m), observer}
+	executors.EXPECT().For(fixer.Config{QueueName: queue}).Return([]fixer.Registration{{ID: executorID, Executor: executor}}, nil).Times(3)
+	worker := fixtrack.NewController(factory, executors, logs, "worker")
+	process := func(id string) {
+		t.Helper()
+		payload, err := mq.Marshal(&mq.FixTrack{QueueName: queue, ExecutorId: executorID, FixId: fixID, ReportId: id})
+		require.NoError(t, err)
+		d := consumermock.NewMockDelivery(m)
+		d.EXPECT().Message().Return(entityqueue.Message{Tenant: queue, Payload: payload})
+		require.NoError(t, worker.Process(ctx, d))
+	}
+	submit := func(id, data string, observation entity.FixObservation) {
+		t.Helper()
+		report := entity.FixReport{Queue: queue, ExecutorID: executorID, FixID: fixID, ReportID: id, Payload: []byte(data)}
+		require.NoError(t, store.Create(ctx, report))
+		observer.EXPECT().ObserveFix(gomock.Any(), report).Return(observation, nil)
+		process(id)
+		process(id)
+	}
+	submit("refresh/1001/completed", `{"refresh":1001}`, entity.FixObservation{State: entity.FixStateSucceeded, ChangeURLs: []string{shared}})
+	_, err = store.Get(ctx, executorID, fixID, "")
+	require.ErrorIs(t, err, storage.ErrNotFound)
+	request := entity.Request{Queue: queue, ID: "1"}
+	require.NoError(t, fixhistory.AssociateAcceptedFix(ctx, scoped, logs, request, executorID, fixID))
+	events, err := scoped.GetRequestLogStore().List(ctx, "1")
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	first := events[0]
+	submit("", `{"generator":true}`, entity.FixObservation{State: entity.FixStateSkipped})
+	submit("refresh/1002/completed", `{"refresh":1002}`, entity.FixObservation{State: entity.FixStateSucceeded, ChangeURLs: []string{shared, second}, ExistingChangeURLs: []string{shared}})
+	events, err = scoped.GetRequestLogStore().List(ctx, "1")
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	require.Contains(t, events, first)
+	current, err := store.GetTrackingState(ctx, executorID, fixID)
+	require.NoError(t, err)
+	require.Equal(t, entity.FixStateSkipped, current.State)
+	require.Len(t, current.Reports, 2)
+	require.EqualValues(t, 3, current.Version)
+	require.False(t, current.Availability[shared].Reused)
 }

@@ -40,4 +40,6 @@ message FixTrack {
     string queue_name = 1;
     string executor_id = 2;
     string fix_id = 3;
+    // Empty identifies the original singleton report.
+    string report_id = 4;
 }

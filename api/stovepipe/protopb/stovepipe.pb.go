@@ -3579,7 +3579,9 @@ type RecordFixReportRequest struct {
 	// Opaque executor-issued fix identifier from the submission (at most 255 bytes).
 	FixId string `protobuf:"bytes,3,opt,name=fix_id,json=fixId,proto3" json:"fix_id,omitempty"`
 	// Executor-owned JSON object (at most 256 KiB). Its presence does not imply a published change.
-	PayloadJson   string `protobuf:"bytes,4,opt,name=payload_json,json=payloadJson,proto3" json:"payload_json,omitempty"`
+	PayloadJson string `protobuf:"bytes,4,opt,name=payload_json,json=payloadJson,proto3" json:"payload_json,omitempty"`
+	// Stable executor-owned occurrence ID within this fix (at most 255 bytes). Omit for the original singleton report.
+	ReportId      string `protobuf:"bytes,5,opt,name=report_id,json=reportId,proto3" json:"report_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3638,6 +3640,13 @@ func (x *RecordFixReportRequest) GetFixId() string {
 func (x *RecordFixReportRequest) GetPayloadJson() string {
 	if x != nil {
 		return x.PayloadJson
+	}
+	return ""
+}
+
+func (x *RecordFixReportRequest) GetReportId() string {
+	if x != nil {
+		return x.ReportId
 	}
 	return ""
 }
@@ -3951,13 +3960,14 @@ const file_stovepipe_proto_rawDesc = "" +
 	" ListRequestProjectIssuesResponse\x12W\n" +
 	"\fattributions\x18\x01 \x03(\v23.uber.submitqueue.stovepipe.ProjectIssueAttributionR\fattributions\x121\n" +
 	"\x14attribution_complete\x18\x02 \x01(\bR\x13attributionComplete\x12&\n" +
-	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken\"\x89\x01\n" +
+	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken\"\xa6\x01\n" +
 	"\x16RecordFixReportRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1f\n" +
 	"\vexecutor_id\x18\x02 \x01(\tR\n" +
 	"executorId\x12\x15\n" +
 	"\x06fix_id\x18\x03 \x01(\tR\x05fixId\x12!\n" +
-	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\"\x19\n" +
+	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\x12\x1b\n" +
+	"\treport_id\x18\x05 \x01(\tR\breportId\"\x19\n" +
 	"\x17RecordFixReportResponse*l\n" +
 	"\x0fQueueEnablement\x12\x1c\n" +
 	"\x18QUEUE_ENABLEMENT_UNKNOWN\x10\x00\x12\x1c\n" +

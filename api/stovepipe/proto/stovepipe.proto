@@ -586,6 +586,8 @@ message RecordFixReportRequest {
     string fix_id = 3;
     // Executor-owned JSON object (at most 256 KiB). Its presence does not imply a published change.
     string payload_json = 4;
+    // Stable executor-owned occurrence ID within this fix (at most 255 bytes). Omit for the original singleton report.
+    string report_id = 5;
 }
 
 message RecordFixReportResponse {}
@@ -598,7 +600,7 @@ service Stovepipe {
     // the minted request ID. The caller hands off asynchronously; validation happens later.
     rpc Ingest(IngestRequest) returns (IngestResponse) {}
     // RecordFixReport stores the report and schedules a status check, even if the submission is not yet recorded.
-    // Repeating the same payload succeeds; a different payload for the same report key returns ALREADY_EXISTS.
+    // Reports may arrive in any order. Repeating an identical report succeeds; changing the payload for the same queue, executor, fix and report ID returns ALREADY_EXISTS.
     // Only trusted executor workloads should be authorized to call this method.
     rpc RecordFixReport(RecordFixReportRequest) returns (RecordFixReportResponse) {}
     // GetRequestHistoryByID returns retained history for one request ID.
