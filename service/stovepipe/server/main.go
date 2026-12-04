@@ -54,6 +54,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/buildsignal"
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
 	"github.com/uber/submitqueue/stovepipe/controller/fix"
+	"github.com/uber/submitqueue/stovepipe/controller/fixtrack"
 	"github.com/uber/submitqueue/stovepipe/controller/issueagemetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/issuetrack"
 	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
@@ -498,6 +499,11 @@ func registerPrimaryControllers(
 	}
 	count++
 
+	if err := c.Register(fixtrack.NewController(store, repairExecutors, "stovepipe-fixtrack")); err != nil {
+		return count, fmt.Errorf("failed to register fix tracking controller: %w", err)
+	}
+	count++
+
 	projectController := projectanalysis.NewController(logger, scope, store, materializer, projectstatusnoop.New(), projectissuesnoop.New(), registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	if err := c.Register(projectController); err != nil {
 		return count, fmt.Errorf("failed to register projectanalysis controller: %w", err)
@@ -562,6 +568,11 @@ func registerDLQControllers(
 	}
 	count++
 
+	if err := c.Register(fixtrack.NewDLQController(logger, store, dlq.TopicKey(stovepipemq.TopicKeyFixTrack), "stovepipe-fixtrack-dlq")); err != nil {
+		return count, fmt.Errorf("register fix tracking DLQ: %w", err)
+	}
+	count++
+
 	fixDLQController := fix.NewDLQController(logger, scope, store, materializer, repairExecutors, dlq.TopicKey(stovepipemq.TopicKeyFix), "stovepipe-fix-dlq")
 	if err := c.Register(fixDLQController); err != nil {
 		return count, fmt.Errorf("failed to register fix dlq controller: %w", err)
@@ -602,6 +613,7 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 	issueAgeSubscription.Retry.MaxAttempts = 0
 	issueAgeSubscription.DLQ.Enabled = false
 
+	fixTrackingSubscription := extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-fixtrack")
 	return consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{
 			Key:          stovepipemq.TopicKeyQueueHealthMetrics,
@@ -700,6 +712,14 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 			Name:         "issuetrack_dlq",
 			Queue:        q,
 			Subscription: extqueue.DLQSubscriptionConfig(subscriberName, "stovepipe-issuetrack-dlq"),
+		},
+		{Key: dlq.TopicKey(stovepipemq.TopicKeyFixTrack), Name: "fixtrack_dlq", Queue: q,
+			Subscription: extqueue.DLQSubscriptionConfig(subscriberName, "stovepipe-fixtrack-dlq")},
+		{
+			Key:          stovepipemq.TopicKeyFixTrack,
+			Name:         "fixtrack",
+			Queue:        q,
+			Subscription: fixTrackingSubscription,
 		},
 		{
 			Key:          stovepipemq.TopicKeyFix,

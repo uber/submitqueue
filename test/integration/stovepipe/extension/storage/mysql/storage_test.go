@@ -65,6 +65,11 @@ func TestMySQLStorage(t *testing.T) {
 		return backend.For(config.QueueName)
 	}).AnyTimes()
 
+	t.Run("FixTrackingDeadLetter", func(t *testing.T) {
+		testutil.ApplySchema(t, log, db, testutil.SchemaDir("platform/extension/messagequeue/mysql/schema"))
+		testFixTrackingDeadLetter(t, db, factory)
+	})
+
 	t.Run("FixReport", func(t *testing.T) {
 		result := entity.FixReport{Queue: "result/main", ExecutorID: "repair", FixID: "AbC", Payload: json.RawMessage(`{"results":[]}`)}
 		bound, err := backend.For(result.Queue)

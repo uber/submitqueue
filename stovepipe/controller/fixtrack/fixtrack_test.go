@@ -29,6 +29,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
 	"go.uber.org/mock/gomock"
+	"go.uber.org/zap"
 )
 
 func TestFixTrack(t *testing.T) {
@@ -92,6 +93,44 @@ func TestFixTrack(t *testing.T) {
 			} else {
 				require.ErrorIs(t, err, tt.writeErr)
 			}
+		})
+	}
+}
+
+func TestDeadLetterRetainsOutcome(t *testing.T) {
+	pending := entity.FixTrackingState{FixObservation: entity.FixObservation{State: entity.FixStatePending, ChangeURLs: []string{"https://example.org/pr/3"}}, NextCheckAt: 1000, Version: 3}
+	terminal := pending
+	terminal.State, terminal.Reason, terminal.NextCheckAt = entity.FixStateInconclusive, "tracking_abandoned", 0
+	for _, tt := range []struct {
+		name    string
+		current entity.FixTrackingState
+		write   bool
+		err     error
+	}{
+		{"rejected before first observation", entity.FixTrackingState{}, true, nil},
+		{"exhausted retries preserve links", pending, true, nil},
+		{"lost CAS retries instead of acknowledging", pending, true, storage.ErrVersionMismatch},
+		{"duplicate delivery preserves winner", terminal, false, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := gomock.NewController(t)
+			stores := storagemock.NewMockFactory(m)
+			scoped := storagemock.NewMockStorage(m)
+			store := storagemock.NewMockFixReportStore(m)
+			d := consumermock.NewMockDelivery(m)
+			payload, err := mq.Marshal(&mq.FixTrack{QueueName: "q", ExecutorId: "e", FixId: "f"})
+			require.NoError(t, err)
+			d.EXPECT().Message().Return(entityqueue.Message{Tenant: "q", Payload: payload})
+			stores.EXPECT().For(storage.Config{QueueName: "q"}).Return(scoped, nil)
+			scoped.EXPECT().GetFixReportStore().Return(store)
+			store.EXPECT().GetTrackingState(gomock.Any(), "e", "f").Return(tt.current, nil)
+			if tt.write {
+				want := tt.current
+				want.State, want.Reason, want.NextCheckAt = entity.FixStateInconclusive, "tracking_abandoned", 0
+				store.EXPECT().UpdateTrackingState(gomock.Any(), "e", "f", want, tt.current.Version, tt.current.Version+1).Return(tt.err)
+			}
+			c := NewDLQController(zap.NewNop().Sugar(), stores, "fixtrack_dlq", "dlq")
+			require.ErrorIs(t, c.Process(t.Context(), d), tt.err)
 		})
 	}
 }
