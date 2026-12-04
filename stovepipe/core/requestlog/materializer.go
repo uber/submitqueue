@@ -65,6 +65,16 @@ const (
 	MetadataKeyReason = "reason"
 )
 
+var (
+	_projectResultCountBuckets = tally.ValueBuckets{
+		0, 1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000,
+	}
+	_brokenProjectFractionBuckets = tally.ValueBuckets{
+		0, 0.0001, 0.0002, 0.0005, 0.001, 0.0025, 0.005,
+		0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 1,
+	}
+)
+
 // Materializer retains request-log occurrences and advances their derived read models.
 type Materializer interface {
 	// PersistLog retains one occurrence idempotently and updates projections derived from it.
@@ -175,6 +185,7 @@ func (m *materializer) retainRequestLog(
 	err := requestLogs.Create(ctx, log)
 	if err == nil {
 		m.count(ctx, "created")
+		m.recordProjectResults(ctx, log)
 		return log, nil
 	}
 	if !errors.Is(err, storage.ErrAlreadyExists) {
@@ -197,6 +208,36 @@ func (m *materializer) retainRequestLog(
 
 func (m *materializer) count(ctx context.Context, counter string) {
 	metrics.NamedCounter(m.scope, "persist", counter, 1, metrics.TagsFromContext(ctx)...)
+}
+
+func (m *materializer) recordProjectResults(ctx context.Context, log entity.RequestLog) {
+	if log.Event != entity.RequestEventProjectFactsRecorded {
+		return
+	}
+
+	count, broken, err := projectCounts(log)
+	if err != nil {
+		return
+	}
+
+	tags := metrics.TagsFromContext(ctx)
+	metrics.NamedCounter(m.scope, "project_analysis", "project_results", int64(count-broken),
+		append(tags, metrics.NewTag("status", "green"))...)
+	metrics.NamedCounter(m.scope, "project_analysis", "project_results", int64(broken),
+		append(tags, metrics.NewTag("status", "broken"))...)
+
+	metrics.NamedHistogram(m.scope, "project_analysis", "project_results_per_request",
+		_projectResultCountBuckets, tags...).RecordValue(float64(count))
+	metrics.NamedHistogram(m.scope, "project_analysis", "broken_projects_per_request",
+		_projectResultCountBuckets, tags...).RecordValue(float64(broken))
+
+	if broken > 0 {
+		metrics.NamedCounter(m.scope, "project_analysis", "requests_with_broken_projects", 1, tags...)
+	}
+	if count > 0 {
+		metrics.NamedHistogram(m.scope, "project_analysis", "broken_project_fraction_per_request",
+			_brokenProjectFractionBuckets, tags...).RecordValue(float64(broken) / float64(count))
+	}
 }
 
 func sameSemanticOccurrence(stored, candidate entity.RequestLog) bool {

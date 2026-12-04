@@ -17,6 +17,8 @@ package requestlog
 import (
 	"context"
 	"errors"
+	"math"
+	"strconv"
 	"testing"
 	"time"
 
@@ -424,6 +426,187 @@ func TestRepairEventsRemainHistoryOnlyAndDeduplicate(t *testing.T) {
 			require.Empty(t, candidate.State)
 			require.Zero(t, candidate.RequestVersion)
 			require.Empty(t, candidate.OutcomeReason)
+		})
+	}
+}
+
+func TestProjectResultMetrics(t *testing.T) {
+	tests := []struct {
+		name           string
+		count          int
+		broken         int
+		countBucket    float64
+		brokenBucket   float64
+		fractionBucket float64
+	}{
+		{name: "mixed", count: 100, broken: 5, countBucket: 100, brokenBucket: 5, fractionBucket: 0.05},
+		{name: "one broken among thousands", count: 5000, broken: 1, countBucket: 5000, brokenBucket: 1, fractionBucket: 0.0002},
+		{name: "two broken among thousands", count: 5000, broken: 2, countBucket: 5000, brokenBucket: 2, fractionBucket: 0.0005},
+		{name: "green", count: 25, countBucket: 25},
+		{name: "broken", count: 5, broken: 5, countBucket: 5, brokenBucket: 5, fractionBucket: 1},
+		{name: "empty"},
+		{name: "large", count: 10000, broken: 2000, countBucket: 10000, brokenBucket: 2500, fractionBucket: 0.25},
+		{name: "overflow", count: 100000, broken: 60000, countBucket: math.MaxFloat64, brokenBucket: math.MaxFloat64, fractionBucket: 0.75},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, stores, logs, summaries, _ := newTestMaterializer(t)
+			scope := tally.NewTestScope("request_log_materializer", nil)
+			m.scope = scope
+			ctx := metrics.WithContextTags(context.Background(), metrics.NewTag("queue", testQueue))
+			log := NewRequestEventLog(entity.Request{ID: testRequestID, Queue: testQueue},
+				entity.RequestEventProjectFactsRecorded, "all", map[string]string{
+					MetadataKeyProjectFactCount:       strconv.Itoa(tt.count),
+					MetadataKeyBrokenProjectFactCount: strconv.Itoa(tt.broken),
+				})
+			log.TimestampMs = testNowMs
+
+			gomock.InOrder(
+				logs.EXPECT().Create(gomock.Any(), log).Return(nil),
+				logs.EXPECT().Create(gomock.Any(), log).Return(storage.ErrAlreadyExists),
+			)
+			logs.EXPECT().Get(gomock.Any(), testRequestID, log.ID).Return(log, nil)
+			current := seededRequestSummary()
+			summaries.EXPECT().Get(gomock.Any(), testRequestID).DoAndReturn(
+				func(context.Context, string) (entity.RequestSummary, error) { return current, nil },
+			).Times(2)
+			if tt.count > 0 {
+				summaries.EXPECT().Update(gomock.Any(), gomock.Any(), int32(1), int32(2)).DoAndReturn(
+					func(_ context.Context, summary entity.RequestSummary, _, version int32) error {
+						current = summary
+						current.Version = version
+						return nil
+					},
+				)
+			}
+
+			require.NoError(t, m.PersistLog(ctx, stores, log))
+			require.NoError(t, m.PersistLog(ctx, stores, log))
+
+			snapshot := scope.Snapshot()
+			prefix := "request_log_materializer.project_analysis."
+			for status, want := range map[string]int{"green": tt.count - tt.broken, "broken": tt.broken} {
+				key := prefix + "project_results+queue=" + testQueue + ",status=" + status
+				require.Contains(t, snapshot.Counters(), key)
+				assert.EqualValues(t, want, snapshot.Counters()[key].Value())
+			}
+			key := prefix + "requests_with_broken_projects+queue=" + testQueue
+			if tt.broken > 0 {
+				require.Contains(t, snapshot.Counters(), key)
+				assert.EqualValues(t, 1, snapshot.Counters()[key].Value())
+			} else {
+				assert.NotContains(t, snapshot.Counters(), key)
+			}
+
+			buckets := map[string]float64{
+				"project_results_per_request": tt.countBucket,
+				"broken_projects_per_request": tt.brokenBucket,
+			}
+			fractionKey := prefix + "broken_project_fraction_per_request+queue=" + testQueue
+			if tt.count > 0 {
+				buckets["broken_project_fraction_per_request"] = tt.fractionBucket
+			} else {
+				assert.NotContains(t, snapshot.Histograms(), fractionKey)
+			}
+			for name, bucket := range buckets {
+				key := prefix + name + "+queue=" + testQueue
+				require.Contains(t, snapshot.Histograms(), key)
+				values := snapshot.Histograms()[key].Values()
+				assert.EqualValues(t, 1, values[bucket], name)
+				var total int64
+				for _, count := range values {
+					total += count
+				}
+				assert.EqualValues(t, 1, total, name)
+			}
+		})
+	}
+}
+
+func TestProjectResultMetricsPersistenceFailures(t *testing.T) {
+	for _, failCreate := range []bool{true, false} {
+		name := "projection failure"
+		if failCreate {
+			name = "log failure"
+		}
+		t.Run(name, func(t *testing.T) {
+			m, stores, logs, summaries, _ := newTestMaterializer(t)
+			scope := tally.NewTestScope("test", nil)
+			m.scope = scope
+			log := NewRequestEventLog(entity.Request{ID: testRequestID, Queue: testQueue},
+				entity.RequestEventProjectFactsRecorded, "all", map[string]string{
+					MetadataKeyProjectFactCount: "10", MetadataKeyBrokenProjectFactCount: "2",
+				})
+			log.TimestampMs = testNowMs
+			failure := errors.New("storage unavailable")
+
+			if failCreate {
+				gomock.InOrder(
+					logs.EXPECT().Create(gomock.Any(), log).Return(failure),
+					logs.EXPECT().Create(gomock.Any(), log).Return(nil),
+				)
+			} else {
+				gomock.InOrder(
+					logs.EXPECT().Create(gomock.Any(), log).Return(nil),
+					logs.EXPECT().Create(gomock.Any(), log).Return(storage.ErrAlreadyExists),
+				)
+				logs.EXPECT().Get(gomock.Any(), testRequestID, log.ID).Return(log, nil)
+				summaries.EXPECT().Get(gomock.Any(), testRequestID).Return(entity.RequestSummary{}, failure)
+			}
+			summaries.EXPECT().Get(gomock.Any(), testRequestID).Return(seededRequestSummary(), nil)
+			summaries.EXPECT().Update(gomock.Any(), gomock.Any(), int32(1), int32(2)).Return(nil)
+
+			require.ErrorIs(t, m.PersistLog(context.Background(), stores, log), failure)
+			key := "test.project_analysis.requests_with_broken_projects+"
+			if failCreate {
+				assert.NotContains(t, scope.Snapshot().Counters(), key)
+			} else {
+				require.Contains(t, scope.Snapshot().Counters(), key)
+				assert.EqualValues(t, 1, scope.Snapshot().Counters()[key].Value())
+			}
+
+			require.NoError(t, m.PersistLog(context.Background(), stores, log))
+			require.Contains(t, scope.Snapshot().Counters(), key)
+			assert.EqualValues(t, 1, scope.Snapshot().Counters()[key].Value())
+			key = "test.project_analysis.broken_projects_per_request+"
+			require.Contains(t, scope.Snapshot().Histograms(), key)
+			assert.EqualValues(t, 1, scope.Snapshot().Histograms()[key].Values()[2])
+		})
+	}
+}
+
+func TestProjectResultMetricsExcludeMissingOrInvalidResults(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		event    entity.RequestEvent
+		metadata map[string]string
+		wantErr  bool
+	}{
+		{name: "incomplete validation", event: entity.RequestEventBuildAnalysisCompleted, metadata: map[string]string{MetadataKeyValidationComplete: "false"}},
+		{name: "missing counts", event: entity.RequestEventProjectFactsRecorded, wantErr: true},
+		{name: "broken exceeds total", event: entity.RequestEventProjectFactsRecorded, metadata: map[string]string{MetadataKeyProjectFactCount: "1", MetadataKeyBrokenProjectFactCount: "2"}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, stores, logs, summaries, _ := newTestMaterializer(t)
+			scope := tally.NewTestScope("test", nil)
+			m.scope = scope
+			log := NewRequestEventLog(entity.Request{ID: testRequestID, Queue: testQueue}, tt.event, "test", tt.metadata)
+			logs.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+			if tt.wantErr {
+				summaries.EXPECT().Get(gomock.Any(), testRequestID).Return(seededRequestSummary(), nil)
+			}
+
+			err := m.PersistLog(context.Background(), stores, log)
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			for key := range scope.Snapshot().Counters() {
+				assert.NotContains(t, key, ".project_analysis.")
+			}
+			assert.Empty(t, scope.Snapshot().Histograms())
 		})
 	}
 }
