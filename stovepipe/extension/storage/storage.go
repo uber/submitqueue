@@ -126,4 +126,8 @@ type Storage interface {
 	GetRequestProjectsByIssueStore() RequestProjectsByIssueStore
 
 	GetRequestIssuesByProjectStore() RequestIssuesByProjectStore
+
+	GetProjectSummaryStore() ProjectSummaryStore
+
+	GetProjectFailureStore() ProjectFailureStore
 }
