@@ -19,6 +19,10 @@ The store only reports state. The gateway and orchestrator enforce it, so every 
 
 A deployer can supply its own implementation backed by a config service.
 
+## Freeze gate
+
+`gate` is a `consumergate.Gate` decorator that enforces the freeze switch for the orchestrator. It reads the pause state of the queue named by a delivery's tenant and closes while processing is frozen, otherwise deferring to the gate it wraps. A failed read closes the gate, and only a cancelled context is returned as an error. Hosts that assemble their own orchestrator pipeline import it to enable freeze.
+
 ## Entities
 
 `QueuePause` lives in `submitqueue/entity/queue_pause.go`.

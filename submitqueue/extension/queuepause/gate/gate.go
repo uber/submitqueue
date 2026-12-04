@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+// Package gate provides a consumergate.Gate that freezes a queue's processing
+// while its pause state sets FreezeProcessing.
+package gate
 
 import (
 	"context"
@@ -36,7 +38,9 @@ type queuePauseGate struct {
 	next   consumergate.Gate
 }
 
-func newQueuePauseGate(logger *zap.SugaredLogger, pauses queuepause.Store, next consumergate.Gate) queuePauseGate {
+// NewGate returns a gate that closes for a queue while its pause state freezes
+// processing, and otherwise defers to next.
+func NewGate(logger *zap.SugaredLogger, pauses queuepause.Store, next consumergate.Gate) consumergate.Gate {
 	return queuePauseGate{logger: logger, pauses: pauses, next: next}
 }
 

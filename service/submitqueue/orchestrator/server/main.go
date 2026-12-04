@@ -52,6 +52,7 @@ import (
 	"github.com/uber/submitqueue/submitqueue/core/changeset"
 	"github.com/uber/submitqueue/submitqueue/extension/conflict/tango"
 	"github.com/uber/submitqueue/submitqueue/extension/conflict/tango/tangoclient"
+	queuepausegate "github.com/uber/submitqueue/submitqueue/extension/queuepause/gate"
 	"github.com/uber/submitqueue/submitqueue/orchestrator"
 	mysqlstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mysql"
 	"go.uber.org/zap"
@@ -226,7 +227,7 @@ func run() error {
 		orchestrator.Stages,
 		pipeline.PublishOnly(orchestrator.PublishOnlyTopics...),
 		pipeline.Classifiers(primaryErrorClassifiers()...),
-		pipeline.Gate(newQueuePauseGate(logger.Sugar(), queuePauses, newConsumerGate(logger))),
+		pipeline.Gate(queuepausegate.NewGate(logger.Sugar(), queuePauses, newConsumerGate(logger))),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to construct pipeline: %w", err)
