@@ -73,16 +73,18 @@ func TestClient_ChangedTargets(t *testing.T) {
 		wantError bool
 	}{
 		{
-			name: "labels targets across stream chunks",
+			name: "labels targets across split metadata and empty trailing metadata",
 			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
 				changedTargets(target(tangopb.CHANGE_TYPE_CHANGED, 1, 1, 0), target(tangopb.CHANGE_TYPE_NEW, 0, 2, 0)),
-				changedTargets(target(tangopb.CHANGE_TYPE_CHANGED, 3, 3, 2)),
-				metadata(map[int32]string{1: "//app:lib", 2: "//app:new", 3: "//app:bin"}),
+				changedTargets(target(tangopb.CHANGE_TYPE_DELETED, 3, 0, 2)),
+				metadata(map[int32]string{1: "//app:lib", 2: "//app:new"}),
+				metadata(map[int32]string{3: "//app:old"}),
+				metadata(nil),
 			}},
 			want: []tango.LabelDistance{
 				{Label: "//app:lib", Distance: 0},
 				{Label: "//app:new", Distance: 0},
-				{Label: "//app:bin", Distance: 2},
+				{Label: "//app:old", Distance: 2},
 			},
 		},
 		{
@@ -94,9 +96,18 @@ func TestClient_ChangedTargets(t *testing.T) {
 			want: []tango.LabelDistance{{Label: "//app:gone", Distance: 0}},
 		},
 		{
-			name:   "empty result is valid",
-			stream: &streamFixture{},
-			want:   []tango.LabelDistance{},
+			name: "identical labels for the same ID are accepted",
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
+				changedTargets(target(tangopb.CHANGE_TYPE_NEW, 0, 1, 0)),
+				metadata(map[int32]string{1: "//app:lib"}),
+				metadata(map[int32]string{1: "//app:lib"}),
+			}},
+			want: []tango.LabelDistance{{Label: "//app:lib", Distance: 0}},
+		},
+		{
+			name:      "empty stream fails",
+			stream:    &streamFixture{},
+			wantError: true,
 		},
 		{
 			name: "metadata alone is an empty result",
@@ -130,6 +141,39 @@ func TestClient_ChangedTargets(t *testing.T) {
 			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
 				changedTargets(target(tangopb.CHANGE_TYPE_NEW, 0, 1, 0)),
 				metadata(map[int32]string{2: "//app:other"}),
+			}},
+			wantError: true,
+		},
+		{
+			name: "conflicting labels for the same ID fail",
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
+				changedTargets(target(tangopb.CHANGE_TYPE_NEW, 0, 1, 0)),
+				metadata(map[int32]string{1: "//app:lib"}),
+				metadata(map[int32]string{1: "//app:other"}),
+			}},
+			wantError: true,
+		},
+		{
+			name: "empty label fails without returning partial results",
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
+				changedTargets(target(tangopb.CHANGE_TYPE_NEW, 0, 1, 0), target(tangopb.CHANGE_TYPE_NEW, 0, 2, 0)),
+				metadata(map[int32]string{1: "//app:lib", 2: ""}),
+			}},
+			wantError: true,
+		},
+		{
+			name: "invalid change type fails even with a target and label",
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
+				changedTargets(target(tangopb.CHANGE_TYPE_INVALID, 0, 1, 0)),
+				metadata(map[int32]string{1: "//app:lib"}),
+			}},
+			wantError: true,
+		},
+		{
+			name: "unknown change type fails even with a target and label",
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
+				changedTargets(target(tangopb.ChangeType(100), 0, 1, 0)),
+				metadata(map[int32]string{1: "//app:lib"}),
 			}},
 			wantError: true,
 		},
@@ -179,6 +223,7 @@ func TestClient_ChangedTargets(t *testing.T) {
 			}
 			if tt.wantError {
 				require.Error(t, err)
+				assert.Nil(t, got)
 				return
 			}
 			require.NoError(t, err)
@@ -190,7 +235,10 @@ func TestClient_ChangedTargets(t *testing.T) {
 func TestClient_ChangedTargets_Request(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	stream := NewMockTangoServiceGetChangedTargetsYARPCClient(ctrl)
-	stream.EXPECT().Recv().Return(nil, io.EOF).AnyTimes()
+	gomock.InOrder(
+		stream.EXPECT().Recv().Return(metadata(nil), nil),
+		stream.EXPECT().Recv().Return(nil, io.EOF),
+	)
 	stream.EXPECT().CloseSend().Return(nil).AnyTimes()
 	var request *tangopb.GetChangedTargetsRequest
 	fake := NewMockTangoYARPCClient(ctrl)
