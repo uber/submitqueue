@@ -24,6 +24,14 @@ project-green or repository-green boundary establishes the current period's age.
 Healthy facts need no history row: the summary retains their latest request ID.
 Original validation facts remain unchanged.
 
+## Broken-project lookup
+
+`BrokenProjectStore` is a derived mapping keyed by queue, numeric source request
+and project. A bounded range starts after the last-green request; continuation
+uses the full request/project key. Deletion targets one exact key, so cleanup of
+an old observation cannot remove a newer result. Readers validate candidates
+against current summaries; index rows alone do not establish project health.
+
 ## Read-after-write consistency
 
 A `Get` immediately following a successful write (`Create`/`Update`) — by the same caller, or a causally-dependent one such as a queue consumer processing a message published after the write committed — must return that write. This is a requirement on every storage implementation, not a condition callers negotiate around.

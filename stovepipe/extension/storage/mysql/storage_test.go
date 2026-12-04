@@ -54,6 +54,7 @@ func TestNewStorage(t *testing.T) {
 	assert.NotNil(t, bound.GetIssueSummaryStore())
 	assert.NotNil(t, bound.GetOpenIssueStore())
 	assert.NotNil(t, bound.GetProjectSummaryStore())
+	assert.NotNil(t, bound.GetBrokenProjectStore())
 	assert.NotNil(t, bound.GetIssueTrackingStore())
 
 	_, err = s.For("")
@@ -220,6 +221,14 @@ func TestStorageForQueueMetrics(t *testing.T) {
 			op:   "get",
 			read: func(bound storage.Storage, _ string) error {
 				_, err := bound.GetProjectSummaryStore().Get(context.Background(), "service")
+				return err
+			},
+		},
+		{
+			name: "broken_project_store",
+			op:   "list",
+			read: func(bound storage.Storage, _ string) error {
+				_, err := bound.GetBrokenProjectStore().List(context.Background(), storage.BrokenProjectRange{Limit: 1})
 				return err
 			},
 		},
