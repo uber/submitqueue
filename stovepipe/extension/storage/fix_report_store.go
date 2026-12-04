@@ -1,0 +1,35 @@
+// Copyright (c) 2026 Uber Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package storage
+
+//go:generate mockgen -source=fix_report_store.go -destination=mock/fix_report_store_mock.go -package=mock
+
+import (
+	"context"
+
+	"github.com/uber/submitqueue/stovepipe/entity"
+)
+
+// FixReportStore retains immutable executor reports within one queue.
+type FixReportStore interface {
+	// Create returns ErrAlreadyExists if the executor and fix ID already have a report.
+	Create(context.Context, entity.FixReport) error
+	// Get returns ErrNotFound when the key has no recorded report.
+	Get(ctx context.Context, executorID, fixID string) (entity.FixReport, error)
+	// GetTrackingState yields a zero snapshot for an existing report not yet checked.
+	GetTrackingState(ctx context.Context, executorID, fixID string) (entity.FixTrackingState, error)
+	// UpdateTrackingState replaces progress without changing the callback payload.
+	UpdateTrackingState(ctx context.Context, executorID, fixID string, snapshot entity.FixTrackingState, oldVersion, newVersion int32) error
+}

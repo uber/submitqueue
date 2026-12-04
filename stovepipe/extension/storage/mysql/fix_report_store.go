@@ -1,0 +1,101 @@
+// Copyright (c) 2026 Uber Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package mysql
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/storage"
+)
+
+type fixReportStore struct {
+	db    *sql.DB
+	queue string
+}
+
+func (s *fixReportStore) Create(ctx context.Context, report entity.FixReport) error {
+	if report.Queue != s.queue {
+		return fmt.Errorf("fix report queue %q does not match store queue %q", report.Queue, s.queue)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO fix_report (queue, executor_id, fix_id, payload_json) VALUES (?, ?, ?, ?)`,
+		s.queue, report.ExecutorID, report.FixID, []byte(report.Payload))
+	if isDuplicateEntry(err) {
+		return storage.ErrAlreadyExists
+	}
+	if err != nil {
+		return fmt.Errorf("create fix report: %w", err)
+	}
+	return nil
+}
+
+func (s *fixReportStore) Get(ctx context.Context, executorID, fixID string) (entity.FixReport, error) {
+	report := entity.FixReport{Queue: s.queue, ExecutorID: executorID, FixID: fixID}
+	var payload []byte
+	err := s.db.QueryRowContext(ctx, `SELECT payload_json FROM fix_report WHERE queue=? AND executor_id=? AND fix_id=?`,
+		s.queue, executorID, fixID).Scan(&payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return entity.FixReport{}, storage.WrapNotFound(err)
+	}
+	if err != nil {
+		return entity.FixReport{}, fmt.Errorf("read fix report: %w", err)
+	}
+	report.Payload = payload
+	return report, nil
+}
+
+func (s *fixReportStore) GetTrackingState(ctx context.Context, executorID, fixID string) (entity.FixTrackingState, error) {
+	var snapshot entity.FixTrackingState
+	var encoded []byte
+	err := s.db.QueryRowContext(ctx, `SELECT tracking_state, tracking_version FROM fix_report WHERE queue=? AND executor_id=? AND fix_id=?`,
+		s.queue, executorID, fixID).Scan(&encoded, &snapshot.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return entity.FixTrackingState{}, storage.WrapNotFound(err)
+	}
+	if err != nil {
+		return entity.FixTrackingState{}, fmt.Errorf("read fix progress: %w", err)
+	}
+	if len(encoded) > 0 {
+		if err := json.Unmarshal(encoded, &snapshot); err != nil {
+			return entity.FixTrackingState{}, fmt.Errorf("decode fix progress: %w", err)
+		}
+	}
+	return snapshot, nil
+}
+
+func (s *fixReportStore) UpdateTrackingState(ctx context.Context, executorID, fixID string, snapshot entity.FixTrackingState, oldVersion, newVersion int32) error {
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		return fmt.Errorf("encode fix progress: %w", err)
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE fix_report SET tracking_state=?, tracking_version=?
+		WHERE queue=? AND executor_id=? AND fix_id=? AND tracking_version=?`,
+		encoded, newVersion, s.queue, executorID, fixID, oldVersion)
+	if err != nil {
+		return fmt.Errorf("update fix progress: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read updated fix progress count: %w", err)
+	}
+	if affected == 0 {
+		return storage.ErrVersionMismatch
+	}
+	return nil
+}
