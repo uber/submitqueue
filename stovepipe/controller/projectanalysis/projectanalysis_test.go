@@ -33,6 +33,7 @@ import (
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	projectstatemock "github.com/uber/submitqueue/stovepipe/core/projectstate/mock"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	requestlogmock "github.com/uber/submitqueue/stovepipe/core/requestlog/mock"
 	"github.com/uber/submitqueue/stovepipe/entity"
@@ -276,6 +277,10 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
+	projectState := projectstatemock.NewMockMaterializer(ctrl)
+	projectState.EXPECT().MaterializeRequest(gomock.Any(), store, gomock.Any()).Return(nil).AnyTimes()
+	f.controller.projectStateMaterializer = projectState
+	f.dlq.projectStateMaterializer = projectState
 	return f
 }
 
@@ -1126,4 +1131,45 @@ func assertProjectStatusOperationMetrics(t *testing.T, scope tally.TestScope, op
 	finish, ok := snapshot.Histograms()["projectanalysis_controller."+operation+".finish+queue="+projectStatusTestQueue+",result="+outcome]
 	require.True(t, ok)
 	assert.EqualValues(t, 1, totalSamples(finish.Durations()))
+}
+
+func TestProjectStateMaterializationPrecedesCompletion(t *testing.T) {
+	f := newFixture(t)
+	state := projectstatemock.NewMockMaterializer(f.ctrl)
+	f.controller.projectStateMaterializer = state
+	state.EXPECT().MaterializeRequest(gomock.Any(), gomock.Any(), f.request).DoAndReturn(func(context.Context, storage.Storage, entity.Request) error {
+		require.NotEmpty(t, f.facts)
+		require.NotContains(t, f.logs, f.completion().ID)
+		require.Empty(t, f.hookAttempts)
+		return assert.AnError
+	})
+	require.ErrorIs(t, f.deliver(context.Background(), f.message(t)), assert.AnError)
+	require.Empty(t, f.records)
+}
+
+func TestCompletedAnalysisRepairsProjectState(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, f.deliver(context.Background(), f.message(t)))
+	calls := f.resolverCalls
+	f.records = nil
+	state := projectstatemock.NewMockMaterializer(f.ctrl)
+	f.controller.projectStateMaterializer = state
+	state.EXPECT().MaterializeRequest(gomock.Any(), gomock.Any(), f.request).Return(nil)
+	require.NoError(t, f.deliver(context.Background(), f.message(t)))
+	require.Equal(t, calls, f.resolverCalls)
+	require.Len(t, f.records, 1)
+}
+
+func TestIncompleteValidationStillCompletesProjectState(t *testing.T) {
+	f := newFixture(t)
+	analysis := requestlog.NewRequestEventLog(f.request, entity.RequestEventBuildAnalysisCompleted, f.request.TerminalBuildID, nil)
+	log := f.logs[analysis.ID]
+	log.Metadata[requestlog.MetadataKeyValidationComplete] = "false"
+	f.logs[analysis.ID] = log
+	state := projectstatemock.NewMockMaterializer(f.ctrl)
+	f.controller.projectStateMaterializer = state
+	state.EXPECT().MaterializeRequest(gomock.Any(), gomock.Any(), f.request).Return(nil)
+	require.NoError(t, f.deliver(context.Background(), f.message(t)))
+	require.Zero(t, f.resolverCalls)
+	require.Zero(t, f.attributerCalls)
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/metrics"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/projectstate"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -33,12 +34,13 @@ import (
 
 // DLQController retains incomplete project analysis without repeating provider calls.
 type DLQController struct {
-	logger                 *zap.SugaredLogger
-	scope                  tally.Scope
-	stores                 storage.Factory
-	requestLogMaterializer requestlog.Materializer
-	topicKey               consumer.TopicKey
-	consumerGroup          string
+	logger                   *zap.SugaredLogger
+	scope                    tally.Scope
+	stores                   storage.Factory
+	requestLogMaterializer   requestlog.Materializer
+	projectStateMaterializer projectstate.Materializer
+	topicKey                 consumer.TopicKey
+	consumerGroup            string
 }
 
 func NewDLQController(
@@ -51,12 +53,13 @@ func NewDLQController(
 ) *DLQController {
 	name := string(topicKey) + "_controller"
 	return &DLQController{
-		logger:                 logger.Named(name),
-		scope:                  scope.SubScope(name),
-		stores:                 stores,
-		requestLogMaterializer: requestLogMaterializer,
-		topicKey:               topicKey,
-		consumerGroup:          consumerGroup,
+		logger:                   logger.Named(name),
+		scope:                    scope.SubScope(name),
+		stores:                   stores,
+		requestLogMaterializer:   requestLogMaterializer,
+		projectStateMaterializer: projectstate.NewMaterializer(scope),
+		topicKey:                 topicKey,
+		consumerGroup:            consumerGroup,
 	}
 }
 
@@ -119,11 +122,23 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		projectAnalysisCompletedLog := requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisCompleted, request.TerminalBuildID, nil)
 		retained, err := store.GetRequestLogStore().Get(ctx, request.ID, projectAnalysisCompletedLog.ID)
 		if err == nil {
+			if err := c.projectStateMaterializer.MaterializeRequest(ctx, store, request); err != nil {
+				return err
+			}
 			return c.requestLogMaterializer.PersistLog(ctx, store, retained)
 		}
 		if !errors.Is(err, storage.ErrNotFound) {
 			return fmt.Errorf("read completed project analysis during recovery: %w", err)
 		}
+	}
+
+	factsRecorded := requestlog.NewRequestEventLog(request, entity.RequestEventProjectFactsRecorded, "all", nil)
+	if _, err := store.GetRequestLogStore().Get(ctx, request.ID, factsRecorded.ID); err == nil {
+		if err := c.projectStateMaterializer.MaterializeRequest(ctx, store, request); err != nil {
+			return err
+		}
+	} else if !storage.IsNotFound(err) {
+		return fmt.Errorf("read retained project facts during recovery: %w", err)
 	}
 
 	projectAnalysisAbandonedLog := requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisAbandoned, "projects", nil)

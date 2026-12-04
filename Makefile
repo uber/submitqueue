@@ -650,6 +650,7 @@ GO_GENERATE_PACKAGES := \
 	./runway/extension/merger/... \
 	./stovepipe/controller/... \
 	./stovepipe/core/queuestate/... \
+	./stovepipe/core/projectstate/... \
 	./stovepipe/core/requestlog/... \
 	./stovepipe/extension/buildissue/... \
 	./stovepipe/extension/buildrunner/... \
