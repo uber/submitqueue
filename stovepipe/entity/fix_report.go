@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Uber Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package entity
+
+import "encoding/json"
+
+// FixReport is an immutable callback from a repair executor; it need not describe a terminal outcome.
+type FixReport struct {
+	// Queue scopes the repair submission and its reports.
+	Queue string
+	// ExecutorID scopes the opaque FixID within the queue.
+	ExecutorID string
+	// FixID is the executor-issued identifier shared by the associated submissions.
+	FixID string
+	// Payload is an executor-owned JSON object, at most 256 KiB.
+	Payload json.RawMessage
+}
+
+// FixState is the observed lifecycle of one accepted fix.
+type FixState string
+
+const (
+	FixStateSkipped      FixState = "skipped"
+	FixStatePending      FixState = "pending"
+	FixStateSucceeded    FixState = "succeeded"
+	FixStateFailed       FixState = "failed"
+	FixStateInconclusive FixState = "inconclusive"
+)
+
+// FixObservation is a complete snapshot of an executor's known outcome.
+type FixObservation struct {
+	// State is pending until the executor has a terminal outcome.
+	State FixState `json:"state"`
+	// ChangeURLs contains all known published or existing changes for this fix.
+	ChangeURLs []string `json:"change_urls,omitempty"`
+	// ExistingChangeURLs is the subset identified as pre-existing rather than newly published.
+	ExistingChangeURLs []string `json:"existing_change_urls,omitempty"`
+	// Reason is a stable outcome detail, empty when none is available.
+	Reason string `json:"reason,omitempty"`
+}
+
+// FixTrackingState is the versioned progress for an immutable fix report.
+type FixTrackingState struct {
+	// FixObservation is the most recently recorded outcome.
+	FixObservation
+	// NextCheckAt is the earliest time for another check, in Unix milliseconds. Zero for terminal outcomes.
+	NextCheckAt int64 `json:"next_check_at,omitempty"`
+	// Version is the number of recorded observations. Zero means no observation has been recorded.
+	Version int32 `json:"-"`
+}
