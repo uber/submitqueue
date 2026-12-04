@@ -34,6 +34,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/core/loader"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	projectissuescore "github.com/uber/submitqueue/stovepipe/core/projectissues"
+	"github.com/uber/submitqueue/stovepipe/core/projectstate"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/projectissues"
@@ -50,6 +51,7 @@ type Controller struct {
 	stores                   storage.Factory
 	requestLogMaterializer   requestlog.Materializer
 	projectIssueMaterializer projectissuescore.Materializer
+	projectStateMaterializer projectstate.Materializer
 	resolvers                projectstatus.ResolverFactory
 	attributers              projectissues.AttributerFactory
 	registry                 consumer.TopicRegistry
@@ -74,6 +76,7 @@ func NewController(
 		stores:                   stores,
 		requestLogMaterializer:   requestLogMaterializer,
 		projectIssueMaterializer: projectissuescore.NewMaterializer(scope),
+		projectStateMaterializer: projectstate.NewMaterializer(scope),
 		resolvers:                resolvers,
 		attributers:              attributers,
 		registry:                 registry,
@@ -139,6 +142,9 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 		if err := c.requestLogMaterializer.PersistLog(ctx, store, retained); err != nil {
 			return err
 		}
+		if err := c.projectStateMaterializer.MaterializeRequest(ctx, store, request); err != nil {
+			return err
+		}
 		return c.publishCompletion(ctx, request, retained)
 	}
 	if !errors.Is(err, storage.ErrNotFound) {
@@ -157,6 +163,10 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 		if err := c.recordProjectStatuses(ctx, store, request); err != nil {
 			return err
 		}
+	}
+
+	if err := c.projectStateMaterializer.MaterializeRequest(ctx, store, request); err != nil {
+		return err
 	}
 
 	if err := c.requestLogMaterializer.PersistLog(ctx, store, projectAnalysisCompletedLog); err != nil {

@@ -177,6 +177,11 @@ func TestMySQLStorage(t *testing.T) {
 		testBrokenProjectStore(t, ctx, backend)
 	})
 
+	t.Run("ProjectSummaryMaterialization", func(t *testing.T) {
+		resetStorage(t, db)
+		testProjectSummaryMaterialization(t, ctx, factory)
+	})
+
 	t.Run("OpenIssueMaterialization", func(t *testing.T) {
 		resetStorage(t, db)
 		testOpenIssueMaterialization(t, ctx, factory)

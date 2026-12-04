@@ -16,6 +16,7 @@ go_test(
         "open_issue_test.go",
         "project_fact_by_degree_test.go",
         "project_failure_test.go",
+        "project_state_test.go",
         "project_summary_test.go",
         "queue_state_transitions_test.go",
         "queue_summary_test.go",
@@ -36,6 +37,7 @@ go_test(
     ],
     deps = [
         "//stovepipe/core/issuelog:go_default_library",
+        "//stovepipe/core/projectstate:go_default_library",
         "//stovepipe/core/queuelog:go_default_library",
         "//stovepipe/core/queuestate:go_default_library",
         "//stovepipe/core/requestlog:go_default_library",

@@ -2,7 +2,7 @@
 
 Project analysis consumes request IDs after terminal build analysis has retained all final build issues. A missing terminal-analysis completion is an invalid handoff, not a reason to poll.
 
-The controller materializes both directions of each issue/project association and records attribution completion before resolving project statuses and recording their facts and lookup entries. Each step retains its own event after its writes. Once both steps finish, the controller records `project_analysis_completed`, updates the request-summary completion timestamp, publishes `project.analysis.completed`, and queues repository recording. Project-fact and attribution events do not set that timestamp; attribution queries still require the successful attribution event.
+The controller materializes both directions of each issue/project association and records attribution completion before resolving project statuses and recording their facts and lookup entries. Each step retains its own event after its writes. Current project summaries are materialized from retained facts before completion; retries repair them without recomputing results. Once both steps finish, the controller records `project_analysis_completed`, updates the request-summary completion timestamp, publishes `project.analysis.completed`, and queues repository recording. Project-fact and attribution events do not set that timestamp; attribution queries still require the successful attribution event.
 
 Only terminal build analysis that confirms complete validation runs the attribution and status providers. Incomplete or unknown coverage skips both providers and their result events, but still completes project analysis and queues repository recording.
 
@@ -16,6 +16,6 @@ Publication follows the durable completion log and its summary projection, and p
 
 ## Recovery
 
-DLQ recovery leaves existing facts and association rows untouched. If `project_analysis_completed` was already recorded, it repairs the summary. Otherwise it records `project_analysis_abandoned`, without calling either provider or marking attribution complete. Recovery never publishes hooks or queues repository recording. If normal publication exhausts retries, the completion notification may be lost. History and summary repairs are safe to retry.
+DLQ recovery leaves existing facts and association rows untouched. Retained complete fact batches also repair current project state without provider calls. If `project_analysis_completed` was already recorded, it repairs the summary. Otherwise it records `project_analysis_abandoned`, without calling either provider or marking attribution complete. Recovery never publishes hooks or queues repository recording. If normal publication exhausts retries, the completion notification may be lost. History and summary repairs are safe to retry.
 
 Normal redeliveries also recognize abandonment, repair its summary, and stop. An already-running delivery may still finish immutable writes; abandonment does not roll them back or make a partial association set complete.
