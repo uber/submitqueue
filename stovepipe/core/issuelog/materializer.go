@@ -29,6 +29,25 @@ import (
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
 
+var _issueResolutionBuckets = tally.DurationBuckets{
+	time.Minute,
+	5 * time.Minute,
+	10 * time.Minute,
+	15 * time.Minute,
+	30 * time.Minute,
+	45 * time.Minute,
+	time.Hour,
+	2 * time.Hour,
+	4 * time.Hour,
+	8 * time.Hour,
+	12 * time.Hour,
+	24 * time.Hour,
+	48 * time.Hour,
+	7 * 24 * time.Hour,
+	14 * 24 * time.Hour,
+	30 * 24 * time.Hour,
+}
+
 // Materializer retains issue events and repairs lifecycle and request-level projections.
 type Materializer interface {
 	// PersistLog repairs projections even when the event already exists.
@@ -90,7 +109,7 @@ func (m *materializer) PersistLog(ctx context.Context, stores storage.Storage, l
 		if err := summary.Validate(); err != nil {
 			return fmt.Errorf("invalid issue summary: %w", err)
 		}
-		if err := materializeIssueSummary(ctx, stores.GetIssueSummaryStore(), summary); err != nil {
+		if err := m.materializeIssueSummary(ctx, stores.GetIssueSummaryStore(), summary); err != nil {
 			return err
 		}
 		if err := materializeOpenIssue(ctx, stores, summary.TaskID, summary.UnitID); err != nil {
@@ -133,7 +152,7 @@ func retainIssueLog(ctx context.Context, logs storage.IssueLogStore, log entity.
 	return log, nil
 }
 
-func materializeIssueSummary(ctx context.Context, summaries storage.IssueSummaryStore, incoming entity.IssueSummary) error {
+func (m *materializer) materializeIssueSummary(ctx context.Context, summaries storage.IssueSummaryStore, incoming entity.IssueSummary) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -145,6 +164,7 @@ func materializeIssueSummary(ctx context.Context, summaries storage.IssueSummary
 			} else if err != nil {
 				return fmt.Errorf("create issue summary: %w", err)
 			}
+			m.recordLifecycleTransition(ctx, entity.IssueSummary{}, incoming)
 			return nil
 		}
 		if err != nil {
@@ -182,7 +202,29 @@ func materializeIssueSummary(ctx context.Context, summaries storage.IssueSummary
 		} else if err != nil {
 			return fmt.Errorf("replace issue summary: %w", err)
 		}
+		replacement.Version = current.Version + 1
+		m.recordLifecycleTransition(ctx, current, replacement)
 		return nil
+	}
+}
+
+func (m *materializer) recordLifecycleTransition(ctx context.Context, before, after entity.IssueSummary) {
+	if before.Status == after.Status && before.FirstSeenBuildID == after.FirstSeenBuildID {
+		return
+	}
+	tags := metrics.TagsFromContext(ctx)
+	switch after.Status {
+	case entity.IssueStatusOpen:
+		metrics.NamedCounter(m.scope, "issue_lifecycle", "opened", 1, tags...)
+	case entity.IssueStatusClosed:
+		metrics.NamedCounter(m.scope, "issue_lifecycle", "closed", 1, tags...)
+		if before.Status != entity.IssueStatusOpen || before.FirstSeenBuildID != after.FirstSeenBuildID {
+			return
+		}
+		elapsed := max(time.Duration(after.ChangedAtMs-before.ChangedAtMs)*time.Millisecond, 0)
+		metrics.NamedHistogram(
+			m.scope, "issue_lifecycle", "time_to_resolution", _issueResolutionBuckets, tags...,
+		).RecordDuration(elapsed)
 	}
 }
 
