@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package gate
 
 import (
 	"context"
@@ -31,7 +31,7 @@ import (
 	"go.uber.org/zap"
 )
 
-func TestQueuePauseGate_Enter(t *testing.T) {
+func TestGate_Enter(t *testing.T) {
 	key := consumergate.Key{
 		ConsumerGroup: "orchestrator",
 		Partition:     entityqueue.PartitionIdentity{Tenant: "my-queue", PartitionKey: "p1"},
@@ -61,9 +61,9 @@ func TestQueuePauseGate_Enter(t *testing.T) {
 				nextEntry.EXPECT().Blocked().Return(tt.nextBlocked).AnyTimes()
 				next.EXPECT().Enter(gomock.Any(), key).Return(nextEntry, nil)
 			}
-			gate := newQueuePauseGate(zap.NewNop().Sugar(), pauses, next)
+			g := NewGate(zap.NewNop().Sugar(), pauses, next)
 
-			entry, err := gate.Enter(context.Background(), key)
+			entry, err := g.Enter(context.Background(), key)
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantBlocked, entry.Blocked())
@@ -71,26 +71,26 @@ func TestQueuePauseGate_Enter(t *testing.T) {
 	}
 }
 
-func TestQueuePauseGate_EnterPropagatesWrappedGateError(t *testing.T) {
+func TestGate_EnterPropagatesWrappedGateError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	key := consumergate.Key{Partition: entityqueue.PartitionIdentity{Tenant: "my-queue"}}
 	pauses := queuepausefake.New()
 	next := consumergatemock.NewMockGate(ctrl)
 	next.EXPECT().Enter(gomock.Any(), key).Return(nil, errors.New("gate files unreadable"))
-	gate := newQueuePauseGate(zap.NewNop().Sugar(), pauses, next)
+	g := NewGate(zap.NewNop().Sugar(), pauses, next)
 
-	_, err := gate.Enter(context.Background(), key)
+	_, err := g.Enter(context.Background(), key)
 
 	require.Error(t, err)
 }
 
-func TestQueuePauseGate_EnterReturnsCancelledContextError(t *testing.T) {
+func TestGate_EnterReturnsCancelledContextError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	key := consumergate.Key{Partition: entityqueue.PartitionIdentity{Tenant: "my-queue"}}
 	pauses := queuepausefake.New().FailWith(fmt.Errorf("read pause state: %w", context.Canceled))
-	gate := newQueuePauseGate(zap.NewNop().Sugar(), pauses, consumergatemock.NewMockGate(ctrl))
+	g := NewGate(zap.NewNop().Sugar(), pauses, consumergatemock.NewMockGate(ctrl))
 
-	_, err := gate.Enter(context.Background(), key)
+	_, err := g.Enter(context.Background(), key)
 
 	require.ErrorIs(t, err, context.Canceled)
 }

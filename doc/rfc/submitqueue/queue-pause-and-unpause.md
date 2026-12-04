@@ -54,7 +54,7 @@ OSS ships three implementations:
 
 A deployer supplies its own store backed by its config service. Both services select the store through one shared helper in `service/submitqueue/core`. Setting `QUEUE_PAUSE_CONFIG_PATH` selects `file`, and the file must exist at startup. Leaving it unset selects `noop`.
 
-The gateway reads the state in `Land()` after the queue lookup and before minting an ID, and rejects when `RejectLands` is set. The orchestrator wraps its existing consumer gate in a decorator that closes for a queue while `FreezeProcessing` is set and otherwise defers to the wrapped gate. It cannot live under `platform/` because it depends on `queuepause.Store`.
+The gateway reads the state in `Land()` after the queue lookup and before minting an ID, and rejects when `RejectLands` is set. The orchestrator wraps its existing consumer gate in a decorator, `queuepause/gate`, that closes for a queue while `FreezeProcessing` is set and otherwise defers to the wrapped gate. It lives beside the contract so any host that assembles its own orchestrator pipeline can import it, and cannot live under `platform/` because it depends on `queuepause.Store`.
 
 ### Requirements for implementations
 
