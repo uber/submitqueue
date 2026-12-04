@@ -320,10 +320,11 @@ func run(configPath string) error {
 	requestIssuesController := controller.NewGetIssuesByRequestIDController(logger.Sugar(), scope, storageFty, tenants)
 	projectIssuesController := controller.NewProjectIssuesController(logger.Sugar(), scope, storageFty, tenants)
 	issueHistoryController := controller.NewListIssueHistoryController(logger.Sugar(), scope, storageFty, tenants)
+	fixReportController := controller.NewRecordFixReportController(storageFty, tenants, registry)
 	srv := handler.NewStovepipeServer(
 		pingController, ingestController, requestHistoryController, projectStatusController,
 		listController, queueStatusController, openIssuesController,
-		requestIssuesController, projectIssuesController, issueHistoryController,
+		requestIssuesController, projectIssuesController, issueHistoryController, fixReportController,
 	)
 	pb.RegisterStovepipeServer(grpcServer, srv)
 

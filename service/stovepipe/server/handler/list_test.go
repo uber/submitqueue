@@ -61,7 +61,7 @@ func TestList(t *testing.T) {
 				}, req)
 				return tt.result, tt.err
 			}).AnyTimes()
-			srv := NewStovepipeServer(nil, nil, nil, nil, fake, nil, nil, nil, nil, nil)
+			srv := &StovepipeServer{listController: fake}
 			response, err := srv.List(ctx, &pb.ListRequest{
 				Queue: "queue", PageSize: 25, PageToken: "token",
 				AcceptedLowerBound: &pb.ListRequest_AcceptedAtOrAfterMs{},

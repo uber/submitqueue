@@ -124,3 +124,7 @@ The server handles `SIGINT` / `SIGTERM` gracefully: it drains in-flight RPCs, th
 ## Queue status
 
 Queue enablement is stored separately from validation results. The first `Ingest` call initializes a configured queue as disabled before applying any supplied enablement decision, and preserves existing state. `GetQueueStatus` returns the current summary, or the state covering a supplied commit through the existing source-control integration; it returns `NOT_FOUND` until initialization completes. History and summary writes can be retried after an interruption, so the summary may briefly lag internal state. Apply the schemas before starting the service; the local Make targets handle this order. See [queue status](../../doc/rfc/stovepipe/queue-state.md).
+
+## Recording repair results
+
+`RecordFixReport` stores an immutable executor report before scheduling fix tracking; an identical replay retries a missed enqueue. Conflicting payloads for the same `(queue, executor_id, fix_id)` are rejected. Tracking starts only on callback, not on submission. This version retains observations for programmatic access via the queue-scoped store, not request-history presentation. Enable traffic only after **all** writers schedule fix tracking and the final schema and workers are deployed; API-only writers cannot wake their old rows. The reference host permits this method only over loopback TCP; other deployments must authorize trusted executor workloads.
