@@ -162,10 +162,9 @@ type TargetLabel struct {
 3. **Merge.** Sort by ID. If two labels share an ID (a collision), keep the smaller distance.
 4. **Dictionary.** Write each label to the dictionary under its ID, asynchronously.
 
-The signature uses only each target's ID (from `new_target`, or `old_target` for `DELETED`), its `distance` and its label from `target_id_mapping`. Everything else in the response is skipped:
+By default the signature uses only each target's ID (from `new_target`, or `old_target` for `DELETED`), its `distance` and its label from `target_id_mapping`. The optional new-edge rule additionally collects the IDs of newly added direct dependencies from `NEW` and `CHANGED` targets until metadata is resolved. All other graph data is skipped:
 
 - `change_type`, beyond choosing `new_target` or `old_target`. New, changed and deleted targets count the same.
-- `direct_dependencies` on each target. [Known gap](#known-gap-missed-conflicts) describes a rule that would use them.
 - Hashes, tags and attributes, which the request turns off, and each target's rule type, `root` and `external` fields.
 - The `Metadata` maps for rule types, tags and attributes.
 
@@ -300,7 +299,7 @@ func signNew(ctx, b Batch) (Signature, error) {
 
 ## Known gap: missed conflicts
 
-This is a known limitation to watch once a queue is switched to `tango`, not something the algorithm needs in order to work. Comparing the targets each batch changes misses conflicts that travel through a dependency edge one of the batches adds. The signature records changed targets, not changed edges. Tango's `direct_dependencies` lists would show the edges, and the first version doesn't read them.
+By default, comparing the targets each batch changes misses conflicts that travel through a dependency edge one of the batches adds. The signature records changed targets, not changed edges.
 
 Start from the build graph in the [example](#example), where `//svc/api:api_test` depends on `//svc/api:api`, which depends on `//lib/strutil:strutil`. Two other batches arrive. Batch A edits the `BUILD` file of `//svc/api:api` so that it also depends on `//lib/netutil:netutil`, and batch B edits the source of `netutil`. A's signature holds `api` at distance 0 and `api_test` at distance 1, but not `netutil`, which A did not change. B's signature holds only `netutil`, because on the base graph `api` does not yet depend on it. They share no ID, so A and B run in parallel, but once both land `api` depends on a changed `netutil` and that combination was never built.
 
@@ -333,10 +332,9 @@ class node_net toneRose
 
 The dashed edge is in neither signature, so the two signatures share no target.
 
-Comparing signatures as they stand misses a meaningful share of such pairs. Two optional rules close the gap, per queue, and are turned on only if the misses matter once a queue runs on `tango`:
+**New-edge rule.** An explicit GitHub queue can enable `includeNewDependencyTargets` in its Tango analyzer settings. The adapter adds the destinations of new direct edges, so A's signature shares `netutil` with B's. It uses the standard Tango response's `old_target` and `new_target` dependency lists and response-local ID mapping; a `NEW` target has no previous edges. Enable only for a verified producer. Missing nodes or destination labels fail analysis. The default is off; drain in-flight batches before changing the setting because their stored signatures are immutable.
 
-- **New-edge rule.** Add the destination of each new dependency edge (here `netutil`) to the signature of the batch that created the edge, so A's signature shares `netutil` with B's. An earlier production implementation already applies this rule, and the rule removes most of these misses. Tango's response should carry what it needs: the `direct_dependencies` lists that the Example skips, shown below (see [Open questions](#open-questions)).
-- **Inheritance.** Signatures are never recomputed, so one cached before a batch that adds an edge or a target lands does not know the targets reachable through the new edge. Inheritance adds the signatures of the batches it depends on that did this, recorded at admission. It removes the remaining misses, at the cost of many more false conflicts than the new-edge rule alone. It needs each batch to record at admission whether it added an edge or a target, which cannot be recovered for batches already admitted.
+**Remaining gap.** Signatures computed before another batch adds an edge do not inherit targets reachable only through that edge. Adding inheritance would require recording which batches added an edge or target at admission and can introduce additional false conflicts.
 
 How often these misses happen in production is not known. Commits that bypass the queue break the assumption behind every rule, that only landed batches change the base.
 
@@ -348,7 +346,7 @@ How often these misses happen in production is not known. Commits that bypass th
 | `CHANGED` | `new_target` 2 | 1 | 1 | 1 |
 | `Metadata` | `target_id_mapping`: 1 `//svc/api:api`, 2 `//svc/api:api_test`, 3 `//lib/strutil:strutil`, 4 `//lib/netutil:netutil` | | | |
 
-For each `CHANGED` target the rule keeps the dependencies in the new list but not the old one. For `api` that is 4, `netutil`. Tango reports no distance for a target it did not change, so the rule adds it at distance 0. A's signature becomes `api` (0), `api_test` (1) and `netutil` (0), which shares `netutil` with B's, so the two now conflict.
+For each `CHANGED` target the rule keeps the dependencies in the new list but not the old one. For `api` that is 4, `netutil`. Tango reports no distance for a target it did not change, so the rule adds it at distance 0. If an added destination is already an affected target, its reported distance is retained. A's signature becomes `api` (0), `api_test` (1) and `netutil` (0), which shares `netutil` with B's, so the two now conflict.
 
 ## Rejected alternatives
 
@@ -361,6 +359,4 @@ For each `CHANGED` target the rule keeps the dependencies in the new list but no
 - **Base SHA source.** Nothing in the orchestrator resolves the target branch tip. Candidates are a resolver that reads the tip from the remote, or the PR's own base. The queue config also needs the repo and branch, and the Tango `remote` format (`org/repo` per the proto, a clone URL per the README) is unconfirmed.
 - **Non-GitHub change schemes.** Tango parses only `github://` PR URIs, so each other scheme needs Tango support or a conversion step on our side. Until then, queues on those schemes (such as `phab://`) keep `pathoverlap` or `all`.
 - **Oversized signatures.** `LONGBLOB` avoids MySQL column limits, but a backend with an item limit would need either chunking or a size cap that treats such a batch as conflicting with everything. Deferred until rollout data shows how many real batches are that large.
-- **Recording added edges and targets.** Whether each signature records, at admission, that its batch added a dependency edge or a target. Inheritance needs it, so the Collect step of [Response to signature](#tango-request-and-response), which keeps only IDs and distances today, would have to read the dependency lists. Without it, inheritance can only apply to batches admitted after it ships.
-- **Dependency lists.** The proto carries `direct_dependencies` on `old_target` and `new_target`; whether both are populated for every changed target is unconfirmed.
 - **Retention.** Whether signature rows are deleted on terminal state or left to a general retention policy. Dictionary rows are shared across batches and have no batch to attach a deletion to, so only a queue-level policy applies to them.

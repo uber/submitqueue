@@ -756,7 +756,8 @@ func (b *profileBuilder) newTangoAnalyzerFactory(key tangoAnalyzerKey, where str
 	if b.tango.Connection == nil || b.tango.Cache == nil || b.tango.DB == nil {
 		return nil, fmt.Errorf("%s: the tango analyzer needs a tango connection, signature cache and database", where)
 	}
-	client, err := b.tango.Connection.ChangedTargetsClient(key.Analyzer.Tango.Remote, key.Analyzer.Tango.Strategy)
+	client, err := b.tango.Connection.ChangedTargetsClient(key.Analyzer.Tango.Remote, key.Analyzer.Tango.Strategy,
+		tangoclient.WithNewDependencyTargets(key.Analyzer.Tango.IncludeNewDependencyTargets))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", where, err)
 	}

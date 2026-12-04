@@ -14,7 +14,7 @@
 
 package tango
 
-// TargetSignature is the set of build targets a batch changes, as 64-bit IDs.
+// TargetSignature is the set of build target IDs relevant to a batch's conflicts.
 // The whole record is immutable: (Queue, BatchID) is its identity and there is
 // no update path.
 type TargetSignature struct {
@@ -34,12 +34,12 @@ type TargetSignature struct {
 	CreatedAt int64
 }
 
-// SignatureTarget is one changed build target in a TargetSignature.
+// SignatureTarget is one build target included in a TargetSignature.
 type SignatureTarget struct {
 	// ID is the 64-bit hash of the target's label.
 	ID uint64
 
-	// Distance is the distance from the nearest directly changed source in the
-	// reverse dependency graph; 0 means directly changed.
+	// Distance counts reverse edges from the nearest directly changed source.
+	// A destination included only for a new dependency edge has distance 0.
 	Distance int32
 }

@@ -27,6 +27,10 @@ go_test(
     ],
     embed = [":go_default_library"],
     deps = [
+        "//platform/base/change:go_default_library",
+        "//submitqueue/core/changeset/mock:go_default_library",
+        "//submitqueue/entity:go_default_library",
+        "//submitqueue/extension/baserevision/mock:go_default_library",
         "//submitqueue/extension/conflict/tango:go_default_library",
         "@com_github_stretchr_testify//assert:go_default_library",
         "@com_github_stretchr_testify//require:go_default_library",

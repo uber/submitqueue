@@ -594,6 +594,49 @@ defaults:
 	}
 }
 
+func TestLoadProfilesConfig_TangoNewDependencyTargets(t *testing.T) {
+	const connection = `
+tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576}
+`
+	const github = `
+  changeProvider: {type: github}
+`
+	const analyzer = `
+    analyzer:
+      type: tango
+      tango:
+        remote: origin
+        strategy: native
+        github: {owner: example, repo: x, branch: main}
+`
+	t.Run("enables only the specified GitHub queue", func(t *testing.T) {
+		path := writeProfiles(t, connection+"defaults:"+github+"queues:\n  - name: opted-in"+analyzer+
+			"        includeNewDependencyTargets: true\n  - name: unchanged"+analyzer)
+		profiles, err := loadProfilesConfig(path)
+		require.NoError(t, err)
+		assert.True(t, profiles.resolve(profiles.Queues[0]).Analyzer.Tango.IncludeNewDependencyTargets)
+		assert.False(t, profiles.resolve(profiles.Queues[1]).Analyzer.Tango.IncludeNewDependencyTargets)
+	})
+	t.Run("rejects opt-in on the default profile", func(t *testing.T) {
+		path := writeProfiles(t, connection+"defaults:"+github+`
+  analyzer: {type: tango, tango: {remote: origin, strategy: native, includeNewDependencyTargets: true}}
+`)
+		_, err := loadProfilesConfig(path)
+		require.ErrorContains(t, err, "defaults: tango.includeNewDependencyTargets can only be enabled in a queue analyzer override")
+	})
+	t.Run("rejects opt-in on an inherited Git provider", func(t *testing.T) {
+		path := writeProfiles(t, connection+`
+defaults:
+  changeProvider:
+    type: git
+    git: {remoteUrl: file:///srv/git/x.git, target: main, repoPath: /var/repos/x}
+queues:
+  - name: git-demo`+analyzer+"        includeNewDependencyTargets: true\n")
+		_, err := loadProfilesConfig(path)
+		require.ErrorContains(t, err, `queue "git-demo": tango.includeNewDependencyTargets requires the github change provider`)
+	})
+}
+
 func TestLoadProfilesConfig_GitChangeProvider(t *testing.T) {
 	t.Run("defaults what it can and keeps what is given", func(t *testing.T) {
 		path := writeProfiles(t, `

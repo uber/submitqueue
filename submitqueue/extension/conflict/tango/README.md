@@ -4,7 +4,7 @@ A `conflict.Analyzer` that decides whether two batches conflict by comparing the
 
 ## Signatures
 
-A batch's signature is the sorted set of its affected targets, each as a 64-bit ID (the first 8 bytes of the SHA-256 of the target label) with its distance from the nearest directly changed source. It is created once, when the batch is first analyzed, and never recomputed: asking Tango again later would use a newer base and could give a different answer. A signature is durable in the signature store, and a byte-bounded in-memory cache in front of it can be dropped at any time at the cost of store reads.
+A batch's signature is a sorted set of build targets, each as a 64-bit ID (the first 8 bytes of the SHA-256 of the target label) with its distance from the nearest directly changed source. It covers the affected targets and, when enabled, newly added dependency destinations. It is created once, when the batch is first analyzed, and never recomputed: asking Tango again later would use a newer base and could give a different answer. A signature is durable in the signature store, and a byte-bounded in-memory cache in front of it can be dropped at any time at the cost of store reads.
 
 ## Behaviour
 
@@ -27,7 +27,11 @@ The analyzer records its metrics under a `tango_conflict` sub-scope of `Params.M
 
 ## Limits
 
-Each signature is computed against trunk at its own analysis time, without the other in-flight batches applied. If one batch adds a dependency on a target that another batch changes, no overlap is reported, the same kind of miss that path overlap has. Adding the destination of each new dependency edge to the signature would close it.
+Each signature is computed against trunk at its own analysis time, without the other in-flight batches applied. By default, if one batch adds a dependency on a target that another batch changes, their signatures can miss the conflict.
+
+An opt-in adds direct dependency destinations from `NEW` targets and direct dependency additions from `CHANGED` targets. A destination not otherwise affected contributes distance zero; an affected target retains its reported distance. The rule does not inherit dependencies from other batches, and the larger signatures can report more conflicts.
+
+The opt-in requires a Tango producer that supplies both revisions' direct dependencies and labels for their destinations. Verify that contract with a real producer, not the fake used by the local demo. Drain the queue's in-flight batches before enabling or disabling the rule so signatures recorded under different settings do not overlap.
 
 ## Injected pieces
 
@@ -35,7 +39,8 @@ The analyzer owns no connection. A deployment supplies the Tango client adapter,
 
 ## Reference orchestrator
 
-A queue selects this analyzer with `analyzer: {type: tango, tango: {remote, strategy}}`. `remote` must equal the repository remote Tango is configured with, and `strategy` is required and is `unset`, `shell` or `native`. The top-level `tango` block sets `address`, the Tango gRPC endpoint, and `signatureCacheBytes`, the size of the one signature cache every queue shares. Two limits apply:
+A queue selects this analyzer with `analyzer: {type: tango, tango: {remote, strategy}}`. `remote` must equal the repository remote Tango is configured with, and `strategy` is required and is `unset`, `shell` or `native`. The top-level `tango` block sets `address`, the Tango gRPC endpoint, and `signatureCacheBytes`, the size of the one signature cache every queue shares.
 
-- The queue must use the git change provider, because the base revision is read from its clone. GitHub-backed queues are not supported until a base revision can be read from the GitHub API.
-- Tango's native strategy resolves changes only from canonical `github://` URIs, while the git change provider emits `git://` URIs, so `native` does not work on a git-provider queue.
+Real Tango requires the GitHub change provider: it accepts canonical `github://` change URIs regardless of graph strategy. Set `owner`, `repo`, and `branch` under `analyzer.tango.github` to identify the base branch, which the orchestrator reads with the change provider's GitHub API credentials. The local Git demo uses a fake Tango server that accepts `git://` URIs.
+
+`includeNewDependencyTargets` defaults to off and may be enabled only inside the Tango analyzer settings of an explicit GitHub queue override, not in the default profile or on the local Git demo.

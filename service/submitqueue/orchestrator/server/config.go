@@ -276,6 +276,9 @@ type tangoAnalyzerConfig struct {
 	// GitHub names the branch whose tip is the base revision. Required with
 	// the github change provider, which keeps no clone to read it from.
 	GitHub *tangoGitHubConfig `yaml:"github"`
+	// IncludeNewDependencyTargets adds destinations of new direct edges.
+	// Only explicit GitHub queue overrides may enable it.
+	IncludeNewDependencyTargets bool `yaml:"includeNewDependencyTargets"`
 }
 
 // tangoGitHubConfig locates a queue's target branch on GitHub.
@@ -422,11 +425,27 @@ func (c profilesConfig) usesTango() bool {
 	return false
 }
 
-// validateTango rejects a tango analyzer without the process-level setup it
-// needs. The defaults count as a queue, since queues without an override
-// inherit them.
+// validateTango checks process settings and the new-edge rule for resolved
+// Tango profiles.
 func (c profilesConfig) validateTango() error {
-	if !c.usesTango() {
+	usesTango := false
+	for _, p := range c.namedProfiles() {
+		analyzer := p.profile.Analyzer
+		if analyzer.Type != analyzerTypeTango {
+			continue
+		}
+		usesTango = true
+		if !analyzer.Tango.IncludeNewDependencyTargets {
+			continue
+		}
+		if p.where == "defaults" {
+			return fmt.Errorf("%s: tango.includeNewDependencyTargets can only be enabled in a queue analyzer override", p.where)
+		}
+		if p.profile.ChangeProvider.Type != changeProviderTypeGitHub {
+			return fmt.Errorf("%s: tango.includeNewDependencyTargets requires the github change provider", p.where)
+		}
+	}
+	if !usesTango {
 		return nil
 	}
 	if c.Tango.Address == "" {
@@ -685,6 +704,9 @@ func (b *buildRunnerConfig) normalizeAndValidate(where string) error {
 func (a *analyzerConfig) normalizeAndValidate(where string) error {
 	if a.Type == "" {
 		a.Type = analyzerTypeAll
+	}
+	if a.Type != analyzerTypeTango && a.Tango != nil && a.Tango.IncludeNewDependencyTargets {
+		return fmt.Errorf("%s: tango.includeNewDependencyTargets requires the tango analyzer", where)
 	}
 	switch a.Type {
 	case analyzerTypeAll, analyzerTypeNone:

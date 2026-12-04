@@ -67,14 +67,27 @@ func Dial(address string) (*Connection, error) {
 	}, nil
 }
 
+// ClientOption configures an adapter made from a shared connection.
+type ClientOption func(*Config)
+
+// WithNewDependencyTargets includes newly added direct dependencies. Enable
+// only for producers that supply both lists for changed existing targets.
+func WithNewDependencyTargets(enabled bool) ClientOption {
+	return func(config *Config) { config.IncludeNewDependencyTargets = enabled }
+}
+
 // ChangedTargetsClient returns an adapter for the repository Tango knows as
 // remote. The strategy must be unset, shell or native.
-func (c *Connection) ChangedTargetsClient(remote, strategy string) (tango.ChangedTargetsClient, error) {
+func (c *Connection) ChangedTargetsClient(remote, strategy string, options ...ClientOption) (tango.ChangedTargetsClient, error) {
 	computation, ok := strategies[strategy]
 	if !ok {
 		return nil, fmt.Errorf("unknown Tango computation strategy %q", strategy)
 	}
-	return New(c.client, Config{Remote: remote, Strategy: computation}), nil
+	config := Config{Remote: remote, Strategy: computation}
+	for _, option := range options {
+		option(&config)
+	}
+	return New(c.client, config), nil
 }
 
 // Close stops the connection.

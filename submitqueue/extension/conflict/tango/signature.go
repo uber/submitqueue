@@ -23,13 +23,13 @@ import (
 	"slices"
 )
 
-// LabelDistance is one affected target: its label exactly as Tango reported it
-// and its distance from the nearest directly changed source.
+// LabelDistance identifies a target included in the batch's signature.
 type LabelDistance struct {
 	// Label is the target label, unmodified from Tango's response.
 	Label string
 
-	// Distance is 0 for a target a change touches directly and grows by one for each dependency edge away from one.
+	// Distance counts reverse edges from the nearest directly changed source.
+	// A destination included only for a new dependency edge has distance 0.
 	Distance int32
 }
 

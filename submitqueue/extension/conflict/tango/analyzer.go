@@ -47,7 +47,7 @@ type Params struct {
 	// Cache holds recently used signatures and may be shared across queues.
 	Cache *SignatureCache
 
-	// Client returns the targets a set of changes affects.
+	// Client returns the targets to include in a batch's signature.
 	Client ChangedTargetsClient
 
 	// BaseRevisions returns the commit a new batch is analyzed against.
@@ -92,7 +92,6 @@ func (a *analyzer) Analyze(ctx context.Context, batch entity.Batch, inFlight []e
 	}
 
 	// TODO(tango): read the in-flight signatures concurrently with a bound.
-	// New dependency edges are not in the signatures yet; see the TODO in signNewBatch.
 	for _, other := range inFlight {
 		theirs, found, cached, err := a.recordedSignature(ctx, other.Queue, other.ID)
 		if err != nil {
@@ -160,7 +159,6 @@ func (a *analyzer) signNewBatch(ctx context.Context, batch entity.Batch, tags []
 	}
 
 	// TODO(tango): record the labels in the target dictionary before creating the signature.
-	// TODO(tango): add the destination of each new dependency edge to the signature, the RFC's known gap. The adapter must return direct dependencies first.
 	targets, _ := toSignatureTargets(affected)
 	coremetrics.NamedHistogram(a.metricsScope, "signature", "targets", signatureTargetBuckets, tags...).RecordValue(float64(len(targets)))
 	signature = TargetSignature{
