@@ -32,3 +32,12 @@ message FixRequest {
     // id is the opaque runner-assigned build identifier.
     string id = 1;
 }
+
+// FixTrack identifies a persisted executor report whose status should be checked.
+message FixTrack {
+    option (uber.base.messagequeue.topic_keys) = "fixtrack";
+
+    string queue_name = 1;
+    string executor_id = 2;
+    string fix_id = 3;
+}

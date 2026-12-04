@@ -10,6 +10,7 @@ go_library(
         "list_open_issues_mock.go",
         "project_issues_mock.go",
         "project_status_mock.go",
+        "record_fix_report_mock.go",
         "request_history_mock.go",
     ],
     importpath = "github.com/uber/submitqueue/stovepipe/controller/mock",
