@@ -25,6 +25,7 @@ export interface HistoryEvent {
       | { case: "projectFactsRecorded"; value: { projectFactCount: bigint; brokenProjectFactCount: bigint } }
       | { case: "buildAnalysisCompleted"; value: { buildId: string; issueCount: bigint } }
       | { case: "issuesReconciled"; value: { buildId: string; closureMode: string } }
+      | { case: "fixAvailable"; value: { executorId: string; fixId: string; changeUrl: string; reused: boolean } }
       | { case: "fixSubmitted" | "fixSubmissionSkipped" | "fixSubmissionAbandoned"; value: {
           buildId: string; taskId: string; unitId: string; executorId: string; fixId: string; reason: string;
         } }

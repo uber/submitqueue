@@ -48,25 +48,27 @@ const (
 )
 
 type controllerMocks struct {
-	history        map[string]entity.RequestLog
-	historyFailure *error
-	materializer   requestlog.Materializer
-	builds         *storagemock.MockBuildStore
-	requests       *storagemock.MockRequestStore
-	ctrl           *gomock.Controller
-	stores         *storagemock.MockFactory
-	store          *storagemock.MockStorage
-	issues         *storagemock.MockIssueStateStore
-	observations   *storagemock.MockBuildIssueStore
-	executors      *fixermock.MockFactory
-	executor       *fixermock.MockRepairExecutor
-	repairs        map[entity.OpenIssue]map[string]entity.IssueRepair
-	results        *storagemock.MockIssueRepairStore
-	repairFailure  *error
-	updateFailure  *error
-	hookAttempts   *[]entityqueue.Message
-	hookFailure    *error
-	readFailure    *error
+	history             map[string]entity.RequestLog
+	associationAttempts *int
+	associationFailure  *error
+	historyFailure      *error
+	materializer        requestlog.Materializer
+	builds              *storagemock.MockBuildStore
+	requests            *storagemock.MockRequestStore
+	ctrl                *gomock.Controller
+	stores              *storagemock.MockFactory
+	store               *storagemock.MockStorage
+	issues              *storagemock.MockIssueStateStore
+	observations        *storagemock.MockBuildIssueStore
+	executors           *fixermock.MockFactory
+	executor            *fixermock.MockRepairExecutor
+	repairs             map[entity.OpenIssue]map[string]entity.IssueRepair
+	results             *storagemock.MockIssueRepairStore
+	repairFailure       *error
+	updateFailure       *error
+	hookAttempts        *[]entityqueue.Message
+	hookFailure         *error
+	readFailure         *error
 }
 
 func newTestController(t *testing.T) (*Controller, controllerMocks) {
@@ -87,6 +89,15 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 	m.repairs = map[entity.OpenIssue]map[string]entity.IssueRepair{}
 	m.repairFailure = new(error)
 	m.results = storagemock.NewMockIssueRepairStore(ctrl)
+	availability := storagemock.NewMockFixReportStore(ctrl)
+	m.store.EXPECT().GetFixReportStore().Return(availability).AnyTimes()
+	m.associationAttempts = new(int)
+	m.associationFailure = new(error)
+	availability.EXPECT().AssociateRequest(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string, string, string) error {
+		(*m.associationAttempts)++
+		return *m.associationFailure
+	}).AnyTimes()
+	availability.EXPECT().GetTrackingState(gomock.Any(), gomock.Any(), gomock.Any()).Return(entity.FixTrackingState{}, storage.ErrNotFound).AnyTimes()
 	m.store.EXPECT().GetIssueRepairStore().Return(m.results).AnyTimes()
 	m.results.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, issue entity.OpenIssue, id string) (entity.IssueRepair, error) {
 		if result, ok := m.repairs[issue][id]; ok {
@@ -253,9 +264,11 @@ func TestProcessBuildBatchesAcrossPagesAndReplays(t *testing.T) {
 	m.executor.EXPECT().Submit(gomock.Any(), issues).Return(accepted(issues, "shared-fix"), nil)
 	require.NoError(t, c.processBuild(context.Background(), testQueue, testBuildID))
 	require.Len(t, m.repairs, 205)
+	require.Equal(t, 1, *m.associationAttempts)
 	require.NoError(t, c.processBuild(context.Background(), testQueue, testBuildID))
 	require.Len(t, m.history, 205)
 	require.Len(t, *m.hookAttempts, 410)
+	require.Equal(t, 2, *m.associationAttempts)
 	ids := map[string]bool{}
 	for _, msg := range (*m.hookAttempts)[:205] {
 		ids[msg.ID] = true
@@ -605,4 +618,19 @@ func TestFixSubmittedFailureDoesNotSuppressOtherRepairs(t *testing.T) {
 	require.Len(t, m.history, 2)
 	require.Len(t, *m.hookAttempts, 2)
 	require.NotEqual(t, (*m.hookAttempts)[0].ID, (*m.hookAttempts)[1].ID)
+}
+
+func TestAssociationFailureDoesNotSuppressAcceptedHook(t *testing.T) {
+	c, m := newTestController(t)
+	issue := testIssue()
+	m.expectIssue(issue)
+	m.executor.EXPECT().Submit(gomock.Any(), []entity.OpenIssue{issue}).Return(accepted([]entity.OpenIssue{issue}, "run"), nil)
+	*m.associationFailure = assert.AnError
+	require.ErrorIs(t, c.processBuild(t.Context(), testQueue, testBuildID), assert.AnError)
+	require.Len(t, *m.hookAttempts, 1)
+	*m.associationFailure = nil
+	require.NoError(t, c.processBuild(t.Context(), testQueue, testBuildID))
+	require.Equal(t, 2, *m.associationAttempts)
+	require.Len(t, *m.hookAttempts, 2)
+	require.Equal(t, (*m.hookAttempts)[0].ID, (*m.hookAttempts)[1].ID)
 }

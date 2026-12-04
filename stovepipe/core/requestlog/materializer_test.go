@@ -407,7 +407,7 @@ func TestRepairEventsRemainHistoryOnlyAndDeduplicate(t *testing.T) {
 	for _, event := range []entity.RequestEvent{
 		entity.RequestEventBuildAnalysisCompleted, entity.RequestEventIssuesReconciled,
 		entity.RequestEventIssueTrackingAbandoned, entity.RequestEventFixSubmitted,
-		entity.RequestEventFixSubmissionSkipped, entity.RequestEventFixSubmissionAbandoned,
+		entity.RequestEventFixAvailable, entity.RequestEventFixSubmissionSkipped, entity.RequestEventFixSubmissionAbandoned,
 	} {
 		t.Run(string(event), func(t *testing.T) {
 			m, stores, logs, _, _ := newTestMaterializer(t)

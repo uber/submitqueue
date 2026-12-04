@@ -500,7 +500,7 @@ func registerPrimaryControllers(
 	}
 	count++
 
-	if err := c.Register(fixtrack.NewController(store, repairExecutors, "stovepipe-fixtrack")); err != nil {
+	if err := c.Register(fixtrack.NewController(store, repairExecutors, materializer, "stovepipe-fixtrack")); err != nil {
 		return count, fmt.Errorf("failed to register fix tracking controller: %w", err)
 	}
 	count++
@@ -569,7 +569,7 @@ func registerDLQControllers(
 	}
 	count++
 
-	if err := c.Register(fixtrack.NewDLQController(logger, store, dlq.TopicKey(stovepipemq.TopicKeyFixTrack), "stovepipe-fixtrack-dlq")); err != nil {
+	if err := c.Register(fixtrack.NewDLQController(logger, store, materializer, dlq.TopicKey(stovepipemq.TopicKeyFixTrack), "stovepipe-fixtrack-dlq")); err != nil {
 		return count, fmt.Errorf("register fix tracking DLQ: %w", err)
 	}
 	count++

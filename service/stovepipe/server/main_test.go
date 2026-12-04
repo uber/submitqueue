@@ -273,6 +273,10 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 		ChangedAtMs: 1000, Version: 1,
 	}, nil).AnyTimes()
 	repairs := storagemock.NewMockIssueRepairStore(ctrl)
+	availability := storagemock.NewMockFixReportStore(ctrl)
+	store.EXPECT().GetFixReportStore().Return(availability).AnyTimes()
+	availability.EXPECT().AssociateRequest(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	availability.EXPECT().GetTrackingState(gomock.Any(), gomock.Any(), gomock.Any()).Return(entity.FixTrackingState{}, storage.ErrNotFound).AnyTimes()
 	store.EXPECT().GetIssueRepairStore().Return(repairs).AnyTimes()
 	var repair entity.IssueRepair
 	repairs.EXPECT().Get(gomock.Any(), gomock.Any(), "noop").DoAndReturn(func(context.Context, entity.OpenIssue, string) (entity.IssueRepair, error) {

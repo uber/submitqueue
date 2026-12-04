@@ -65,6 +65,8 @@ func TestMySQLStorage(t *testing.T) {
 		return backend.For(config.QueueName)
 	}).AnyTimes()
 
+	t.Run("FixAvailableHistory", func(t *testing.T) { testFixAvailableHistory(t, factory) })
+
 	t.Run("FixTrackingDeadLetter", func(t *testing.T) {
 		testutil.ApplySchema(t, log, db, testutil.SchemaDir("platform/extension/messagequeue/mysql/schema"))
 		testFixTrackingDeadLetter(t, db, factory)

@@ -41,6 +41,20 @@ func (m *MockFixReportStore) EXPECT() *MockFixReportStoreMockRecorder {
 	return m.recorder
 }
 
+// AssociateRequest mocks base method.
+func (m *MockFixReportStore) AssociateRequest(ctx context.Context, executorID, fixID, requestID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AssociateRequest", ctx, executorID, fixID, requestID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// AssociateRequest indicates an expected call of AssociateRequest.
+func (mr *MockFixReportStoreMockRecorder) AssociateRequest(ctx, executorID, fixID, requestID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AssociateRequest", reflect.TypeOf((*MockFixReportStore)(nil).AssociateRequest), ctx, executorID, fixID, requestID)
+}
+
 // Create mocks base method.
 func (m *MockFixReportStore) Create(arg0 context.Context, arg1 entity.FixReport) error {
 	m.ctrl.T.Helper()
@@ -83,6 +97,21 @@ func (m *MockFixReportStore) GetTrackingState(ctx context.Context, executorID, f
 func (mr *MockFixReportStoreMockRecorder) GetTrackingState(ctx, executorID, fixID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTrackingState", reflect.TypeOf((*MockFixReportStore)(nil).GetTrackingState), ctx, executorID, fixID)
+}
+
+// ListRequests mocks base method.
+func (m *MockFixReportStore) ListRequests(ctx context.Context, executorID, fixID, afterID string, limit int) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListRequests", ctx, executorID, fixID, afterID, limit)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListRequests indicates an expected call of ListRequests.
+func (mr *MockFixReportStoreMockRecorder) ListRequests(ctx, executorID, fixID, afterID, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListRequests", reflect.TypeOf((*MockFixReportStore)(nil).ListRequests), ctx, executorID, fixID, afterID, limit)
 }
 
 // UpdateTrackingState mocks base method.

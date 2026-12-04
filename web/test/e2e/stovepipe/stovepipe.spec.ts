@@ -329,6 +329,8 @@ test("shows retained history metadata, including zero values, in the details col
   await page.goto("/web%2Fpagination/request/51?view=history");
   const history = page.getByRole("table", { name: "Request history", exact: true });
   await expect(history.getByRole("columnheader", { name: "Details", exact: true })).toBeVisible();
+  const available = history.getByRole("row").filter({ has: page.getByRole("cell", { name: "Fix available", exact: true }) });
+  await expect(available.getByRole("link", { name: "https://example.org/pull/13" })).toHaveAttribute("href", "https://example.org/pull/13");
   for (const label of ["build_triggered", "build_finished", "build_analysis_abandoned", "failed"]) {
     const row = history.getByRole("row").filter({ has: page.getByRole("cell", { name: label, exact: true }) });
     await expect(row.getByRole("cell", { name: "Build ID: runner/build/51?attempt=2", exact: true })).toBeVisible();
@@ -341,7 +343,7 @@ test("shows retained history metadata, including zero values, in the details col
   const reconciled = history.getByRole("row").filter({ has: page.getByRole("cell", { name: "issues_reconciled", exact: true }) });
   await expect(reconciled.getByRole("cell").last()).toHaveText("Build ID: runner/build/51?attempt=2Closure mode: suppressed_task_wide_issue");
   for (const [event, unit, decision] of [
-    ["fix_submitted", "Unit ID: //pkg:test", "Fix ID: fix/51?attempt=2"],
+    ["Fix accepted", "Unit ID: //pkg:test", "Fix ID: fix/51?attempt=2"],
     ["fix_submission_skipped", "", "Reason: no_open_issue"],
     ["fix_submission_abandoned", "Unit ID: //pkg:test", "Reason: acceptance_unknown"],
   ]) {

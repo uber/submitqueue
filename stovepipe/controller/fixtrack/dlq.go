@@ -19,7 +19,9 @@ import (
 
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
+	"github.com/uber/submitqueue/stovepipe/core/fixhistory"
 	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	"go.uber.org/zap"
@@ -28,13 +30,14 @@ import (
 type terminalController struct {
 	logger *zap.SugaredLogger
 	stores storage.Factory
+	logs   requestlog.Materializer
 	topic  consumer.TopicKey
 	group  string
 }
 
 // NewDLQController retains terminal evidence without re-invoking the executor. The host must retry storage errors.
-func NewDLQController(logger *zap.SugaredLogger, stores storage.Factory, topic consumer.TopicKey, group string) consumer.Controller {
-	return &terminalController{logger: logger, stores: stores, topic: topic, group: group}
+func NewDLQController(logger *zap.SugaredLogger, stores storage.Factory, logs requestlog.Materializer, topic consumer.TopicKey, group string) consumer.Controller {
+	return &terminalController{logger: logger, stores: stores, logs: logs, topic: topic, group: group}
 }
 func (c *terminalController) Name() string                { return string(c.topic) }
 func (c *terminalController) TopicKey() consumer.TopicKey { return c.topic }
@@ -57,6 +60,9 @@ func (c *terminalController) Process(ctx context.Context, delivery consumer.Deli
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if err := fixhistory.ProjectAvailability(ctx, scoped, c.logs, key.QueueName, key.ExecutorId, key.FixId, progress.Availability); err != nil {
 		return err
 	}
 	if progress.State != "" && progress.State != entity.FixStatePending {
