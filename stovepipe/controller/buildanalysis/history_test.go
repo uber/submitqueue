@@ -16,12 +16,16 @@ package buildanalysis
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uber/submitqueue/platform/errs"
+	mysqlerrs "github.com/uber/submitqueue/platform/errs/mysql"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/buildissue"
@@ -189,6 +193,36 @@ func TestCompletedAnalysisHistoryRetainsConcurrentSnapshot(t *testing.T) {
 			require.NoError(t, c.Process(context.Background(), m.delivery(t)))
 			require.Len(t, m.history, 1)
 			require.Equal(t, retained, m.history[retained.ID])
+		})
+	}
+}
+
+func TestCompletedAnalysisHistoryClassifiesUncertainWrite(t *testing.T) {
+	processor := errs.NewClassifierProcessor(mysqlerrs.Classifier)
+	for _, tt := range []struct {
+		name          string
+		reloadErr     error
+		wantCause     error
+		wantRetryable bool
+	}{
+		{"transient reload failure", sql.ErrConnDone, sql.ErrConnDone, true},
+		{"permanent reload failure", sql.ErrTxDone, sql.ErrTxDone, false},
+		{"confirmed missing uses write failure", storage.ErrNotFound, driver.ErrBadConn, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, m := newTestController(t)
+			*m.historyFailure = driver.ErrBadConn
+			logID := "event/build_analysis_completed/" + testBuildID
+			gomock.InOrder(
+				m.historyStore.EXPECT().Get(gomock.Any(), m.request.ID, logID).Return(entity.RequestLog{}, storage.ErrNotFound),
+				m.historyStore.EXPECT().Get(gomock.Any(), m.request.ID, logID).Return(entity.RequestLog{}, tt.reloadErr),
+				m.historyRead,
+			)
+			m.expectPass(entity.BuildStatusFailed, nil, nil)
+
+			err := processor.Process(c.Process(context.Background(), m.delivery(t)))
+			require.ErrorIs(t, err, tt.wantCause)
+			require.Equal(t, tt.wantRetryable, errs.IsRetryable(err))
 		})
 	}
 }
