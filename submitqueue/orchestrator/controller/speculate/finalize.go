@@ -220,7 +220,7 @@ func (c *Controller) finalizeCancellations(ctx context.Context, snap *snapshot, 
 		// read folded that in — so a path still reading as unstopped really is.
 		if exists && !allPathsStopped(set) {
 			metrics.NamedCounter(c.metricsScope, opName, "cancel_awaiting_paths", 1, metrics.TagsFromContext(ctx)...)
-			c.logger.Infow("cancelling batch; waiting for its builds to stop",
+			c.logger.Debugw("cancelling batch; waiting for its builds to stop",
 				"batch_id", batch.ID,
 				"queue", batch.Queue,
 			)
@@ -271,7 +271,11 @@ func (c *Controller) commitOutcome(ctx context.Context, snap *snapshot, batch en
 	// Attributed here rather than at each leaf: this is the one place that
 	// knows which batch the whole commit is for, and the finalize loop runs it
 	// over every decided batch in the queue — rarely the one on the message.
-	landed, err := c.applyOutcome(ctx, snap.store, batch, decision, snap.isTrigger(batch.ID))
+	var concludeMeta map[string]string
+	if decision == outcomeFail {
+		concludeMeta = speculationFailureMetadata(snap.pathSets[batch.ID], *snap)
+	}
+	landed, err := c.applyOutcome(ctx, snap.store, batch, decision, snap.isTrigger(batch.ID), concludeMeta)
 	if err != nil {
 		return landed, c.attributed(ctx, err, entity.BatchSubject(batch.ID))
 	}
@@ -310,7 +314,9 @@ func (c *Controller) recordOutcome(snap *snapshot, batchID string, decision outc
 // consumer can act on an outcome a lost compare-and-swap refused to write. The
 // cost is a dispatch that fails on a batch finalize no longer walks, which the
 // recovery message and Process's self-heal exist to repair.
-func (c *Controller) applyOutcome(ctx context.Context, store orchstorage.Storage, batch entity.Batch, decision outcome, isTriggerBatch bool) (bool, error) {
+//
+// concludeMeta is the failure a failed batch carries to conclude.
+func (c *Controller) applyOutcome(ctx context.Context, store orchstorage.Storage, batch entity.Batch, decision outcome, isTriggerBatch bool, concludeMeta map[string]string) (bool, error) {
 	var state entity.BatchState
 
 	switch decision {
@@ -346,7 +352,7 @@ func (c *Controller) applyOutcome(ctx context.Context, store orchstorage.Storage
 	}
 
 	metrics.NamedCounter(c.metricsScope, opName, "outcome", 1, metrics.TagsFromContext(ctx, metrics.NewTag("outcome", string(decision)))...)
-	c.logger.Infow("batch outcome",
+	c.logger.Debugw("batch outcome",
 		"batch_id", batch.ID,
 		"queue", batch.Queue,
 		"outcome", string(decision),
@@ -363,10 +369,7 @@ func (c *Controller) applyOutcome(ctx context.Context, store orchstorage.Storage
 		// A failed batch carries its reason to conclude on the message, so the
 		// requests' terminal log records why speculation could not land it.
 		// Cancellation carries none — the cancel path owns that reason.
-		var concludeMeta map[string]string
-		if decision == outcomeFail {
-			concludeMeta = map[string]string{topickey.MetadataKeyFailureReason: "no speculation path could pass; every viable build failed or was cancelled"}
-		}
+		//
 		// Named for the run that decided it, so a redelivery re-deriving the
 		// same outcome does not conclude the batch twice, and so it stays
 		// distinct from the conclude landsignal sends for a landed batch.
@@ -378,6 +381,38 @@ func (c *Controller) applyOutcome(ctx context.Context, store orchstorage.Storage
 		}
 	}
 	return true, nil
+}
+
+// speculationFailureMetadata is the conclude metadata of a head with no viable
+// future. A live path whose build failed makes it the change's build failure.
+// When every live path was cancelled instead, by the CI provider or anyone but
+// SubmitQueue, nothing showed the change broken, so it fails as an internal
+// error the author can resubmit. hasNoViableFuture needs a live path, so the
+// last case is a guard that claims neither.
+func speculationFailureMetadata(set entity.SpeculationPathSet, snap snapshot) map[string]string {
+	cancelled := false
+	for _, entry := range set.Paths {
+		if assumptionBroken(entry.Path, snap) {
+			continue
+		}
+		switch entry.Status {
+		case entity.SpeculationPathStatusFailed:
+			return failureMetadata("no speculation path could pass; every viable build failed or was cancelled", entity.FailureCategoryBuildFailed)
+		case entity.SpeculationPathStatusCancelled:
+			cancelled = true
+		}
+	}
+	if cancelled {
+		return failureMetadata("no speculation path could pass; every viable build was cancelled", entity.FailureCategoryInternalError)
+	}
+	return failureMetadata("no speculation path could pass", entity.FailureCategoryInternalError)
+}
+
+func failureMetadata(reason string, category entity.FailureCategory) map[string]string {
+	return map[string]string{
+		topickey.MetadataKeyFailureReason:   reason,
+		topickey.MetadataKeyFailureCategory: string(category),
+	}
 }
 
 // dispatchLand reports speculation finished and hands the batch to the land

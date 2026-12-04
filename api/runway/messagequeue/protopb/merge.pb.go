@@ -95,6 +95,63 @@ func (Outcome) EnumDescriptor() ([]byte, []int) {
 	return file_merge_proto_rawDescGZIP(), []int{0}
 }
 
+// FailureKind classifies why a FAILED result failed, so a consumer can act on it
+// without parsing reason.
+type FailureKind int32
+
+const (
+	// FAILURE_KIND_UNSPECIFIED is the zero value: the failure was not classified,
+	// or the result did not fail.
+	FailureKind_FAILURE_KIND_UNSPECIFIED FailureKind = 0
+	// FAILURE_KIND_CONFLICT means the steps did not apply cleanly onto the merge
+	// target; the author has to rebase before the request can succeed.
+	FailureKind_FAILURE_KIND_CONFLICT FailureKind = 1
+	// FAILURE_KIND_INVALID_REQUEST means the request itself was malformed or
+	// unsupported, so retrying it unchanged fails the same way.
+	FailureKind_FAILURE_KIND_INVALID_REQUEST FailureKind = 2
+)
+
+// Enum value maps for FailureKind.
+var (
+	FailureKind_name = map[int32]string{
+		0: "FAILURE_KIND_UNSPECIFIED",
+		1: "FAILURE_KIND_CONFLICT",
+		2: "FAILURE_KIND_INVALID_REQUEST",
+	}
+	FailureKind_value = map[string]int32{
+		"FAILURE_KIND_UNSPECIFIED":     0,
+		"FAILURE_KIND_CONFLICT":        1,
+		"FAILURE_KIND_INVALID_REQUEST": 2,
+	}
+)
+
+func (x FailureKind) Enum() *FailureKind {
+	p := new(FailureKind)
+	*p = x
+	return p
+}
+
+func (x FailureKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FailureKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_merge_proto_enumTypes[1].Descriptor()
+}
+
+func (FailureKind) Type() protoreflect.EnumType {
+	return &file_merge_proto_enumTypes[1]
+}
+
+func (x FailureKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FailureKind.Descriptor instead.
+func (FailureKind) EnumDescriptor() ([]byte, []int) {
+	return file_merge_proto_rawDescGZIP(), []int{1}
+}
+
 // MergeStep is one step of an ordered merge: a single change applied with a
 // strategy. Runway applies the steps of a request in order on top of the merge
 // target; the ordering encodes the base-layering (earlier steps are the
@@ -381,9 +438,16 @@ type MergeResult struct {
 	Steps []*StepResult `protobuf:"bytes,4,rep,name=steps,proto3" json:"steps,omitempty"`
 	// queue_name echoes the caller-provided queue name from the request, so the
 	// consumer can route the result by queue without loading state first.
-	QueueName     string `protobuf:"bytes,5,opt,name=queue_name,json=queueName,proto3" json:"queue_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	QueueName string `protobuf:"bytes,5,opt,name=queue_name,json=queueName,proto3" json:"queue_name,omitempty"`
+	// failure_kind classifies a FAILED outcome. Unspecified on success, and when
+	// the failure was not classified.
+	FailureKind FailureKind `protobuf:"varint,6,opt,name=failure_kind,json=failureKind,proto3,enum=uber.runway.messagequeue.FailureKind" json:"failure_kind,omitempty"`
+	// conflicting_files lists the paths that did not apply cleanly, when
+	// failure_kind is FAILURE_KIND_CONFLICT and the merger could tell. Paths are
+	// relative to the repository root.
+	ConflictingFiles []string `protobuf:"bytes,7,rep,name=conflicting_files,json=conflictingFiles,proto3" json:"conflicting_files,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *MergeResult) Reset() {
@@ -451,6 +515,20 @@ func (x *MergeResult) GetQueueName() string {
 	return ""
 }
 
+func (x *MergeResult) GetFailureKind() FailureKind {
+	if x != nil {
+		return x.FailureKind
+	}
+	return FailureKind_FAILURE_KIND_UNSPECIFIED
+}
+
+func (x *MergeResult) GetConflictingFiles() []string {
+	if x != nil {
+		return x.ConflictingFiles
+	}
+	return nil
+}
+
 var File_merge_proto protoreflect.FileDescriptor
 
 const file_merge_proto_rawDesc = "" +
@@ -472,19 +550,25 @@ const file_merge_proto_rawDesc = "" +
 	"StepResult\x12\x17\n" +
 	"\astep_id\x18\x01 \x01(\tR\x06stepId\x12>\n" +
 	"\aoutputs\x18\x02 \x03(\v2$.uber.runway.messagequeue.StepOutputR\aoutputs\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xfe\x01\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xf5\x02\n" +
 	"\vMergeResult\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12;\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2!.uber.runway.messagequeue.OutcomeR\aoutcome\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12:\n" +
 	"\x05steps\x18\x04 \x03(\v2$.uber.runway.messagequeue.StepResultR\x05steps\x12\x1d\n" +
 	"\n" +
-	"queue_name\x18\x05 \x01(\tR\tqueueName:/\x8a\xb5\x18\x1bmerge-conflict-check-signal\x8a\xb5\x18\fmerge-signal*=\n" +
+	"queue_name\x18\x05 \x01(\tR\tqueueName\x12H\n" +
+	"\ffailure_kind\x18\x06 \x01(\x0e2%.uber.runway.messagequeue.FailureKindR\vfailureKind\x12+\n" +
+	"\x11conflicting_files\x18\a \x03(\tR\x10conflictingFiles:/\x8a\xb5\x18\x1bmerge-conflict-check-signal\x8a\xb5\x18\fmerge-signal*=\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tSUCCEEDED\x10\x01\x12\n" +
 	"\n" +
-	"\x06FAILED\x10\x02Bu\n" +
+	"\x06FAILED\x10\x02*h\n" +
+	"\vFailureKind\x12\x1c\n" +
+	"\x18FAILURE_KIND_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15FAILURE_KIND_CONFLICT\x10\x01\x12 \n" +
+	"\x1cFAILURE_KIND_INVALID_REQUEST\x10\x02Bu\n" +
 	"(com.uber.submitqueue.runway.messagequeueB\n" +
 	"MergeProtoP\x01Z;github.com/uber/submitqueue/api/runway/messagequeue/protopbb\x06proto3"
 
@@ -500,30 +584,32 @@ func file_merge_proto_rawDescGZIP() []byte {
 	return file_merge_proto_rawDescData
 }
 
-var file_merge_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_merge_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_merge_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_merge_proto_goTypes = []any{
 	(Outcome)(0),           // 0: uber.runway.messagequeue.Outcome
-	(*MergeStep)(nil),      // 1: uber.runway.messagequeue.MergeStep
-	(*MergeRequest)(nil),   // 2: uber.runway.messagequeue.MergeRequest
-	(*StepOutput)(nil),     // 3: uber.runway.messagequeue.StepOutput
-	(*StepResult)(nil),     // 4: uber.runway.messagequeue.StepResult
-	(*MergeResult)(nil),    // 5: uber.runway.messagequeue.MergeResult
-	(*protopb.Change)(nil), // 6: uber.base.change.Change
-	(protopb1.Strategy)(0), // 7: uber.base.mergestrategy.Strategy
+	(FailureKind)(0),       // 1: uber.runway.messagequeue.FailureKind
+	(*MergeStep)(nil),      // 2: uber.runway.messagequeue.MergeStep
+	(*MergeRequest)(nil),   // 3: uber.runway.messagequeue.MergeRequest
+	(*StepOutput)(nil),     // 4: uber.runway.messagequeue.StepOutput
+	(*StepResult)(nil),     // 5: uber.runway.messagequeue.StepResult
+	(*MergeResult)(nil),    // 6: uber.runway.messagequeue.MergeResult
+	(*protopb.Change)(nil), // 7: uber.base.change.Change
+	(protopb1.Strategy)(0), // 8: uber.base.mergestrategy.Strategy
 }
 var file_merge_proto_depIdxs = []int32{
-	6, // 0: uber.runway.messagequeue.MergeStep.change:type_name -> uber.base.change.Change
-	7, // 1: uber.runway.messagequeue.MergeStep.strategy:type_name -> uber.base.mergestrategy.Strategy
-	1, // 2: uber.runway.messagequeue.MergeRequest.steps:type_name -> uber.runway.messagequeue.MergeStep
-	3, // 3: uber.runway.messagequeue.StepResult.outputs:type_name -> uber.runway.messagequeue.StepOutput
+	7, // 0: uber.runway.messagequeue.MergeStep.change:type_name -> uber.base.change.Change
+	8, // 1: uber.runway.messagequeue.MergeStep.strategy:type_name -> uber.base.mergestrategy.Strategy
+	2, // 2: uber.runway.messagequeue.MergeRequest.steps:type_name -> uber.runway.messagequeue.MergeStep
+	4, // 3: uber.runway.messagequeue.StepResult.outputs:type_name -> uber.runway.messagequeue.StepOutput
 	0, // 4: uber.runway.messagequeue.MergeResult.outcome:type_name -> uber.runway.messagequeue.Outcome
-	4, // 5: uber.runway.messagequeue.MergeResult.steps:type_name -> uber.runway.messagequeue.StepResult
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	5, // 5: uber.runway.messagequeue.MergeResult.steps:type_name -> uber.runway.messagequeue.StepResult
+	1, // 6: uber.runway.messagequeue.MergeResult.failure_kind:type_name -> uber.runway.messagequeue.FailureKind
+	7, // [7:7] is the sub-list for method output_type
+	7, // [7:7] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_merge_proto_init() }
@@ -536,7 +622,7 @@ func file_merge_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_merge_proto_rawDesc), len(file_merge_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,

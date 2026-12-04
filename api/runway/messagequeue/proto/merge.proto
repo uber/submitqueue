@@ -106,6 +106,20 @@ enum Outcome {
     FAILED = 2;
 }
 
+// FailureKind classifies why a FAILED result failed, so a consumer can act on it
+// without parsing reason.
+enum FailureKind {
+    // FAILURE_KIND_UNSPECIFIED is the zero value: the failure was not classified,
+    // or the result did not fail.
+    FAILURE_KIND_UNSPECIFIED = 0;
+    // FAILURE_KIND_CONFLICT means the steps did not apply cleanly onto the merge
+    // target; the author has to rebase before the request can succeed.
+    FAILURE_KIND_CONFLICT = 1;
+    // FAILURE_KIND_INVALID_REQUEST means the request itself was malformed or
+    // unsupported, so retrying it unchanged fails the same way.
+    FAILURE_KIND_INVALID_REQUEST = 2;
+}
+
 // MergeResult is the payload Runway publishes to the corresponding signal queue
 // (merge-conflict-check-signal for a check, merge-signal for a merge) once a
 // request completes.
@@ -129,4 +143,11 @@ message MergeResult {
     // queue_name echoes the caller-provided queue name from the request, so the
     // consumer can route the result by queue without loading state first.
     string queue_name = 5;
+    // failure_kind classifies a FAILED outcome. Unspecified on success, and when
+    // the failure was not classified.
+    FailureKind failure_kind = 6;
+    // conflicting_files lists the paths that did not apply cleanly, when
+    // failure_kind is FAILURE_KIND_CONFLICT and the merger could tell. Paths are
+    // relative to the repository root.
+    repeated string conflicting_files = 7;
 }

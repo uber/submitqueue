@@ -48,6 +48,9 @@ const (
 	MetadataKeyBaseURI = "base_uri"
 	// MetadataKeyIssueCount records the issue count at the first retained analysis completion.
 	MetadataKeyIssueCount = "issue_count"
+	// MetadataKeyValidationComplete confirms usable outcomes for all required validation work.
+	// Missing or non-true values do not establish coverage.
+	MetadataKeyValidationComplete = "validation_complete"
 	// MetadataKeyClosureMode records whether absent issues were reconciled or why closure was suppressed.
 	MetadataKeyClosureMode = "closure_mode"
 	// MetadataKeyFixID identifies an opaque repair attempt.
@@ -84,7 +87,13 @@ func NewMaterializer(scope tally.Scope) Materializer {
 }
 
 // NewRequestStateLog constructs the occurrence representing the request's current durable state.
-func NewRequestStateLog(request entity.Request, outcomeReason entity.RequestOutcomeReason) entity.RequestLog {
+// It records the request's persisted outcome reason. fallbackReason applies only when none is
+// persisted: on a nonterminal request, or on one made terminal before reasons were persisted.
+func NewRequestStateLog(request entity.Request, fallbackReason entity.RequestOutcomeReason) entity.RequestLog {
+	outcomeReason := request.OutcomeReason
+	if outcomeReason == entity.RequestOutcomeReasonUnknown {
+		outcomeReason = fallbackReason
+	}
 	metadata := make(map[string]string)
 	switch request.BuildStrategy {
 	case entity.BuildStrategyFull:

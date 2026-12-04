@@ -58,3 +58,27 @@ func TestCompleteReadMetricsOp(t *testing.T) {
 		})
 	}
 }
+
+func TestCompleteCreateMetricsOp(t *testing.T) {
+	tests := []struct {
+		name   string
+		err    error
+		result string
+	}{
+		{name: "success", result: "success"},
+		{name: "already exists", err: fmt.Errorf("request receipt: %w", ErrAlreadyExists), result: MetricsResultAlreadyExists},
+		{name: "other error", err: fmt.Errorf("connection refused"), result: "error"},
+		{name: "not found", err: WrapNotFound(sql.ErrNoRows), result: "error"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scope := tally.NewTestScope("", nil)
+			CompleteCreateMetricsOp(metrics.Begin(scope, "create", metrics.StorageLatencyBuckets), tt.err)
+
+			histograms := scope.Snapshot().Histograms()
+			assert.Len(t, histograms, 1)
+			assert.Contains(t, histograms, "create.finish+result="+tt.result)
+		})
+	}
+}

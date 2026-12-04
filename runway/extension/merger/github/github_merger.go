@@ -225,7 +225,7 @@ func (m *githubMerger) mergeStep(ctx context.Context, step *runwaymq.MergeStep) 
 	if len(pending) > 0 {
 		top := pending[len(pending)-1]
 		method := mergeMethods[m.resolveStrategy(step)]
-		m.logger.Infow("merging github stack",
+		m.logger.Debugw("merging github stack",
 			"step_id", step.GetStepId(),
 			"top_pull", top.ref.PRNumber,
 			"pull_count", len(pending),
@@ -312,8 +312,9 @@ func (m *githubMerger) mergeStack(ctx context.Context, step *runwaymq.MergeStep,
 		return nil
 	case mergeStatusFailed:
 		// GitHub does not separate a conflict from a rule or head-moved
-		// failure here; all are terminal, and its message is the reason.
-		return fmt.Errorf("%w: step %q: GitHub failed to merge %s: %s", merger.ErrConflict, step.GetStepId(), top.ref.Label, status.Details.Message)
+		// failure here; all are terminal, none is known to be a conflict, and
+		// its message is the reason.
+		return fmt.Errorf("%w: step %q: GitHub failed to merge %s: %s", merger.ErrRejected, step.GetStepId(), top.ref.Label, status.Details.Message)
 	default:
 		return fmt.Errorf("unexpected merge status %q for %s", status.Status, top.ref.Label)
 	}
@@ -335,6 +336,9 @@ func (m *githubMerger) checkPullMergeable(ctx context.Context, step *runwaymq.Me
 		pr, err = m.client.getPull(ctx, p.ref.PRNumber)
 		if err != nil {
 			return err
+		}
+		if pr.Head.SHA != p.ref.SHA {
+			return fmt.Errorf("%w: step %q: %s head moved from %s to %s", merger.ErrInvalidRequest, step.GetStepId(), p.ref.Label, p.ref.SHA, pr.Head.SHA)
 		}
 	}
 	if !*pr.Mergeable || pr.MergeableState == mergeableStateDirty {

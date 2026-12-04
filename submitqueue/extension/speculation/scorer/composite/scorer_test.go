@@ -24,75 +24,61 @@ import (
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/scorer"
+	scorermock "github.com/uber/submitqueue/submitqueue/extension/speculation/scorer/mock"
+	"go.uber.org/mock/gomock"
 )
 
 // testCfg is the per-queue identity used by every case in this file.
 var testCfg = scorer.Config{QueueName: "test-queue"}
 
-// fixedScorer always returns a fixed score.
-type fixedScorer struct {
-	score float64
-}
-
-func (f *fixedScorer) Score(_ context.Context, _ entity.Batch, _ entity.SpeculationPathSet) (float64, error) {
-	return f.score, nil
-}
-
-// errorScorer always returns an error.
-type errorScorer struct{}
-
-func (e *errorScorer) Score(_ context.Context, _ entity.Batch, _ entity.SpeculationPathSet) (float64, error) {
-	return 0, fmt.Errorf("scorer failed")
-}
-
 func TestScorer_Score(t *testing.T) {
 	tests := []struct {
 		name    string
-		scorers map[string]scorer.Scorer
+		scorers map[string]float64
 		reduce  ReduceFunc
 		want    float64
 	}{
 		{
 			name: "min of two scorers",
-			scorers: map[string]scorer.Scorer{
-				"files": &fixedScorer{0.9},
-				"deps":  &fixedScorer{0.6},
+			scorers: map[string]float64{
+				"files": 0.9,
+				"deps":  0.6,
 			},
 			reduce: Min,
 			want:   0.6,
 		},
 		{
 			name: "max of two scorers",
-			scorers: map[string]scorer.Scorer{
-				"files": &fixedScorer{0.9},
-				"deps":  &fixedScorer{0.6},
+			scorers: map[string]float64{
+				"files": 0.9,
+				"deps":  0.6,
 			},
 			reduce: Max,
 			want:   0.9,
 		},
 		{
 			name: "avg of two scorers",
-			scorers: map[string]scorer.Scorer{
-				"files": &fixedScorer{0.9},
-				"deps":  &fixedScorer{0.6},
+			scorers: map[string]float64{
+				"files": 0.9,
+				"deps":  0.6,
 			},
 			reduce: Avg,
 			want:   0.75,
 		},
 		{
 			name: "single scorer passthrough",
-			scorers: map[string]scorer.Scorer{
-				"files": &fixedScorer{0.9},
+			scorers: map[string]float64{
+				"files": 0.9,
 			},
 			reduce: Avg,
 			want:   0.9,
 		},
 		{
 			name: "avg of three scorers",
-			scorers: map[string]scorer.Scorer{
-				"files": &fixedScorer{0.9},
-				"deps":  &fixedScorer{0.95},
-				"lines": &fixedScorer{0.85},
+			scorers: map[string]float64{
+				"files": 0.9,
+				"deps":  0.95,
+				"lines": 0.85,
 			},
 			reduce: Avg,
 			want:   0.9,
@@ -101,7 +87,14 @@ func TestScorer_Score(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := New(testCfg, tt.scorers, tt.reduce, tally.NoopScope)
+			ctrl := gomock.NewController(t)
+			children := make(map[string]scorer.Scorer, len(tt.scorers))
+			for name, score := range tt.scorers {
+				child := scorermock.NewMockScorer(ctrl)
+				child.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(score, nil).AnyTimes()
+				children[name] = child
+			}
+			s := New(testCfg, children, tt.reduce, tally.NoopScope)
 			got, err := s.Score(context.Background(), entity.Batch{}, entity.SpeculationPathSet{})
 			require.NoError(t, err)
 			assert.InDelta(t, tt.want, got, 1e-9)
@@ -110,9 +103,15 @@ func TestScorer_Score(t *testing.T) {
 }
 
 func TestScorer_Score_ChildError(t *testing.T) {
+	price := scorermock.NewMockScorer(gomock.NewController(t))
+	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.9, nil).AnyTimes()
+
+	failingPrice := scorermock.NewMockScorer(gomock.NewController(t))
+	failingPrice.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.0, fmt.Errorf("scorer failed")).AnyTimes()
+
 	s := New(testCfg, map[string]scorer.Scorer{
-		"error": &errorScorer{},
-		"files": &fixedScorer{0.9},
+		"error": failingPrice,
+		"files": price,
 	}, Min, tally.NoopScope)
 	_, err := s.Score(context.Background(), entity.Batch{}, entity.SpeculationPathSet{})
 	require.Error(t, err)
@@ -125,8 +124,11 @@ func TestNew_EmptyScorers(t *testing.T) {
 }
 
 func TestNew_NilReduce(t *testing.T) {
+	price := scorermock.NewMockScorer(gomock.NewController(t))
+	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.9, nil).AnyTimes()
+
 	assert.Panics(t, func() {
-		New(testCfg, map[string]scorer.Scorer{"files": &fixedScorer{0.9}}, nil, tally.NoopScope)
+		New(testCfg, map[string]scorer.Scorer{"files": price}, nil, tally.NoopScope)
 	})
 }
 
@@ -139,9 +141,15 @@ func TestReduceFunc_ReceivesNames(t *testing.T) {
 		return scores["files"]
 	}
 
+	dependencies := scorermock.NewMockScorer(gomock.NewController(t))
+	dependencies.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.95, nil).AnyTimes()
+
+	files := scorermock.NewMockScorer(gomock.NewController(t))
+	files.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.9, nil).AnyTimes()
+
 	s := New(testCfg, map[string]scorer.Scorer{
-		"files": &fixedScorer{0.9},
-		"deps":  &fixedScorer{0.95},
+		"files": files,
+		"deps":  dependencies,
 	}, custom, tally.NoopScope)
 	got, err := s.Score(context.Background(), entity.Batch{}, entity.SpeculationPathSet{})
 	require.NoError(t, err)

@@ -59,3 +59,11 @@ const (
 // speculate) on the conclude publish and read by conclude to stamp the request's
 // terminal log; absent on the landed and cancelled paths.
 const MetadataKeyFailureReason = "failure_reason"
+
+// MetadataKeyFailureCategory is the conclude message's metadata attribute carrying
+// a failed batch's entity.FailureCategory, set and read beside MetadataKeyFailureReason.
+const MetadataKeyFailureCategory = "failure_category"
+
+// MetadataKeyConflictingFiles is the conclude message's metadata attribute carrying
+// a merge-conflicted batch's conflicting paths, encoded by entity.JoinConflictingFiles.
+const MetadataKeyConflictingFiles = "conflicting_files"

@@ -23,25 +23,15 @@ import (
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	scfake "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/fake"
+	sourcecontrolmock "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
-	mysqlstorage "github.com/uber/submitqueue/stovepipe/extension/storage/mysql"
+	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 const queueStateTestQueue = "e2e-stovepipe/queue-state"
-
-type queueStateStorageFactory struct{ backend *mysqlstorage.Storage }
-
-func (f queueStateStorageFactory) For(cfg storage.Config) (storage.Storage, error) {
-	return f.backend.For(cfg.QueueName)
-}
-
-type queueStateSourceFactory struct{}
-
-func (queueStateSourceFactory) For(cfg sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
-	return scfake.New(cfg, []string{"git://" + cfg.QueueName + "/HEAD"}), nil
-}
 
 func (s *StovepipeE2ESuite) TestQueueStatusViaIngest() {
 	t := s.T()
@@ -62,7 +52,16 @@ func (s *StovepipeE2ESuite) TestQueueStatusViaIngest() {
 	require.Equal(t, ordinary.Enablement, initial.Enablement)
 	_, err = s.client.GetQueueStatus(s.ctx, &pb.GetQueueStatusRequest{Queue: queue, ChangeUri: "unknown"})
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
-	manager := queuestate.NewTransitionController(queueStateStorageFactory{backend: s.appStorage}, queueStateSourceFactory{}, queuelog.NewMaterializer(tally.NoopScope))
+	ctrl := gomock.NewController(t)
+	stores := storagemock.NewMockFactory(ctrl)
+	stores.EXPECT().For(gomock.Any()).DoAndReturn(func(cfg storage.Config) (storage.Storage, error) {
+		return s.appStorage.For(cfg.QueueName)
+	}).AnyTimes()
+	source := sourcecontrolmock.NewMockFactory(ctrl)
+	source.EXPECT().For(gomock.Any()).DoAndReturn(func(cfg sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
+		return scfake.New(cfg, []string{"git://" + cfg.QueueName + "/HEAD"}), nil
+	}).AnyTimes()
+	manager := queuestate.NewTransitionController(stores, source, queuelog.NewMaterializer(tally.NoopScope))
 	for _, tc := range []struct {
 		name    string
 		wire    pb.QueueEnablement

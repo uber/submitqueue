@@ -18,6 +18,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,33 +31,40 @@ import (
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	buildissuenoop "github.com/uber/submitqueue/stovepipe/extension/buildissue/noop"
+	queueconfigprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
+	queueconfigmock "github.com/uber/submitqueue/stovepipe/extension/queueconfig/mock"
+	queueconfigyaml "github.com/uber/submitqueue/stovepipe/extension/queueconfig/yaml"
+	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
 	"go.uber.org/mock/gomock"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest"
+	"go.uber.org/zap/zaptest/observer"
 )
 
-// recordingConsumer captures what the host registers instead of subscribing.
-type recordingConsumer struct {
-	controllers []consumer.Controller
+func testQueueConfigs(t *testing.T) queueconfigprovider.Store {
+	t.Helper()
+
+	configs, err := queueconfigyaml.NewStore("", []string{"monorepo/main"})
+	require.NoError(t, err)
+
+	return configs
 }
-
-func (c *recordingConsumer) Register(controller consumer.Controller) error {
-	c.controllers = append(c.controllers, controller)
-	return nil
-}
-
-func (c *recordingConsumer) Start(context.Context) error { return nil }
-
-func (c *recordingConsumer) Stop(int64) error { return nil }
 
 // registeredControllers runs the host's registration exactly as run() does and
 // returns the registry it registers against, the primary controllers, and the
 // DLQ controllers.
 func registeredControllers(t *testing.T) (consumer.TopicRegistry, []consumer.Controller, []consumer.Controller) {
+	t.Helper()
+	return registeredControllersWithConfig(t, testQueueConfigs(t))
+}
+
+func registeredControllersWithConfig(t *testing.T, configs queueconfigprovider.Store) (consumer.TopicRegistry, []consumer.Controller, []consumer.Controller) {
 	t.Helper()
 
 	registry, err := newTopicRegistry(nil, "subscriber")
@@ -64,17 +72,43 @@ func registeredControllers(t *testing.T) (consumer.TopicRegistry, []consumer.Con
 
 	logger := zaptest.NewLogger(t).Sugar()
 	store := storageFactory{}
-	primary := &recordingConsumer{}
-	deadLetter := &recordingConsumer{}
+	var primaryControllers, deadLetterControllers []consumer.Controller
+	primary := consumermock.NewMockConsumer(gomock.NewController(t))
+	primary.EXPECT().Register(gomock.Any()).DoAndReturn(func(controller consumer.Controller) error {
+		primaryControllers = append(primaryControllers, controller)
+		return nil
+	}).AnyTimes()
+	primary.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
+	primary.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
 
-	_, err = registerPrimaryControllers(primary, logger, tally.NoopScope, store, requestlog.NewMaterializer(tally.NoopScope), registry,
-		fakeSourceControlFactory{}, fakeBuildRunnerFactory{}, hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{})
+	deadLetter := consumermock.NewMockConsumer(gomock.NewController(t))
+	deadLetter.EXPECT().Register(gomock.Any()).DoAndReturn(func(controller consumer.Controller) error {
+		deadLetterControllers = append(deadLetterControllers, controller)
+		return nil
+	}).AnyTimes()
+	deadLetter.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
+	deadLetter.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
+
+	_, err = registerPrimaryControllers(
+		primary,
+		logger,
+		tally.NoopScope,
+		store,
+		requestlog.NewMaterializer(tally.NoopScope),
+		configs,
+		registry,
+		&fakeSourceControlFactory{},
+		fakeBuildRunnerFactory{},
+		hookResolver{},
+		buildissuenoop.New(),
+		noopRepairExecutorFactory{},
+	)
 	require.NoError(t, err)
 
 	_, err = registerDLQControllers(deadLetter, logger, tally.NoopScope, store, requestlog.NewMaterializer(tally.NoopScope), registry, noopRepairExecutorFactory{})
 	require.NoError(t, err)
 
-	return registry, primary.controllers, deadLetter.controllers
+	return registry, primaryControllers, deadLetterControllers
 }
 
 func topicKeys(controllers []consumer.Controller) []consumer.TopicKey {
@@ -122,8 +156,63 @@ func TestValidationStagesHaveRecovery(t *testing.T) {
 	_, primary, deadLetter := registeredControllers(t)
 	recoveryKeys := topicKeys(deadLetter)
 	for _, controller := range primary {
+		if controller.TopicKey() == stovepipemq.TopicKeyQueueHealthMetrics || controller.TopicKey() == stovepipemq.TopicKeyIssueAgeMetrics {
+			continue
+		}
 		t.Run(controller.Name(), func(t *testing.T) {
 			assert.Contains(t, recoveryKeys, dlq.TopicKey(controller.TopicKey()))
+		})
+	}
+}
+
+func TestMetricsWorkersShareRecurringTask(t *testing.T) {
+	registry, primary, _ := registeredControllers(t)
+	otherRegistry, err := newTopicRegistry(nil, "other-worker")
+	require.NoError(t, err)
+	for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyIssueAgeMetrics} {
+		t.Run(key.String(), func(t *testing.T) {
+			assert.Contains(t, topicKeys(primary), key)
+			name, ok := registry.TopicName(key)
+			require.True(t, ok)
+			assert.Equal(t, key.String(), name)
+
+			group := "stovepipe-" + key.String()
+			first, ok := registry.SubscriptionConfig(key, group)
+			require.True(t, ok)
+			second, ok := otherRegistry.SubscriptionConfig(key, group)
+			require.True(t, ok)
+			assert.Equal(t, first.ConsumerGroup, second.ConsumerGroup)
+			assert.NotEqual(t, first.SubscriberName, second.SubscriberName)
+			assert.Zero(t, first.Retry.MaxAttempts)
+			assert.False(t, first.DLQ.Enabled)
+			assert.Equal(t, 1, first.BatchSize)
+		})
+	}
+}
+
+func TestSeedPeriodicMetricsReturnsWhenQueuePublishStalls(t *testing.T) {
+	for _, topic := range []string{"queuehealthmetrics", "issueagemetrics"} {
+		t.Run(topic, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctrl := gomock.NewController(t)
+				queue := queuemock.NewMockQueue(ctrl)
+				publisher := queuemock.NewMockPublisher(ctrl)
+				calls := 1
+				if topic == "issueagemetrics" {
+					calls++
+					publisher.EXPECT().Publish(gomock.Any(), "queuehealthmetrics", gomock.Any()).Return(nil)
+				}
+				queue.EXPECT().Publisher().Return(publisher).Times(calls)
+				publisher.EXPECT().Publish(gomock.Any(), topic, gomock.Any()).
+					DoAndReturn(func(ctx context.Context, _ string, _ entityqueue.Message) error {
+						<-ctx.Done()
+						return ctx.Err()
+					})
+				registry, err := newTopicRegistry(queue, "subscriber")
+				require.NoError(t, err)
+
+				require.ErrorIs(t, seedPeriodicMetrics(context.Background(), registry, []string{"monorepo/main"}), context.DeadlineExceeded)
+			})
 		})
 	}
 }
@@ -213,13 +302,20 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := newTopicRegistry(queue, "subscriber")
 	require.NoError(t, err)
-	primary := &recordingConsumer{}
+	var primaryControllers []consumer.Controller
+	primary := consumermock.NewMockConsumer(gomock.NewController(t))
+	primary.EXPECT().Register(gomock.Any()).DoAndReturn(func(controller consumer.Controller) error {
+		primaryControllers = append(primaryControllers, controller)
+		return nil
+	}).AnyTimes()
+	primary.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
+	primary.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
 	_, err = registerPrimaryControllers(primary, zaptest.NewLogger(t).Sugar(), tally.NoopScope, stores,
-		requestlog.NewMaterializer(tally.NoopScope), registry, fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
+		requestlog.NewMaterializer(tally.NoopScope), testQueueConfigs(t), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
 		hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{})
 	require.NoError(t, err)
 	var fixController consumer.Controller
-	for _, controller := range primary.controllers {
+	for _, controller := range primaryControllers {
 		if controller.TopicKey() == stovepipemq.TopicKeyFix {
 			fixController = controller
 			break
@@ -323,4 +419,89 @@ func TestBuildAnalysisRegistration(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, cfg.DLQ.Enabled)
 	assert.Equal(t, "_dlq", cfg.DLQ.TopicSuffix)
+}
+
+func TestFakeSourceControlFactorySharesPromotionPerQueue(t *testing.T) {
+	ctx := context.Background()
+	factory := &fakeSourceControlFactory{}
+	first, err := factory.For(sourcecontrol.Config{QueueName: "repo/main"})
+	require.NoError(t, err)
+	uri, err := first.Latest(ctx)
+	require.NoError(t, err)
+	applied, err := first.Promote(ctx, uri, "")
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	second, err := factory.For(sourcecontrol.Config{QueueName: "repo/main"})
+	require.NoError(t, err)
+	current, err := second.PromotionRef(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, uri, current)
+	other, err := factory.For(sourcecontrol.Config{QueueName: "repo/release"})
+	require.NoError(t, err)
+	current, err = other.PromotionRef(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, current)
+}
+
+func TestLogEffectiveQueueConfigurations(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		listError error
+	}{
+		{"resolved settings", nil},
+		{"lookup failure is a warning", assert.AnError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			provider := queueconfigmock.NewMockStore(ctrl)
+			configs := []queueconfig.QueueConfig{
+				{Name: "ordinary", Stages: queueconfig.DefaultStages()},
+				{Name: "fast", Stages: queueconfig.DefaultStages()},
+			}
+			configs[1].Stages.BuildAnalysis.PollDelayMs = 250
+			provider.EXPECT().List(gomock.Any()).Return(configs, tt.listError)
+			core, observed := observer.New(zap.InfoLevel)
+
+			logEffectiveQueueConfigurations(context.Background(), zap.New(core), provider)
+
+			entries := observed.All()
+			if tt.listError != nil {
+				require.Len(t, entries, 1)
+				assert.Equal(t, zap.WarnLevel, entries[0].Level)
+				assert.Contains(t, entries[0].ContextMap(), "error")
+				return
+			}
+
+			require.Len(t, entries, len(configs))
+			for i, cfg := range configs {
+				assert.Equal(t, zap.InfoLevel, entries[i].Level)
+				fields := entries[i].ContextMap()
+				assert.Equal(t, cfg.Name, fields["queue"])
+				assert.Equal(t, cfg.Stages, fields["stages"])
+			}
+		})
+	}
+}
+
+func TestSeedPeriodicMetricsSchedulesBothTasksForEveryQueue(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	queue := queuemock.NewMockQueue(ctrl)
+	publisher := queuemock.NewMockPublisher(ctrl)
+	queue.EXPECT().Publisher().Return(publisher).Times(4)
+	for _, topic := range []string{"queuehealthmetrics", "issueagemetrics"} {
+		for _, tenant := range []string{"first-queue", "second-queue"} {
+			publisher.EXPECT().Publish(gomock.Any(), topic, gomock.Any()).
+				DoAndReturn(func(_ context.Context, _ string, message entityqueue.Message) error {
+					assert.Equal(t, tenant, message.Tenant)
+					assert.Equal(t, tenant, message.PartitionKey)
+					assert.Equal(t, topic, message.ID)
+					return nil
+				})
+		}
+	}
+	registry, err := newTopicRegistry(queue, "subscriber")
+	require.NoError(t, err)
+
+	require.NoError(t, seedPeriodicMetrics(context.Background(), registry, []string{"first-queue", "second-queue"}))
 }

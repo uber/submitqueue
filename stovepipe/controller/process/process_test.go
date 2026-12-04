@@ -32,10 +32,11 @@ import (
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	requestlogmock "github.com/uber/submitqueue/stovepipe/core/requestlog/mock"
 	"github.com/uber/submitqueue/stovepipe/entity"
-	queueconfigdefault "github.com/uber/submitqueue/stovepipe/extension/queueconfig/default"
+	queueconfigmock "github.com/uber/submitqueue/stovepipe/extension/queueconfig/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	sourcecontrolmock "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -68,12 +69,6 @@ type processMocks struct {
 	admissionGuard *gomock.Call
 }
 
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store storage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(storage.Config) (storage.Storage, error) { return f.store, nil }
-
 func newController(t *testing.T, ctrl *gomock.Controller) (*Controller, processMocks) {
 	t.Helper()
 	return newControllerWithScope(t, ctrl, tally.NewTestScope("test", nil))
@@ -104,12 +99,20 @@ func newControllerWithScope(t *testing.T, ctrl *gomock.Controller, scope tally.S
 	})
 	require.NoError(t, err)
 
+	configs := queueconfigmock.NewMockStore(ctrl)
+	cfg := queueconfig.QueueConfig{Name: testQueue}
+	cfg.Stages.Process = queueconfig.Process{MaxConcurrent: 1, GateWaitDelayMs: 5000}
+	configs.EXPECT().Get(gomock.Any(), gomock.Any()).Return(cfg, nil).AnyTimes()
+
+	storeFactory := storagemock.NewMockFactory(gomock.NewController(t))
+	storeFactory.EXPECT().For(gomock.Any()).Return(m.store, nil).AnyTimes()
+
 	c := NewController(
 		zap.NewNop().Sugar(),
 		scope,
-		staticStorageFactory{store: m.store},
+		storeFactory,
 		m.materializer,
-		queueconfigdefault.NewStore(),
+		configs,
 		m.sourceFactory,
 		registry,
 		stovepipemq.TopicKeyProcess,
@@ -772,6 +775,7 @@ func TestProcess(t *testing.T) {
 				}, nil)
 				updated := acceptedRequest(testOlderID)
 				updated.State = entity.RequestStateSuperseded
+				updated.OutcomeReason = entity.RequestOutcomeReasonSupersededByNewerHead
 				updateCall := m.reqStore.EXPECT().Update(gomock.Any(), updated, int32(1), int32(2)).Return(nil)
 				loggedRequest := updated
 				loggedRequest.Version = 2
@@ -791,6 +795,7 @@ func TestProcess(t *testing.T) {
 				}, nil)
 				updated := acceptedRequest(testOlderID)
 				updated.State = entity.RequestStateSuperseded
+				updated.OutcomeReason = entity.RequestOutcomeReasonSupersededByNewerHead
 				updateCall := m.reqStore.EXPECT().Update(gomock.Any(), updated, int32(1), int32(2)).Return(nil)
 				request := entity.Request{
 					ID: testOlderID, Queue: testQueue, State: entity.RequestStateSuperseded, Version: 2,
@@ -814,6 +819,7 @@ func TestProcess(t *testing.T) {
 				}, nil)
 				updated := acceptedRequest(testOlderID)
 				updated.State = entity.RequestStateSuperseded
+				updated.OutcomeReason = entity.RequestOutcomeReasonSupersededByNewerHead
 				m.reqStore.EXPECT().Update(gomock.Any(), updated, int32(1), int32(2)).Return(storage.ErrVersionMismatch)
 				reloaded := entity.Request{
 					ID: testOlderID, Queue: testQueue, State: entity.RequestStateSuperseded, Version: 2,
@@ -938,6 +944,7 @@ func TestDelayedRegistrationDoesNotAdmitAnOlderRequest(t *testing.T) {
 	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: "8", Version: 2}, nil)
 	request := acceptedRequest(testID)
 	request.State = entity.RequestStateSuperseded
+	request.OutcomeReason = entity.RequestOutcomeReasonSupersededByNewerHead
 	m.reqStore.EXPECT().Update(gomock.Any(), request, int32(1), int32(2)).Return(nil)
 	request.Version = 2
 	expectStateLog(t, m, request, entity.RequestOutcomeReasonSupersededByNewerHead)

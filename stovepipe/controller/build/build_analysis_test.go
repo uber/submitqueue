@@ -136,16 +136,19 @@ func TestBuildAnalysisPipeline(t *testing.T) {
 	detector := buildissuemock.NewMockDetector(ctrl)
 	detectorFactory.EXPECT().For(buildissue.DetectorConfig{QueueName: testQueue}).Return(detector, nil).Times(4)
 	gomock.InOrder(
-		detector.EXPECT().Detect(gomock.Any(), entity.BuildID{ID: testBuildID}).Return([]entity.BuildIssue{a}, nil),
-		detector.EXPECT().Detect(gomock.Any(), entity.BuildID{ID: testBuildID}).Return([]entity.BuildIssue{b}, nil),
-		detector.EXPECT().Detect(gomock.Any(), entity.BuildID{ID: testBuildID}).Return([]entity.BuildIssue{a, b}, nil),
-		detector.EXPECT().Detect(gomock.Any(), entity.BuildID{ID: testBuildID}).Return([]entity.BuildIssue{a, b}, nil),
+		detector.EXPECT().Detect(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(buildissue.Detection{Issues: []entity.BuildIssue{a}, ValidationComplete: true}, nil),
+		detector.EXPECT().Detect(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(buildissue.Detection{Issues: []entity.BuildIssue{b}, ValidationComplete: true}, nil),
+		detector.EXPECT().Detect(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(buildissue.Detection{Issues: []entity.BuildIssue{a, b}, ValidationComplete: true}, nil),
+		detector.EXPECT().Detect(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(buildissue.Detection{Issues: []entity.BuildIssue{a, b}, ValidationComplete: true}, nil),
 	)
 
+	storeFactory := storagemock.NewMockFactory(gomock.NewController(t))
+	storeFactory.EXPECT().For(gomock.Any()).Return(m.store, nil).AnyTimes()
+
 	analysisController := buildanalysis.NewController(zap.NewNop().Sugar(), tally.NoopScope,
-		staticStorageFactory{store: m.store}, requestlog.NewMaterializer(tally.NoopScope), detectorFactory, buildController.registry, stovepipemq.TopicKeyBuildAnalysis, "analysis")
+		storeFactory, requestlog.NewMaterializer(tally.NoopScope), detectorFactory, buildController.registry, stovepipemq.TopicKeyBuildAnalysis, "analysis")
 	statusController := buildsignal.NewController(zap.NewNop().Sugar(), tally.NoopScope,
-		staticStorageFactory{store: m.store}, m.materializer, m.runnerFactory, buildController.registry,
+		storeFactory, m.materializer, m.runnerFactory, buildController.registry,
 		stovepipemq.TopicKeyBuildSignal, "signal")
 
 	delivered := func(msg entityqueue.Message) *consumermock.MockDelivery {

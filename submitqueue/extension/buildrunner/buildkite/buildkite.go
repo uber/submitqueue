@@ -33,10 +33,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"go.uber.org/zap"
 
 	"github.com/uber/submitqueue/platform/base/change"
+	"github.com/uber/submitqueue/platform/base/change/github"
+	"github.com/uber/submitqueue/platform/base/change/phabricator"
 	platformbuildkite "github.com/uber/submitqueue/platform/buildkite"
 	"github.com/uber/submitqueue/submitqueue/core/changeset"
 	"github.com/uber/submitqueue/submitqueue/entity"
@@ -143,7 +146,7 @@ func (r *runner) Trigger(ctx context.Context, base []entity.Batch, head entity.B
 	}
 
 	req := platformbuildkite.CreateBuildRequest{
-		Message: "submitqueue speculative build",
+		Message: buildTitle(baseChanges, headChanges),
 		Env:     env,
 	}
 
@@ -152,9 +155,6 @@ func (r *runner) Trigger(ctx context.Context, base []entity.Batch, head entity.B
 		return entity.BuildID{}, fmt.Errorf("buildkite: create build: %w", err)
 	}
 
-	r.logger.Debugw("triggered Buildkite build",
-		"buildkite_number", resp.Number,
-	)
 	return entity.BuildID{ID: platformbuildkite.EncodeBuildNumber(resp.Number)}, nil
 }
 
@@ -187,9 +187,6 @@ func (r *runner) Cancel(ctx context.Context, buildID entity.BuildID) error {
 	if err := r.client.CancelBuild(ctx, number); err != nil {
 		return fmt.Errorf("buildkite: cancel build: %w", err)
 	}
-	r.logger.Debugw("cancelled Buildkite build",
-		"buildkite_number", number,
-	)
 	return nil
 }
 
@@ -200,6 +197,30 @@ func flattenURIs(changes []change.Change) []string {
 		uris = append(uris, c.URIs...)
 	}
 	return uris
+}
+
+// buildTitle lists every change the build applies, base layer first, so a
+// build can be identified in the Buildkite UI. A URI that is not a GitHub or
+// Phabricator change is shown verbatim.
+func buildTitle(base, head []change.Change) string {
+	labels := make([]string, 0, len(base)+len(head))
+	for _, uri := range append(flattenURIs(base), flattenURIs(head)...) {
+		labels = append(labels, labelForURI(uri))
+	}
+	if len(labels) == 0 {
+		return "SubmitQueue speculative build"
+	}
+	return "SubmitQueue speculative build: " + strings.Join(labels, ", ")
+}
+
+func labelForURI(uri string) string {
+	if id, err := phabricator.ParseChangeID(uri); err == nil {
+		return id.Label()
+	}
+	if id, err := github.ParseChangeID(uri); err == nil {
+		return id.Label()
+	}
+	return uri
 }
 
 // decodeMetadata recovers the caller-supplied BuildMetadata from the env vars

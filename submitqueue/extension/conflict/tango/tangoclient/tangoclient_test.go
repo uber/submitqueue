@@ -14,6 +14,8 @@
 
 package tangoclient
 
+//go:generate mockgen -destination=tango_mock_test.go -package=tangoclient github.com/uber/tango/tangopb TangoYARPCClient,TangoServiceGetChangedTargetsYARPCClient
+
 import (
 	"context"
 	"errors"
@@ -24,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
 	"github.com/uber/tango/tangopb"
+	"go.uber.org/mock/gomock"
 	"go.uber.org/yarpc"
 
 	"github.com/uber/submitqueue/submitqueue/extension/conflict/tango"
@@ -33,44 +36,9 @@ const testBaseRevision = "9f2c1d0e3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d"
 
 var errTestFailure = errors.New("dependency down")
 
-type fakeTango struct {
-	tangopb.TangoYARPCClient
-	stream  *fakeStream
-	openErr error
-	request *tangopb.GetChangedTargetsRequest
-}
-
-func (f *fakeTango) GetChangedTargets(_ context.Context, request *tangopb.GetChangedTargetsRequest, _ ...yarpc.CallOption) (tangopb.TangoServiceGetChangedTargetsYARPCClient, error) {
-	f.request = request
-	if f.openErr != nil {
-		return nil, f.openErr
-	}
-	return f.stream, nil
-}
-
-type fakeStream struct {
+type streamFixture struct {
 	responses []*tangopb.GetChangedTargetsResponse
 	endErr    error
-	closed    bool
-}
-
-func (s *fakeStream) Context() context.Context { return context.Background() }
-
-func (s *fakeStream) Recv(...yarpc.StreamOption) (*tangopb.GetChangedTargetsResponse, error) {
-	if len(s.responses) == 0 {
-		if s.endErr != nil {
-			return nil, s.endErr
-		}
-		return nil, io.EOF
-	}
-	response := s.responses[0]
-	s.responses = s.responses[1:]
-	return response, nil
-}
-
-func (s *fakeStream) CloseSend(...yarpc.StreamOption) error {
-	s.closed = true
-	return nil
 }
 
 func changedTargets(targets ...*tangopb.ChangedTarget) *tangopb.GetChangedTargetsResponse {
@@ -99,14 +67,14 @@ func target(changeType tangopb.ChangeType, oldID, newID, distance int32) *tangop
 func TestClient_ChangedTargets(t *testing.T) {
 	tests := []struct {
 		name      string
-		stream    *fakeStream
+		stream    *streamFixture
 		openErr   error
 		want      []tango.LabelDistance
 		wantError bool
 	}{
 		{
 			name: "labels targets across stream chunks",
-			stream: &fakeStream{responses: []*tangopb.GetChangedTargetsResponse{
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
 				changedTargets(target(tangopb.CHANGE_TYPE_CHANGED, 1, 1, 0), target(tangopb.CHANGE_TYPE_NEW, 0, 2, 0)),
 				changedTargets(target(tangopb.CHANGE_TYPE_CHANGED, 3, 3, 2)),
 				metadata(map[int32]string{1: "//app:lib", 2: "//app:new", 3: "//app:bin"}),
@@ -119,7 +87,7 @@ func TestClient_ChangedTargets(t *testing.T) {
 		},
 		{
 			name: "deleted target is labeled by its old ID",
-			stream: &fakeStream{responses: []*tangopb.GetChangedTargetsResponse{
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
 				changedTargets(target(tangopb.CHANGE_TYPE_DELETED, 7, 0, 0)),
 				metadata(map[int32]string{7: "//app:gone"}),
 			}},
@@ -127,12 +95,12 @@ func TestClient_ChangedTargets(t *testing.T) {
 		},
 		{
 			name:   "empty result is valid",
-			stream: &fakeStream{},
+			stream: &streamFixture{},
 			want:   []tango.LabelDistance{},
 		},
 		{
 			name: "metadata alone is an empty result",
-			stream: &fakeStream{responses: []*tangopb.GetChangedTargetsResponse{
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
 				metadata(map[int32]string{}),
 			}},
 			want: []tango.LabelDistance{},
@@ -144,7 +112,7 @@ func TestClient_ChangedTargets(t *testing.T) {
 		},
 		{
 			name: "stream error fails",
-			stream: &fakeStream{
+			stream: &streamFixture{
 				responses: []*tangopb.GetChangedTargetsResponse{changedTargets(target(tangopb.CHANGE_TYPE_NEW, 0, 1, 0))},
 				endErr:    errTestFailure,
 			},
@@ -152,14 +120,14 @@ func TestClient_ChangedTargets(t *testing.T) {
 		},
 		{
 			name: "targets without metadata fail",
-			stream: &fakeStream{responses: []*tangopb.GetChangedTargetsResponse{
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
 				changedTargets(target(tangopb.CHANGE_TYPE_NEW, 0, 1, 0)),
 			}},
 			wantError: true,
 		},
 		{
 			name: "target missing from the mapping fails",
-			stream: &fakeStream{responses: []*tangopb.GetChangedTargetsResponse{
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
 				changedTargets(target(tangopb.CHANGE_TYPE_NEW, 0, 1, 0)),
 				metadata(map[int32]string{2: "//app:other"}),
 			}},
@@ -167,7 +135,7 @@ func TestClient_ChangedTargets(t *testing.T) {
 		},
 		{
 			name: "changed target without a target fails",
-			stream: &fakeStream{responses: []*tangopb.GetChangedTargetsResponse{
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
 				changedTargets(target(tangopb.CHANGE_TYPE_NEW, 0, 0, 0)),
 				metadata(map[int32]string{}),
 			}},
@@ -176,7 +144,29 @@ func TestClient_ChangedTargets(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fake := &fakeTango{stream: tt.stream, openErr: tt.openErr}
+			ctrl := gomock.NewController(t)
+			closed := false
+			var stream tangopb.TangoServiceGetChangedTargetsYARPCClient
+			if tt.stream != nil {
+				responseStream := NewMockTangoServiceGetChangedTargetsYARPCClient(ctrl)
+				responseStream.EXPECT().Context().Return(context.Background()).AnyTimes()
+				responseStream.EXPECT().CloseSend().DoAndReturn(func(...yarpc.StreamOption) error { closed = true; return nil }).AnyTimes()
+				index := 0
+				responseStream.EXPECT().Recv().DoAndReturn(func(...yarpc.StreamOption) (*tangopb.GetChangedTargetsResponse, error) {
+					if index < len(tt.stream.responses) {
+						response := tt.stream.responses[index]
+						index++
+						return response, nil
+					}
+					if tt.stream.endErr != nil {
+						return nil, tt.stream.endErr
+					}
+					return nil, io.EOF
+				}).AnyTimes()
+				stream = responseStream
+			}
+			fake := NewMockTangoYARPCClient(ctrl)
+			fake.EXPECT().GetChangedTargets(gomock.Any(), gomock.Any()).Return(stream, tt.openErr).AnyTimes()
 			c := New(fake, Config{Remote: "org/repo", Strategy: tangopb.COMPUTATION_STRATEGY_NATIVE})
 
 			got, err := c.ChangedTargets(context.Background(), tango.ChangedTargetsRequest{
@@ -185,7 +175,7 @@ func TestClient_ChangedTargets(t *testing.T) {
 			})
 
 			if tt.stream != nil {
-				assert.True(t, tt.stream.closed)
+				assert.True(t, closed)
 			}
 			if tt.wantError {
 				require.Error(t, err)
@@ -198,7 +188,16 @@ func TestClient_ChangedTargets(t *testing.T) {
 }
 
 func TestClient_ChangedTargets_Request(t *testing.T) {
-	fake := &fakeTango{stream: &fakeStream{}}
+	ctrl := gomock.NewController(t)
+	stream := NewMockTangoServiceGetChangedTargetsYARPCClient(ctrl)
+	stream.EXPECT().Recv().Return(nil, io.EOF).AnyTimes()
+	stream.EXPECT().CloseSend().Return(nil).AnyTimes()
+	var request *tangopb.GetChangedTargetsRequest
+	fake := NewMockTangoYARPCClient(ctrl)
+	fake.EXPECT().GetChangedTargets(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, value *tangopb.GetChangedTargetsRequest, _ ...yarpc.CallOption) (tangopb.TangoServiceGetChangedTargetsYARPCClient, error) {
+		request = value
+		return stream, nil
+	}).AnyTimes()
 	c := New(fake, Config{Remote: "org/repo", Strategy: tangopb.COMPUTATION_STRATEGY_NATIVE})
 
 	_, err := c.ChangedTargets(context.Background(), tango.ChangedTargetsRequest{
@@ -221,39 +220,58 @@ func TestClient_ChangedTargets_Request(t *testing.T) {
 			Strategy: tangopb.COMPUTATION_STRATEGY_NATIVE,
 		},
 		OutputConfig: &tangopb.OutputConfig{MaxDistance: -1},
-	}, fake.request)
+	}, request)
 }
 
 func TestClient_ChangedTargets_Metrics(t *testing.T) {
 	const remote = "remote=org/repo"
 	tests := []struct {
 		name       string
-		fake       *fakeTango
+		responses  []*tangopb.GetChangedTargetsResponse
+		openErr    error
+		streamErr  error
 		wantResult string
 	}{
 		{
 			name: "a successful call",
-			fake: &fakeTango{stream: &fakeStream{responses: []*tangopb.GetChangedTargetsResponse{
+			responses: []*tangopb.GetChangedTargetsResponse{
 				changedTargets(target(tangopb.CHANGE_TYPE_CHANGED, 1, 1, 0)),
 				metadata(map[int32]string{1: "//app:lib"}),
-			}}},
+			},
 			wantResult: "success",
 		},
 		{
 			name:       "a request that cannot be opened",
-			fake:       &fakeTango{openErr: errTestFailure},
+			openErr:    errTestFailure,
 			wantResult: "error",
 		},
 		{
 			name:       "a stream that fails part-way",
-			fake:       &fakeTango{stream: &fakeStream{endErr: errTestFailure}},
+			streamErr:  errTestFailure,
 			wantResult: "error",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scope := tally.NewTestScope("", nil)
-			c := New(tt.fake, Config{Remote: "org/repo", Strategy: tangopb.COMPUTATION_STRATEGY_NATIVE, MetricsScope: scope})
+			ctrl := gomock.NewController(t)
+			stream := NewMockTangoServiceGetChangedTargetsYARPCClient(ctrl)
+			stream.EXPECT().CloseSend().Return(nil).AnyTimes()
+			index := 0
+			stream.EXPECT().Recv().DoAndReturn(func(...yarpc.StreamOption) (*tangopb.GetChangedTargetsResponse, error) {
+				if index < len(tt.responses) {
+					response := tt.responses[index]
+					index++
+					return response, nil
+				}
+				if tt.streamErr != nil {
+					return nil, tt.streamErr
+				}
+				return nil, io.EOF
+			}).AnyTimes()
+			fake := NewMockTangoYARPCClient(ctrl)
+			fake.EXPECT().GetChangedTargets(gomock.Any(), gomock.Any()).Return(stream, tt.openErr).AnyTimes()
+			c := New(fake, Config{Remote: "org/repo", Strategy: tangopb.COMPUTATION_STRATEGY_NATIVE, MetricsScope: scope})
 
 			_, _ = c.ChangedTargets(context.Background(), tango.ChangedTargetsRequest{BaseRevision: testBaseRevision})
 

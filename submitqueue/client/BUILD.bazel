@@ -35,6 +35,7 @@ go_test(
         "query_test.go",
         "tui_test.go",
         "view_test.go",
+        "watch_mock_test.go",
     ],
     embed = [":go_default_library"],
     deps = [
@@ -46,5 +47,6 @@ go_test(
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//metadata:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
+        "@org_uber_go_mock//gomock:go_default_library",
     ],
 )

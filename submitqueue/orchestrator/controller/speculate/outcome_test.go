@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
 )
 
@@ -382,6 +383,61 @@ func TestHasNoViableFuture(t *testing.T) {
 			entry := failed
 			entry.Status = status
 			assert.False(t, hasNoViableFuture(headBatch, setOf(cancelled, entry), settled))
+		})
+	}
+}
+
+func TestSpeculationFailureMetadata(t *testing.T) {
+	live := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionSucceeds)
+	broken := pathOver(entity.DependencyAssumptionFails, entity.DependencyAssumptionSucceeds)
+	settled := snapWith(entity.BatchStateSucceeded, entity.BatchStateSucceeded)
+	failed := entryFor(live, entity.SpeculationPathStatusFailed)
+	cancelled := entryFor(live, entity.SpeculationPathStatusCancelled)
+	brokenFailed := entryFor(broken, entity.SpeculationPathStatusFailed)
+
+	tests := []struct {
+		name         string
+		set          entity.SpeculationPathSet
+		wantReason   string
+		wantCategory entity.FailureCategory
+	}{
+		{
+			name:         "a live build failed",
+			set:          setOf(failed),
+			wantReason:   "no speculation path could pass; every viable build failed or was cancelled",
+			wantCategory: entity.FailureCategoryBuildFailed,
+		},
+		{
+			name:         "a live build failed and another was cancelled",
+			set:          setOf(cancelled, failed),
+			wantReason:   "no speculation path could pass; every viable build failed or was cancelled",
+			wantCategory: entity.FailureCategoryBuildFailed,
+		},
+		{
+			name:         "every live build was cancelled",
+			set:          setOf(cancelled),
+			wantReason:   "no speculation path could pass; every viable build was cancelled",
+			wantCategory: entity.FailureCategoryInternalError,
+		},
+		{
+			name:         "only a build on a broken assumption failed",
+			set:          setOf(brokenFailed, cancelled),
+			wantReason:   "no speculation path could pass; every viable build was cancelled",
+			wantCategory: entity.FailureCategoryInternalError,
+		},
+		{
+			name:         "no live path failed or was cancelled",
+			set:          setOf(brokenFailed),
+			wantReason:   "no speculation path could pass",
+			wantCategory: entity.FailureCategoryInternalError,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, map[string]string{
+				topickey.MetadataKeyFailureReason:   tt.wantReason,
+				topickey.MetadataKeyFailureCategory: string(tt.wantCategory),
+			}, speculationFailureMetadata(tt.set, settled))
 		})
 	}
 }

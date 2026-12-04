@@ -76,7 +76,9 @@ A validation remains current after a completed refresh. Its job is acknowledged 
 
 Build IDs are opaque; source order comes from Request IDs. All scans are bounded reads under leading primary-key prefixes. There is no transaction spanning progress, issue state, and history.
 
-A finalized checkpoint retains `issues_reconciled` in its Request's history before acknowledgement or replacement by a newer pass. The build ID identifies the occurrence. Metadata distinguishes normal reconciliation from cancellation or task-wide suppression of absent-issue closure. A completed nonterminal refresh adds no request-history entry. If history fails after checkpoint persistence, the next primary or recovery delivery repairs that entry before replacing the checkpoint.
+A finalized checkpoint retains `issues_reconciled` in its Request's history before acknowledgement or replacement by a newer pass. The build ID identifies the occurrence. Metadata distinguishes normal reconciliation from cancellation, task-wide failures, or incomplete validation coverage suppressing absent-issue closure. A completed nonterminal refresh adds no request-history entry. If history fails after checkpoint persistence, the next primary or recovery delivery repairs that entry before replacing the checkpoint.
+
+Closing unreported issues requires an explicit complete-validation result in the retained terminal-analysis record. Missing coverage, including older completion records, preserves existing issues while reported failures are still opened or refreshed. Tracking finalizes normally so the next validation can proceed.
 
 ## Recovery and activation
 
@@ -109,7 +111,7 @@ Pause admission and drain pre-upgrade validations, completing or explicitly aban
 
 ## Per-request issue summaries
 
-The existing issue log is the source for both queue-level lifecycle projections and request-level summaries. Opening and closing events produce New and Closed request results. A reported event records an already-open issue encountered by a later build and produces Existing; it does not change issue status, transition time, or the open-issue lookup. Each event retains its opening build reference, and the materializer loads the source build to identify the request. Request-wide completion and abandonment events remain in request history.
+The existing issue log is the source for both queue-level lifecycle projections and request-level summaries. Opening and closing events produce Opened and Closed request results. A reported event records an already-open issue encountered by a later build and produces Reported; it does not change issue status, transition time, or the open-issue lookup. Each event retains its opening build reference, and the materializer loads the source build to identify the request. Request-wide completion and abandonment events remain in request history.
 
 The cursor cannot advance until the accepted event and all its projections are durable. Retry repairs missing projections from the retained event, preserving the original timestamp and opening. A closure wins over an opening or report from the same request, with conditional writes preventing an older replay from changing it back. Recovery repairs lifecycle history and any accepted report before abandonment; merely fencing an older row does not attribute a report to the abandoned request.
 

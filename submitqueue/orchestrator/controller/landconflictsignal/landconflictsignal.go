@@ -107,21 +107,26 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		return fmt.Errorf("failed to get request %s: %w", result.Id, err)
 	}
 
-	c.logger.Infow("received landconflict signal",
+	c.logger.Debugw("received landconflict signal",
 		"request_id", request.ID,
 		"landable", result.Outcome == runwaypb.Outcome_SUCCEEDED,
 		"attempt", delivery.Attempt(),
 		"partition_key", msg.PartitionKey,
 	)
 
-	// The failed conflict check may be terminal even though its final log was never published.
+	// The failed conflict check may be terminal even though its final log was never
+	// published. A redelivered failure carries the same result, so the resend can say why.
 	if request.State == entity.RequestStateError {
-		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request)
+		if result.Outcome == runwaypb.Outcome_SUCCEEDED {
+			return corerequest.ResendTerminalRequestLog(ctx, c.registry, request, "", nil)
+		}
+		reason, metadata := failure(result)
+		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request, reason, metadata)
 	}
 
 	if entity.IsRequestStateHalted(request.State) {
 		metrics.NamedCounter(c.metricsScope, opName, "skipped_halted", 1, metrics.TagsFromContext(ctx)...)
-		c.logger.Infow("skipping landconflict signal for halted request",
+		c.logger.Debugw("skipping landconflict signal for halted request",
 			"request_id", request.ID,
 			"state", string(request.State),
 		)
@@ -130,11 +135,11 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 
 	if result.Outcome != runwaypb.Outcome_SUCCEEDED {
 		metrics.NamedCounter(c.metricsScope, opName, "not_landable", 1, metrics.TagsFromContext(ctx)...)
-		c.logger.Infow("request not landable",
+		c.logger.Debugw("request not landable",
 			"request_id", request.ID,
 			"reason", result.Reason,
 		)
-		if err := c.failRequest(ctx, store, request, result.Reason); err != nil {
+		if err := c.failRequest(ctx, store, request, result); err != nil {
 			metrics.NamedCounter(c.metricsScope, opName, "fail_errors", 1, metrics.TagsFromContext(ctx)...)
 			return fmt.Errorf("failed to fail request %s: %w", request.ID, err)
 		}
@@ -161,17 +166,19 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		return fmt.Errorf("failed to publish to batch: %w", err)
 	}
 
-	c.logger.Infow("request validated and published to batch",
-		"request_id", request.ID,
-		"topic_key", topickey.TopicKeyBatch,
-	)
-
 	return nil // Success - message will be acked
 }
 
-func (c *Controller) failRequest(ctx context.Context, store orchstorage.Storage, request entity.Request, reason string) error {
-	_, err := corerequest.TerminateRequest(ctx, store, c.registry, request.ID, entity.RequestStateError, reason, nil)
+func (c *Controller) failRequest(ctx context.Context, store orchstorage.Storage, request entity.Request, result *runwaymq.MergeResult) error {
+	reason, metadata := failure(result)
+	_, err := corerequest.TerminateRequest(ctx, store, c.registry, request.ID, entity.RequestStateError, reason, metadata)
 	return err
+}
+
+// failure is the reason and request log metadata a failed check result gives its request.
+func failure(result *runwaymq.MergeResult) (string, map[string]string) {
+	category, details := corerequest.LandFailure(result)
+	return result.Reason, entity.FailureCategoryMetadata(details, category)
 }
 
 // publishRequestID publishes a request ID to the given topic key, stamped with

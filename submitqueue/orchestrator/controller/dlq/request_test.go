@@ -39,7 +39,10 @@ func TestDLQRequestController_InterfaceAndAccessors(t *testing.T) {
 	store.EXPECT().GetQueueBatchStateStore().Return(newQueueBatchStateStore(ctrl)).AnyTimes()
 	store.EXPECT().GetRequestBatchStore().Return(noBatchAssociations(ctrl)).AnyTimes()
 
-	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store}, consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyValidate), TopicKey(topickey.TopicKeyValidate), "orchestrator-validate-dlq")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyValidate), TopicKey(topickey.TopicKeyValidate), "orchestrator-validate-dlq")
 
 	assert.Equal(t, "validate_dlq", c.Name())
 	assert.Equal(t, consumer.TopicKey("validate_dlq"), c.TopicKey())
@@ -65,7 +68,10 @@ func TestDLQRequestController_Process_LandRequestPayload(t *testing.T) {
 	store.EXPECT().GetRequestBatchStore().Return(noBatchAssociations(ctrl)).AnyTimes()
 	store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
 
-	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store}, registry, decodeLandRequestID, TopicKey(topickey.TopicKeyStart), "orchestrator-start-dlq")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, registry, decodeLandRequestID, TopicKey(topickey.TopicKeyStart), "orchestrator-start-dlq")
 
 	payload, err := sqmq.Marshal(sqmq.StartFromLandRequest(entity.LandRequest{ID: "1", Queue: "q"}))
 	require.NoError(t, err)
@@ -77,7 +83,10 @@ func TestDLQRequestController_Process_LandRequestPayload(t *testing.T) {
 func TestDLQRequestController_Process_TenantPayloadQueueMismatchAcks(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	store := orchstoragemock.NewMockStorage(ctrl)
-	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store}, consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyValidate), TopicKey(topickey.TopicKeyValidate), "orchestrator-validate-dlq")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyValidate), TopicKey(topickey.TopicKeyValidate), "orchestrator-validate-dlq")
 
 	payload, err := sqmq.MarshalID(sqmq.TopicKeyValidate, "1", "q")
 	require.NoError(t, err)
@@ -104,7 +113,10 @@ func TestDLQRequestController_Process_CancelRequestPayload(t *testing.T) {
 	store.EXPECT().GetRequestBatchStore().Return(noBatchAssociations(ctrl)).AnyTimes()
 	store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
 
-	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store}, registry, DecodeCancelRequestID, TopicKey(topickey.TopicKeyCancel), "orchestrator-cancel-dlq")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, registry, DecodeCancelRequestID, TopicKey(topickey.TopicKeyCancel), "orchestrator-cancel-dlq")
 
 	payload, err := sqmq.Marshal(sqmq.CancelFromEntity(entity.CancelRequest{ID: "7", Queue: "q", Reason: "user"}))
 	require.NoError(t, err)
@@ -125,6 +137,7 @@ func TestDLQRequestController_Process_RequestIDPayload(t *testing.T) {
 
 	registry := newTestLogRegistry(t, ctrl, 1, func(log entity.RequestLog) error {
 		assert.Equal(t, "boom", log.LastError)
+		assert.Equal(t, string(entity.FailureCategoryInternalError), log.Metadata[entity.RequestLogMetadataKeyFailureCategory])
 		return nil
 	})
 
@@ -133,7 +146,10 @@ func TestDLQRequestController_Process_RequestIDPayload(t *testing.T) {
 	store.EXPECT().GetRequestBatchStore().Return(noBatchAssociations(ctrl)).AnyTimes()
 	store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
 
-	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store}, registry, DecodeRequestID(topickey.TopicKeyBatch), TopicKey(topickey.TopicKeyBatch), "orchestrator-batch-dlq")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, registry, DecodeRequestID(topickey.TopicKeyBatch), TopicKey(topickey.TopicKeyBatch), "orchestrator-batch-dlq")
 
 	payload, err := sqmq.MarshalID(sqmq.TopicKeyBatch, "3", "q")
 	require.NoError(t, err)
@@ -155,7 +171,10 @@ func TestDLQRequestController_Process_DifferentTerminalOutcomeSkips(t *testing.T
 	store.EXPECT().GetRequestBatchStore().Return(noBatchAssociations(ctrl)).AnyTimes()
 	store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
 
-	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store}, consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyValidate), TopicKey(topickey.TopicKeyValidate), "orchestrator-validate-dlq")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyValidate), TopicKey(topickey.TopicKeyValidate), "orchestrator-validate-dlq")
 
 	payload, err := sqmq.MarshalID(sqmq.TopicKeyValidate, "1", "q")
 	require.NoError(t, err)
@@ -172,7 +191,10 @@ func TestDLQRequestController_Process_MalformedPayloadFails(t *testing.T) {
 	store.EXPECT().GetRequestBatchStore().Return(noBatchAssociations(ctrl)).AnyTimes()
 	// no store calls expected
 
-	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store}, consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyValidate), TopicKey(topickey.TopicKeyValidate), "orchestrator-validate-dlq")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyValidate), TopicKey(topickey.TopicKeyValidate), "orchestrator-validate-dlq")
 
 	delivery := newMockDelivery(ctrl, []byte("not json"))
 	err := c.Process(context.Background(), delivery)
@@ -187,7 +209,10 @@ func TestDLQRequestController_Process_EmptyIDFails(t *testing.T) {
 	store.EXPECT().GetRequestBatchStore().Return(noBatchAssociations(ctrl)).AnyTimes()
 	// no store calls expected
 
-	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store}, consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyValidate), TopicKey(topickey.TopicKeyValidate), "orchestrator-validate-dlq")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory, consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyValidate), TopicKey(topickey.TopicKeyValidate), "orchestrator-validate-dlq")
 
 	payload, err := sqmq.MarshalID(sqmq.TopicKeyValidate, "", "q")
 	require.NoError(t, err)
@@ -256,7 +281,10 @@ func TestDLQRequestController_Process_SkipsRequestOwnedByLiveBatch(t *testing.T)
 			store.EXPECT().GetBatchStore().Return(batchStore).AnyTimes()
 			store.EXPECT().GetRequestStore().Return(storagemock.NewMockRequestStore(ctrl)).AnyTimes()
 
-			c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store},
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+			c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory,
 				consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyBatch), TopicKey(topickey.TopicKeyBatch), "orchestrator-batch-dlq")
 
 			payload, err := sqmq.MarshalID(sqmq.TopicKeyBatch, "1", "q")
@@ -294,7 +322,10 @@ func TestDLQRequestController_Process_FailsWhenAssociatedBatchFailed(t *testing.
 	store.EXPECT().GetBatchStore().Return(batchStore).AnyTimes()
 	store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
 
-	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store},
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory,
 		registry, DecodeRequestID(topickey.TopicKeyBatch), TopicKey(topickey.TopicKeyBatch), "orchestrator-batch-dlq")
 
 	payload, err := sqmq.MarshalID(sqmq.TopicKeyBatch, "1", "q")
@@ -338,7 +369,10 @@ func TestDLQRequestController_Process_FailsWhenCreatingBatchNeverClaimed(t *test
 			store.EXPECT().GetBatchStore().Return(batchStore).AnyTimes()
 			store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
 
-			c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store},
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+			c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory,
 				registry, DecodeRequestID(topickey.TopicKeyBatch), TopicKey(topickey.TopicKeyBatch), "orchestrator-batch-dlq")
 
 			payload, err := sqmq.MarshalID(sqmq.TopicKeyBatch, "1", "q")
@@ -376,7 +410,10 @@ func TestDLQRequestController_Process_SkipsWhenCreatingBatchAlreadyClaimed(t *te
 	store.EXPECT().GetBatchStore().Return(batchStore).AnyTimes()
 	store.EXPECT().GetRequestStore().Return(requestStore).AnyTimes()
 
-	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), staticStorageFactory{store: store},
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	c := NewDLQRequestController(zaptest.NewLogger(t).Sugar(), testScope(), storageFactory,
 		consumer.TopicRegistry{}, DecodeRequestID(topickey.TopicKeyBatch), TopicKey(topickey.TopicKeyBatch), "orchestrator-batch-dlq")
 
 	payload, err := sqmq.MarshalID(sqmq.TopicKeyBatch, "1", "q")

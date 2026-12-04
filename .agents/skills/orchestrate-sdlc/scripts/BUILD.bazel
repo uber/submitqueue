@@ -1,0 +1,81 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+filegroup(
+    name = "control-source",
+    srcs = [
+        "pew.py",
+        "watch_control.py",
+        "worktree_control.py",
+    ],
+    visibility = [
+        "//.agents/skills/orchestrate-sdlc:__pkg__",
+        "//.claude/skills/orchestrate-sdlc:__pkg__",
+    ],
+)
+
+py_binary(
+    name = "pew",
+    srcs = [
+        "pew.py",
+        "worktree_control.py",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+    main = "pew.py",
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "pew-test",
+    size = "small",
+    srcs = [
+        "pew.py",
+        "pew_test.py",
+        "worktree_control.py",
+    ],
+    # Relative to this package, so the copy Bazel loads through the .claude/skills symlink reads its own watch.md.
+    data = ["//%s:references/watch.md" % package_name().rpartition("/")[0]],
+    imports = ["."],
+    legacy_create_init = 0,
+    main = "pew_test.py",
+)
+
+py_binary(
+    name = "watch-control",
+    srcs = ["watch_control.py"],
+    legacy_create_init = 0,
+    main = "watch_control.py",
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "watch-control-test",
+    size = "small",
+    srcs = [
+        "watch_control.py",
+        "watch_control_test.py",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+    main = "watch_control_test.py",
+)
+
+py_binary(
+    name = "worktree-control",
+    srcs = ["worktree_control.py"],
+    legacy_create_init = 0,
+    main = "worktree_control.py",
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "worktree-control-test",
+    size = "small",
+    srcs = [
+        "worktree_control.py",
+        "worktree_control_test.py",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+    main = "worktree_control_test.py",
+)

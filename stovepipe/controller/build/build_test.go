@@ -71,12 +71,6 @@ type buildMocks struct {
 	metricsScope  tally.TestScope
 }
 
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store storage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(storage.Config) (storage.Storage, error) { return f.store, nil }
-
 func newController(t *testing.T, ctrl *gomock.Controller) (*Controller, buildMocks) {
 	t.Helper()
 
@@ -107,7 +101,10 @@ func newController(t *testing.T, ctrl *gomock.Controller) (*Controller, buildMoc
 	})
 	require.NoError(t, err)
 
-	c := NewController(zap.NewNop().Sugar(), scope, staticStorageFactory{store: m.store}, m.materializer, m.runnerFactory, registry, stovepipemq.TopicKeyBuild, "stovepipe-build")
+	storeFactory := storagemock.NewMockFactory(gomock.NewController(t))
+	storeFactory.EXPECT().For(gomock.Any()).Return(m.store, nil).AnyTimes()
+
+	c := NewController(zap.NewNop().Sugar(), scope, storeFactory, m.materializer, m.runnerFactory, registry, stovepipemq.TopicKeyBuild, "stovepipe-build")
 	m.association = m.reqStore.EXPECT().Update(gomock.Any(), gomock.Cond(func(request entity.Request) bool {
 		return request.BuildID == testBuildID && request.Version == 1
 	}), int32(1), int32(2)).Return(nil).AnyTimes()

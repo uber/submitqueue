@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -30,31 +31,18 @@ import (
 	"github.com/uber/submitqueue/platform/errs"
 )
 
-type historyReaderFunc func(context.Context, string, string) ([]*pb.HistoryEvent, error)
-
-func (f historyReaderFunc) History(ctx context.Context, queue, sqid string) ([]*pb.HistoryEvent, error) {
-	return f(ctx, queue, sqid)
-}
-
-type historySourceFunc func(context.Context, *pb.GetRequestHistoryByIDRequest) (*pb.GetRequestHistoryByIDResponse, error)
-
-func (f historySourceFunc) GetRequestHistoryByID(
-	ctx context.Context, request *pb.GetRequestHistoryByIDRequest, _ ...grpc.CallOption,
-) (*pb.GetRequestHistoryByIDResponse, error) {
-	return f(ctx, request)
-}
-
 func TestPollHistoryPermanentFailures(t *testing.T) {
 	for _, code := range []codes.Code{codes.PermissionDenied, codes.Unauthenticated, codes.InvalidArgument} {
 		t.Run(code.String(), func(t *testing.T) {
 			row := &Row{SQID: "opaque/id", Status: "speculating", Trail: []string{"accepted", "speculating"}}
 			tracker := NewTracker([]*Row{row})
 			failure := status.Error(code, "read rejected")
-			reader := historyReaderFunc(func(_ context.Context, queue, sqid string) ([]*pb.HistoryEvent, error) {
+			reader := NewMockHistoryReader(gomock.NewController(t))
+			reader.EXPECT().History(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, queue, sqid string) ([]*pb.HistoryEvent, error) {
 				assert.Equal(t, "dummy-queue", queue)
 				assert.Equal(t, "opaque/id", sqid)
 				return nil, failure
-			})
+			}).AnyTimes()
 			var err error
 			captureStdout(t, func() {
 				tracker.Seal()
@@ -84,13 +72,16 @@ func TestHistoryTransientDiagnosticsPreserveRecordedError(t *testing.T) {
 		t.Run(fmt.Sprintf("%T-%v", failure, status.Code(failure)), func(t *testing.T) {
 			row := &Row{SQID: "1"}
 			tracker := NewTracker([]*Row{row})
-			reader := historyReaderFunc(func(context.Context, string, string) ([]*pb.HistoryEvent, error) {
-				return []*pb.HistoryEvent{{Status: "speculating", LastError: "build failed"}}, nil
-			})
+			events := []*pb.HistoryEvent{{Status: "speculating", LastError: "build failed"}}
+			var readErr error
+			reader := NewMockHistoryReader(gomock.NewController(t))
+			reader.EXPECT().History(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string, string) ([]*pb.HistoryEvent, error) {
+				return events, readErr
+			}).AnyTimes()
 			captureStdout(t, func() {
 				require.NoError(t, tracker.refreshHistory(context.Background(), reader, "queue", true))
 			})
-			reader = func(context.Context, string, string) ([]*pb.HistoryEvent, error) { return nil, failure }
+			events, readErr = nil, failure
 			captureStdout(t, func() {
 				require.NoError(t, tracker.refreshHistory(context.Background(), reader, "queue", true))
 				require.NoError(t, tracker.refreshHistory(context.Background(), reader, "queue", true))
@@ -99,9 +90,7 @@ func TestHistoryTransientDiagnosticsPreserveRecordedError(t *testing.T) {
 			assert.Equal(t, "speculating", row.Status)
 			assert.False(t, row.Done)
 
-			reader = func(context.Context, string, string) ([]*pb.HistoryEvent, error) {
-				return []*pb.HistoryEvent{{Status: "landed"}}, nil
-			}
+			events, readErr = []*pb.HistoryEvent{{Status: "landed"}}, nil
 			captureStdout(t, func() {
 				tracker.Seal()
 				require.NoError(t, tracker.refreshHistory(context.Background(), reader, "queue", true))
@@ -117,13 +106,14 @@ func TestHistoryTransientDiagnosticsPreserveRecordedError(t *testing.T) {
 func TestPollHistoryRetriesUntilSettled(t *testing.T) {
 	tracker := NewTracker([]*Row{{SQID: "1"}})
 	calls := 0
-	reader := historyReaderFunc(func(context.Context, string, string) ([]*pb.HistoryEvent, error) {
+	reader := NewMockHistoryReader(gomock.NewController(t))
+	reader.EXPECT().History(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string, string) ([]*pb.HistoryEvent, error) {
 		calls++
 		if calls == 1 {
 			return nil, status.Error(codes.Unavailable, "retry")
 		}
 		return []*pb.HistoryEvent{{Status: "landed"}}, nil
-	})
+	}).AnyTimes()
 	captureStdout(t, func() {
 		tracker.Seal()
 		require.NoError(t, tracker.PollHistory(context.Background(), reader, "queue"))
@@ -137,12 +127,14 @@ func TestHistoryPendingReadPreservesStatus(t *testing.T) {
 		t.Run(status.Code(failure).String(), func(t *testing.T) {
 			row := &Row{SQID: "1", Status: "speculating", Note: "build failed"}
 			tracker := NewTracker([]*Row{row})
-			unavailable := historyReaderFunc(func(context.Context, string, string) ([]*pb.HistoryEvent, error) {
+			unavailable := NewMockHistoryReader(gomock.NewController(t))
+			unavailable.EXPECT().History(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string, string) ([]*pb.HistoryEvent, error) {
 				return nil, status.Error(codes.Unavailable, "temporary")
-			})
-			pending := historyReaderFunc(func(context.Context, string, string) ([]*pb.HistoryEvent, error) {
+			}).AnyTimes()
+			pending := NewMockHistoryReader(gomock.NewController(t))
+			pending.EXPECT().History(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string, string) ([]*pb.HistoryEvent, error) {
 				return nil, failure
-			})
+			}).AnyTimes()
 			captureStdout(t, func() {
 				require.NoError(t, tracker.refreshHistory(context.Background(), unavailable, "queue", true))
 				require.NoError(t, tracker.refreshHistory(context.Background(), pending, "queue", true))
@@ -161,11 +153,12 @@ func TestPollHistoryContextCancellation(t *testing.T) {
 			defer cancel()
 			tracker := NewTracker([]*Row{{SQID: "1"}})
 			calls := 0
-			reader := historyReaderFunc(func(ctx context.Context, _, _ string) ([]*pb.HistoryEvent, error) {
+			reader := NewMockHistoryReader(gomock.NewController(t))
+			reader.EXPECT().History(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _, _ string) ([]*pb.HistoryEvent, error) {
 				calls++
 				cancel()
 				return nil, ctx.Err()
-			})
+			}).AnyTimes()
 			if !cancelDuringRead {
 				cancel()
 			}
@@ -185,9 +178,10 @@ func TestPollHistoryContextCancellation(t *testing.T) {
 func TestLegacyRefreshStillToleratesPermanentErrors(t *testing.T) {
 	row := &Row{SQID: "1", Status: "accepted", Note: "existing note"}
 	tracker := NewTracker([]*Row{row})
-	source := historySourceFunc(func(context.Context, *pb.GetRequestHistoryByIDRequest) (*pb.GetRequestHistoryByIDResponse, error) {
+	source := NewMockHistorySource(gomock.NewController(t))
+	source.EXPECT().GetRequestHistoryByID(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, *pb.GetRequestHistoryByIDRequest, ...grpc.CallOption) (*pb.GetRequestHistoryByIDResponse, error) {
 		return nil, status.Error(codes.PermissionDenied, "legacy ignored")
-	})
+	}).AnyTimes()
 	captureStdout(t, func() { tracker.refresh(context.Background(), source, "queue") })
 	assert.Equal(t, "accepted", row.Status)
 	assert.Equal(t, "existing note", row.Note)

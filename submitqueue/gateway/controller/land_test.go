@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	basehook "github.com/uber/submitqueue/api/base/hook"
 	"github.com/uber/submitqueue/platform/base/change"
 	"github.com/uber/submitqueue/platform/base/mergestrategy"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
@@ -71,26 +72,13 @@ func newTestRegistryWithNoopPublisher(t *testing.T, ctrl *gomock.Controller) con
 	return registry
 }
 
-// staticCounterFactory resolves every queue to the same counter, so tests can keep
-// setting expectations on one mock regardless of which queue the controller resolves.
-// It records the queue it was asked for.
-type staticCounterFactory struct {
-	counter counter.Counter
-	// forQueue is the queue named in the most recent For call.
-	forQueue *string
-}
-
-func (f staticCounterFactory) For(config counter.Config) (counter.Counter, error) {
-	if f.forQueue != nil {
-		*f.forQueue = config.QueueName
-	}
-	return f.counter, nil
-}
-
 // noopStorage returns stateful request storage whose writes succeed.
 func newNoopLandController(t *testing.T, ctrl *gomock.Controller, cnt counter.Counter) LandController {
 	fixture := newControllerStorageFixture(ctrl)
-	return NewLandController(zap.NewNop().Sugar(), tally.NoopScope, staticCounterFactory{counter: cnt}, fixture.newFactory(ctrl), fixture.newMaterializer(ctrl), noopQueueConfigStore(ctrl), queuepausenoop.New(), newTestRegistryWithNoopPublisher(t, ctrl))
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(cnt, nil).AnyTimes()
+
+	return NewLandController(zap.NewNop().Sugar(), tally.NoopScope, counterFactory, fixture.newFactory(ctrl), fixture.newMaterializer(ctrl), noopQueueConfigStore(ctrl), queuepausenoop.New(), newTestRegistryWithNoopPublisher(t, ctrl))
 }
 
 // noopQueueConfigStore returns a mock queueconfig.Store that always reports
@@ -174,10 +162,16 @@ func TestLand_ResolvesCounterForRequestQueue(t *testing.T) {
 		},
 	)
 	fixture := newControllerStorageFixture(ctrl)
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(config counter.Config) (counter.Counter, error) {
+		capturedQueue = config.QueueName
+		return cnt, nil
+	}).AnyTimes()
+
 	controller := NewLandController(
 		zap.NewNop().Sugar(),
 		tally.NoopScope,
-		staticCounterFactory{counter: cnt, forQueue: &capturedQueue},
+		counterFactory,
 		fixture.newFactory(ctrl),
 		fixture.newMaterializer(ctrl),
 		noopQueueConfigStore(ctrl),
@@ -311,7 +305,10 @@ func TestLand_ReturnsUnrecognizedQueueWhenStoreReportsNotFound(t *testing.T) {
 	qcs.EXPECT().Get(gomock.Any(), "missing-queue").Return(entity.QueueConfig{}, queueconfig.ErrNotFound)
 
 	fixture := newControllerStorageFixture(ctrl)
-	controller := NewLandController(zap.NewNop().Sugar(), tally.NoopScope, staticCounterFactory{counter: cnt}, fixture.newFactory(ctrl), fixture.newMaterializer(ctrl), qcs, queuepausenoop.New(), newTestRegistryWithNoopPublisher(t, ctrl))
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(cnt, nil).AnyTimes()
+
+	controller := NewLandController(zap.NewNop().Sugar(), tally.NoopScope, counterFactory, fixture.newFactory(ctrl), fixture.newMaterializer(ctrl), qcs, queuepausenoop.New(), newTestRegistryWithNoopPublisher(t, ctrl))
 	ctx := context.Background()
 
 	_, err := controller.Land(ctx, testLandRequest("missing-queue"))
@@ -334,7 +331,10 @@ func TestLand_PropagatesQueueConfigStoreError(t *testing.T) {
 	qcs.EXPECT().Get(gomock.Any(), "test-queue").Return(entity.QueueConfig{}, fmt.Errorf("config backend down"))
 
 	fixture := newControllerStorageFixture(ctrl)
-	controller := NewLandController(zap.NewNop().Sugar(), tally.NoopScope, staticCounterFactory{counter: cnt}, fixture.newFactory(ctrl), fixture.newMaterializer(ctrl), qcs, queuepausenoop.New(), newTestRegistryWithNoopPublisher(t, ctrl))
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(cnt, nil).AnyTimes()
+
+	controller := NewLandController(zap.NewNop().Sugar(), tally.NoopScope, counterFactory, fixture.newFactory(ctrl), fixture.newMaterializer(ctrl), qcs, queuepausenoop.New(), newTestRegistryWithNoopPublisher(t, ctrl))
 	ctx := context.Background()
 
 	_, err := controller.Land(ctx, testLandRequest("test-queue"))
@@ -346,7 +346,10 @@ func TestLand_PropagatesQueueConfigStoreError(t *testing.T) {
 
 func newLandControllerWithPauseStore(t *testing.T, ctrl *gomock.Controller, cnt counter.Counter, qcs *qcmock.MockStore, pauses queuepause.Store) LandController {
 	fixture := newControllerStorageFixture(ctrl)
-	return NewLandController(zap.NewNop().Sugar(), tally.NoopScope, staticCounterFactory{counter: cnt}, fixture.newFactory(ctrl), fixture.newMaterializer(ctrl), qcs, pauses, newTestRegistryWithNoopPublisher(t, ctrl))
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(cnt, nil).AnyTimes()
+
+	return NewLandController(zap.NewNop().Sugar(), tally.NoopScope, counterFactory, fixture.newFactory(ctrl), fixture.newMaterializer(ctrl), qcs, pauses, newTestRegistryWithNoopPublisher(t, ctrl))
 }
 
 func TestLand_QueuePause(t *testing.T) {
@@ -493,7 +496,10 @@ func TestLand_PublishesToQueue(t *testing.T) {
 		),
 	)
 
-	controller := NewLandController(zap.NewNop().Sugar(), tally.NoopScope, staticCounterFactory{counter: cnt}, factoryForStorage(ctrl, store), materializer, noopQueueConfigStore(ctrl), queuepausenoop.New(), registry)
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(cnt, nil).AnyTimes()
+
+	controller := NewLandController(zap.NewNop().Sugar(), tally.NoopScope, counterFactory, factoryForStorage(ctrl, store), materializer, noopQueueConfigStore(ctrl), queuepausenoop.New(), registry)
 	ctx := context.Background()
 
 	req := entity.LandRequest{
@@ -565,12 +571,48 @@ func TestLand_ReturnsErrorWhenPublishFails(t *testing.T) {
 	registry, publisher := newTestRegistry(t, ctrl)
 	publisher.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).Return(fmt.Errorf("queue unavailable"))
 
-	controller := NewLandController(zap.NewNop().Sugar(), tally.NoopScope, staticCounterFactory{counter: cnt}, factoryForStorage(ctrl, storageWithSummaryStore(ctrl, summaryStore)), newControllerStorageFixture(ctrl).newMaterializer(ctrl), noopQueueConfigStore(ctrl), queuepausenoop.New(), registry)
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(cnt, nil).AnyTimes()
+
+	controller := NewLandController(zap.NewNop().Sugar(), tally.NoopScope, counterFactory, factoryForStorage(ctrl, storageWithSummaryStore(ctrl, summaryStore)), newControllerStorageFixture(ctrl).newMaterializer(ctrl), noopQueueConfigStore(ctrl), queuepausenoop.New(), registry)
 	ctx := context.Background()
 
 	_, err := controller.Land(ctx, testLandRequest("test-queue"))
 
 	require.Error(t, err)
+}
+
+func TestLand_ReceiptHookPublishFailureLeavesTheLandIntact(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	cnt := countermock.NewMockCounter(ctrl)
+	cnt.EXPECT().Next(gomock.Any(), gomock.Any()).Return(int64(999), nil)
+	fixture := newControllerStorageFixture(ctrl)
+	publisher := queuemock.NewMockPublisher(ctrl)
+	publisher.EXPECT().Publish(gomock.Any(), "start", gomock.Any()).Return(nil)
+	publisher.EXPECT().Publish(gomock.Any(), "hook", gomock.Any()).Return(fmt.Errorf("queue unavailable"))
+	queue := queuemock.NewMockQueue(ctrl)
+	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
+	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
+		{Key: topickey.TopicKeyStart, Name: "start", Queue: queue},
+		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
+	})
+	require.NoError(t, err)
+	scope := tally.NewTestScope("", nil)
+	materializer := requestcore.NewMaterializer(fixture.newFactory(ctrl), requestcore.WithMetricsScope(scope), requestcore.WithHookPublishing(registry))
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(cnt, nil).AnyTimes()
+	controller := NewLandController(zap.NewNop().Sugar(), scope, counterFactory, fixture.newFactory(ctrl), materializer, noopQueueConfigStore(ctrl), queuepausenoop.New(), registry)
+
+	result, err := controller.Land(context.Background(), testLandRequest("test-queue"))
+
+	require.NoError(t, err)
+	assert.Equal(t, "999", result.ID)
+	assert.Equal(t, entity.RequestStatusAccepted, fixture.summaries["999"].Status)
+	counters := scope.Snapshot().Counters()
+	assert.Contains(t, counters, "request_hook.publish_errors+event_type=request.received,queue=test-queue")
+	for key := range counters {
+		assert.NotContains(t, key, "accepted_log_failure", "the accepted log was written; only the hook event was lost")
+	}
 }
 
 func TestLand_ReturnsSqidWhenAcceptedLogFailsAfterPublish(t *testing.T) {
@@ -580,10 +622,13 @@ func TestLand_ReturnsSqidWhenAcceptedLogFailsAfterPublish(t *testing.T) {
 	fixture := newControllerStorageFixture(ctrl)
 	fixture.setLogInsertError(fmt.Errorf("log unavailable"))
 
+	counterFactory := countermock.NewMockFactory(ctrl)
+	counterFactory.EXPECT().For(gomock.Any()).Return(cnt, nil).AnyTimes()
+
 	controller := NewLandController(
 		zap.NewNop().Sugar(),
 		tally.NoopScope,
-		staticCounterFactory{counter: cnt},
+		counterFactory,
 		fixture.newFactory(ctrl),
 		fixture.newMaterializer(ctrl),
 		noopQueueConfigStore(ctrl),

@@ -14,6 +14,8 @@
 
 package controller
 
+//go:generate mockgen -source=list.go -destination=mock/list_mock.go -package=mock
+
 import (
 	"context"
 	"fmt"

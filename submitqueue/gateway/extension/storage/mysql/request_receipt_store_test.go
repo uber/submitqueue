@@ -22,7 +22,9 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/go-sql-driver/mysql"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/storage"
 )
@@ -39,16 +41,21 @@ func TestRequestReceiptStoreCreate(t *testing.T) {
 	receipt := entity.RequestReceipt{Queue: "monorepo/main", ReceivedAtMs: 1000, RequestID: "request/monorepo/main/1"}
 	writeErr := errors.New("write failed")
 	for _, tt := range []struct {
-		name string
-		err  error
-		want error
+		name   string
+		err    error
+		want   error
+		result string
 	}{
-		{name: "created"},
-		{name: "duplicate", err: &mysql.MySQLError{Number: mysqlErrDuplicateEntry}, want: storage.ErrAlreadyExists},
-		{name: "write failure", err: writeErr, want: writeErr},
+		{name: "created", result: "success"},
+		{name: "duplicate", err: &mysql.MySQLError{Number: mysqlErrDuplicateEntry}, want: storage.ErrAlreadyExists, result: storage.MetricsResultAlreadyExists},
+		{name: "write failure", err: writeErr, want: writeErr, result: "error"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			mock, store := newRequestReceiptStoreTest(t)
+			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+			require.NoError(t, err)
+			t.Cleanup(func() { db.Close() })
+			scope := tally.NewTestScope("", nil)
+			store := NewRequestReceiptStore(db, scope, "monorepo/main")
 			write := mock.ExpectExec("INSERT INTO request_receipt (queue, received_at_ms, request_id) VALUES (?, ?, ?)").
 				WithArgs(receipt.Queue, receipt.ReceivedAtMs, receipt.RequestID)
 			if tt.err != nil {
@@ -56,13 +63,14 @@ func TestRequestReceiptStoreCreate(t *testing.T) {
 			} else {
 				write.WillReturnResult(sqlmock.NewResult(0, 1))
 			}
-			err := store.Create(context.Background(), receipt)
+			err = store.Create(context.Background(), receipt)
 			if tt.want != nil {
 				require.ErrorIs(t, err, tt.want)
 			} else {
 				require.NoError(t, err)
 			}
 			require.NoError(t, mock.ExpectationsWereMet())
+			assert.Contains(t, scope.Snapshot().Histograms(), "create.finish+result="+tt.result)
 		})
 	}
 }

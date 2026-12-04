@@ -124,7 +124,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		return fmt.Errorf("payload queue %q does not match queue %q of request %s", rid.Queue, request.Queue, request.ID)
 	}
 
-	c.logger.Infow("received validate event",
+	c.logger.Debugw("received validate event",
 		"request_id", request.ID,
 		"queue", request.Queue,
 		"state", string(request.State),
@@ -134,14 +134,18 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	)
 
 	// The rejection may be terminal even though its final log was never published.
+	// This delivery cannot tell why the request was rejected, so the resend has no reason.
+	// A known gap: when the rejection's own log never went out, this resend is the
+	// only one, and the request finishes with no reason or category.
+	// The orchestrator does not store the verdict.
 	if request.State == entity.RequestStateError {
-		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request)
+		return corerequest.ResendTerminalRequestLog(ctx, c.registry, request, "", nil)
 	}
 
 	// Cancellation intent halts forward progress even before the terminal outcome.
 	if entity.IsRequestStateHalted(request.State) {
 		coremetrics.NamedCounter(c.metricsScope, "process", "skipped_halted", 1, coremetrics.TagsFromContext(ctx)...)
-		c.logger.Infow("skipping validate for halted request",
+		c.logger.Debugw("skipping validate for halted request",
 			"request_id", request.ID,
 			"state", string(request.State),
 		)
@@ -171,7 +175,8 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 			"duplicate_id", dupID,
 		)
 		coremetrics.NamedCounter(c.metricsScope, "process", "duplicate_requests", 1, coremetrics.TagsFromContext(ctx)...)
-		return c.reject(ctx, store, request.ID, fmt.Sprintf("request %s is a duplicate of in-flight request %s", request.ID, dupID))
+		return c.reject(ctx, store, request.ID, fmt.Sprintf("request %s is a duplicate of in-flight request %s", request.ID, dupID), entity.FailureCategoryDuplicate,
+			map[string]string{entity.RequestLogMetadataKeyDuplicateOf: dupID})
 	}
 
 	// Fetch change metadata
@@ -186,7 +191,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		return fmt.Errorf("failed to fetch change information for request %s: %w", request.ID, err)
 	}
 
-	c.logger.Infow("fetched change information",
+	c.logger.Debugw("fetched change information",
 		"request_id", request.ID,
 		"change_count", len(changeInfos),
 		"total_files", totalFiles(changeInfos),
@@ -212,12 +217,12 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 					return fmt.Errorf("failed to validate request %s: %w", request.ID, err)
 				}
 				coremetrics.NamedCounter(c.metricsScope, "process", "custom_validation_failures", 1, coremetrics.TagsFromContext(ctx)...)
-				c.logger.Infow("custom validation rejected request",
+				c.logger.Debugw("custom validation rejected request",
 					"request_id", request.ID,
 					"queue", request.Queue,
 					"error", err.Error(),
 				)
-				return c.reject(ctx, store, request.ID, fmt.Sprintf("custom validation failed: %v", err))
+				return c.reject(ctx, store, request.ID, fmt.Sprintf("custom validation failed: %v", err), entity.FailureCategoryValidationRejected, nil)
 			}
 		}
 	}
@@ -253,11 +258,6 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		return fmt.Errorf("failed to publish to runway merge-conflict-check: %w", err)
 	}
 
-	c.logger.Infow("published merge conflict check to Runway",
-		"request_id", request.ID,
-		"topic_key", c.runwayTopicKey,
-	)
-
 	return nil // Success - message will be acked
 }
 
@@ -271,8 +271,8 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 // Only an infra failure while terminating (storage/publish) is returned as an
 // error so the delivery is retried; the request itself is never re-queued for
 // validation once rejected.
-func (c *Controller) reject(ctx context.Context, store orchstorage.Storage, requestID, reason string) error {
-	if _, err := corerequest.TerminateRequest(ctx, store, c.registry, requestID, entity.RequestStateError, reason, nil); err != nil {
+func (c *Controller) reject(ctx context.Context, store orchstorage.Storage, requestID, reason string, category entity.FailureCategory, metadata map[string]string) error {
+	if _, err := corerequest.TerminateRequest(ctx, store, c.registry, requestID, entity.RequestStateError, reason, entity.FailureCategoryMetadata(metadata, category)); err != nil {
 		coremetrics.NamedCounter(c.metricsScope, "process", "terminate_errors", 1, coremetrics.TagsFromContext(ctx)...)
 		return fmt.Errorf("failed to terminate rejected request %s: %w", requestID, err)
 	}

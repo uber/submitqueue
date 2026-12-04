@@ -282,3 +282,7 @@ func TestParseChangeID_RoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestChangeID_Label(t *testing.T) {
+	assert.Equal(t, "PR: 421171", ChangeID{PRNumber: 421171, Org: "o", Repo: "r", HeadCommitSHA: sha1Full}.Label())
+}

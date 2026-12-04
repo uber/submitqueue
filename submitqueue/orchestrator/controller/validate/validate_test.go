@@ -41,19 +41,10 @@ import (
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
 	"github.com/uber/submitqueue/submitqueue/extension/validator"
 	validatormock "github.com/uber/submitqueue/submitqueue/extension/validator/mock"
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap/zaptest"
 )
-
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
-}
 
 func TestToProtoStrategy(t *testing.T) {
 	tests := []struct {
@@ -87,26 +78,6 @@ func requestIDPayload(t *testing.T, id string) []byte {
 	return payload
 }
 
-// mockChangeProvider is a simple mock that returns test data.
-type mockChangeProvider struct{}
-
-func (m *mockChangeProvider) Get(ctx context.Context, request entity.Request) ([]entity.ChangeInfo, error) {
-	return []entity.ChangeInfo{
-		{
-			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
-			Details: entity.ChangeDetails{
-				Author: entity.Author{
-					Name:  "Test User",
-					Email: "test@example.com",
-				},
-				ChangedFiles: []entity.ChangedFile{
-					{Path: "main.go"},
-				},
-			},
-		},
-	}, nil
-}
-
 // newMockStorage creates a MockStorage with a MockRequestStore that returns the given request on Get.
 // The returned MockRequestStore is exposed so individual tests can layer additional Get expectations.
 func newMockStorage(ctrl *gomock.Controller, request entity.Request) (*orchstoragemock.MockStorage, *storagemock.MockRequestStore) {
@@ -136,14 +107,33 @@ func newTestController(
 	cs *storagemock.MockChangeStore,
 	publishErr error,
 ) *Controller {
+	controller, _ := newTestControllerWithLogs(t, ctrl, store, cs, publishErr)
+	return controller
+}
+
+// newTestControllerWithLogs is newTestController that also records every request
+// log the controller publishes.
+func newTestControllerWithLogs(
+	t *testing.T,
+	ctrl *gomock.Controller,
+	store *orchstoragemock.MockStorage,
+	cs *storagemock.MockChangeStore,
+	publishErr error,
+) (*Controller, *[]entity.RequestLog) {
 	logger := zaptest.NewLogger(t).Sugar()
 	scope := tally.NoopScope
+	var logs []entity.RequestLog
 
 	store.EXPECT().GetChangeStore().Return(cs).AnyTimes()
 
 	mockPub := queuemock.NewMockPublisher(ctrl)
 	mockPub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, topic string, msg entityqueue.Message) error {
+			if topic == "log" {
+				log, err := sqmq.UnmarshalRequestLog(msg.Payload)
+				require.NoError(t, err)
+				logs = append(logs, log)
+			}
 			return publishErr
 		},
 	).AnyTimes()
@@ -159,11 +149,28 @@ func newTestController(
 	)
 	require.NoError(t, err)
 
-	cp := &mockChangeProvider{}
+	cp := changeprovidermock.NewMockChangeProvider(ctrl)
+	cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+		{
+			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+			Details: entity.ChangeDetails{
+				Author: entity.Author{
+					Name:  "Test User",
+					Email: "test@example.com",
+				},
+				ChangedFiles: []entity.ChangedFile{
+					{Path: "main.go"},
+				},
+			},
+		},
+	}, nil).AnyTimes()
 	cpFactory := changeprovidermock.NewMockFactory(ctrl)
 	cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
 
-	return NewController(logger, scope, staticStorageFactory{store: store}, registry, cpFactory, nil, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	return NewController(logger, scope, storageFactory, registry, cpFactory, nil, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate"), &logs
 }
 
 func TestNewController(t *testing.T) {
@@ -264,9 +271,28 @@ func TestController_Process_PublishesCheckToRunway(t *testing.T) {
 	)
 	require.NoError(t, err)
 	cpFactory := changeprovidermock.NewMockFactory(ctrl)
-	cpFactory.EXPECT().For(gomock.Any()).Return(&mockChangeProvider{}, nil).AnyTimes()
+	cp := changeprovidermock.NewMockChangeProvider(ctrl)
+	cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+		{
+			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+			Details: entity.ChangeDetails{
+				Author: entity.Author{
+					Name:  "Test User",
+					Email: "test@example.com",
+				},
+				ChangedFiles: []entity.ChangedFile{
+					{Path: "main.go"},
+				},
+			},
+		},
+	}, nil).AnyTimes()
 
-	controller := NewController(logger, tally.NoopScope, staticStorageFactory{store: store}, registry, cpFactory, nil, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
+
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	controller := NewController(logger, tally.NoopScope, storageFactory, registry, cpFactory, nil, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 
 	msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 	msg.Tenant = request.Queue
@@ -406,14 +432,14 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 	)
 
 	tests := []struct {
-		name           string
-		requestURIs    []string                         // URIs on the new request; defaults to [uriA]
-		byURI          map[string][]entity.ChangeRecord // GetByURI mock returns
-		ownerLookup    map[string]entity.Request
-		ownerNotFound  map[string]bool
-		ownerErr       map[string]error
-		wantRejected   bool
-		wantUnexpected bool
+		name            string
+		requestURIs     []string                         // URIs on the new request; defaults to [uriA]
+		byURI           map[string][]entity.ChangeRecord // GetByURI mock returns
+		ownerLookup     map[string]entity.Request
+		ownerNotFound   map[string]bool
+		ownerErr        map[string]error
+		wantDuplicateOf string // the in-flight request the new one duplicates; empty when it proceeds
+		wantUnexpected  bool
 	}{
 		{
 			name:  "no overlap proceeds",
@@ -427,7 +453,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			ownerLookup: map[string]entity.Request{
 				dupRequestID: {ID: dupRequestID, Queue: queueName, State: entity.RequestStateStarted, Version: 1},
 			},
-			wantRejected: true,
+			wantDuplicateOf: dupRequestID,
 		},
 		{
 			name: "overlap with terminal owner is skipped",
@@ -455,7 +481,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			ownerLookup: map[string]entity.Request{
 				dupRequestID: {ID: dupRequestID, Queue: queueName, State: entity.RequestStateValidated, Version: 2},
 			},
-			wantRejected: true,
+			wantDuplicateOf: dupRequestID,
 		},
 		{
 			name:        "first URI's owner is terminal, second URI's owner is live",
@@ -468,7 +494,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 				terminalReqID: {ID: terminalReqID, State: entity.RequestStateError, Version: 3},
 				anotherReqID:  {ID: anotherReqID, State: entity.RequestStateProcessing, Version: 4},
 			},
-			wantRejected: true,
+			wantDuplicateOf: anotherReqID,
 		},
 		{
 			// Store doesn't exclude self; controller filters by RequestID and must not look up its own row.
@@ -488,7 +514,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			ownerLookup: map[string]entity.Request{
 				dupRequestID: {ID: dupRequestID, Queue: queueName, State: entity.RequestStateStarted, Version: 1},
 			},
-			wantRejected: true,
+			wantDuplicateOf: dupRequestID,
 		},
 		{
 			name: "owner lookup unexpected error propagates",
@@ -533,7 +559,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			for id, e := range tt.ownerErr {
 				mockReqStore.EXPECT().Get(gomock.Any(), id).Return(entity.Request{}, e)
 			}
-			if tt.wantRejected {
+			if tt.wantDuplicateOf != "" {
 				// A detected duplicate is terminated (Started → Error) rather than
 				// dead-lettered, then the delivery is acked.
 				mockReqStore.EXPECT().Update(gomock.Any(), requestWithState(request, entity.RequestStateError), int32(1), int32(2)).Return(nil)
@@ -551,7 +577,7 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			// and claims each fetched change via Create. Accept any Create.
 			cs.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
-			controller := newTestController(t, ctrl, store, cs, nil)
+			controller, logs := newTestControllerWithLogs(t, ctrl, store, cs, nil)
 
 			msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 			msg.Tenant = request.Queue
@@ -565,10 +591,14 @@ func TestController_Process_DuplicateDetection(t *testing.T) {
 			case tt.wantUnexpected:
 				require.Error(t, err)
 				assert.False(t, errs.IsUserError(err), "owner lookup failure should not be a user error")
-			case tt.wantRejected:
+			case tt.wantDuplicateOf != "":
 				// If we get an expected failure, the request is terminated, and the delivery acked (no error, no DLQ).
 				// The terminal CAS is asserted via the UpdateState expectation above.
 				require.NoError(t, err)
+				require.NotEmpty(t, *logs)
+				terminal := (*logs)[len(*logs)-1]
+				assert.Equal(t, entity.RequestStatusError, terminal.Status)
+				assert.Equal(t, tt.wantDuplicateOf, terminal.Metadata[entity.RequestLogMetadataKeyDuplicateOf])
 			default:
 				require.NoError(t, err)
 			}
@@ -674,7 +704,23 @@ func TestController_Process_CustomValidatorPasses(t *testing.T) {
 	require.NoError(t, err)
 
 	cpFactory := changeprovidermock.NewMockFactory(ctrl)
-	cpFactory.EXPECT().For(gomock.Any()).Return(&mockChangeProvider{}, nil).AnyTimes()
+	cp := changeprovidermock.NewMockChangeProvider(ctrl)
+	cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+		{
+			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+			Details: entity.ChangeDetails{
+				Author: entity.Author{
+					Name:  "Test User",
+					Email: "test@example.com",
+				},
+				ChangedFiles: []entity.ChangedFile{
+					{Path: "main.go"},
+				},
+			},
+		},
+	}, nil).AnyTimes()
+
+	cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
 
 	mockValidator := validatormock.NewMockValidator(ctrl)
 	// mockValidator returns nil - validation succeeded
@@ -684,7 +730,10 @@ func TestController_Process_CustomValidatorPasses(t *testing.T) {
 		QueueName: request.Queue,
 	}).Return(mockValidator, nil)
 
-	controller := NewController(logger, tally.NoopScope, staticStorageFactory{store: store}, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	controller := NewController(logger, tally.NoopScope, storageFactory, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 
 	msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 	msg.Tenant = request.Queue
@@ -734,7 +783,23 @@ func TestController_Process_CustomValidatorFails(t *testing.T) {
 	require.NoError(t, err)
 
 	cpFactory := changeprovidermock.NewMockFactory(ctrl)
-	cpFactory.EXPECT().For(gomock.Any()).Return(&mockChangeProvider{}, nil).AnyTimes()
+	cp := changeprovidermock.NewMockChangeProvider(ctrl)
+	cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+		{
+			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+			Details: entity.ChangeDetails{
+				Author: entity.Author{
+					Name:  "Test User",
+					Email: "test@example.com",
+				},
+				ChangedFiles: []entity.ChangedFile{
+					{Path: "main.go"},
+				},
+			},
+		},
+	}, nil).AnyTimes()
+
+	cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
 
 	mockValidator := validatormock.NewMockValidator(ctrl)
 	mockValidator.EXPECT().Validate(gomock.Any(), gomock.Any()).Return(fmt.Errorf("%w: some validation error", validator.ErrRejected))
@@ -743,7 +808,10 @@ func TestController_Process_CustomValidatorFails(t *testing.T) {
 		QueueName: request.Queue,
 	}).Return(mockValidator, nil)
 
-	controller := NewController(logger, tally.NoopScope, staticStorageFactory{store: store}, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	controller := NewController(logger, tally.NoopScope, storageFactory, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 
 	msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 	msg.Tenant = request.Queue
@@ -757,6 +825,7 @@ func TestController_Process_CustomValidatorFails(t *testing.T) {
 	assert.Equal(t, entity.RequestStatusError, gotLog.Status)
 	assert.Equal(t, int32(2), gotLog.RequestVersion)
 	assert.Contains(t, gotLog.LastError, "some validation error")
+	assert.Equal(t, string(entity.FailureCategoryValidationRejected), gotLog.Metadata[entity.RequestLogMetadataKeyFailureCategory])
 }
 
 // A validator that could not validate has said nothing about the request, so
@@ -810,13 +879,32 @@ func TestController_Process_CustomValidatorCannotValidate(t *testing.T) {
 			require.NoError(t, err)
 
 			cpFactory := changeprovidermock.NewMockFactory(ctrl)
-			cpFactory.EXPECT().For(gomock.Any()).Return(&mockChangeProvider{}, nil).AnyTimes()
+			cp := changeprovidermock.NewMockChangeProvider(ctrl)
+			cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+				{
+					URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+					Details: entity.ChangeDetails{
+						Author: entity.Author{
+							Name:  "Test User",
+							Email: "test@example.com",
+						},
+						ChangedFiles: []entity.ChangedFile{
+							{Path: "main.go"},
+						},
+					},
+				},
+			}, nil).AnyTimes()
+
+			cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
 			mockValidator := validatormock.NewMockValidator(ctrl)
 			mockValidator.EXPECT().Validate(gomock.Any(), gomock.Any()).Return(tt.err)
 			mockValidatorFactory := validatormock.NewMockFactory(ctrl)
 			mockValidatorFactory.EXPECT().For(validator.Config{QueueName: request.Queue}).Return(mockValidator, nil)
 
-			controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, staticStorageFactory{store: store}, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+			controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 			msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 			msg.Tenant = request.Queue
 			delivery := consumermock.NewMockDelivery(ctrl)
@@ -871,7 +959,23 @@ func TestController_Process_CustomValidatorFailure_TerminationPublishFails(t *te
 	require.NoError(t, err)
 
 	cpFactory := changeprovidermock.NewMockFactory(ctrl)
-	cpFactory.EXPECT().For(gomock.Any()).Return(&mockChangeProvider{}, nil).AnyTimes()
+	cp := changeprovidermock.NewMockChangeProvider(ctrl)
+	cp.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]entity.ChangeInfo{
+		{
+			URI: "github://github.example.com/org/repo/pull/123/abcdef0123456789abcdef0123456789abcdef01",
+			Details: entity.ChangeDetails{
+				Author: entity.Author{
+					Name:  "Test User",
+					Email: "test@example.com",
+				},
+				ChangedFiles: []entity.ChangedFile{
+					{Path: "main.go"},
+				},
+			},
+		},
+	}, nil).AnyTimes()
+
+	cpFactory.EXPECT().For(gomock.Any()).Return(cp, nil).AnyTimes()
 
 	mockValidator := validatormock.NewMockValidator(ctrl)
 	mockValidator.EXPECT().Validate(gomock.Any(), gomock.Any()).Return(fmt.Errorf("%w: some validation error", validator.ErrRejected))
@@ -880,7 +984,10 @@ func TestController_Process_CustomValidatorFailure_TerminationPublishFails(t *te
 		QueueName: request.Queue,
 	}).Return(mockValidator, nil)
 
-	controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, staticStorageFactory{store: store}, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory, registry, cpFactory, mockValidatorFactory, runwaymq.TopicKeyMergeConflictCheck, topickey.TopicKeyValidate, "orchestrator-validate")
 	msg := entityqueue.NewMessage(request.ID, requestIDPayload(t, request.ID), request.Queue, nil)
 	msg.Tenant = request.Queue
 	delivery := consumermock.NewMockDelivery(ctrl)
@@ -890,4 +997,44 @@ func TestController_Process_CustomValidatorFailure_TerminationPublishFails(t *te
 	err = controller.Process(context.Background(), delivery)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "failed to terminate rejected request")
+}
+
+func TestController_Reject_RecordsFailureCategory(t *testing.T) {
+	tests := []struct {
+		name     string
+		category entity.FailureCategory
+		metadata map[string]string
+	}{
+		{name: "duplicate", category: entity.FailureCategoryDuplicate, metadata: map[string]string{entity.RequestLogMetadataKeyDuplicateOf: "6"}},
+		{name: "validation rejected", category: entity.FailureCategoryValidationRejected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			request := entity.Request{ID: "7", Queue: "q", State: entity.RequestStateStarted, Version: 1}
+			requests := storagemock.NewMockRequestStore(ctrl)
+			requests.EXPECT().Get(gomock.Any(), request.ID).Return(request, nil)
+			requests.EXPECT().Update(gomock.Any(), requestWithState(request, entity.RequestStateError), int32(1), int32(2)).Return(nil)
+			store := orchstoragemock.NewMockStorage(ctrl)
+			store.EXPECT().GetRequestStore().Return(requests).AnyTimes()
+			var gotLog entity.RequestLog
+			pub := queuemock.NewMockPublisher(ctrl)
+			pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
+				log, err := sqmq.UnmarshalRequestLog(msg.Payload)
+				require.NoError(t, err)
+				gotLog = log
+				return nil
+			})
+			q := queuemock.NewMockQueue(ctrl)
+			q.EXPECT().Publisher().Return(pub).AnyTimes()
+			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: topickey.TopicKeyLog, Name: "log", Queue: q}})
+			require.NoError(t, err)
+			controller := &Controller{registry: registry, metricsScope: tally.NoopScope}
+
+			require.NoError(t, controller.reject(context.Background(), store, request.ID, "rejected", tt.category, tt.metadata))
+
+			assert.Equal(t, "rejected", gotLog.LastError)
+			assert.Equal(t, entity.FailureCategoryMetadata(tt.metadata, tt.category), gotLog.Metadata)
+		})
+	}
 }

@@ -19,8 +19,6 @@ import (
 	"fmt"
 	"testing"
 
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
@@ -31,7 +29,6 @@ import (
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
-	"github.com/uber/submitqueue/submitqueue/extension/buildrunner"
 	buildrunnermock "github.com/uber/submitqueue/submitqueue/extension/buildrunner/mock"
 	"github.com/uber/submitqueue/submitqueue/extension/storage"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
@@ -40,27 +37,12 @@ import (
 	"go.uber.org/zap/zaptest"
 )
 
-// staticStorageFactory resolves every queue to one fixed store aggregate.
-type staticStorageFactory struct{ store orchstorage.Storage }
-
-// For returns the fixed store aggregate for any queue.
-func (f staticStorageFactory) For(orchstorage.Config) (orchstorage.Storage, error) {
-	return f.store, nil
-}
-
 const (
 	headID = "test-queue/batch/head"
 	depA   = "test-queue/batch/depA"
 	depB   = "test-queue/batch/depB"
 	depC   = "test-queue/batch/depC"
 )
-
-// staticBuildRunnerFactory is a test factory that returns a fixed BuildRunner.
-type staticBuildRunnerFactory struct{ r buildrunner.BuildRunner }
-
-func (f staticBuildRunnerFactory) For(buildrunner.Config) (buildrunner.BuildRunner, error) {
-	return f.r, nil
-}
 
 func batchIDPayload(t *testing.T, id string) []byte {
 	t.Helper()
@@ -144,9 +126,15 @@ func newTestController(t *testing.T, ctrl *gomock.Controller, batch entity.Batch
 
 	runner := buildrunnermock.NewMockBuildRunner(ctrl)
 
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	runnerFactory := buildrunnermock.NewMockFactory(ctrl)
+	runnerFactory.EXPECT().For(gomock.Any()).Return(runner, nil).AnyTimes()
+
 	controller := NewController(
-		zaptest.NewLogger(t).Sugar(), tally.NoopScope, staticStorageFactory{store: store},
-		staticBuildRunnerFactory{r: runner}, registry, topickey.TopicKeyBuild, "orchestrator-build",
+		zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory,
+		runnerFactory, registry, topickey.TopicKeyBuild, "orchestrator-build",
 	)
 
 	return controller, &testDeps{

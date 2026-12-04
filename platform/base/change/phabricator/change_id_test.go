@@ -102,3 +102,7 @@ func TestParseChangeID_RoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestChangeID_Label(t *testing.T) {
+	assert.Equal(t, "DIFF: 74877839", ChangeID{RevisionID: 74877839, DiffID: 28158763}.Label())
+}

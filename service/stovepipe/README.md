@@ -25,7 +25,7 @@ Stovepipe therefore needs two MySQL databases: a **storage** database (the `queu
 `server/main.go` is the composition root and supplies the concrete extension implementations. Demo implementations must be replaced for any real deployment:
 
 - **`inMemoryCounter`** — a process-local `counter.Counter` for sequence numbers; not durable. A real deployment uses a persistent implementation (e.g. `platform/extension/counter/mysql`).
-- **`fakeSourceControlFactory`** — seeds each queue with a deterministic single-commit history so ingest resolves a stable head URI (and re-ingesting the same queue exercises the dedup path). A real deployment supplies a VCS-backed `sourcecontrol.Factory`, which is also where a queue's promotion ref is resolved. The fake has no ref to move, so a promotion locally shows up only in the record consumer's logs.
+- **`fakeSourceControlFactory`** — seeds each queue with a deterministic single-commit history so ingest resolves a stable head URI (and re-ingesting the same queue exercises the dedup path). A real deployment supplies a VCS-backed `sourcecontrol.Factory`, which is also where a queue's promotion ref is resolved. The fake factory shares one in-memory instance per queue.
 - **`noopRepairExecutorFactory`** — accepts repairs without launching work and returns `noop/<buildID>`. The fix controller stores per-item submission decisions under registration ID `noop`. A different registration ID has independent eligibility. The default no-op issue detector reports no failures, so the reference stack does not normally reach repair submission.
 
 ## Layout
@@ -49,9 +49,20 @@ The Stovepipe controllers live under [`stovepipe/controller/`](../../stovepipe/c
 |---------------------|----------|------------------------------------------|----------------------|
 | `STORAGE_MYSQL_DSN` | yes      | Storage database DSN | — |
 | `QUEUE_MYSQL_DSN`   | yes      | Queue database DSN                       | —                    |
-| `QUEUE_LOG_LEVEL`   | no       | Message-queue logger level               | `info`               |
+| `MQ_TENANTS`        | yes      | Comma-separated queue names served by this instance | — |
+| `QUEUE_LOG_LEVEL`   | no       | Message-queue logger level; can only raise the queue logger above `LOG_LEVEL`, so queue debug output needs both set to `debug` | `info`               |
+| `LOG_LEVEL`         | no       | Service log level: `debug`, `info`, `warn` or `error` | `info` |
+| `LOG_FORMAT`        | no       | Log encoding: `json` or `console`        | `json` (`console` in Docker Compose) |
 | `PORT`              | no       | gRPC listen address                      | `:8083`              |
 | `HOSTNAME`          | no       | Subscriber name for the queue consumers  | `stovepipe-<unix_ts>` |
+
+## Queue and stage configuration
+
+`MQ_TENANTS` defines the queues served by this instance. Stage settings use built-in values unless overridden through a YAML file selected with `-config`.
+
+The file supports shared settings under `stages` and optional per-queue overrides under `queues`. Omitted fields inherit shared settings or built-in values. Per-queue overrides must reference a registered queue.
+
+Configuration is validated at startup; changes require a restart. See the [configuration provider](../../stovepipe/extension/queueconfig/README.md) for details.
 
 ## Running
 

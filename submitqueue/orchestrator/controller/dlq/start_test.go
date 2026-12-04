@@ -123,7 +123,10 @@ func TestDLQStartController_ReconcilesOnlyError(t *testing.T) {
 				return nil
 			})
 			scope := tally.NewTestScope("", nil)
-			controller := NewDLQStartController(zaptest.NewLogger(t).Sugar(), scope, staticStorageFactory{store}, registry, TopicKey(topickey.TopicKeyStart), "orchestrator-dlq")
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+			controller := NewDLQStartController(zaptest.NewLogger(t).Sugar(), scope, storageFactory, registry, TopicKey(topickey.TopicKeyStart), "orchestrator-dlq")
 			payload, err := sqmq.Marshal(sqmq.StartFromLandRequest(landRequest))
 			require.NoError(t, err)
 			tenant := landRequest.Queue
@@ -155,6 +158,7 @@ func TestDLQStartController_ReconcilesOnlyError(t *testing.T) {
 				assert.Zero(t, writes)
 				assert.Zero(t, logs[0].RequestVersion)
 				assert.Equal(t, "boom", logs[0].LastError)
+				assert.Equal(t, string(entity.FailureCategoryInternalError), logs[0].Metadata[entity.RequestLogMetadataKeyFailureCategory])
 				return
 			}
 			assert.Equal(t, landRequest.Change, persisted.Change)
@@ -282,7 +286,10 @@ func TestDLQStartController_RejectsMalformedPayload(t *testing.T) {
 		t.Run(payload, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			scope := tally.NewTestScope("", nil)
-			controller := NewDLQStartController(zaptest.NewLogger(t).Sugar(), scope, staticStorageFactory{orchstoragemock.NewMockStorage(ctrl)}, consumer.TopicRegistry{}, TopicKey(topickey.TopicKeyStart), "orchestrator-dlq")
+			storageFactory := orchstoragemock.NewMockFactory(ctrl)
+			storageFactory.EXPECT().For(gomock.Any()).Return(orchstoragemock.NewMockStorage(ctrl), nil).AnyTimes()
+
+			controller := NewDLQStartController(zaptest.NewLogger(t).Sugar(), scope, storageFactory, consumer.TopicRegistry{}, TopicKey(topickey.TopicKeyStart), "orchestrator-dlq")
 			require.Error(t, controller.Process(context.Background(), newMockDelivery(ctrl, []byte(payload))))
 			require.Contains(t, scope.Snapshot().Counters(), "start_dlq.process.reconcile_errors+")
 			assert.EqualValues(t, 1, scope.Snapshot().Counters()["start_dlq.process.reconcile_errors+"].Value())

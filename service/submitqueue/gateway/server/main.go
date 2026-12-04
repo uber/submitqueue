@@ -22,7 +22,6 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
@@ -36,6 +35,7 @@ import (
 	mysqlcounter "github.com/uber/submitqueue/platform/extension/counter/mysql"
 	queueMySQL "github.com/uber/submitqueue/platform/extension/messagequeue/mysql"
 	"github.com/uber/submitqueue/platform/lifecycle"
+	"github.com/uber/submitqueue/service/logging"
 	servicemq "github.com/uber/submitqueue/service/messagequeue"
 	"github.com/uber/submitqueue/service/submitqueue/core"
 	"github.com/uber/submitqueue/service/submitqueue/gateway/server/mapper"
@@ -186,8 +186,7 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	// Initialize development logger (human-readable console output)
-	logger, err := zap.NewDevelopment()
+	logger, err := logging.New()
 	if err != nil {
 		return fmt.Errorf("failed to create logger: %w", err)
 	}
@@ -195,34 +194,6 @@ func run() error {
 
 	// Initialize metrics scope
 	scope := tally.NewTestScope("gateway", nil)
-	metricsStopCh := make(chan interface{}, 1)
-	metricsWgDone := sync.WaitGroup{}
-	metricsWgDone.Add(1)
-	go func() {
-		defer metricsWgDone.Done()
-
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-metricsStopCh:
-				return
-			case <-ticker.C:
-				snapshot := scope.Snapshot()
-				logger.Info("metrics snapshot",
-					zap.Any("counters", snapshot.Counters()),
-					zap.Any("gauges", snapshot.Gauges()),
-					zap.Any("timers", snapshot.Timers()),
-				)
-			}
-		}
-	}()
-
-	defer func() {
-		close(metricsStopCh)
-		metricsWgDone.Wait()
-	}()
 
 	// Open application database connection
 	// Docker Compose healthchecks ensure MySQL is ready before service starts
@@ -296,8 +267,8 @@ func run() error {
 	defer mysqlQueue.Close()
 
 	logger.Info("initialized dependencies",
-		zap.String("app_dsn", appDSN),
-		zap.String("queue_dsn", queueDSN),
+		zap.String("app_db", core.DescribeDSN(appDSN)),
+		zap.String("queue_db", core.DescribeDSN(queueDSN)),
 	)
 
 	// Subscriber name for the log-topic consumer. It must be unique per running
@@ -334,7 +305,7 @@ func run() error {
 	// Land creates receipt projections, request-summary and List controllers
 	// read materialized views, and request-history controllers read retained
 	// logs. Normal log-topic persistence and terminal DLQ repair both use the
-	// materializer.
+	// materializer, which also publishes request hook events.
 	store, err := mysqlstorage.NewStorage(appDB, scope.SubScope("storage"))
 	if err != nil {
 		return fmt.Errorf("failed to create storage: %w", err)
@@ -343,7 +314,7 @@ func run() error {
 	// Create controllers and wrap them for gRPC. Every store is queue-scoped and
 	// resolves through the factory adapter; land/cancel/log share one materializer.
 	storageFty := storageFactory{backend: store}
-	materializer := requestcore.NewMaterializer(storageFty, requestcore.WithMetricsScope(scope))
+	materializer := requestcore.NewMaterializer(storageFty, requestcore.WithMetricsScope(scope), requestcore.WithHookPublishing(registry))
 	pingController := controller.NewPingController(logger, scope)
 	landController := controller.NewLandController(logger.Sugar(), scope, cnt, storageFty, materializer, queueConfigs, queuePauses, registry)
 	cancelController := controller.NewCancelController(logger.Sugar(), scope, storageFty, materializer, registry)

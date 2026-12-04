@@ -17,7 +17,10 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["resolver_test.go"],
+    srcs = [
+        "resolver_mock_test.go",
+        "resolver_test.go",
+    ],
     embed = [":go_default_library"],
     deps = [
         "//platform/base/change:go_default_library",

@@ -132,7 +132,7 @@ Each subscription has a **supervisor goroutine** (`managePartitions`) that disco
 
 ```
 Subscribe()
-  └── managePartitions (supervisor)       ← tracked by sub.wg
+  └── managePartitions (supervisor)       ← tracked by sub.done
         ├── partitionWorker("part-1")     ← tracked by sub.workerWg
         ├── partitionWorker("part-2")
         └── partitionWorker("part-3")
@@ -142,23 +142,14 @@ Each partition worker runs independently — polls the DB on a ticker, checks de
 
 ### Shutdown Sequence
 
-When `Close()` is called:
-1. Subscription context is cancelled
-2. `managePartitions` calls `stopAllWorkers` — cancels each worker's context, waits up to 30s
-3. Partition leases are released (fresh context, not cancelled)
-4. Subscriber heartbeat is deregistered
-5. `workerWg.Wait()` — blocks until all workers have fully exited
-6. `deliveryCh` is closed — safe because no senders remain after step 5
-7. `managePartitions` returns → `wg.Done()` → `Close()` unblocks
-
-The `workerWg.Wait()` before `close(deliveryCh)` prevents a race where a slow worker could send on a closed channel.
+Cancelling a subscription stops its workers, releases leases, deregisters the heartbeat, and closes `done` and then `deliveryCh` once no worker can send. The ordered steps and their rationale are in the `managePartitions` doc comment in `subscriber.go`.
 
 ### Worker Stop Behavior
 
 When a partition worker is stopped (lease lost or shutdown):
 - Immediately removed from workers map and context cancelled
-- Caller waits up to 30s for exit confirmation (warning logged on timeout)
-- `workerWg` tracks the goroutine regardless — `Close()` always waits for full exit
+- The caller does not wait for the worker to exit: stopping only cancels the context and removes the map entry, and the worker exits on its own shortly after
+- `workerWg` tracks the goroutine until it exits. On shutdown, `managePartitions` waits on it before closing the delivery channel, so no worker can send on a closed channel. `Close()` waits up to 30s per subscription for this; on timeout it returns an error and the remaining workers exit asynchronously
 - Reconciliation can start a replacement immediately — brief overlap is harmless with at-least-once semantics
 
 ### Logger Hierarchy

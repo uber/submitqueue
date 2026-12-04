@@ -18,6 +18,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"os"
@@ -44,6 +45,7 @@ import (
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queueMySQL "github.com/uber/submitqueue/platform/extension/messagequeue/mysql"
 	platformhook "github.com/uber/submitqueue/platform/hook"
+	"github.com/uber/submitqueue/service/logging"
 	servicemq "github.com/uber/submitqueue/service/messagequeue"
 	"github.com/uber/submitqueue/service/stovepipe/server/handler"
 	"github.com/uber/submitqueue/stovepipe/controller"
@@ -52,9 +54,12 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/buildsignal"
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
 	"github.com/uber/submitqueue/stovepipe/controller/fix"
+	"github.com/uber/submitqueue/stovepipe/controller/issueagemetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/issuetrack"
+	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/process"
 	"github.com/uber/submitqueue/stovepipe/controller/projectanalysis"
+	"github.com/uber/submitqueue/stovepipe/controller/queuehealthmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/record"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
@@ -66,7 +71,8 @@ import (
 	fixernoop "github.com/uber/submitqueue/stovepipe/extension/fixer/noop"
 	projectissuesnoop "github.com/uber/submitqueue/stovepipe/extension/projectissues/noop"
 	projectstatusnoop "github.com/uber/submitqueue/stovepipe/extension/projectstatus/noop"
-	queueconfigdefault "github.com/uber/submitqueue/stovepipe/extension/queueconfig/default"
+	queueconfigprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
+	queueconfigyaml "github.com/uber/submitqueue/stovepipe/extension/queueconfig/yaml"
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	sourcecontrolfake "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/fake"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -76,16 +82,24 @@ import (
 	"google.golang.org/grpc/reflection"
 )
 
-// fakeSourceControlFactory is the example SourceControl factory. It seeds each queue with a
-// deterministic single-commit history so ingest resolves a stable head URI (and re-ingesting
-// the same queue exercises the dedup path). It has no ref to promote onto, so a promotion
-// only succeeds or reports the commit as gone, and the local stack shows it in the record
-// consumer's log. A real deployment supplies a VCS-backed factory, which is also where the
-// promotion ref is resolved from the queue name, alongside the repo and credentials.
-type fakeSourceControlFactory struct{}
+// fakeSourceControlFactory shares a single-commit history and promotion state per queue.
+type fakeSourceControlFactory struct {
+	mu      sync.Mutex
+	sources map[string]sourcecontrol.SourceControl
+}
 
-func (fakeSourceControlFactory) For(cfg sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
-	return sourcecontrolfake.New(cfg, []string{fmt.Sprintf("git://%s/HEAD", cfg.QueueName)}), nil
+func (f *fakeSourceControlFactory) For(cfg sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sources == nil {
+		f.sources = make(map[string]sourcecontrol.SourceControl)
+	}
+	if source, ok := f.sources[cfg.QueueName]; ok {
+		return source, nil
+	}
+	source := sourcecontrolfake.New(cfg, []string{fmt.Sprintf("git://%s/HEAD", cfg.QueueName)})
+	f.sources[cfg.QueueName] = source
+	return source, nil
 }
 
 // fakeBuildRunnerFactory is the example BuildRunner factory: every queue gets a stateless fake
@@ -114,8 +128,10 @@ func (hookResolver) For(*basehook.HookEvent) []hookext.Hook {
 }
 
 func main() {
+	configPath := flag.String("config", "", "optional path to Stovepipe stage settings and per-queue overrides")
+	flag.Parse()
 	code := 0
-	if err := run(); err != nil {
+	if err := run(*configPath); err != nil {
 		if errors.Is(err, context.Canceled) {
 			fmt.Println("Stovepipe server stopped by signal")
 
@@ -131,48 +147,31 @@ func main() {
 	os.Exit(code)
 }
 
-func run() error {
+func run(configPath string) error {
 	// Set up signal handling early so retry loops can respond to SIGTERM
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	// Initialize development logger (human-readable console output)
-	logger, err := zap.NewDevelopment()
+	logger, err := logging.New()
 	if err != nil {
 		return fmt.Errorf("failed to create logger: %w", err)
 	}
 	defer logger.Sync()
 
+	tenants, err := servicemq.ParseRequiredTenants(os.Getenv("MQ_TENANTS"))
+	if err != nil {
+		return fmt.Errorf("failed to configure queue subscribers: %w", err)
+	}
+
+	configs, err := queueconfigyaml.NewStore(configPath, tenants)
+	if err != nil {
+		return fmt.Errorf("load queue configurations: %w", err)
+	}
+
+	logEffectiveQueueConfigurations(ctx, logger, configs)
+
 	// Initialize metrics scope
 	scope := tally.NewTestScope("stovepipe", nil)
-	metricsStopCh := make(chan interface{}, 1)
-	metricsWgDone := sync.WaitGroup{}
-	metricsWgDone.Add(1)
-	go func() {
-		defer metricsWgDone.Done()
-
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-metricsStopCh:
-				return
-			case <-ticker.C:
-				snapshot := scope.Snapshot()
-				logger.Info("metrics snapshot",
-					zap.Any("counters", snapshot.Counters()),
-					zap.Any("gauges", snapshot.Gauges()),
-					zap.Any("timers", snapshot.Timers()),
-				)
-			}
-		}
-	}()
-
-	defer func() {
-		close(metricsStopCh)
-		metricsWgDone.Wait()
-	}()
 
 	// Storage database (request + request_uri tables).
 	storageDSN := os.Getenv("STORAGE_MYSQL_DSN")
@@ -205,11 +204,6 @@ func run() error {
 		return fmt.Errorf("failed to configure queue database pool: %w", err)
 	}
 
-	tenants, err := servicemq.ParseRequiredTenants(os.Getenv("MQ_TENANTS"))
-	if err != nil {
-		return fmt.Errorf("failed to configure queue subscribers: %w", err)
-	}
-
 	mysqlQueue, err := queueMySQL.NewQueue(queueMySQL.Params{
 		DB:           queueDB,
 		Logger:       logger,
@@ -231,6 +225,9 @@ func run() error {
 	registry, err := newTopicRegistry(mysqlQueue, subscriberName)
 	if err != nil {
 		return fmt.Errorf("failed to create topic registry: %w", err)
+	}
+	if err := seedPeriodicMetrics(ctx, registry, tenants); err != nil {
+		return err
 	}
 
 	// Two consumers share the topic registry but apply different error classification
@@ -257,13 +254,26 @@ func run() error {
 	// Each factory is constructed once and threaded through every consumer of
 	// it, so a real (stateful) backend introduced later is shared rather than
 	// silently duplicated across controllers.
-	sourceControl := fakeSourceControlFactory{}
+	sourceControl := &fakeSourceControlFactory{}
 	brf := fakeBuildRunnerFactory{}
 	repairExecutors := noopRepairExecutorFactory{}
 
 	storageFty := storageFactory{backend: store}
 	materializer := requestlog.NewMaterializer(scope)
-	primaryCount, err := registerPrimaryControllers(primaryConsumer, logger.Sugar(), scope, storageFty, materializer, registry, sourceControl, brf, hookResolver{}, detectorFactory, repairExecutors)
+	primaryCount, err := registerPrimaryControllers(
+		primaryConsumer,
+		logger.Sugar(),
+		scope,
+		storageFty,
+		materializer,
+		configs,
+		registry,
+		sourceControl,
+		brf,
+		hookResolver{},
+		detectorFactory,
+		repairExecutors,
+	)
 	if err != nil {
 		return err
 	}
@@ -308,10 +318,11 @@ func run() error {
 	openIssuesController := controller.NewListOpenIssuesController(logger.Sugar(), scope, storageFty, tenants)
 	requestIssuesController := controller.NewGetIssuesByRequestIDController(logger.Sugar(), scope, storageFty, tenants)
 	projectIssuesController := controller.NewProjectIssuesController(logger.Sugar(), scope, storageFty, tenants)
+	issueHistoryController := controller.NewListIssueHistoryController(logger.Sugar(), scope, storageFty, tenants)
 	srv := handler.NewStovepipeServer(
 		pingController, ingestController, requestHistoryController, projectStatusController,
 		listController, queueStatusController, openIssuesController,
-		requestIssuesController, projectIssuesController,
+		requestIssuesController, projectIssuesController, issueHistoryController,
 	)
 	pb.RegisterStovepipeServer(grpcServer, srv)
 
@@ -377,6 +388,35 @@ func run() error {
 	return err
 }
 
+func logEffectiveQueueConfigurations(ctx context.Context, logger *zap.Logger, configs queueconfigprovider.Store) {
+	resolved, err := configs.List(ctx)
+	if err != nil {
+		logger.Warn("failed to list effective queue configurations", zap.Error(err))
+		return
+	}
+
+	for _, cfg := range resolved {
+		logger.Info("queue configuration loaded",
+			zap.String("queue", cfg.Name),
+			zap.Any("stages", cfg.Stages),
+		)
+	}
+}
+
+func seedPeriodicMetrics(ctx context.Context, registry consumer.TopicRegistry, tenants []string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	for _, queue := range tenants {
+		for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyIssueAgeMetrics} {
+			if err := periodicmetrics.Schedule(ctx, registry, key, queue); err != nil {
+				return fmt.Errorf("schedule %s for queue %q: %w", key, queue, err)
+			}
+		}
+	}
+	return nil
+}
+
 // registerPrimaryControllers creates the primary-pipeline queue controllers and
 // registers them with c, returning how many were registered.
 func registerPrimaryControllers(
@@ -385,6 +425,7 @@ func registerPrimaryControllers(
 	scope tally.Scope,
 	store storage.Factory,
 	materializer requestlog.Materializer,
+	configs queueconfigprovider.Store,
 	registry consumer.TopicRegistry,
 	sourceControl sourcecontrol.Factory,
 	brf buildrunner.Factory,
@@ -393,13 +434,30 @@ func registerPrimaryControllers(
 	repairExecutors fixer.Factory,
 ) (int, error) {
 	var count int
+	queueHealthController := periodicmetrics.NewController(
+		logger, queuehealthmetrics.NewTask(scope, store, sourceControl),
+		stovepipemq.TopicKeyQueueHealthMetrics, "stovepipe-queuehealthmetrics",
+	)
+	if err := c.Register(queueHealthController); err != nil {
+		return count, fmt.Errorf("failed to register queue health metrics controller: %w", err)
+	}
+	count++
+
+	issueAgeController := periodicmetrics.NewController(
+		logger, issueagemetrics.NewTask(scope, store),
+		stovepipemq.TopicKeyIssueAgeMetrics, "stovepipe-issueagemetrics",
+	)
+	if err := c.Register(issueAgeController); err != nil {
+		return count, fmt.Errorf("failed to register issue age metrics controller: %w", err)
+	}
+	count++
 
 	processController := process.NewController(
 		logger,
 		scope,
 		store,
 		materializer,
-		queueconfigdefault.NewStore(),
+		configs,
 		sourceControl,
 		registry,
 		stovepipemq.TopicKeyProcess,
@@ -533,7 +591,30 @@ func registerDLQControllers(
 
 // Hook topics are domain-qualified because several domains share the logical hook key.
 func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRegistry, error) {
+	metricsSubscription := extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-queuehealthmetrics")
+	// The recurring task must survive crashes and failed postponements indefinitely.
+	metricsSubscription.Retry.MaxAttempts = 0
+	metricsSubscription.DLQ.Enabled = false
+
+	issueAgeSubscription := extqueue.SingleMessageSubscriptionConfig(
+		subscriberName, "stovepipe-issueagemetrics",
+	)
+	issueAgeSubscription.Retry.MaxAttempts = 0
+	issueAgeSubscription.DLQ.Enabled = false
+
 	return consumer.NewTopicRegistry([]consumer.TopicConfig{
+		{
+			Key:          stovepipemq.TopicKeyQueueHealthMetrics,
+			Name:         "queuehealthmetrics",
+			Queue:        q,
+			Subscription: metricsSubscription,
+		},
+		{
+			Key:          stovepipemq.TopicKeyIssueAgeMetrics,
+			Name:         "issueagemetrics",
+			Queue:        q,
+			Subscription: issueAgeSubscription,
+		},
 		{
 			Key:   stovepipemq.TopicKeyProcess,
 			Name:  "process",

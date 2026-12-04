@@ -22,18 +22,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	basehook "github.com/uber/submitqueue/api/base/hook"
 	"github.com/uber/submitqueue/platform/base/failure"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
+	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	consumergatenoop "github.com/uber/submitqueue/platform/extension/consumergate/noop"
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/lifecycle"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
+	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	requestcore "github.com/uber/submitqueue/submitqueue/gateway/core/request"
 	gwstorage "github.com/uber/submitqueue/submitqueue/gateway/extension/storage"
 	gwstoragemock "github.com/uber/submitqueue/submitqueue/gateway/extension/storage/mock"
+	"github.com/uber/submitqueue/submitqueue/orchestrator"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
@@ -112,22 +116,23 @@ func TestLogConsumers_RetainFailedRecovery(t *testing.T) {
 	}
 }
 
-type lifecycleTestConsumer struct {
-	consumer.Consumer
-	name     string
-	calls    *[]string
-	startErr error
-	stopErr  error
-}
+func TestGatewayTopicRegistry_MatchesOrchestratorStages(t *testing.T) {
+	registry, err := newGatewayTopicRegistry(queuemock.NewMockQueue(gomock.NewController(t)), "worker")
+	require.NoError(t, err)
+	stageNames := map[consumer.TopicKey]string{}
+	for _, stage := range orchestrator.Stages {
+		stageNames[stage.Key] = stage.Name
+	}
 
-func (c lifecycleTestConsumer) Start(context.Context) error {
-	*c.calls = append(*c.calls, "start:"+c.name)
-	return c.startErr
-}
-
-func (c lifecycleTestConsumer) Stop(timeoutMs int64) error {
-	*c.calls = append(*c.calls, "stop:"+c.name)
-	return c.stopErr
+	for _, key := range []consumer.TopicKey{topickey.TopicKeyStart, topickey.TopicKeyCancel, basehook.TopicKeyHook} {
+		t.Run(string(key), func(t *testing.T) {
+			want, ok := stageNames[key]
+			require.True(t, ok, "the orchestrator consumes every topic the gateway publishes to")
+			got, ok := registry.TopicName(key)
+			require.True(t, ok)
+			assert.Equal(t, want, got)
+		})
+	}
 }
 
 func TestServeGateway_ConsumerCleanup(t *testing.T) {
@@ -149,9 +154,17 @@ func TestServeGateway_ConsumerCleanup(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls []string
+			primary := consumermock.NewMockConsumer(gomock.NewController(t))
+			primary.EXPECT().Start(gomock.Any()).DoAndReturn(func(context.Context) error { calls = append(calls, "start:primary"); return tt.primaryErr }).AnyTimes()
+			primary.EXPECT().Stop(gomock.Any()).DoAndReturn(func(int64) error { calls = append(calls, "stop:primary"); return tt.stopErr }).AnyTimes()
+
+			recovery := consumermock.NewMockConsumer(gomock.NewController(t))
+			recovery.EXPECT().Start(gomock.Any()).DoAndReturn(func(context.Context) error { calls = append(calls, "start:recovery"); return tt.recoveryErr }).AnyTimes()
+			recovery.EXPECT().Stop(gomock.Any()).DoAndReturn(func(int64) error { calls = append(calls, "stop:recovery"); return tt.stopErr }).AnyTimes()
+
 			group := lifecycle.NewGroup(
-				logConsumerLifecycle{Consumer: lifecycleTestConsumer{name: "primary", calls: &calls, startErr: tt.primaryErr, stopErr: tt.stopErr}},
-				logConsumerLifecycle{Consumer: lifecycleTestConsumer{name: "recovery", calls: &calls, startErr: tt.recoveryErr, stopErr: tt.stopErr}},
+				logConsumerLifecycle{Consumer: primary},
+				logConsumerLifecycle{Consumer: recovery},
 			)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

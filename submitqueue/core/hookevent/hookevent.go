@@ -1,0 +1,200 @@
+// Copyright (c) 2026 Uber Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Package hookevent holds SubmitQueue's hook events: the source it reports, the
+// types it publishes, and a constructor per type. Centralizing them keeps the
+// wire contract in one place, so a publisher names an event rather than
+// assembling one.
+//
+// The events follow a request's public status, the one its summary shows: one
+// when the request is received, and one when it lands, fails or is cancelled.
+// Deriving them from the summary rather than from pipeline transitions keeps
+// every hook in step with what a user sees, including a request whose start
+// failed before the pipeline saved it.
+//
+// Each status announces one event per change of the request, so a hook that
+// retries one change's failed side effect never repeats the others'. Payloads
+// carry the queue, the request id, and that change's URI. A request.failed
+// payload also carries the failure's category, its reason, and the details a
+// category has (the request a duplicate repeats, a merge conflict's paths),
+// when the request has them, so a hook can say why without asking for the
+// summary. The gateway
+// publishes these events and the orchestrator's hook stage consumes them, and a
+// hook there cannot read the gateway's store, so the payload carries what a
+// hook needs to reach the change. A request's URIs never change, so they cannot
+// go stale on redelivery. See doc/rfc/hook-framework.md.
+//
+// Known gaps, accepted for now:
+//   - request.received is published inside Land, an RPC. If Land records
+//     accepted but the publish fails, no later status announces the receipt.
+//   - A finished status is announced again whenever its log is redelivered or
+//     resent, so a failed publish repairs itself; a copy that arrives after the
+//     queue forgot the id reaches hooks twice. That follows a failure: an
+//     orchestrator repair resend, a late log redelivery, or a retry after some
+//     of a stack's events were published, which repeats those on every retry.
+//   - Order holds within a request's partition, but a receipt waiting to retry
+//     does not hold back the finish, so a hook can see the finish first.
+//   - The queue drops a repeated event id only until the first copy is consumed
+//     and collected, seconds later.
+//   - A request.failed payload is what the summary says when the event is
+//     published. When a later copy of the finish fills in details the first
+//     lacked, its event keeps the same id, so hooks only see them if the queue
+//     forgot the first. Repair resends carry what their caller knows, which
+//     makes this rare.
+package hookevent
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"unicode/utf8"
+
+	basehook "github.com/uber/submitqueue/api/base/hook"
+	"github.com/uber/submitqueue/submitqueue/entity"
+	"google.golang.org/protobuf/types/known/structpb"
+)
+
+// Source is reported on every hook event SubmitQueue publishes. A consumer
+// serving several domains matches on it to recognize SubmitQueue's events.
+const Source = "submitqueue"
+
+// Type is the event type a consumer filters on.
+type Type string
+
+const (
+	// TypeRequestReceived announces that the request named in the payload has
+	// left the internal accepting status and is visible to users. It carries no
+	// verdict: the request has not been validated yet.
+	TypeRequestReceived Type = "request.received"
+	// TypeRequestLanded announces that the request named in the payload landed.
+	TypeRequestLanded Type = "request.landed"
+	// TypeRequestFailed announces that the request named in the payload ended in
+	// error. The request's summary carries the reason.
+	TypeRequestFailed Type = "request.failed"
+	// TypeRequestCancelled announces that the request named in the payload was
+	// cancelled before it landed.
+	TypeRequestCancelled Type = "request.cancelled"
+)
+
+// Payload keys. The failure keys appear only on request.failed, and only when
+// the request has a value for them.
+const (
+	// PayloadKeyQueue holds the request's queue.
+	PayloadKeyQueue = "queue"
+	// PayloadKeyRequestID holds the request id, unique within its queue.
+	PayloadKeyRequestID = "request_id"
+	// PayloadKeyChangeURI holds the URI of the change the event is about.
+	PayloadKeyChangeURI = "change_uri"
+	// PayloadKeyFailureCategory holds the failure's entity.FailureCategory.
+	PayloadKeyFailureCategory = "failure_category"
+	// PayloadKeyFailureReason holds the failure's reason, cut to maxFailureReasonRunes.
+	PayloadKeyFailureReason = "failure_reason"
+	// PayloadKeyDuplicateOf holds the id of the in-flight request a duplicate repeats.
+	PayloadKeyDuplicateOf = "duplicate_of"
+	// PayloadKeyConflictingFiles holds a merge conflict's paths, one per line
+	// (see entity.SplitConflictingFiles), at most entity.MaxConflictingFiles.
+	PayloadKeyConflictingFiles = "conflicting_files"
+)
+
+// failureMetadataPayloadKeys maps the summary metadata a failed payload may carry
+// to its payload key. Anything else in the metadata, such as dead-letter
+// diagnostics, stays out of hook events.
+var failureMetadataPayloadKeys = map[string]string{
+	entity.RequestLogMetadataKeyFailureCategory:  PayloadKeyFailureCategory,
+	entity.RequestLogMetadataKeyDuplicateOf:      PayloadKeyDuplicateOf,
+	entity.RequestLogMetadataKeyConflictingFiles: PayloadKeyConflictingFiles,
+}
+
+// maxFailureReasonRunes bounds a failure reason in a payload. A reason can be
+// long free text from a validator or a merge backend; the bound keeps enough of
+// a merge backend's command output for a hook to show the author.
+const maxFailureReasonRunes = 8192
+
+// finishedTypeByStatus maps each finished status that has an event to its type.
+var finishedTypeByStatus = map[entity.RequestStatus]Type{
+	entity.RequestStatusLanded:    TypeRequestLanded,
+	entity.RequestStatusError:     TypeRequestFailed,
+	entity.RequestStatusCancelled: TypeRequestCancelled,
+}
+
+// NewRequestReceived builds the events announcing that summary's request was
+// received, one per change. A request is received once, so the ids carry version
+// 0 and every republish for the same request mints the same ids.
+func NewRequestReceived(summary entity.RequestSummary) []*basehook.HookEvent {
+	return newRequestEvents(TypeRequestReceived, summary, 0, summary.ReceivedAtMs)
+}
+
+// NewRequestFinished builds the events announcing summary's finished status, one
+// per change, and none for a status that has no event. The ids carry
+// summary.RequestVersion, so a status the summary restates mints the same ids and
+// a later finished status the summary moves to mints new ones.
+func NewRequestFinished(summary entity.RequestSummary) []*basehook.HookEvent {
+	eventType, ok := finishedTypeByStatus[summary.Status]
+	if !ok {
+		return nil
+	}
+	return newRequestEvents(eventType, summary, summary.RequestVersion, summary.StatusTimestampMs)
+}
+
+func newRequestEvents(eventType Type, summary entity.RequestSummary, version int32, timestampMs int64) []*basehook.HookEvent {
+	events := make([]*basehook.HookEvent, 0, len(summary.ChangeURIs))
+	for _, uri := range summary.ChangeURIs {
+		fields := map[string]*structpb.Value{
+			PayloadKeyQueue:     structpb.NewStringValue(summary.Queue),
+			PayloadKeyRequestID: structpb.NewStringValue(summary.RequestID),
+			PayloadKeyChangeURI: structpb.NewStringValue(uri),
+		}
+		if eventType == TypeRequestFailed {
+			addFailureFields(fields, summary)
+		}
+		events = append(events, &basehook.HookEvent{
+			Id:          basehook.NewEventID(Source, string(eventType), changeSubject(summary, uri), version),
+			Source:      Source,
+			Type:        string(eventType),
+			TimestampMs: timestampMs,
+			Version:     version,
+			Payload:     &structpb.Struct{Fields: fields},
+		})
+	}
+	return events
+}
+
+// addFailureFields copies the reason and the allowlisted failure metadata, never
+// the rest of the summary's metadata, which can hold internal diagnostics.
+func addFailureFields(fields map[string]*structpb.Value, summary entity.RequestSummary) {
+	for metadataKey, payloadKey := range failureMetadataPayloadKeys {
+		if value := summary.Metadata[metadataKey]; value != "" {
+			fields[payloadKey] = structpb.NewStringValue(value)
+		}
+	}
+	if summary.LastError != "" {
+		fields[PayloadKeyFailureReason] = structpb.NewStringValue(truncateRunes(summary.LastError, maxFailureReasonRunes))
+	}
+}
+
+func truncateRunes(text string, max int) string {
+	if utf8.RuneCountInString(text) <= max {
+		return text
+	}
+	runes := []rune(text)
+	return string(runes[:max-1]) + "…"
+}
+
+// changeSubject identifies one change of a request across queues. Request IDs
+// are only unique within a queue, and queue names and URIs contain the id
+// separator, so every part is length-prefixed and hashed into one separator-free
+// component.
+func changeSubject(summary entity.RequestSummary, uri string) string {
+	identity := fmt.Sprintf("%d:%s%d:%s%d:%s", len(summary.Queue), summary.Queue, len(summary.RequestID), summary.RequestID, len(uri), uri)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+}

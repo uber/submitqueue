@@ -28,7 +28,7 @@ import (
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
-	"github.com/uber/submitqueue/submitqueue/extension/speculation/speculator"
+	speculatormock "github.com/uber/submitqueue/submitqueue/extension/speculation/speculator/mock"
 	"github.com/uber/submitqueue/submitqueue/extension/storage"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
 	orchstoragemock "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mock"
@@ -36,21 +36,14 @@ import (
 	"go.uber.org/zap/zaptest"
 )
 
-// scriptedSpeculator returns a fixed answer and records what it was asked.
-type scriptedSpeculator struct {
+// speculationFixture holds proposals and captured inputs for a run.
+type speculationFixture struct {
 	proposals []entity.Speculation
 	err       error
 
 	gotBatches []entity.Batch
 	gotSets    []entity.SpeculationPathSet
 	calls      int
-}
-
-func (s *scriptedSpeculator) Speculate(_ context.Context, batches []entity.Batch, sets []entity.SpeculationPathSet) ([]entity.Speculation, error) {
-	s.calls++
-	s.gotBatches = batches
-	s.gotSets = sets
-	return s.proposals, s.err
 }
 
 // updateTo matches a BatchStore.Update argument by its ID and target state —
@@ -76,7 +69,7 @@ type runHarness struct {
 	pathSets   *storagemock.MockSpeculationPathSetStore
 	pathBuilds *storagemock.MockPathBuildStore
 	builds     *storagemock.MockBuildStore
-	spec       *scriptedSpeculator
+	spec       *speculationFixture
 	published  []string
 	// filed and unfiled are the queue's membership-record writes: a state
 	// change has to move the record, or the batch stays listed under the
@@ -118,10 +111,17 @@ func (h *runHarness) run(triggerID string) error {
 }
 
 // newRunHarness wires a controller whose queue read returns inFlight.
-func newRunHarness(t *testing.T, ctrl *gomock.Controller, spec *scriptedSpeculator, inFlight []entity.Batch) *runHarness {
+func newRunHarness(t *testing.T, ctrl *gomock.Controller, spec *speculationFixture, inFlight []entity.Batch) *runHarness {
 	t.Helper()
 
 	h := &runHarness{spec: spec, metrics: tally.NewTestScope("test", nil)}
+	speculator := speculatormock.NewMockSpeculator(ctrl)
+	speculator.EXPECT().Speculate(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, batches []entity.Batch, sets []entity.SpeculationPathSet) ([]entity.Speculation, error) {
+		spec.calls++
+		spec.gotBatches = batches
+		spec.gotSets = sets
+		return spec.proposals, spec.err
+	}).AnyTimes()
 
 	h.batches = storagemock.NewMockBatchStore(ctrl)
 	for _, b := range inFlight {
@@ -196,9 +196,15 @@ func newRunHarness(t *testing.T, ctrl *gomock.Controller, spec *scriptedSpeculat
 	})
 	require.NoError(t, err)
 
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(store, nil).AnyTimes()
+
+	speculatorFactory := speculatormock.NewMockFactory(ctrl)
+	speculatorFactory.EXPECT().For(gomock.Any()).Return(speculator, nil).AnyTimes()
+
 	h.controller = NewController(
-		zaptest.NewLogger(t).Sugar(), h.metrics, staticStorageFactory{store: store},
-		staticSpeculatorFactory{s: spec}, registry, topickey.TopicKeySpeculate, "orchestrator-speculate",
+		zaptest.NewLogger(t).Sugar(), h.metrics, storageFactory,
+		speculatorFactory, registry, topickey.TopicKeySpeculate, "orchestrator-speculate",
 	)
 	return h
 }
@@ -222,7 +228,7 @@ func speculatingHead() entity.Batch {
 func TestRun_FundsProposedPath(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	path := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{proposals: []entity.Speculation{{Path: path, Action: entity.PathActionBuild}}}
+	spec := &speculationFixture{proposals: []entity.Speculation{{Path: path, Action: entity.PathActionBuild}}}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 	h.noBuildsDispatched()
@@ -257,7 +263,7 @@ func TestRun_FundsProposedPath(t *testing.T) {
 func TestRun_DispatchStampsQueueAndPartitionsByHead(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	path := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{proposals: []entity.Speculation{{Path: path, Action: entity.PathActionBuild}}}
+	spec := &speculationFixture{proposals: []entity.Speculation{{Path: path, Action: entity.PathActionBuild}}}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 	h.noBuildsDispatched()
@@ -280,7 +286,7 @@ func TestRun_DispatchStampsQueueAndPartitionsByHead(t *testing.T) {
 // The Speculator sees the speculating batches and their path sets.
 func TestRun_PassesSnapshotToSpeculator(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	landing := entity.Batch{ID: "100", Queue: "q", State: entity.BatchStateLanding, Version: 1}
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead(), landing})
@@ -306,7 +312,7 @@ func TestRun_PassesSnapshotToSpeculator(t *testing.T) {
 func TestRun_CancelsBrokenPath(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	broken := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 	h.noBuildsDispatched()
@@ -336,7 +342,7 @@ func TestRun_CancelsBrokenPath(t *testing.T) {
 func TestRun_DropsRejectedProposal(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	malformed := pathOver(entity.DependencyAssumptionSucceeds) // missing dep2
-	spec := &scriptedSpeculator{proposals: []entity.Speculation{
+	spec := &speculationFixture{proposals: []entity.Speculation{
 		{Path: malformed, Action: entity.PathActionBuild},
 	}}
 
@@ -355,7 +361,7 @@ func TestRun_DropsRejectedProposal(t *testing.T) {
 func TestRun_AlreadyFundedPathIsNotRefunded(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	path := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{proposals: []entity.Speculation{{Path: path, Action: entity.PathActionBuild}}}
+	spec := &speculationFixture{proposals: []entity.Speculation{{Path: path, Action: entity.PathActionBuild}}}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 	h.noBuildsDispatched()
@@ -379,7 +385,7 @@ func TestRun_AlreadyFundedPathIsNotRefunded(t *testing.T) {
 func TestRun_RedispatchesPendingPath(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	path := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 	h.noBuildsDispatched()
@@ -401,7 +407,7 @@ func TestRun_RedispatchesPendingPath(t *testing.T) {
 func TestRun_LostCASIsNotAnError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	broken := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 	h.noBuildsDispatched()
@@ -423,7 +429,7 @@ func TestRun_LostCASIsNotAnError(t *testing.T) {
 // fresh state.
 func TestRun_SpeculatorFailure(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{err: fmt.Errorf("scorer unavailable")}
+	spec := &speculationFixture{err: fmt.Errorf("scorer unavailable")}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 	h.noBuildsDispatched()
@@ -437,15 +443,12 @@ func TestRun_SpeculatorFailure(t *testing.T) {
 // A queue with nothing speculating never reaches the Speculator.
 func TestRun_NoSpeculatingBatches(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	h := newRunHarness(t, ctrl, spec, nil)
 	require.NoError(t, h.run(head))
 	assert.Zero(t, spec.calls)
 }
-
-// Verify the harness's speculator satisfies the extension contract.
-var _ speculator.Speculator = (*scriptedSpeculator)(nil)
 
 // Reading build records is how the run learns what CI did without the build stages writing
 // the path set. A finished build becomes the path's status in memory, and the
@@ -466,7 +469,7 @@ func TestRun_RecordsFinishedBuildsOnPaths(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			path := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-			spec := &scriptedSpeculator{}
+			spec := &speculationFixture{}
 
 			h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 			h.batches.EXPECT().Get(gomock.Any(), dep1).Return(entity.Batch{ID: dep1, State: entity.BatchStateSpeculating}, nil)
@@ -499,7 +502,7 @@ func TestRun_RecordsFinishedBuildsOnPaths(t *testing.T) {
 func TestRun_BuildUpdateDoesNotOverrideCancellingIntent(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	path := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 	h.batches.EXPECT().Get(gomock.Any(), dep1).Return(entity.Batch{ID: dep1, State: entity.BatchStateSpeculating}, nil)
@@ -525,7 +528,7 @@ func TestRun_BuildUpdateDoesNotOverrideCancellingIntent(t *testing.T) {
 func TestRun_DoesNotReReadFinishedPaths(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	path := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 	// dep1 is unresolved, so the passed path cannot land — this test is about
@@ -550,7 +553,7 @@ func TestRun_DoesNotReReadFinishedPaths(t *testing.T) {
 func TestRun_BrokenPathsAreVisibleToTheSpeculator(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	broken := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
 	h.noBuildsDispatched()
@@ -625,7 +628,7 @@ func TestCancelBrokenPathsInSet_LeavesFinishedPaths(t *testing.T) {
 func TestRun_DecidedHeadIsNotSpeculatedOn(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	passed := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{
+	spec := &speculationFixture{
 		// Would be applied if the head were still offered, creating a pending
 		// path that supersede then cancels in the same write.
 		proposals: []entity.Speculation{{
@@ -668,7 +671,7 @@ func TestRun_LandableHeadGainsNoNewPath(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	passed := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
 	other := pathOver(entity.DependencyAssumptionFails, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{
+	spec := &speculationFixture{
 		proposals: []entity.Speculation{{Path: other, Action: entity.PathActionBuild}},
 	}
 
@@ -712,7 +715,7 @@ func TestRun_LandableHeadDispatchesAfterTheStateWrite(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	passed := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionSucceeds)
 
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{speculatingHead()})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{speculatingHead()})
 	h.noBuildsDispatched()
 	h.batches.EXPECT().Get(gomock.Any(), dep1).Return(entity.Batch{ID: dep1, State: entity.BatchStateSucceeded}, nil)
 	h.batches.EXPECT().Get(gomock.Any(), dep2).Return(entity.Batch{ID: dep2, State: entity.BatchStateSucceeded}, nil)
@@ -742,7 +745,7 @@ func TestRun_LandableHeadDispatchesNothingWhenTheStateCASLoses(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	passed := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionSucceeds)
 
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{speculatingHead()})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{speculatingHead()})
 	h.noBuildsDispatched()
 	h.batches.EXPECT().Get(gomock.Any(), dep1).Return(entity.Batch{ID: dep1, State: entity.BatchStateSucceeded}, nil)
 	h.batches.EXPECT().Get(gomock.Any(), dep2).Return(entity.Batch{ID: dep2, State: entity.BatchStateSucceeded}, nil)
@@ -764,7 +767,7 @@ func TestRun_LandableHeadDispatchesNothingWhenTheStateCASLoses(t *testing.T) {
 // non-terminal one, so it is published only once the terminal write has landed.
 func TestRun_FailedHeadConcludesAfterTheStateWrite(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 	failed := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionSucceeds)
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{speculatingHead()})
@@ -794,12 +797,13 @@ func TestRun_FailedHeadConcludesAfterTheStateWrite(t *testing.T) {
 	require.Len(t, h.messages, 1)
 	assert.Equal(t, "no speculation path could pass; every viable build failed or was cancelled",
 		h.messages[0].Metadata[topickey.MetadataKeyFailureReason])
+	assert.Equal(t, string(entity.FailureCategoryBuildFailed), h.messages[0].Metadata[topickey.MetadataKeyFailureCategory])
 }
 
 func TestRun_ProviderCancellationExhaustsHead(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	batch := entity.Batch{ID: head, Queue: "q", State: entity.BatchStateSpeculating, Version: 1}
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{batch})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{batch})
 	path := entity.SpeculationPath{Head: head}
 	h.pathSets.EXPECT().Get(gomock.Any(), head).Return(entity.SpeculationPathSet{
 		Head: head, Paths: []entity.SpeculationPathEntry{entryFor(path, entity.SpeculationPathStatusBuilding)}, Version: 1,
@@ -823,7 +827,9 @@ func TestRun_ProviderCancellationExhaustsHead(t *testing.T) {
 
 	require.NoError(t, h.run(head))
 	assert.Equal(t, []string{"conclude"}, h.published)
-	assert.Equal(t, "no speculation path could pass; every viable build failed or was cancelled", h.messages[0].Metadata[topickey.MetadataKeyFailureReason])
+	// No build showed the change broken, so the author is not told to fix it.
+	assert.Equal(t, "no speculation path could pass; every viable build was cancelled", h.messages[0].Metadata[topickey.MetadataKeyFailureReason])
+	assert.Equal(t, string(entity.FailureCategoryInternalError), h.messages[0].Metadata[topickey.MetadataKeyFailureCategory])
 	assert.Zero(t, h.spec.calls)
 }
 
@@ -833,7 +839,7 @@ func TestRun_ProviderCancellationExhaustsHead(t *testing.T) {
 // for an unrelated signal to wake the queue again.
 func TestRun_FailureCascadesWithinOneRun(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	// dependent is listed first, so a single forward pass would evaluate it
 	// before the head it is stacked on has failed.
@@ -885,7 +891,7 @@ func TestRun_FailureCascadesWithinOneRun(t *testing.T) {
 // batch is cancelled and its requests reconciled.
 func TestRun_CancellingBatchFinalizesInTheRun(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	cancelling := entity.Batch{
 		ID: head, Queue: "q", State: entity.BatchStateCancelling, Version: 1,
@@ -923,7 +929,7 @@ func TestRun_CancellingBatchFinalizesInTheRun(t *testing.T) {
 // while CI still held its slots.
 func TestRun_CancellingBatchWaitsForBuildsToStop(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	cancelling := entity.Batch{
 		ID: head, Queue: "q", State: entity.BatchStateCancelling, Version: 1,
@@ -959,7 +965,7 @@ func TestRun_CancellingBatchWaitsForBuildsToStop(t *testing.T) {
 // forever, so the run marks it cancelled from that absence.
 func TestRun_CancellingPathWithNoBuildIsCancelled(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	cancelling := entity.Batch{
 		ID: head, Queue: "q", State: entity.BatchStateCancelling, Version: 1,
@@ -989,7 +995,7 @@ func TestRun_CancellingPathWithNoBuildIsCancelled(t *testing.T) {
 // A batch cancelled before anything was funded has no builds to wait on.
 func TestRun_CancellingBatchWithNoPaths(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	cancelling := entity.Batch{
 		ID: head, Queue: "q", State: entity.BatchStateCancelling, Version: 1,
@@ -1009,7 +1015,7 @@ func TestRun_CancellingBatchWithNoPaths(t *testing.T) {
 // build the winning write knows about.
 func TestRun_CancellingLostPathSetRaceSkipsTheTerminalWrite(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	cancelling := entity.Batch{
 		ID: head, Queue: "q", State: entity.BatchStateCancelling, Version: 1,
@@ -1038,7 +1044,7 @@ func TestRun_CancellingLostPathSetRaceSkipsTheTerminalWrite(t *testing.T) {
 // those slots as free and oversubscribe CI.
 func TestRun_SpeculatorSeesPathSetsOfNonOpenHeads(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	landing := entity.Batch{
 		ID: "100", Queue: "q", State: entity.BatchStateLanding, Version: 1,
@@ -1079,7 +1085,7 @@ func TestRun_SpeculatorSeesPathSetsOfNonOpenHeads(t *testing.T) {
 // the path would keep charging the budget.
 func TestRun_PersistsObservationsWithNoOpenHead(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	landing := entity.Batch{
 		ID: "100", Queue: "q", State: entity.BatchStateLanding, Version: 1,
@@ -1132,9 +1138,15 @@ func TestFanout_MintsADistinctMessageIDPerPublish(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(orchstoragemock.NewMockStorage(ctrl), nil).AnyTimes()
+
+	speculatorFactory := speculatormock.NewMockFactory(ctrl)
+	speculatorFactory.EXPECT().For(gomock.Any()).Return(nil, nil).AnyTimes()
+
 	c := NewController(
-		zaptest.NewLogger(t).Sugar(), tally.NoopScope, staticStorageFactory{store: orchstoragemock.NewMockStorage(ctrl)},
-		staticSpeculatorFactory{}, registry, topickey.TopicKeySpeculate, "orchestrator-speculate",
+		zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory,
+		speculatorFactory, registry, topickey.TopicKeySpeculate, "orchestrator-speculate",
 	)
 
 	require.NoError(t, c.fanout(context.Background(), head, "q"))
@@ -1165,9 +1177,15 @@ func TestDispatchLand_ReusesOneMessageIDPerBatch(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	storageFactory := orchstoragemock.NewMockFactory(ctrl)
+	storageFactory.EXPECT().For(gomock.Any()).Return(orchstoragemock.NewMockStorage(ctrl), nil).AnyTimes()
+
+	speculatorFactory := speculatormock.NewMockFactory(ctrl)
+	speculatorFactory.EXPECT().For(gomock.Any()).Return(nil, nil).AnyTimes()
+
 	c := NewController(
-		zaptest.NewLogger(t).Sugar(), tally.NoopScope, staticStorageFactory{store: orchstoragemock.NewMockStorage(ctrl)},
-		staticSpeculatorFactory{}, registry, topickey.TopicKeySpeculate, "orchestrator-speculate",
+		zaptest.NewLogger(t).Sugar(), tally.NoopScope, storageFactory,
+		speculatorFactory, registry, topickey.TopicKeySpeculate, "orchestrator-speculate",
 	)
 	batch := entity.Batch{ID: head, Queue: "q"}
 
@@ -1192,7 +1210,7 @@ func cascadePair(t *testing.T, ctrl *gomock.Controller, prerequisiteState entity
 		Dependencies: []string{head}, Version: 1,
 	}
 
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{prerequisite, derived})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{prerequisite, derived})
 
 	derivedPath := entity.SpeculationPath{
 		Head:         derived.ID,
@@ -1264,7 +1282,7 @@ func TestRun_UnrelatedOutcomeStillCommitsAfterALostCAS(t *testing.T) {
 		ID: "103", Queue: "q", State: entity.BatchStateSpeculating, Version: 1,
 	}
 
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{losing, independent})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{losing, independent})
 	h.noBuildsDispatched()
 
 	h.pathSets.EXPECT().Get(gomock.Any(), losing.ID).
@@ -1298,7 +1316,7 @@ func TestRun_FinalizedBatchPathSetIsWrittenOnce(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	cancelling := entity.Batch{ID: head, Queue: "q", State: entity.BatchStateCancelling, Version: 1}
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{cancelling})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{cancelling})
 	h.noBuildsDispatched()
 
 	h.pathSets.EXPECT().Get(gomock.Any(), head).Return(entity.SpeculationPathSet{
@@ -1328,7 +1346,7 @@ func TestRun_CascadeDerivedBatchIsGivenARecoverySignalBeforeItIsTerminal(t *test
 	ctrl := gomock.NewController(t)
 
 	failing := entity.Batch{ID: "102", Queue: "q", State: entity.BatchStateSpeculating, Version: 1}
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{failing})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{failing})
 	h.noBuildsDispatched()
 
 	failedPath := entity.SpeculationPath{Head: failing.ID}
@@ -1361,7 +1379,7 @@ func TestRun_TriggerBatchNeedsNoRecoverySignal(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	failing := entity.Batch{ID: head, Queue: "q", State: entity.BatchStateSpeculating, Version: 1}
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{failing})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{failing})
 	h.noBuildsDispatched()
 
 	failedPath := entity.SpeculationPath{Head: head}
@@ -1383,7 +1401,7 @@ func TestRun_CascadeDerivedBatchIsGivenARecoverySignalBeforeItLands(t *testing.T
 	ctrl := gomock.NewController(t)
 
 	landing := entity.Batch{ID: "102", Queue: "q", State: entity.BatchStateSpeculating, Version: 1}
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{landing})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{landing})
 	h.noBuildsDispatched()
 
 	// No dependencies, so the passed path has nothing left to settle.
@@ -1417,7 +1435,7 @@ func TestRun_CancellingPathWithALiveBuildStaysCancelling(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	cancelling := entity.Batch{ID: head, Queue: "q", State: entity.BatchStateCancelling, Version: 1}
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{cancelling})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{cancelling})
 
 	h.pathSets.EXPECT().Get(gomock.Any(), head).Return(entity.SpeculationPathSet{
 		Head: head,
@@ -1453,7 +1471,7 @@ func memberHead() entity.Batch {
 func TestRun_ReportsPassedPathWhileWaiting(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	passed := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionSucceeds)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{memberHead()})
 	h.noBuildsDispatched()
@@ -1485,7 +1503,7 @@ func TestRun_ReportsPassedPathWhileWaiting(t *testing.T) {
 func TestRun_ReportsInvalidatedWhenPassedPathBreaks(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	passed := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionFails)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	h := newRunHarness(t, ctrl, spec, []entity.Batch{memberHead()})
 	h.noBuildsDispatched()
@@ -1522,7 +1540,7 @@ func TestRun_ReportsInvalidatedWhenTheDependencyFailsInTheSameRun(t *testing.T) 
 		State: entity.BatchStateSpeculating, Dependencies: []string{dep1}, Version: 1,
 	}
 
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{leader, followerBatch})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{leader, followerBatch})
 	h.noBuildsDispatched()
 
 	// The leader has nothing left that can pass, so this run fails it.
@@ -1565,7 +1583,7 @@ func TestRun_LandingHeadReportsSpeculatedAndNoWait(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	passed := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionSucceeds)
 
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{memberHead()})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{memberHead()})
 	h.noBuildsDispatched()
 	h.batches.EXPECT().Get(gomock.Any(), dep1).Return(entity.Batch{ID: dep1, State: entity.BatchStateSucceeded}, nil)
 	h.batches.EXPECT().Get(gomock.Any(), dep2).Return(entity.Batch{ID: dep2, State: entity.BatchStateSucceeded}, nil)
@@ -1593,7 +1611,7 @@ func TestRun_BypassesUnsettledDependenciesWithFullCoverage(t *testing.T) {
 		fails    = entity.DependencyAssumptionFails
 	)
 
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{memberHead()})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{memberHead()})
 	h.batches.EXPECT().Get(gomock.Any(), dep1).Return(entity.Batch{ID: dep1, State: entity.BatchStateSpeculating}, nil)
 	h.batches.EXPECT().Get(gomock.Any(), dep2).Return(entity.Batch{ID: dep2, State: entity.BatchStateLanding}, nil)
 	h.pathSets.EXPECT().Get(gomock.Any(), head).Return(entity.SpeculationPathSet{
@@ -1632,7 +1650,7 @@ func TestRun_SpeculatedIsReportedBeforeTheLandDispatch(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	passed := pathOver(entity.DependencyAssumptionSucceeds, entity.DependencyAssumptionSucceeds)
 
-	h := newRunHarness(t, ctrl, &scriptedSpeculator{}, []entity.Batch{memberHead()})
+	h := newRunHarness(t, ctrl, &speculationFixture{}, []entity.Batch{memberHead()})
 	h.failPublishTo("submitqueue-land")
 	h.noBuildsDispatched()
 	h.batches.EXPECT().Get(gomock.Any(), dep1).Return(entity.Batch{ID: dep1, State: entity.BatchStateSucceeded}, nil)
@@ -1655,7 +1673,7 @@ func TestRun_SpeculatedIsReportedBeforeTheLandDispatch(t *testing.T) {
 // forward, so the run admits it rather than waiting for a message that names it.
 func TestRun_AdmitsBatchLeftInCreated(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	trigger := entity.Batch{ID: head, Queue: "q", State: entity.BatchStateSpeculating, Version: 1}
 	straggler := entity.Batch{
@@ -1683,7 +1701,7 @@ func TestRun_AdmitsBatchLeftInCreated(t *testing.T) {
 // queue's planning must not be abandoned over it.
 func TestRun_AdmitLostRaceDoesNotFailRun(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	trigger := entity.Batch{ID: head, Queue: "q", State: entity.BatchStateSpeculating, Version: 1}
 	straggler := entity.Batch{
@@ -1705,7 +1723,7 @@ func TestRun_AdmitLostRaceDoesNotFailRun(t *testing.T) {
 // next run tries again.
 func TestRun_AdmitStorageErrorDoesNotFailRun(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	spec := &scriptedSpeculator{}
+	spec := &speculationFixture{}
 
 	trigger := entity.Batch{ID: head, Queue: "q", State: entity.BatchStateSpeculating, Version: 1}
 	straggler := entity.Batch{
