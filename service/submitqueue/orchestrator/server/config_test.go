@@ -513,13 +513,8 @@ queues:
 }
 
 func TestLoadProfilesConfig_Tango(t *testing.T) {
-	const git = `
-  changeProvider:
-    type: git
-    git:
-      remoteUrl: file:///srv/git/x.git
-      target: main
-      repoPath: /var/repos/x
+	const github = `
+  changeProvider: {type: github}
 `
 	tests := []struct {
 		name     string
@@ -527,17 +522,17 @@ func TestLoadProfilesConfig_Tango(t *testing.T) {
 		wantErr  bool
 	}{
 		{
-			name: "accepted with a git change provider and a connection",
+			name: "accepted with a GitHub change provider and a connection",
 			contents: `
 tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576}
-defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: unset}}
+defaults:` + github + `  analyzer: {type: tango, tango: {remote: origin, strategy: unset, github: {owner: example, repo: x, branch: main}}}
 `,
 		},
 		{
 			name: "rejected without an analyzer block",
 			contents: `
 tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576}
-defaults:` + git + `  analyzer: {type: tango}
+defaults:` + github + `  analyzer: {type: tango}
 `,
 			wantErr: true,
 		},
@@ -545,7 +540,7 @@ defaults:` + git + `  analyzer: {type: tango}
 			name: "rejected without a strategy",
 			contents: `
 tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576}
-defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin}}
+defaults:` + github + `  analyzer: {type: tango, tango: {remote: origin}}
 `,
 			wantErr: true,
 		},
@@ -553,7 +548,7 @@ defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin}}
 			name: "rejected with an unknown strategy",
 			contents: `
 tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576}
-defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: magic}}
+defaults:` + github + `  analyzer: {type: tango, tango: {remote: origin, strategy: magic}}
 `,
 			wantErr: true,
 		},
@@ -561,7 +556,7 @@ defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: 
 			name: "rejected without a connection address",
 			contents: `
 tango: {signatureCacheBytes: 1048576}
-defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: unset}}
+defaults:` + github + `  analyzer: {type: tango, tango: {remote: origin, strategy: unset, github: {owner: example, repo: x, branch: main}}}
 `,
 			wantErr: true,
 		},
@@ -569,7 +564,7 @@ defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: 
 			name: "rejected without a cache size",
 			contents: `
 tango: {address: "127.0.0.1:8081"}
-defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: unset}}
+defaults:` + github + `  analyzer: {type: tango, tango: {remote: origin, strategy: unset, github: {owner: example, repo: x, branch: main}}}
 `,
 			wantErr: true,
 		},
@@ -590,6 +585,61 @@ defaults:
 				return
 			}
 			require.NoError(t, err)
+		})
+	}
+}
+
+func TestLoadProfilesConfig_TangoProviderCompatibility(t *testing.T) {
+	const git = `
+  changeProvider:
+    type: git
+    git: {remoteUrl: file:///srv/git/x.git, target: main, repoPath: /var/repos/x}
+`
+	const github = `
+  changeProvider: {type: github}
+`
+	const inherited = `
+tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576%s}
+defaults:%s
+queues:
+  - name: tango-analysis
+    analyzer: {type: tango, tango: {remote: origin, strategy: %s, github: {owner: example, repo: x, branch: main}}}
+`
+	strategies := []string{"native", "unset", "shell"}
+	for _, tt := range []struct {
+		name       string
+		provider   string
+		strategies []string
+		demoFake   bool
+		wantErr    bool
+	}{
+		{name: "GitHub uses real Tango", provider: github, strategies: strategies},
+		{name: "Git is incompatible with real Tango", provider: git, strategies: strategies, wantErr: true},
+		{name: "fake provider is incompatible with real Tango", provider: "\n  changeProvider: {type: fake}\n", wantErr: true},
+		{name: "Phabricator is incompatible with real Tango", provider: "\n  changeProvider: {type: phabricator, phabricator: {endpoint: 'https://phab.example.com/api'}}\n", wantErr: true},
+		{name: "routing is incompatible with real Tango", provider: "\n  changeProvider: {type: routing, github: {}}\n", wantErr: true},
+		{name: "Git uses the demo fake", provider: git, demoFake: true},
+		{name: "GitHub is incompatible with the demo fake", provider: github, demoFake: true, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mode := ""
+			if tt.demoFake {
+				mode = ", demoFake: true"
+			}
+			strategies := tt.strategies
+			if len(strategies) == 0 {
+				strategies = []string{"unset"}
+			}
+			for _, strategy := range strategies {
+				t.Run(strategy, func(t *testing.T) {
+					_, err := loadProfilesConfig(writeProfiles(t, fmt.Sprintf(inherited, mode, tt.provider, strategy)))
+					if tt.wantErr {
+						require.Error(t, err)
+						return
+					}
+					require.NoError(t, err)
+				})
+			}
 		})
 	}
 }
@@ -967,7 +1017,7 @@ func TestNewTangoAnalyzerFactory(t *testing.T) {
 	}
 }
 
-func TestNewTangoAnalyzerFactory_GitHub(t *testing.T) {
+func TestNewProfiles_TangoWithGitHub(t *testing.T) {
 	connection, err := tangoclient.Dial("127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = connection.Close() })
@@ -989,37 +1039,31 @@ func TestNewTangoAnalyzerFactory_GitHub(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("TEST_TANGO_GITHUB_TOKEN", tt.token)
-			key := tangoAnalyzerKey{
-				Analyzer: analyzerConfig{Type: analyzerTypeTango, Tango: &tangoAnalyzerConfig{Remote: "origin", Strategy: "unset", GitHub: tt.branch}},
-				GitHub:   &githubProviderConfig{TokenEnv: "TEST_TANGO_GITHUB_TOKEN", BaseURL: defaultGitHubBaseURL},
+			cfg := profilesConfig{
+				Tango: tangoConfig{Address: "127.0.0.1:0", SignatureCacheBytes: 1 << 20},
+				Defaults: queueProfileConfig{
+					Analyzer: analyzerConfig{Type: analyzerTypeTango, Tango: &tangoAnalyzerConfig{Remote: "origin", Strategy: "unset", GitHub: tt.branch}},
+					ChangeProvider: changeProviderConfig{
+						Type:   changeProviderTypeGitHub,
+						GitHub: &githubProviderConfig{TokenEnv: "TEST_TANGO_GITHUB_TOKEN"},
+						Git:    &gitProviderConfig{RepoPath: "unused"},
+					},
+				},
 			}
-			b := &profileBuilder{scope: tally.NoopScope, tango: tangoDeps{DB: db, Connection: connection, Cache: tango.NewSignatureCache(1 << 20)}}
-
-			factory, err := b.newTangoAnalyzerFactory(key, "defaults")
+			require.NoError(t, cfg.normalizeAndValidate())
+			deps := tangoDeps{DB: db, Connection: connection, Cache: tango.NewSignatureCache(1 << 20)}
+			profiles, err := newProfiles(t.Context(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, deps, cfg)
 
 			if tt.wantErr {
 				require.Error(t, err)
 				return
 			}
 			require.NoError(t, err)
-			analyzer, err := factory.For(conflict.Config{QueueName: "q"})
+			analyzer, err := profiles.For("q").Analyzer.For(conflict.Config{QueueName: "q"})
 			require.NoError(t, err)
 			assert.NotNil(t, analyzer)
 		})
 	}
-}
-
-func TestNewProfiles_TangoRequiresTheGitOrGitHubChangeProvider(t *testing.T) {
-	cfg, err := loadProfilesConfig(writeProfiles(t, `
-tango: {address: "127.0.0.1:0", signatureCacheBytes: 1048576}
-defaults:
-  changeProvider: {type: fake}
-  analyzer: {type: tango, tango: {remote: origin, strategy: unset}}
-`))
-	require.NoError(t, err)
-
-	_, err = newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg)
-	require.Error(t, err)
 }
 
 func TestNewProfiles_TangoQueuesShareTheirCloneWithTheGitProvider(t *testing.T) {
@@ -1044,7 +1088,7 @@ func TestNewProfiles_TangoQueuesShareTheirCloneWithTheGitProvider(t *testing.T) 
 	run(work, "push", "origin", "main")
 
 	cfg, err := loadProfilesConfig(writeProfiles(t, fmt.Sprintf(`
-tango: {address: "127.0.0.1:0", signatureCacheBytes: 1048576}
+tango: {address: "127.0.0.1:0", signatureCacheBytes: 1048576, demoFake: true}
 defaults:
   changeProvider:
     type: git
