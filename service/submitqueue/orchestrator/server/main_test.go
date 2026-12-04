@@ -32,7 +32,9 @@ import (
 	"github.com/uber/submitqueue/platform/errs"
 	gitrepo "github.com/uber/submitqueue/platform/git/repo"
 	"github.com/uber/submitqueue/platform/githubactions"
+	"github.com/uber/submitqueue/submitqueue/extension/conflict/tango/tangoclient"
 	"go.uber.org/mock/gomock"
+	"go.uber.org/yarpc/yarpcerrors"
 )
 
 func TestPrimaryErrorClassifiers_BuildStatus(t *testing.T) {
@@ -83,6 +85,28 @@ func TestPrimaryErrorClassifiers_Storage(t *testing.T) {
 	err := processor.Process(fmt.Errorf("load build: %w", driver.ErrBadConn))
 	assert.True(t, errs.IsRetryable(err))
 	assert.False(t, errs.IsDependencyError(err))
+}
+
+func TestPrimaryErrorClassifiers_Tango(t *testing.T) {
+	processor := errs.NewClassifierProcessor(primaryErrorClassifiers()...)
+	tests := []struct {
+		name       string
+		err        error
+		retryable  bool
+		dependency bool
+	}{
+		{name: "local stream deadline", err: tangoclient.ErrChangedTargetsDeadline, retryable: true, dependency: true},
+		{name: "caller shutdown", err: context.Canceled, retryable: true},
+		{name: "remote deadline", err: yarpcerrors.DeadlineExceededErrorf("remote deadline exceeded")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := processor.Process(fmt.Errorf("analyze batch: %w", tt.err))
+			require.ErrorIs(t, out, tt.err)
+			assert.Equal(t, tt.retryable, errs.IsRetryable(out))
+			assert.Equal(t, tt.dependency, errs.IsDependencyError(out))
+		})
+	}
 }
 
 func TestPrimaryErrorClassifiers_GitFetch(t *testing.T) {

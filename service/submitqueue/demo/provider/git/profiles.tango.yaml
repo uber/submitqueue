@@ -12,6 +12,7 @@ tango:
   address: tangofake-service:8080
   # Shared by every queue's analyzer.
   signatureCacheBytes: 67108864
+  requestTimeout: 30s
 
 defaults:
   changeProvider: {type: fake}

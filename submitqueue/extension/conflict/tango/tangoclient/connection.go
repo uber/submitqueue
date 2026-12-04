@@ -16,6 +16,7 @@ package tangoclient
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/uber/tango/tangopb"
 	"go.uber.org/yarpc"
@@ -44,14 +45,24 @@ func ValidStrategy(name string) bool {
 // Connection is a gRPC connection to one Tango service, shared by every
 // adapter built from it. It is safe for concurrent use.
 type Connection struct {
-	dispatcher *yarpc.Dispatcher
-	client     tangopb.TangoYARPCClient
+	dispatcher     *yarpc.Dispatcher
+	client         tangopb.TangoYARPCClient
+	requestTimeout time.Duration
 }
 
 // Dial opens a connection to the Tango service at address, a host:port. The
-// connection is established on first use, so a service that is not up yet does
-// not fail Dial. Close releases it.
-func Dial(address string) (*Connection, error) {
+// connection is established on first use. One optional positive timeout bounds
+// every changed-target stream; otherwise only the caller's deadline applies.
+// Close releases the connection.
+func Dial(address string, requestTimeout ...time.Duration) (*Connection, error) {
+	var timeout time.Duration
+	switch len(requestTimeout) {
+	case 0:
+	case 1:
+		timeout = requestTimeout[0]
+	default:
+		return nil, fmt.Errorf("at most one Tango request timeout is supported")
+	}
 	dispatcher := yarpc.NewDispatcher(yarpc.Config{
 		Name: "submitqueue",
 		Outbounds: yarpc.Outbounds{
@@ -62,8 +73,9 @@ func Dial(address string) (*Connection, error) {
 		return nil, fmt.Errorf("failed to start the connection to Tango at %s: %w", address, err)
 	}
 	return &Connection{
-		dispatcher: dispatcher,
-		client:     tangopb.NewTangoYARPCClient(dispatcher.ClientConfig(tangoServiceName)),
+		dispatcher:     dispatcher,
+		client:         tangopb.NewTangoYARPCClient(dispatcher.ClientConfig(tangoServiceName)),
+		requestTimeout: timeout,
 	}, nil
 }
 
@@ -74,7 +86,7 @@ func (c *Connection) ChangedTargetsClient(remote, strategy string) (tango.Change
 	if !ok {
 		return nil, fmt.Errorf("unknown Tango computation strategy %q", strategy)
 	}
-	return New(c.client, Config{Remote: remote, Strategy: computation}), nil
+	return New(c.client, Config{Remote: remote, Strategy: computation, RequestTimeout: c.requestTimeout}), nil
 }
 
 // Close stops the connection.

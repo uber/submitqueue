@@ -21,6 +21,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -221,6 +222,77 @@ func TestClient_ChangedTargets_Request(t *testing.T) {
 		},
 		OutputConfig: &tangopb.OutputConfig{MaxDistance: -1},
 	}, request)
+}
+
+func TestClient_ChangedTargets_Deadline(t *testing.T) {
+	t.Run("keeps the earlier caller deadline", func(t *testing.T) {
+		caller, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		deadline, _ := caller.Deadline()
+		fake := NewMockTangoYARPCClient(gomock.NewController(t))
+		fake.EXPECT().GetChangedTargets(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(ctx context.Context, _ *tangopb.GetChangedTargetsRequest, _ ...yarpc.CallOption) (tangopb.TangoServiceGetChangedTargetsYARPCClient, error) {
+				got, ok := ctx.Deadline()
+				assert.True(t, ok)
+				assert.Equal(t, deadline, got)
+				return nil, errTestFailure
+			},
+		)
+
+		c := New(fake, Config{RequestTimeout: time.Hour})
+		_, err := c.ChangedTargets(caller, tango.ChangedTargetsRequest{})
+		require.ErrorIs(t, err, errTestFailure)
+	})
+
+	tests := []struct {
+		name         string
+		caller       func(*testing.T) (context.Context, context.CancelFunc)
+		transportErr error
+		wantErr      error
+		localExpiry  bool
+	}{
+		{
+			name: "elapsed local deadline on stream open",
+			caller: func(t *testing.T) (context.Context, context.CancelFunc) {
+				return context.WithDeadline(t.Context(), time.Now().Add(-time.Hour))
+			},
+			transportErr: errTestFailure,
+			wantErr:      context.DeadlineExceeded,
+			localExpiry:  true,
+		},
+		{
+			name: "cancelled caller on stream open",
+			caller: func(t *testing.T) (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				return ctx, cancel
+			},
+			transportErr: errTestFailure,
+			wantErr:      context.Canceled,
+		},
+		{
+			name: "remote timeout without an elapsed local context",
+			caller: func(t *testing.T) (context.Context, context.CancelFunc) {
+				return context.WithCancel(t.Context())
+			},
+			transportErr: context.DeadlineExceeded,
+			wantErr:      context.DeadlineExceeded,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := tt.caller(t)
+			defer cancel()
+			fake := NewMockTangoYARPCClient(gomock.NewController(t))
+			fake.EXPECT().GetChangedTargets(gomock.Any(), gomock.Any()).Return(nil, tt.transportErr)
+
+			c := New(fake, Config{RequestTimeout: time.Hour})
+			got, err := c.ChangedTargets(ctx, tango.ChangedTargetsRequest{})
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Nil(t, got)
+			assert.Equal(t, tt.localExpiry, errors.Is(err, ErrChangedTargetsDeadline))
+		})
+	}
 }
 
 func TestClient_ChangedTargets_Metrics(t *testing.T) {

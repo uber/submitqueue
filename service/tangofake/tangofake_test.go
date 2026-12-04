@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -233,17 +234,8 @@ func TestServedOverGRPC(t *testing.T) {
 	repo.write("base/base.txt", "b\n")
 	head := repo.commit("change")
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	dispatcher := yarpc.NewDispatcher(yarpc.Config{
-		Name:     "tango",
-		Inbounds: yarpc.Inbounds{grpc.NewTransport().NewInbound(listener)},
-	})
-	dispatcher.Register(tangopb.BuildTangoYARPCProcedures(newServer(t, repo.work)))
-	require.NoError(t, dispatcher.Start())
-	t.Cleanup(func() { _ = dispatcher.Stop() })
-
-	connection, err := tangoclient.Dial(listener.Addr().String())
+	address := serveTangoFixture(t, newServer(t, repo.work))
+	connection, err := tangoclient.Dial(address)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = connection.Close() })
 	client, err := connection.ChangedTargetsClient("org/repo", "unset")
@@ -259,4 +251,67 @@ func TestServedOverGRPC(t *testing.T) {
 		{Label: "//lib", Distance: 1},
 		{Label: "//app", Distance: 2},
 	}, got)
+}
+
+func TestGRPCChangedTargetsDiscardsPartialStreamAtDeadline(t *testing.T) {
+	stalled := &stalledTangoStream{closed: make(chan streamClose, 1)}
+	address := serveTangoFixture(t, stalled)
+	connection, err := tangoclient.Dial(address, time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = connection.Close() })
+	client, err := connection.ChangedTargetsClient("org/repo", "unset")
+	require.NoError(t, err)
+
+	targets, err := client.ChangedTargets(t.Context(), tango.ChangedTargetsRequest{})
+
+	require.ErrorIs(t, err, tangoclient.ErrChangedTargetsDeadline)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Nil(t, targets)
+	closed := <-stalled.closed
+	assert.True(t, closed.hadDeadline)
+	assert.True(t, closed.sentPartialFrame)
+	require.Error(t, closed.err)
+}
+
+func serveTangoFixture(t *testing.T, server tangopb.TangoYARPCServer) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	dispatcher := yarpc.NewDispatcher(yarpc.Config{
+		Name:     "tango",
+		Inbounds: yarpc.Inbounds{grpc.NewTransport().NewInbound(listener)},
+	})
+	dispatcher.Register(tangopb.BuildTangoYARPCProcedures(server))
+	require.NoError(t, dispatcher.Start())
+	t.Cleanup(func() { _ = dispatcher.Stop() })
+	return listener.Addr().String()
+}
+
+type streamClose struct {
+	hadDeadline      bool
+	sentPartialFrame bool
+	err              error
+}
+
+type stalledTangoStream struct {
+	server
+	closed chan streamClose
+}
+
+func (s *stalledTangoStream) GetChangedTargets(_ *tangopb.GetChangedTargetsRequest, stream tangopb.TangoServiceGetChangedTargetsYARPCServer) error {
+	ctx := stream.Context()
+	_, hasDeadline := ctx.Deadline()
+	if err := stream.Send(&tangopb.GetChangedTargetsResponse{Item: &tangopb.GetChangedTargetsResponse_ChangedTargets{
+		ChangedTargets: &tangopb.ChangedTargets{ChangedTargets: []*tangopb.ChangedTarget{{
+			ChangeType: tangopb.CHANGE_TYPE_NEW,
+			NewTarget:  &tangopb.OptimizedTarget{Id: 1},
+		}}},
+	}}); err != nil {
+		s.closed <- streamClose{hadDeadline: hasDeadline, err: err}
+		return err
+	}
+	<-ctx.Done()
+	err := ctx.Err()
+	s.closed <- streamClose{hadDeadline: hasDeadline, sentPartialFrame: true, err: err}
+	return err
 }

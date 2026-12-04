@@ -129,8 +129,7 @@ type profilesConfig struct {
 	Queues []namedQueueProfileConfig `yaml:"queues"`
 }
 
-// tangoConfig is how this process reaches Tango and how much memory the
-// signature cache may use.
+// tangoConfig holds the reference host's connection, request, and cache limits.
 type tangoConfig struct {
 	// Address is the host:port of the Tango service's gRPC inbound.
 	Address string `yaml:"address"`
@@ -138,6 +137,8 @@ type tangoConfig struct {
 	// queue. It has no default, because a zero budget would silently cache
 	// nothing.
 	SignatureCacheBytes int64 `yaml:"signatureCacheBytes"`
+	// RequestTimeout bounds one complete changed-target stream.
+	RequestTimeout time.Duration `yaml:"requestTimeout"`
 }
 
 // namedQueueProfileConfig is one queue's overrides. Each extension is
@@ -434,6 +435,9 @@ func (c profilesConfig) validateTango() error {
 	}
 	if c.Tango.SignatureCacheBytes <= 0 {
 		return fmt.Errorf("a queue uses the tango analyzer, so tango.signatureCacheBytes must be positive")
+	}
+	if c.Tango.RequestTimeout <= 0 {
+		return fmt.Errorf("a queue uses the tango analyzer, so tango.requestTimeout must be a positive duration")
 	}
 	return nil
 }

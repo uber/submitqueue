@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/uber-go/tally"
 	"github.com/uber/tango/tangopb"
@@ -29,6 +30,10 @@ import (
 	coremetrics "github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/submitqueue/extension/conflict/tango"
 )
+
+// ErrChangedTargetsDeadline means the local request context's deadline elapsed.
+// It wraps context.DeadlineExceeded and distinguishes local expiry from a server status.
+var ErrChangedTargetsDeadline = fmt.Errorf("local Tango request: %w", context.DeadlineExceeded)
 
 // Config holds what Tango needs that a changed-targets request does not carry.
 type Config struct {
@@ -38,6 +43,10 @@ type Config struct {
 
 	// Strategy is how Tango computes the target graph of the base revision.
 	Strategy tangopb.ComputationStrategy
+
+	// RequestTimeout bounds opening and receiving the entire changed-target
+	// stream. A nonpositive value uses only the caller's deadline, if any.
+	RequestTimeout time.Duration
 
 	// MetricsScope receives the client's metrics. Nil discards them.
 	MetricsScope tally.Scope
@@ -74,6 +83,11 @@ func (c *client) ChangedTargets(ctx context.Context, request tango.ChangedTarget
 	op := coremetrics.Begin(c.metricsScope, "changed_targets", coremetrics.LongLatencyBuckets, c.metricsTags...)
 	defer func() { op.Complete(retErr) }()
 
+	if c.config.RequestTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.config.RequestTimeout)
+		defer cancel()
+	}
 	stream, err := c.tangoClient.GetChangedTargets(ctx, &tangopb.GetChangedTargetsRequest{
 		FirstRevision:  c.description(request.BaseRevision, nil),
 		SecondRevision: c.description(request.BaseRevision, request.ChangeURIs),
@@ -81,7 +95,7 @@ func (c *client) ChangedTargets(ctx context.Context, request tango.ChangedTarget
 		OutputConfig: &tangopb.OutputConfig{MaxDistance: -1},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to request changed targets: %w", err)
+		return nil, fmt.Errorf("failed to request changed targets: %w", changedTargetsRPCError(ctx, err))
 	}
 	defer func() { _ = stream.CloseSend() }()
 
@@ -91,6 +105,7 @@ func (c *client) ChangedTargets(ctx context.Context, request tango.ChangedTarget
 	var labels map[int32]string
 	for {
 		response, err := stream.Recv()
+		err = changedTargetsRPCError(ctx, err)
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -122,6 +137,17 @@ func (c *client) ChangedTargets(ctx context.Context, request tango.ChangedTarget
 		targets = append(targets, tango.LabelDistance{Label: label, Distance: target.distance})
 	}
 	return targets, nil
+}
+
+func changedTargetsRPCError(ctx context.Context, err error) error {
+	switch ctx.Err() {
+	case context.DeadlineExceeded:
+		return ErrChangedTargetsDeadline
+	case context.Canceled:
+		return context.Canceled
+	default:
+		return err
+	}
 }
 
 func (c *client) description(baseRevision string, changeURIs []string) *tangopb.BuildDescription {

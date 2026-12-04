@@ -529,14 +529,14 @@ func TestLoadProfilesConfig_Tango(t *testing.T) {
 		{
 			name: "accepted with a git change provider and a connection",
 			contents: `
-tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576}
+tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576, requestTimeout: 30s}
 defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: unset}}
 `,
 		},
 		{
 			name: "rejected without an analyzer block",
 			contents: `
-tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576}
+tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576, requestTimeout: 30s}
 defaults:` + git + `  analyzer: {type: tango}
 `,
 			wantErr: true,
@@ -544,7 +544,7 @@ defaults:` + git + `  analyzer: {type: tango}
 		{
 			name: "rejected without a strategy",
 			contents: `
-tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576}
+tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576, requestTimeout: 30s}
 defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin}}
 `,
 			wantErr: true,
@@ -552,7 +552,7 @@ defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin}}
 		{
 			name: "rejected with an unknown strategy",
 			contents: `
-tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576}
+tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576, requestTimeout: 30s}
 defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: magic}}
 `,
 			wantErr: true,
@@ -560,7 +560,7 @@ defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: 
 		{
 			name: "rejected without a connection address",
 			contents: `
-tango: {signatureCacheBytes: 1048576}
+tango: {signatureCacheBytes: 1048576, requestTimeout: 30s}
 defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: unset}}
 `,
 			wantErr: true,
@@ -568,8 +568,27 @@ defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: 
 		{
 			name: "rejected without a cache size",
 			contents: `
-tango: {address: "127.0.0.1:8081"}
+tango: {address: "127.0.0.1:8081", requestTimeout: 30s}
 defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: unset}}
+`,
+			wantErr: true,
+		},
+		{
+			name: "rejected without a request timeout",
+			contents: `
+tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576}
+defaults:` + git + `  analyzer: {type: tango, tango: {remote: origin, strategy: unset}}
+`,
+			wantErr: true,
+		},
+		{
+			name: "rejected with a negative request timeout inherited by a queue",
+			contents: `
+tango: {address: "127.0.0.1:8081", signatureCacheBytes: 1048576, requestTimeout: -1s}
+defaults:` + git + `
+queues:
+  - name: with-tango
+    analyzer: {type: tango, tango: {remote: origin, strategy: unset}}
 `,
 			wantErr: true,
 		},
@@ -1011,7 +1030,7 @@ func TestNewTangoAnalyzerFactory_GitHub(t *testing.T) {
 
 func TestNewProfiles_TangoRequiresTheGitOrGitHubChangeProvider(t *testing.T) {
 	cfg, err := loadProfilesConfig(writeProfiles(t, `
-tango: {address: "127.0.0.1:0", signatureCacheBytes: 1048576}
+tango: {address: "127.0.0.1:0", signatureCacheBytes: 1048576, requestTimeout: 30s}
 defaults:
   changeProvider: {type: fake}
   analyzer: {type: tango, tango: {remote: origin, strategy: unset}}
@@ -1044,7 +1063,7 @@ func TestNewProfiles_TangoQueuesShareTheirCloneWithTheGitProvider(t *testing.T) 
 	run(work, "push", "origin", "main")
 
 	cfg, err := loadProfilesConfig(writeProfiles(t, fmt.Sprintf(`
-tango: {address: "127.0.0.1:0", signatureCacheBytes: 1048576}
+tango: {address: "127.0.0.1:0", signatureCacheBytes: 1048576, requestTimeout: 30s}
 defaults:
   changeProvider:
     type: git

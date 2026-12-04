@@ -35,6 +35,8 @@ The analyzer owns no connection. A deployment supplies the Tango client adapter,
 
 ## Reference orchestrator
 
+Set `tango.requestTimeout` to a positive Go duration. It bounds each changed-target call from stream open through EOF, not the entire queue delivery. Choose a budget for the serving environment that accommodates measured cold graph and response times; the demo's budget is not a production default. The client discards partial responses on local expiry and reports a deadline error distinct from a server status. The reference orchestrator classifies that local deadline under the normal dependency retry budget. Other hosts can set the adapter's timeout or provide a caller deadline and classify the local error in their own policy.
+
 A queue selects this analyzer with `analyzer: {type: tango, tango: {remote, strategy}}`. `remote` must equal the repository remote Tango is configured with, and `strategy` is required and is `unset`, `shell` or `native`. The top-level `tango` block sets `address`, the Tango gRPC endpoint, and `signatureCacheBytes`, the size of the one signature cache every queue shares. Two limits apply:
 
 - The queue must use the git change provider, because the base revision is read from its clone. GitHub-backed queues are not supported until a base revision can be read from the GitHub API.

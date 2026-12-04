@@ -175,7 +175,7 @@ func run() error {
 
 	var tangoShared tangoDeps
 	if profilesCfg.usesTango() {
-		connection, err := tangoclient.Dial(profilesCfg.Tango.Address)
+		connection, err := tangoclient.Dial(profilesCfg.Tango.Address, profilesCfg.Tango.RequestTimeout)
 		if err != nil {
 			return fmt.Errorf("failed to connect to tango: %w", err)
 		}
@@ -424,10 +424,20 @@ func primaryErrorClassifiers() []errs.Classifier {
 	return []errs.Classifier{
 		genericerrs.Classifier,
 		giterrs.Classifier,
+		tangoRequestClassifier{},
 		// HTTP must precede MySQL's broad net.Error match to retain dependency attribution.
 		httperrs.Classifier,
 		mysqlerrs.Classifier,
 	}
+}
+
+type tangoRequestClassifier struct{}
+
+func (tangoRequestClassifier) Classify(err error) errs.Verdict {
+	if err == tangoclient.ErrChangedTargetsDeadline {
+		return errs.InfraDependencyRetryable
+	}
+	return errs.Unknown
 }
 
 // getEnv returns environment variable value or default if not set.
