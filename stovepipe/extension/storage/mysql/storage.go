@@ -68,6 +68,7 @@ func (s *Storage) For(queueName string) (storage.Storage, error) {
 		requestProjectsByIssueStore: NewRequestProjectsByIssueStore(s.db, queueScope.SubScope("request_projects_by_issue_store"), queueName),
 		requestIssuesByProjectStore: NewRequestIssuesByProjectStore(s.db, queueScope.SubScope("request_issues_by_project_store"), queueName),
 		projectSummaryStore:         NewProjectSummaryStore(s.db, queueScope.SubScope("project_summary_store"), queueName),
+		brokenProjectStore:          NewBrokenProjectStore(s.db, queueScope.SubScope("broken_project_store"), queueName),
 	}, nil
 }
 
@@ -100,6 +101,7 @@ type mysqlStorage struct {
 	requestProjectsByIssueStore storage.RequestProjectsByIssueStore
 	requestIssuesByProjectStore storage.RequestIssuesByProjectStore
 	projectSummaryStore         storage.ProjectSummaryStore
+	brokenProjectStore          storage.BrokenProjectStore
 }
 
 // Verify mysqlStorage implements the queue-scoped aggregate at compile time.
@@ -197,4 +199,8 @@ func (f *mysqlStorage) GetRequestIssueSummaryStore() storage.RequestIssueSummary
 
 func (f *mysqlStorage) GetProjectSummaryStore() storage.ProjectSummaryStore {
 	return f.projectSummaryStore
+}
+
+func (f *mysqlStorage) GetBrokenProjectStore() storage.BrokenProjectStore {
+	return f.brokenProjectStore
 }

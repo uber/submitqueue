@@ -20,6 +20,15 @@ Callers own ordering, transitions, and version advancement. The store provides
 conditional snapshot writes only; it does not populate summaries or change
 immutable validation facts.
 
+## Broken-project lookup
+
+`BrokenProjectStore` retains one opening reference per `(queue, project)`, following
+the open-issue lookup pattern. Listing uses bounded bytewise project-key ranges;
+a deleted cursor remains valid. Replacement and deletion match the expected
+opening request so delayed cleanup cannot remove a newer broken period.
+Readers verify membership and opening identity against project summaries.
+The store does not maintain the index or change lifecycle state.
+
 ## Read-after-write consistency
 
 A `Get` immediately following a successful write (`Create`/`Update`) — by the same caller, or a causally-dependent one such as a queue consumer processing a message published after the write committed — must return that write. This is a requirement on every storage implementation, not a condition callers negotiate around.

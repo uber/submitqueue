@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_test")
 go_test(
     name = "go_default_test",
     srcs = [
+        "broken_project_test.go",
         "build_issue_list_test.go",
         "build_issue_test.go",
         "build_issue_update_test.go",
