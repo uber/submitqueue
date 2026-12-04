@@ -29,6 +29,15 @@ opening request so delayed cleanup cannot remove a newer broken period.
 Readers verify membership and opening identity against project summaries.
 The store does not maintain the index or change lifecycle state.
 
+## Project tracking progress
+
+`ProjectTrackingStore` retains one checkpoint per queue: the source request,
+current project cursor, phase, and optimistic version.
+The cursor is inclusive so retries can finish a partially persisted project
+before advancing. Completed and abandoned checkpoints retain the source boundary.
+Callers own ordering, phase transitions, and version advancement; the store
+provides conditional snapshot writes without applying project results.
+
 ## Read-after-write consistency
 
 A `Get` immediately following a successful write (`Create`/`Update`) — by the same caller, or a causally-dependent one such as a queue consumer processing a message published after the write committed — must return that write. This is a requirement on every storage implementation, not a condition callers negotiate around.

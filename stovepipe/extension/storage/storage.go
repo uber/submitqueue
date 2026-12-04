@@ -130,4 +130,6 @@ type Storage interface {
 	GetProjectSummaryStore() ProjectSummaryStore
 
 	GetBrokenProjectStore() BrokenProjectStore
+
+	GetProjectTrackingStore() ProjectTrackingStore
 }
