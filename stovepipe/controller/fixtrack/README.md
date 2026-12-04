@@ -2,9 +2,11 @@
 
 A fix report schedules one durable task per queue, executor ID, fix ID and report ID. Tracking observes existing work through the executor's optional `ReportTracker` capability. It never submits a repair or depends on the per-issue submission receipt being written. An observed outcome is a complete snapshot, including all change URLs known from that report, and does not imply the original issues were fixed.
 
-While publication is pending, the controller durably saves progress and postpones that delivery with backoff from 30 seconds up to 15 minutes. The next check time survives redelivery. A terminal outcome stops polling that report, not later reports for the same fix; an unavailable tracker or exhausted pending-check budget produces an inconclusive outcome, not a failed fix. Storage and backend errors follow the host's retry classifier. Optimistic locking prevents a stale worker from overwriting progress.
+On a polling queue, while publication is pending, the controller durably saves progress and postpones that delivery with backoff from 30 seconds up to 15 minutes. The next check time survives redelivery. A terminal outcome stops polling that report, not later reports for the same fix; an unavailable tracker or exhausted pending-check budget produces an inconclusive outcome, not a failed fix. Storage and backend errors follow the host's retry classifier. Optimistic locking prevents a stale worker from overwriting progress.
 
-A rejected task or exhausted infrastructure retry goes to the terminal reconciler, which stores `inconclusive` without calling the executor again. Dead-letter recovery preserves discovered links and never overwrites a terminal observation. Its storage retries are unlimited.
+On a manual-wake queue, the controller saves each observation, including any verified links, and acknowledges the delivery without a hold. The next backend phase calls `RecordFixReport` with the same fix ID, a distinct report ID and its own payload. Once the observation is stored, redelivery can repair missing history without calling the executor or reading queue configuration. Switching to polling does not reopen those phases; new reports use the new policy. A previously held polling delivery uses the configured policy when it next runs.
+
+A rejected task or exhausted infrastructure retry goes to the terminal reconciler, which stores `inconclusive` for unfinished work without calling the executor again. Dead-letter recovery preserves discovered links and completed observations. Its storage retries are unlimited.
 
 ## Request history
 

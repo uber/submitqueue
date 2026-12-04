@@ -89,7 +89,7 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(logs.PersistLog).AnyTimes()
 				projector = mock
 			}
-			worker := fixtrack.NewController(factory, executors, projector, "worker")
+			worker := fixtrack.NewController(factory, executors, projector, pollingFixConfig(t, queue), "worker")
 			delivery := consumermock.NewMockDelivery(m)
 			payload, err := mq.Marshal(&mq.FixTrack{QueueName: queue, ExecutorId: backendID, FixId: fixID})
 			require.NoError(t, err)
@@ -182,7 +182,7 @@ func testMultiPhaseFixReports(t *testing.T, factory storage.Factory) {
 		fixer.ReportTracker
 	}{fixermock.NewMockRepairExecutor(m), observer}
 	executors.EXPECT().For(fixer.Config{QueueName: queue}).Return([]fixer.Registration{{ID: executorID, Executor: executor}}, nil).Times(3)
-	worker := fixtrack.NewController(factory, executors, logs, "worker")
+	worker := fixtrack.NewController(factory, executors, logs, pollingFixConfig(t, queue), "worker")
 	process := func(id string) {
 		t.Helper()
 		payload, err := mq.Marshal(&mq.FixTrack{QueueName: queue, ExecutorId: executorID, FixId: fixID, ReportId: id})

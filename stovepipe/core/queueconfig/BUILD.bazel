@@ -7,6 +7,7 @@ go_library(
         "build_analysis_overrides.go",
         "build_signal.go",
         "build_signal_overrides.go",
+        "fix_track.go",
         "issue_track.go",
         "issue_track_overrides.go",
         "process.go",

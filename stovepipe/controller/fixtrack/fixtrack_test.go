@@ -23,9 +23,11 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
 	fixermock "github.com/uber/submitqueue/stovepipe/extension/fixer/mock"
+	configmock "github.com/uber/submitqueue/stovepipe/extension/queueconfig/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
 	"go.uber.org/mock/gomock"
@@ -42,18 +44,21 @@ func TestFixTrack(t *testing.T) {
 		current    entity.FixTrackingState
 		observed   entity.FixObservation
 		noExecutor bool
+		manual     bool
 		want       entity.FixTrackingState
 		holdMs     int64
 		writeErr   error
 	}{
-		{name: "persist links and acknowledge", observed: published, want: entity.FixTrackingState{FixObservation: published, Availability: map[string]entity.FixAvailability{published.ChangeURLs[0]: {}}}},
-		{name: "persist pending before holding", observed: pending, want: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.Add(30 * time.Second).UnixMilli()}, holdMs: 30000},
-		{name: "increase delay on the next check", current: entity.FixTrackingState{FixObservation: pending, Version: 1}, observed: pending, want: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.Add(time.Minute).UnixMilli()}, holdMs: 60000},
+		{name: "persist links and acknowledge", observed: published, want: entity.FixTrackingState{UnnamedChecks: 1, FixObservation: published, Availability: map[string]entity.FixAvailability{published.ChangeURLs[0]: {}}}},
+		{name: "persist pending before holding", observed: pending, want: entity.FixTrackingState{UnnamedChecks: 1, FixObservation: pending, NextCheckAt: now.Add(30 * time.Second).UnixMilli()}, holdMs: 30000},
+		{name: "increase delay on the next check", current: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.UnixMilli(), Version: 1}, observed: pending, want: entity.FixTrackingState{UnnamedChecks: 2, FixObservation: pending, NextCheckAt: now.Add(time.Minute).UnixMilli()}, holdMs: 60000},
 		{name: "early redelivery retains the persisted delay", current: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.Add(time.Minute).UnixMilli(), Version: 1}, holdMs: 60000},
 		{name: "terminal replay does not observe again", current: entity.FixTrackingState{FixObservation: published, Version: 1}},
-		{name: "stale write does not hold", observed: pending, want: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.Add(30 * time.Second).UnixMilli()}, writeErr: storage.ErrVersionMismatch},
-		{name: "bound pending observations", current: entity.FixTrackingState{FixObservation: pending, Version: maxPendingChecks - 1}, observed: pending, want: entity.FixTrackingState{FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "poll_budget_exhausted"}}},
-		{name: "missing report tracker is not a failed fix", noExecutor: true, want: entity.FixTrackingState{FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "tracker_unavailable"}}},
+		{name: "stale write does not hold", observed: pending, want: entity.FixTrackingState{UnnamedChecks: 1, FixObservation: pending, NextCheckAt: now.Add(30 * time.Second).UnixMilli()}, writeErr: storage.ErrVersionMismatch},
+		{name: "bound pending observations", current: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.UnixMilli(), Version: maxPendingChecks - 1}, observed: pending, want: entity.FixTrackingState{UnnamedChecks: maxPendingChecks, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "poll_budget_exhausted"}}},
+		{name: "manual observes despite a previous polling deadline and does not exhaust or hold", manual: true, current: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.Add(time.Hour).UnixMilli(), Version: maxPendingChecks - 1}, observed: pending, want: entity.FixTrackingState{FixObservation: pending, UnnamedChecks: maxPendingChecks - 1}},
+		{name: "switching to polling does not reopen an acknowledged manual phase", current: entity.FixTrackingState{FixObservation: pending, Version: 1}},
+		{name: "missing report tracker is not a failed fix", noExecutor: true, want: entity.FixTrackingState{UnnamedChecks: 1, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "tracker_unavailable"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock := gomock.NewController(t)
@@ -88,7 +93,13 @@ func TestFixTrack(t *testing.T) {
 			if tt.holdMs != 0 {
 				delivery.EXPECT().Hold(tt.holdMs).After(last)
 			}
-			c := &trackingController{stores: stores, executors: executors, now: func() time.Time { return now }}
+			configs := configmock.NewMockStore(mock)
+			if tt.want.State != "" || tt.holdMs != 0 {
+				cfg := queueconfig.QueueConfig{Name: report.Queue, Stages: queueconfig.DefaultStages()}
+				cfg.Stages.FixTrack.ManualWake = tt.manual
+				configs.EXPECT().Get(gomock.Any(), report.Queue).Return(cfg, nil)
+			}
+			c := &trackingController{configs: configs, stores: stores, executors: executors, now: func() time.Time { return now }}
 			err = c.Process(t.Context(), delivery)
 			if tt.writeErr == nil {
 				require.NoError(t, err)
@@ -113,6 +124,7 @@ func TestDeadLetterRetainsOutcome(t *testing.T) {
 		{"exhausted retries preserve links", pending, true, nil},
 		{"lost CAS retries instead of acknowledging", pending, true, storage.ErrVersionMismatch},
 		{"duplicate delivery preserves winner", terminal, false, nil},
+		{"late dead letter preserves an acknowledged manual phase", entity.FixTrackingState{FixObservation: pending.FixObservation, Version: 1}, false, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := gomock.NewController(t)
@@ -129,6 +141,7 @@ func TestDeadLetterRetainsOutcome(t *testing.T) {
 			if tt.write {
 				store.EXPECT().Get(gomock.Any(), "e", "f", "").Return(entity.FixReport{}, nil)
 				want := tt.current
+				want.UnnamedChecks = tt.current.Version + 1
 				want.State, want.Reason, want.NextCheckAt = entity.FixStateInconclusive, "tracking_abandoned", 0
 				store.EXPECT().UpdateTrackingState(gomock.Any(), "e", "f", want, tt.current.Version, tt.current.Version+1).Return(tt.err)
 			}

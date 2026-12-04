@@ -71,6 +71,7 @@ func TestMySQLStorage(t *testing.T) {
 	t.Run("FixTrackingDeadLetter", func(t *testing.T) {
 		testutil.ApplySchema(t, log, db, testutil.SchemaDir("platform/extension/messagequeue/mysql/schema"))
 		testFixTrackingDeadLetter(t, db, factory)
+		t.Run("manual callbacks observe each phase payload", func(t *testing.T) { testManualFixReportPhases(t, db, factory) })
 		t.Run("ready sibling while report held", func(t *testing.T) { testReadySiblingWhileReportHeld(t, db, factory) })
 	})
 

@@ -66,7 +66,7 @@ func (c *terminalController) Process(ctx context.Context, delivery consumer.Deli
 		return err
 	}
 	progress := reportProgress(snapshot, key.ReportId)
-	if progress.State != "" && progress.State != entity.FixStatePending {
+	if !reportNeedsObservation(progress) {
 		return nil
 	}
 	// Another report can own the shared snapshot; a dead letter cannot create a missing receipt.
