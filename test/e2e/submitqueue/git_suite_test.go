@@ -34,7 +34,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,6 +43,7 @@ import (
 	changepb "github.com/uber/submitqueue/api/base/change/protopb"
 	mergestrategypb "github.com/uber/submitqueue/api/base/mergestrategy/protopb"
 	gatewaypb "github.com/uber/submitqueue/api/submitqueue/gateway/protopb"
+	gitexec "github.com/uber/submitqueue/platform/git/exec"
 	gitexectest "github.com/uber/submitqueue/platform/git/exectest"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/test/testutil"
@@ -300,14 +300,9 @@ func (s *GitMergeSuite) configureWorkClone() {
 	for _, kv := range [][2]string{
 		{"user.name", "E2E Author"},
 		{"user.email", "author@example.com"},
-		{"commit.gpgsign", "false"},
 	} {
 		s.runGit(s.work, "config", kv[0], kv[1])
 	}
-	// Neutralize any system-installed hooks that would reject test commits.
-	hooks := filepath.Join(s.work, ".no-hooks")
-	require.NoError(s.T(), os.MkdirAll(hooks, 0o755))
-	s.runGit(s.work, "config", "core.hooksPath", hooks)
 }
 
 // pushChange authors a change branched off the current target tip and pushes
@@ -384,11 +379,7 @@ func (s *GitMergeSuite) mainRefUpdateCount() int {
 // on a non-zero exit.
 func (s *GitMergeSuite) runGit(dir string, args ...string) string {
 	s.T().Helper()
-	cmd := exec.Command(s.git, args...)
-	cmd.Dir = dir
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	require.NoError(s.T(), err, "git %s in %s: %s", strings.Join(args, " "), dir, stderr.String())
-	return strings.TrimSpace(string(out))
+	out, err := gitexec.Output(s.ctx, s.git, dir, args...)
+	require.NoError(s.T(), err, "git %s in %s", strings.Join(args, " "), dir)
+	return out
 }
