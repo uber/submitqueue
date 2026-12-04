@@ -29,6 +29,9 @@ type Stages struct {
 
 	// IssueTrack contains configuration for the issue-tracking stage.
 	IssueTrack IssueTrack `json:"issue_track" yaml:"issue_track"`
+
+	// FixTrack controls how pending fix reports receive another observation.
+	FixTrack FixTrack `json:"fix_track" yaml:"fix_track"`
 }
 
 // Validate checks each stage after all configuration layers have been applied.

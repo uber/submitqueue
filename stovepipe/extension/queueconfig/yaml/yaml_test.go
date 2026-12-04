@@ -39,6 +39,8 @@ const testStages = `stages:
   issueTrack:
     recheckDelay: 567ms
     recoveryWaitDelay: 678ms
+  fixTrack:
+    manualWake: true
 `
 
 func writeTestConfig(t *testing.T, input string) string {
@@ -57,6 +59,8 @@ func TestStageAndQueueOverrides(t *testing.T) {
         maxConcurrent: 4
       buildAnalysis:
         pollDelay: 2s
+      fixTrack:
+        manualWake: false
 `), []string{"ordinary", "special"})
 	require.NoError(t, err)
 
@@ -66,6 +70,8 @@ func TestStageAndQueueOverrides(t *testing.T) {
 	special, err := store.Get(context.Background(), "special")
 	require.NoError(t, err)
 
+	assert.True(t, ordinary.Stages.FixTrack.ManualWake)
+	assert.False(t, special.Stages.FixTrack.ManualWake)
 	assert.Equal(t, int32(3), ordinary.Stages.Process.MaxConcurrent)
 	assert.Equal(t, int64(123), ordinary.Stages.Process.GateWaitDelayMs)
 	assert.Equal(t, int64(234), ordinary.Stages.BuildSignal.AcceptedPollDelayMs)

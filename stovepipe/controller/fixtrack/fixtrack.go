@@ -30,10 +30,11 @@ import (
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
+	queueconfigprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
 
-// TODO: Move the polling policy into per-queue fix tracking configuration.
+// TODO: Move polling intervals and the pending-check limit into per-queue configuration.
 const (
 	initialPollDelay = 30 * time.Second
 	maxPollDelay     = 15 * time.Minute
@@ -43,6 +44,7 @@ const (
 )
 
 type trackingController struct {
+	configs       queueconfigprovider.Store
 	stores        storage.Factory
 	executors     fixer.Factory
 	logs          requestlog.Materializer
@@ -51,8 +53,8 @@ type trackingController struct {
 }
 
 // NewController tracks reports with the queue's registered executor.
-func NewController(stores storage.Factory, executors fixer.Factory, logs requestlog.Materializer, consumerGroup string) consumer.Controller {
-	return &trackingController{stores: stores, executors: executors, logs: logs, consumerGroup: consumerGroup, now: time.Now}
+func NewController(stores storage.Factory, executors fixer.Factory, logs requestlog.Materializer, configs queueconfigprovider.Store, consumerGroup string) consumer.Controller {
+	return &trackingController{configs: configs, stores: stores, executors: executors, logs: logs, consumerGroup: consumerGroup, now: time.Now}
 }
 
 func (c *trackingController) Name() string                { return "fixtrack" }
@@ -86,10 +88,15 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 	}
 	reportID := request.GetReportId()
 	progress := reportProgress(current, reportID)
-	if progress.State != "" && progress.State != entity.FixStatePending {
+	if !reportNeedsObservation(progress) {
 		return nil
 	}
-	if delay := progress.NextCheckAt - c.now().UnixMilli(); delay > 0 {
+	cfg, err := c.configs.Get(ctx, queue)
+	if err != nil {
+		return fmt.Errorf("load fix tracking configuration for %q: %w", queue, err)
+	}
+	manual := cfg.Stages.FixTrack.ManualWake
+	if delay := progress.NextCheckAt - c.now().UnixMilli(); !manual && delay > 0 {
 		delivery.Hold(delay)
 		return nil
 	}
@@ -120,20 +127,11 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 		next.Availability[change] = first
 		added[change] = first
 	}
-	progress = entity.FixReportProgress{FixObservation: observation, Checks: progress.Checks + 1}
-	newVersion := current.Version + 1
-	switch observation.State {
-	case entity.FixStatePending:
-		if progress.Checks >= maxPendingChecks {
-			progress.State, progress.Reason = entity.FixStateInconclusive, "poll_budget_exhausted"
-		} else {
-			delay := min(initialPollDelay<<min(progress.Checks-1, maxPollDoublings), maxPollDelay)
-			progress.NextCheckAt = c.now().Add(delay).UnixMilli()
-		}
-	case entity.FixStateSucceeded, entity.FixStateFailed, entity.FixStateSkipped, entity.FixStateInconclusive:
-	default:
-		return fmt.Errorf("invalid observed fix state %q", observation.State)
+	progress, err = nextReportProgress(observation, progress.Checks, manual, c.now())
+	if err != nil {
+		return err
 	}
+	newVersion := current.Version + 1
 	next = withReportProgress(next, reportID, progress)
 	if err := store.UpdateTrackingState(ctx, executorID, fixID, next, current.Version, newVersion); err != nil {
 		return err
@@ -141,10 +139,38 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 	if err := fixhistory.ProjectAvailability(ctx, queueStore, c.logs, queue, executorID, fixID, added); err != nil {
 		return err
 	}
-	if progress.State == entity.FixStatePending {
+	if progress.NextCheckAt != 0 {
 		delivery.Hold(max(progress.NextCheckAt-c.now().UnixMilli(), 0))
 	}
 	return nil
+}
+
+func reportNeedsObservation(progress entity.FixReportProgress) bool {
+	// A pending phase with no scheduled poll is complete for this delivery; new data has its own report ID.
+	return progress.State == "" || (progress.State == entity.FixStatePending && progress.NextCheckAt != 0)
+}
+
+func nextReportProgress(observation entity.FixObservation, checks int32, manual bool, now time.Time) (entity.FixReportProgress, error) {
+	switch observation.State {
+	case entity.FixStatePending, entity.FixStateSucceeded, entity.FixStateFailed, entity.FixStateSkipped, entity.FixStateInconclusive:
+	default:
+		return entity.FixReportProgress{}, fmt.Errorf("invalid observed fix state %q", observation.State)
+	}
+	next := entity.FixReportProgress{FixObservation: observation, Checks: checks}
+	if manual {
+		return next, nil
+	}
+	next.Checks++
+	if next.State != entity.FixStatePending {
+		return next, nil
+	}
+	if next.Checks >= maxPendingChecks {
+		next.State, next.Reason = entity.FixStateInconclusive, "poll_budget_exhausted"
+		return next, nil
+	}
+	delay := min(initialPollDelay<<min(next.Checks-1, maxPollDoublings), maxPollDelay)
+	next.NextCheckAt = now.Add(delay).UnixMilli()
+	return next, nil
 }
 
 func (c *trackingController) observeFix(ctx context.Context, report entity.FixReport) (entity.FixObservation, error) {
@@ -168,7 +194,8 @@ func reportProgress(snapshot entity.FixTrackingState, reportID string) entity.Fi
 		return snapshot.Reports[reportID]
 	}
 	checks := snapshot.UnnamedChecks
-	if len(snapshot.Reports) == 0 {
+	// Older poll-only snapshots used the shared version as their unnamed budget. A pending manual check has no deadline.
+	if checks == 0 && len(snapshot.Reports) == 0 && snapshot.NextCheckAt != 0 {
 		checks = snapshot.Version
 	}
 	return entity.FixReportProgress{FixObservation: snapshot.FixObservation, NextCheckAt: snapshot.NextCheckAt, Checks: checks}
@@ -177,15 +204,12 @@ func reportProgress(snapshot entity.FixTrackingState, reportID string) entity.Fi
 func withReportProgress(snapshot entity.FixTrackingState, reportID string, progress entity.FixReportProgress) entity.FixTrackingState {
 	if reportID == "" {
 		snapshot.FixObservation, snapshot.NextCheckAt = progress.FixObservation, progress.NextCheckAt
-		if len(snapshot.Reports) != 0 {
-			snapshot.UnnamedChecks = progress.Checks
-		}
+		snapshot.UnnamedChecks = progress.Checks
 		return snapshot
 	}
 	snapshot.Reports = maps.Clone(snapshot.Reports)
 	if len(snapshot.Reports) == 0 {
-		// Before the first named report, the shared version counted only unnamed observations.
-		snapshot.UnnamedChecks = snapshot.Version
+		snapshot.UnnamedChecks = reportProgress(snapshot, "").Checks
 		snapshot.Reports = make(map[string]entity.FixReportProgress)
 	}
 	snapshot.Reports[reportID] = progress
