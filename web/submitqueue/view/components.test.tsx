@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "../../platform/test/rtl.js";
 import { describe, expect, it, vi } from "vitest";
-import { WebNavigationProvider } from "@submitqueue/web-platform";
+import { RequestPagesProvider, WebNavigationProvider, type RequestPageLoader } from "@submitqueue/web-platform";
 import { WebApp } from "./web-app.js";
 import { ChangeSubmissions, QueueDirectory, QueueRequests, RequestDetail, RequestList, RequestStatus } from "./components.js";
 import type { ChangeDetailModel, RequestDetailModel } from "../entity/index.js";
@@ -131,6 +131,61 @@ describe("request components", () => {
     expect(screen.getByText(/last successful snapshot/)).toBeTruthy();
     view.rerender(<QueueRequests queue="demo-queue" routeKey="demo-queue:live" result={{ ok: false, error: { ...error, retryable: false } }} />);
     expect(screen.queryByRole("link", { name: request.sqid })).toBeNull();
+  });
+
+  it("removes the last matching request on a complete filtered refresh, but not on a refresh failure", () => {
+    const view = render(<QueueRequests queue="demo-queue" routeKey="demo-queue:speculating:live" filtered
+      result={{ ok: true, data: { requests: [request], nextHref: null } }} />);
+    expect(screen.getByRole("link", { name: request.sqid })).toBeVisible();
+
+    view.rerender(<QueueRequests queue="demo-queue" routeKey="demo-queue:speculating:live" filtered
+      result={{ ok: false, error: { kind: "transient", title: "Unavailable", message: "Retry", retryable: true } }} />);
+    expect(screen.getByRole("link", { name: request.sqid })).toBeVisible();
+    expect(screen.getByText(/last successful snapshot/)).toBeVisible();
+
+    view.rerender(<QueueRequests queue="demo-queue" routeKey="demo-queue:speculating:live" filtered
+      result={{ ok: true, data: { requests: [], nextHref: null } }} />);
+    expect(screen.queryByRole("link", { name: request.sqid })).not.toBeInTheDocument();
+    expect(screen.getByText("No requests on this queue have the selected statuses.")).toBeVisible();
+    const pagination = screen.getByRole("status");
+    expect(pagination).toHaveTextContent("No requests to load");
+    expect(pagination).toHaveTextContent("0 displayed requests");
+  });
+
+  it.each(["/latest-page", "/original-page"])("restarts a partial filtered refresh at %s without accepting an old continuation", async latestHref => {
+    const originalHref = "/original-page";
+    const stable = { ...request, sqid: "demo-queue/2" };
+    const arrived = { ...request, sqid: "demo-queue/3" };
+    const departed = { ...request, sqid: "demo-queue/0" };
+    let finishOld!: (value: Awaited<ReturnType<RequestPageLoader>>) => void;
+    const loadPage = vi.fn<RequestPageLoader>()
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockResolvedValueOnce({ requests: [request], nextHref: null });
+    function App({ latest = false }: { latest?: boolean }) {
+      return <RequestPagesProvider loadPage={loadPage}>
+        <QueueRequests queue="demo-queue" routeKey="demo-queue:speculating:live" filtered result={{
+          ok: true, data: latest
+            ? { requests: [arrived, stable], nextHref: latestHref }
+            : { requests: [stable, request], nextHref: originalHref },
+        }} />
+      </RequestPagesProvider>;
+    }
+    const view = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Load more requests" }));
+    expect(loadPage).toHaveBeenCalledWith(originalHref, expect.any(AbortSignal));
+    screen.getByRole("link", { name: stable.sqid }).focus();
+    view.rerender(<App latest />);
+    expect(loadPage.mock.calls[0]![1].aborted).toBe(true);
+    expect(screen.getByRole("link", { name: arrived.sqid })).toBeVisible();
+    expect(screen.getByRole("link", { name: stable.sqid })).toHaveFocus();
+    expect(screen.queryByRole("link", { name: request.sqid })).not.toBeInTheDocument();
+
+    await act(async () => finishOld({ requests: [departed], nextHref: null }));
+    expect(screen.queryByRole("link", { name: departed.sqid })).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Load more requests" })));
+    expect(loadPage).toHaveBeenLastCalledWith(latestHref, expect.any(AbortSignal));
+    expect(screen.getByRole("link", { name: request.sqid })).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("3 displayed requests");
   });
 
   it("does not describe unavailable history as empty and copies the opaque ID", async () => {

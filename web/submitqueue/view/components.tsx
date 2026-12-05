@@ -175,7 +175,7 @@ export function QueueRequests({ queue, result, routeKey, basePath, filtered = fa
   filtered?: boolean;
 }) {
   return <LastSuccessfulData result={result}>{data =>
-    <PagedRequests initial={data} routeKey={routeKey} requestKey={requestSqid}>
+    <PagedRequests initial={data} routeKey={routeKey} requestKey={requestSqid} replaceOnRefresh={filtered}>
       {(requests, complete) => <RequestList queue={queue} requests={requests} complete={complete} filtered={filtered}
         {...(basePath === undefined ? {} : { basePath })} />}
     </PagedRequests>}
