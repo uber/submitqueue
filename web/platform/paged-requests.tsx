@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, createContext, createRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Block } from "baseui/block";
 import { Button, KIND, SIZE } from "baseui/button";
 import { StyledLink } from "baseui/link";
@@ -47,15 +47,47 @@ function createSnapshot<T>(page: RequestPage<T>, requestKey: (request: T) => str
   return { ...page, latest: page, firstPageKeys: page.requests.map(requestKey), loadedHrefs: [] };
 }
 
+interface FilteredRequestResultsProps {
+  firstPage: RequestPage<unknown>;
+  children: ReactNode;
+}
+
+class FilteredRequestResults extends Component<FilteredRequestResultsProps> {
+  private readonly results = createRef<HTMLDivElement>();
+
+  getSnapshotBeforeUpdate(previous: FilteredRequestResultsProps): Element | null {
+    if (previous.firstPage === this.props.firstPage) return null;
+    // Capture focus before React removes rows; a layout effect can only see the updated DOM.
+    const results = this.results.current;
+    const focused = results?.ownerDocument.activeElement;
+    return results && focused && results.contains(focused) ? focused : null;
+  }
+
+  componentDidUpdate(_previous: FilteredRequestResultsProps, _state: unknown, previousFocus: Element | null) {
+    const results = this.results.current;
+    if (results && previousFocus && !results.contains(previousFocus) && results.ownerDocument.activeElement === results.ownerDocument.body) {
+      results.focus({ preventScroll: true });
+    }
+  }
+
+  render() {
+    return <div ref={this.results} role="group" aria-label="Filtered requests" tabIndex={-1}>
+      {this.props.children}
+    </div>;
+  }
+}
+
 /**
- * Renders `initial` and appends older pages as the viewer scrolls near the end. A new `initial` updates displayed
- * rows in place; arrivals stay behind an explicit action. Without a provider, continuation links navigate normally.
+ * Appends older pages as the viewer scrolls near the end. By default a refresh updates displayed rows in place,
+ * keeping arrivals behind an explicit action. Without a provider, continuation links navigate normally.
  */
-export function PagedRequests<T>({ initial, routeKey, requestKey, children }: {
+export function PagedRequests<T>({ initial, routeKey, requestKey, replaceOnRefresh = false, children }: {
   initial: RequestPage<T>;
   /** Identity of the list for retained rows and scroll position; independent of refresh time. */
   routeKey: string;
   requestKey: (request: T) => string;
+  /** Restart pagination on refresh when a request can stop matching the list. */
+  replaceOnRefresh?: boolean;
   /** `complete` is true once no older page remains. */
   children: (requests: T[], complete: boolean) => ReactNode;
 }) {
@@ -69,15 +101,19 @@ export function PagedRequests<T>({ initial, routeKey, requestKey, children }: {
   saved.current.snapshot = snapshot;
 
   if (snapshot.latest !== initial) {
-    const current = new Map(initial.requests.map(request => [requestKey(request), request]));
-    setSnapshot({ ...snapshot, latest: initial, requests: snapshot.requests.map(request => current.get(requestKey(request)) ?? request) });
+    if (replaceOnRefresh) {
+      setSnapshot(createSnapshot(initial, requestKey));
+    } else {
+      const current = new Map(initial.requests.map(request => [requestKey(request), request]));
+      setSnapshot({ ...snapshot, latest: initial, requests: snapshot.requests.map(request => current.get(requestKey(request)) ?? request) });
+    }
   }
 
   const { loading, error, loadNextPage: loadOlderRequests, cancelPageLoad } = usePageLoader({
     loadPage: context?.loadPage as ((href: string, signal: AbortSignal) => Promise<RequestPage<T>>) | undefined,
     nextHref: snapshot.nextHref,
     loadedHrefs: snapshot.loadedHrefs,
-    resetKey: routeKey,
+    resetKey: replaceOnRefresh ? snapshot.latest : routeKey,
     onPage: (next, href) => setSnapshot(current => current.nextHref !== href ? current : {
       ...current,
       requests: appendUniqueItems(current.requests, next.requests, requestKey),
@@ -126,8 +162,8 @@ export function PagedRequests<T>({ initial, routeKey, requestKey, children }: {
     paginationMessage = "No requests to load";
   }
 
-  const newRequests = initial.requests.some(request => !snapshot.firstPageKeys.includes(requestKey(request)));
-  return <>
+  const newRequests = !replaceOnRefresh && initial.requests.some(request => !snapshot.firstPageKeys.includes(requestKey(request)));
+  const requestResults = <>
     {newRequests && <Block marginBottom="scale600">
       <Button size={SIZE.compact} onClick={() => {
         cancelPageLoad();
@@ -170,4 +206,7 @@ export function PagedRequests<T>({ initial, routeKey, requestKey, children }: {
       </Block>
     </section>
   </>;
+  return replaceOnRefresh
+    ? <FilteredRequestResults key={routeKey} firstPage={snapshot.latest}>{requestResults}</FilteredRequestResults>
+    : requestResults;
 }
