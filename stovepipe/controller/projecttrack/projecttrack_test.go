@@ -162,6 +162,16 @@ func newFixture(t *testing.T) *fixture {
 		delete(f.index, e.Project)
 		return true, nil
 	}).AnyTimes()
+	f.broken.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, b storage.BrokenProjectRange) ([]entity.BrokenProject, error) {
+		var rows []entity.BrokenProject
+		for _, e := range f.index {
+			if e.Project > b.AfterProject {
+				rows = append(rows, e)
+			}
+		}
+		sort.Slice(rows, func(i, j int) bool { return rows[i].Project < rows[j].Project })
+		return rows[:min(len(rows), b.Limit)], nil
+	}).AnyTimes()
 	facts.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, uri, p string) (entity.ValidationFact, error) {
 		fact, ok := f.facts[uri][p]
 		if !ok {
@@ -293,6 +303,73 @@ func TestProjectLifecycle(t *testing.T) {
 	require.Equal(t, before, f.projects["broken"])
 }
 
+func TestRepositoryGreenRecoversWithoutReadingBookmark(t *testing.T) {
+	f := newFixture(t)
+	f.request("10", entity.RequestStateFailed)
+	for _, p := range []string{"a", "b", "c"} {
+		f.fact("10", p, 1)
+	}
+	f.complete("10")
+	f.request("11", entity.RequestStateSucceeded)
+	f.fact("11", "a", 0)
+	f.now = 2000
+	f.complete("11")
+	require.Empty(t, f.index)
+	require.Len(t, f.projects, 3)
+	for _, s := range f.projects {
+		require.Equal(t, "11", s.RequestID)
+		require.Zero(t, s.Degree)
+		require.Zero(t, s.BrokenSinceMs)
+		require.Equal(t, int64(2000), s.ChangedAtMs)
+	}
+}
+
+func TestBaselineComparisonRecoversOmittedProject(t *testing.T) {
+	f := newFixture(t)
+	f.request("10", entity.RequestStateFailed)
+	f.fact("10", "reverted", 1)
+	f.fact("10", "still-broken", 1)
+	f.complete("10")
+
+	f.now = 2000
+	f.request("11", entity.RequestStateFailed)
+	f.fact("11", "still-broken", 1)
+	f.complete("11")
+
+	recovered := f.projects["reverted"]
+	require.Equal(t, "11", recovered.RequestID)
+	require.Zero(t, recovered.Degree)
+	require.Zero(t, recovered.BrokenSinceMs)
+	require.Empty(t, recovered.FirstBrokenRequestID)
+	require.Equal(t, int64(2000), recovered.ChangedAtMs)
+	require.NotContains(t, f.index, "reverted")
+
+	broken := f.projects["still-broken"]
+	require.Equal(t, "11", broken.RequestID)
+	require.Equal(t, 1.0, broken.Degree)
+	require.Equal(t, "10", broken.FirstBrokenRequestID)
+	require.Equal(t, int64(1000), broken.BrokenSinceMs)
+	require.Equal(t, "10", f.index["still-broken"].FirstBrokenRequestID)
+}
+
+func TestEmptyBaselineComparisonRecoversAllBrokenProjects(t *testing.T) {
+	f := newFixture(t)
+	f.request("10", entity.RequestStateFailed)
+	for _, project := range []string{"a", "b"} {
+		f.fact("10", project, 1)
+	}
+	f.complete("10")
+
+	f.request("11", entity.RequestStateFailed)
+	f.complete("11")
+	require.Empty(t, f.index)
+	require.Len(t, f.projects, 2)
+	for _, summary := range f.projects {
+		require.Equal(t, "11", summary.RequestID)
+		require.Zero(t, summary.Degree)
+	}
+}
+
 func TestSkippedProjectResultsDoNotEstablishRecovery(t *testing.T) {
 	f := newFixture(t)
 	f.request("10", entity.RequestStateFailed)
@@ -309,6 +386,101 @@ func TestSkippedProjectResultsDoNotEstablishRecovery(t *testing.T) {
 	require.Equal(t, previous, f.projects["p"])
 	require.NotContains(t, f.projects, "partial")
 	require.Equal(t, "10", f.index["p"].FirstBrokenRequestID)
+}
+
+func TestFailedFullBuildDoesNotInferRecovery(t *testing.T) {
+	f := newFixture(t)
+	f.request("10", entity.RequestStateFailed)
+	f.fact("10", "p", 1)
+	f.complete("10")
+	previous := f.projects["p"]
+
+	request := f.request("11", entity.RequestStateFailed)
+	request.BuildStrategy, request.BaseURI = entity.BuildStrategyFull, ""
+	f.requests[request.ID] = request
+	f.complete("11")
+
+	require.Equal(t, previous, f.projects["p"])
+	require.Equal(t, "10", f.index["p"].FirstBrokenRequestID)
+}
+
+func TestRepositoryGreenRecoversWithoutProjectResults(t *testing.T) {
+	f := newFixture(t)
+	f.request("10", entity.RequestStateFailed)
+	f.fact("10", "p", 1)
+	f.complete("10")
+
+	request := f.request("11", entity.RequestStateSucceeded)
+	request.BuildStrategy, request.BaseURI = entity.BuildStrategyFull, ""
+	f.requests[request.ID] = request
+	recorded := requestlog.NewRequestEventLog(request, entity.RequestEventProjectFactsRecorded, "all", nil)
+	delete(f.logs, request.ID+":"+recorded.ID)
+	f.complete("11")
+
+	require.Empty(t, f.index)
+	require.Zero(t, f.projects["p"].Degree)
+	require.Equal(t, "11", f.projects["p"].RequestID)
+}
+
+func TestAbsentProjectRecoveryResumesAcrossBatches(t *testing.T) {
+	f := newFixture(t)
+	f.request("10", entity.RequestStateFailed)
+	for i := range 2*_projectBatchSize + 5 {
+		f.fact("10", fmt.Sprintf("p%04d", i), 1)
+	}
+	f.complete("10")
+
+	f.now = 2000
+	f.request("11", entity.RequestStateFailed)
+	for i := range 2*_projectBatchSize + 5 {
+		if i%2 == 0 {
+			f.fact("11", fmt.Sprintf("p%04d", i), 1)
+		}
+	}
+	f.complete("11")
+
+	require.Len(t, f.index, _projectBatchSize+3)
+	for i := range 2*_projectBatchSize + 5 {
+		project := fmt.Sprintf("p%04d", i)
+		summary := f.projects[project]
+		require.Equal(t, "11", summary.RequestID)
+		if i%2 == 0 {
+			require.Equal(t, 1.0, summary.Degree)
+			require.Equal(t, int64(1000), summary.BrokenSinceMs)
+			require.Contains(t, f.index, project)
+		} else {
+			require.Zero(t, summary.Degree)
+			require.Zero(t, summary.BrokenSinceMs)
+			require.NotContains(t, f.index, project)
+		}
+	}
+}
+
+func TestAbsentProjectRecoveryRepairsInterruptedIndexDelete(t *testing.T) {
+	f := newFixture(t)
+	f.request("10", entity.RequestStateFailed)
+	f.fact("10", "p", 1)
+	f.complete("10")
+	f.request("11", entity.RequestStateFailed)
+	held, err := f.deliver(f.controller, "11")
+	require.NoError(t, err)
+	require.Zero(t, held)
+	require.Equal(t, entity.ProjectTrackingPhaseFinalizing, f.checkpoint.Phase)
+
+	f.now = 2000
+	f.deleteIndex.After(f.broken.EXPECT().Delete(gomock.Any(), gomock.Any()).Return(false, assert.AnError))
+	_, err = f.deliver(f.controller, "11")
+	require.ErrorIs(t, err, assert.AnError)
+	recovered := f.projects["p"]
+	require.Zero(t, recovered.Degree)
+	require.Contains(t, f.index, "p")
+	require.Equal(t, "p", f.checkpoint.CursorProject)
+	require.Equal(t, entity.ProjectTrackingPhaseFinalizing, f.checkpoint.Phase)
+
+	f.now = 3000
+	f.complete("11")
+	require.Equal(t, recovered, f.projects["p"])
+	require.Empty(t, f.index)
 }
 
 func TestReadinessAndOrder(t *testing.T) {
@@ -379,6 +551,29 @@ func TestProjectResultsResumeAcrossBatches(t *testing.T) {
 	require.Equal(t, first, f.projects[first.Project])
 }
 
+func TestRepositoryGreenResumesPastDeletedCursor(t *testing.T) {
+	f := newFixture(t)
+	f.request("10", entity.RequestStateFailed)
+	for i := range _projectBatchSize + 1 {
+		f.fact("10", fmt.Sprintf("p%04d", i), 1)
+	}
+	f.complete("10")
+
+	f.request("11", entity.RequestStateSucceeded)
+	held, err := f.deliver(f.controller, "11")
+	require.NoError(t, err)
+	require.Zero(t, held)
+	require.Equal(t, entity.ProjectTrackingPhaseFinalizing, f.checkpoint.Phase)
+	held, err = f.deliver(f.controller, "11")
+	require.NoError(t, err)
+	require.Zero(t, held)
+	require.Len(t, f.index, 1)
+	require.NotContains(t, f.index, f.checkpoint.CursorProject)
+	f.complete("11")
+	require.Empty(t, f.index)
+	require.Len(t, f.projects, _projectBatchSize+1)
+}
+
 func TestProjectionFailuresRepairBeforeAdvancing(t *testing.T) {
 	for _, operation := range []string{"summary create", "index create", "index delete", "index replace"} {
 		t.Run(operation, func(t *testing.T) {
@@ -422,6 +617,20 @@ func TestProjectionFailuresRepairBeforeAdvancing(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStaleAndMissingIndexEntries(t *testing.T) {
+	f := newFixture(t)
+	f.request("10", entity.RequestStateFailed)
+	f.fact("10", "p", 1)
+	f.complete("10")
+	f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: "1"}
+	f.index["orphan"] = entity.BrokenProject{Project: "orphan", FirstBrokenRequestID: "1"}
+	f.request("11", entity.RequestStateSucceeded)
+	f.complete("11")
+	require.Empty(t, f.index)
+	require.NotContains(t, f.projects, "orphan")
+	require.Zero(t, f.projects["p"].Degree)
 }
 
 func TestInvalidSourcesCannotStartProjectWrite(t *testing.T) {
