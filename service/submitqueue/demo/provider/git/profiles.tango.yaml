@@ -10,6 +10,7 @@
 
 tango:
   address: tangofake-service:8080
+  demoFake: true
   # Shared by every queue's analyzer.
   signatureCacheBytes: 67108864
 

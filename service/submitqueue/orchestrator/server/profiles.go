@@ -312,12 +312,11 @@ func (b *profileBuilder) build(cfg queueProfileConfig, where string) (Profile, e
 	}
 	var analyzer conflict.Factory
 	if cfg.Analyzer.Type == analyzerTypeTango {
-		key := tangoAnalyzerKey{Analyzer: cfg.Analyzer, Git: cfg.ChangeProvider.Git}
-		if cfg.ChangeProvider.Type == changeProviderTypeGitHub {
+		key := tangoAnalyzerKey{Analyzer: cfg.Analyzer}
+		if cfg.ChangeProvider.Type == changeProviderTypeGit {
+			key.Git = cfg.ChangeProvider.Git
+		} else {
 			key.GitHub = cfg.ChangeProvider.GitHub
-		}
-		if key.Git == nil && key.GitHub == nil {
-			return Profile{}, fmt.Errorf("%s: the tango analyzer needs the git or github change provider, got %q", where, cfg.ChangeProvider.Type)
 		}
 		analyzer, err = reuse(b, key, where, b.newTangoAnalyzerFactory)
 	} else {

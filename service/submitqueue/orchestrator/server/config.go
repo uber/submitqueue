@@ -134,6 +134,9 @@ type profilesConfig struct {
 type tangoConfig struct {
 	// Address is the host:port of the Tango service's gRPC inbound.
 	Address string `yaml:"address"`
+	// DemoFake declares the local demo's fake server, which accepts git://
+	// change URIs instead of the real server's github:// URIs.
+	DemoFake bool `yaml:"demoFake"`
 	// SignatureCacheBytes bounds the in-memory signature cache shared by every
 	// queue. It has no default, because a zero budget would silently cache
 	// nothing.
@@ -422,11 +425,23 @@ func (c profilesConfig) usesTango() bool {
 	return false
 }
 
-// validateTango rejects a tango analyzer without the process-level setup it
-// needs. The defaults count as a queue, since queues without an override
-// inherit them.
+// validateTango checks the process settings and provider for resolved Tango profiles.
 func (c profilesConfig) validateTango() error {
-	if !c.usesTango() {
+	usesTango := false
+	for _, p := range c.namedProfiles() {
+		if p.profile.Analyzer.Type != analyzerTypeTango {
+			continue
+		}
+		usesTango = true
+		provider := p.profile.ChangeProvider.Type
+		switch {
+		case c.Tango.DemoFake && provider != changeProviderTypeGit:
+			return fmt.Errorf("%s: tango.demoFake requires the git change provider, got %q", p.where, provider)
+		case !c.Tango.DemoFake && provider != changeProviderTypeGitHub:
+			return fmt.Errorf("%s: real Tango requires the github change provider for github:// change URIs, got %q", p.where, provider)
+		}
+	}
+	if !usesTango {
 		return nil
 	}
 	if c.Tango.Address == "" {

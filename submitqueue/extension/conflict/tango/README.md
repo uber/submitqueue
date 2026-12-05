@@ -35,7 +35,8 @@ The analyzer owns no connection. A deployment supplies the Tango client adapter,
 
 ## Reference orchestrator
 
-A queue selects this analyzer with `analyzer: {type: tango, tango: {remote, strategy}}`. `remote` must equal the repository remote Tango is configured with, and `strategy` is required and is `unset`, `shell` or `native`. The top-level `tango` block sets `address`, the Tango gRPC endpoint, and `signatureCacheBytes`, the size of the one signature cache every queue shares. Two limits apply:
+A queue selects this analyzer with `analyzer: {type: tango, tango: {remote, strategy}}`. `remote` must equal the repository remote Tango is configured with, and `strategy` is required and is `unset`, `shell` or `native`. The top-level `tango` block sets `address`, the Tango gRPC endpoint, and `signatureCacheBytes`, the size of the one signature cache every queue shares.
 
-- The queue must use the git change provider, because the base revision is read from its clone. GitHub-backed queues are not supported until a base revision can be read from the GitHub API.
-- Tango's native strategy resolves changes only from canonical `github://` URIs, while the git change provider emits `git://` URIs, so `native` does not work on a git-provider queue.
+Real Tango requires the GitHub change provider: it accepts canonical `github://` change URIs regardless of graph strategy. Set `owner`, `repo`, and `branch` under `analyzer.tango.github` to identify the base branch, which the orchestrator reads with the change provider's GitHub API credentials.
+
+The local Git demo sets `tango.demoFake: true` and points `address` at its fake Tango server. Only that mode accepts the Git change provider's `git://` URIs.
