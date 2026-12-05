@@ -18,8 +18,7 @@ Each delivery handles at most 200 projects, including an inclusive checkpoint
 cursor. The cursor is saved after reading a summary and before its conditional
 write. Retries revisit that project to repair the broken-project index before
 advancing. DLQ recovery marks the checkpoint as abandoning, fences the current
-summary,
-repairs its index entry, and marks the request abandoned without scanning the rest.
+summary, repairs its index entry, and marks the request abandoned without scanning the rest.
 A cursor whose initial summary write was interrupted is completed from its retained
 fact rather than replaced with an invented result.
 
@@ -28,9 +27,10 @@ Per-request facts remain unchanged. Recovery does not consult a newer queue book
 
 ## Host requirements
 
-Register one tracking job before build dispatch, in admission order, using the same
-queue-version admission check as issue tracking. Subscribe with the single-message
-configuration so a waiting request remains at its queue partition's head. Normal
+Process registers one tracking job before build dispatch, using the same queue-version
+admission check as issue tracking. The reference host registers both controllers
+and uses a single-message subscription so a waiting request remains at its queue
+partition's head. Normal
 processing waits for retained project-analysis completion; abandoned analysis goes
 through recovery. Pair the primary consumer with unlimited-retry, always-retryable
 recovery. Retain requests, analysis history, and source facts until tracking ends.

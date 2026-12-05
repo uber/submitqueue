@@ -240,6 +240,9 @@ func (c *Controller) admitRequest(ctx context.Context, store storage.Storage, de
 	if err := c.publishIssueTracking(ctx, request); err != nil {
 		return err
 	}
+	if err := c.publishProjectTracking(ctx, request); err != nil {
+		return err
+	}
 	// A delayed registration must not admit an older request behind a newer job.
 	if queueRow.Version == math.MaxInt32 {
 		return fmt.Errorf("queue version exhausted")
@@ -502,6 +505,20 @@ func (c *Controller) publishIssueTracking(ctx context.Context, request entity.Re
 		Payload: payload, PartitionKey: request.Queue,
 	}); err != nil {
 		return fmt.Errorf("register issue tracking for request %s: %w", request.ID, err)
+	}
+	return nil
+}
+
+func (c *Controller) publishProjectTracking(ctx context.Context, request entity.Request) error {
+	payload, err := stovepipemq.Marshal(&stovepipemq.ProjectTrack{RequestId: request.ID, QueueName: request.Queue})
+	if err != nil {
+		return fmt.Errorf("serialize project tracking registration: %w", err)
+	}
+	if err := publish.Message(ctx, c.registry, stovepipemq.TopicKeyProjectTrack, publish.MessageParams{
+		Tenant: request.Queue, ID: publish.IntentID(request.ID, "projects"),
+		Payload: payload, PartitionKey: request.Queue,
+	}); err != nil {
+		return fmt.Errorf("register project tracking for request %s: %w", request.ID, err)
 	}
 	return nil
 }
