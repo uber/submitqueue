@@ -40,6 +40,7 @@ type fixture struct {
 	t                                                                                    *testing.T
 	mocks                                                                                *gomock.Controller
 	controller                                                                           *Controller
+	recovery                                                                             *DLQController
 	store                                                                                *storagemock.MockStorage
 	tracking                                                                             *storagemock.MockProjectTrackingStore
 	summaries                                                                            *storagemock.MockProjectSummaryStore
@@ -63,6 +64,8 @@ func newFixture(t *testing.T) *fixture {
 	factory.EXPECT().For(storage.Config{QueueName: testQueue}).Return(f.store, nil).AnyTimes()
 	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, stovepipemq.TopicKeyProjectTrack, "projecttrack")
 	f.controller.nowMs = func() int64 { return f.now }
+	f.recovery = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, factory, "projecttrack_dlq", "projecttrack_dlq")
+	f.recovery.controller.nowMs = f.controller.nowMs
 	f.tracking = storagemock.NewMockProjectTrackingStore(f.mocks)
 	f.summaries = storagemock.NewMockProjectSummaryStore(f.mocks)
 	f.broken = storagemock.NewMockBrokenProjectStore(f.mocks)
