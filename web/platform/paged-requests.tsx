@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, createContext, createRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Block } from "baseui/block";
 import { Button, KIND, SIZE } from "baseui/button";
 import { StyledLink } from "baseui/link";
@@ -45,6 +45,36 @@ export function RequestPagesProvider({ loadPage, children }: { loadPage: Request
 
 function createSnapshot<T>(page: RequestPage<T>, requestKey: (request: T) => string): RequestSnapshot<T> {
   return { ...page, latest: page, firstPageKeys: page.requests.map(requestKey), loadedHrefs: [] };
+}
+
+interface FilteredRequestResultsProps {
+  firstPage: RequestPage<unknown>;
+  children: ReactNode;
+}
+
+class FilteredRequestResults extends Component<FilteredRequestResultsProps> {
+  private readonly results = createRef<HTMLDivElement>();
+
+  getSnapshotBeforeUpdate(previous: FilteredRequestResultsProps): Element | null {
+    if (previous.firstPage === this.props.firstPage) return null;
+    // Capture focus before React removes rows; a layout effect can only see the updated DOM.
+    const results = this.results.current;
+    const focused = results?.ownerDocument.activeElement;
+    return results && focused && results.contains(focused) ? focused : null;
+  }
+
+  componentDidUpdate(_previous: FilteredRequestResultsProps, _state: unknown, previousFocus: Element | null) {
+    const results = this.results.current;
+    if (results && previousFocus && !results.contains(previousFocus) && results.ownerDocument.activeElement === results.ownerDocument.body) {
+      results.focus({ preventScroll: true });
+    }
+  }
+
+  render() {
+    return <div ref={this.results} role="group" aria-label="Filtered requests" tabIndex={-1}>
+      {this.props.children}
+    </div>;
+  }
 }
 
 /**
@@ -133,7 +163,7 @@ export function PagedRequests<T>({ initial, routeKey, requestKey, replaceOnRefre
   }
 
   const newRequests = !replaceOnRefresh && initial.requests.some(request => !snapshot.firstPageKeys.includes(requestKey(request)));
-  return <>
+  const requestResults = <>
     {newRequests && <Block marginBottom="scale600">
       <Button size={SIZE.compact} onClick={() => {
         cancelPageLoad();
@@ -176,4 +206,7 @@ export function PagedRequests<T>({ initial, routeKey, requestKey, replaceOnRefre
       </Block>
     </section>
   </>;
+  return replaceOnRefresh
+    ? <FilteredRequestResults key={routeKey} firstPage={snapshot.latest}>{requestResults}</FilteredRequestResults>
+    : requestResults;
 }
