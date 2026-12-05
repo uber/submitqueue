@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
+        "dlq.go",
         "project.go",
         "projecttrack.go",
     ],
@@ -26,6 +27,7 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "dlq_test.go",
         "fixture_test.go",
         "projecttrack_test.go",
     ],
