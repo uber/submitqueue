@@ -154,6 +154,10 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 			delivery.Hold(_trackingWaitDelayMs)
 			return nil
 		}
+		if request.State == entity.RequestStateSucceeded {
+			newRequestPhase = entity.ProjectTrackingPhaseFinalizing
+		}
+
 		// Analysis can complete without recording project results.
 		recorded := requestlog.NewRequestEventLog(request, entity.RequestEventProjectFactsRecorded, "all", nil)
 		_, err = history.Get(ctx, request.ID, recorded.ID)
@@ -193,6 +197,8 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 		return nil
 	case entity.ProjectTrackingPhaseRefreshing:
 		checkpoint, err = c.updateProjectSummaries(ctx, store, request, checkpoint)
+	case entity.ProjectTrackingPhaseFinalizing:
+		checkpoint, err = c.reconcileBrokenProjects(ctx, store, request, checkpoint)
 	default:
 		return fmt.Errorf("project tracking requires an active checkpoint")
 	}
@@ -236,6 +242,59 @@ func (c *Controller) updateProjectSummaries(ctx context.Context, store storage.S
 	}
 
 	checkpoint.Phase = entity.ProjectTrackingPhaseFinalized
+	if request.State == entity.RequestStateSucceeded ||
+		request.BuildStrategy == entity.BuildStrategyIncrementalSinceGreen {
+		checkpoint.Phase = entity.ProjectTrackingPhaseFinalizing
+		checkpoint.CursorProject = ""
+	}
+	return saveCheckpoint(ctx, store.GetProjectTrackingStore(), checkpoint)
+}
+
+func (c *Controller) reconcileBrokenProjects(ctx context.Context, store storage.Storage, request entity.Request, checkpoint entity.ProjectTrackingState) (entity.ProjectTrackingState, error) {
+	if request.State != entity.RequestStateSucceeded &&
+		request.BuildStrategy != entity.BuildStrategyIncrementalSinceGreen {
+		return checkpoint, fmt.Errorf("absent-project recovery requires a green-baseline comparison")
+	}
+
+	remaining := _projectBatchSize
+	var projects []string
+	if checkpoint.CursorProject != "" {
+		projects = append(projects, checkpoint.CursorProject)
+		remaining--
+	}
+	entries, err := store.GetBrokenProjectStore().List(ctx, storage.BrokenProjectRange{AfterProject: checkpoint.CursorProject, Limit: remaining})
+	if err != nil {
+		return checkpoint, fmt.Errorf("list broken projects: %w", err)
+	}
+	for _, entry := range entries {
+		projects = append(projects, entry.Project)
+	}
+
+	for _, project := range projects {
+		degree := entity.DegreeGreen
+		if request.State != entity.RequestStateSucceeded {
+			fact, err := store.GetValidationFactStore().Get(ctx, request.URI, project)
+			if err != nil && !errors.Is(err, storage.ErrNotFound) {
+				return checkpoint, fmt.Errorf("read project recovery result: %w", err)
+			}
+			if err == nil {
+				if err := validateProjectFact(request, fact); err != nil {
+					return checkpoint, err
+				}
+				degree = fact.Degree
+			}
+		}
+
+		checkpoint, err = c.updateProjectState(ctx, store, checkpoint, project, degree)
+		if err != nil {
+			return checkpoint, err
+		}
+	}
+	if len(entries) == remaining {
+		return checkpoint, nil
+	}
+
+	checkpoint.Phase = entity.ProjectTrackingPhaseFinalized
 	return saveCheckpoint(ctx, store.GetProjectTrackingStore(), checkpoint)
 }
 
@@ -272,6 +331,9 @@ func (c *Controller) updateProjectState(ctx context.Context, store storage.Stora
 		return checkpoint, err
 	}
 
+	if summaryMissing && checkpoint.Phase == entity.ProjectTrackingPhaseFinalizing {
+		return nextCheckpoint, updateBrokenProjectIndex(ctx, store, project)
+	}
 	if !summaryMissing && currentSummary.RequestID == checkpoint.RequestID && currentSummary.Degree == degree {
 		return nextCheckpoint, updateBrokenProjectIndex(ctx, store, project)
 	}
