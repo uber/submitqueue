@@ -142,14 +142,35 @@ describe("request components", () => {
       result={{ ok: false, error: { kind: "transient", title: "Unavailable", message: "Retry", retryable: true } }} />);
     expect(screen.getByRole("link", { name: request.sqid })).toBeVisible();
     expect(screen.getByText(/last successful snapshot/)).toBeVisible();
+    screen.getByRole("link", { name: request.sqid }).focus();
 
     view.rerender(<QueueRequests queue="demo-queue" routeKey="demo-queue:speculating:live" filtered
       result={{ ok: true, data: { requests: [], nextHref: null } }} />);
     expect(screen.queryByRole("link", { name: request.sqid })).not.toBeInTheDocument();
     expect(screen.getByText("No requests on this queue have the selected statuses.")).toBeVisible();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.getByRole("group", { name: "Filtered requests" })).toHaveFocus();
     const pagination = screen.getByRole("status");
     expect(pagination).toHaveTextContent("No requests to load");
     expect(pagination).toHaveTextContent("0 displayed requests");
+  });
+
+  it("leaves focus outside the list alone when a filtered refresh removes the last matching request", () => {
+    function App({ requests }: { requests: typeof request[] }) {
+      return <>
+        <button type="button">Queue control</button>
+        <QueueRequests queue="demo-queue" routeKey="demo-queue:speculating:live" filtered
+          result={{ ok: true, data: { requests, nextHref: null } }} />
+      </>;
+    }
+    const view = render(<App requests={[request]} />);
+    screen.getByRole("link", { name: request.sqid }).focus();
+    const control = screen.getByRole("button", { name: "Queue control" });
+    control.focus();
+
+    view.rerender(<App requests={[]} />);
+    expect(screen.queryByRole("link", { name: request.sqid })).not.toBeInTheDocument();
+    expect(control).toHaveFocus();
   });
 
   it.each(["/latest-page", "/original-page"])("restarts a partial filtered refresh at %s without accepting an old continuation", async latestHref => {
