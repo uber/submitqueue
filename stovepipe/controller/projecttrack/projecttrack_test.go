@@ -41,6 +41,7 @@ const testQueue = "validation/main"
 type fixture struct {
 	*projectStateFixture
 	controller *Controller
+	recovery   *DLQController
 	facts      map[string]map[string]entity.ValidationFact
 	requests   map[string]entity.Request
 	logs       map[string]entity.RequestLog
@@ -58,6 +59,8 @@ func newFixture(t *testing.T) *fixture {
 	factory.EXPECT().For(storage.Config{QueueName: testQueue}).Return(f.store, nil).AnyTimes()
 	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, stovepipemq.TopicKeyProjectTrack, "projecttrack")
 	f.controller.nowMs = func() int64 { return f.now }
+	f.recovery = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, factory, "projecttrack_dlq", "projecttrack_dlq")
+	f.recovery.nowMs = f.controller.nowMs
 	facts := storagemock.NewMockValidationFactStore(f.mocks)
 	requests := storagemock.NewMockRequestStore(f.mocks)
 	logs := storagemock.NewMockRequestLogStore(f.mocks)
