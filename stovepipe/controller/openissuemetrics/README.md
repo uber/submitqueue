@@ -7,11 +7,13 @@ Collects queue-wide snapshots through the shared
 | Gauge | Value |
 | --- | --- |
 | `open_issues` | Number of open issues |
-| `oldest_open_issue_age_seconds` | Oldest open-issue age; zero when none are open |
+| `oldest_open_issue_timestamp_seconds` | Oldest current opening or reopening, in Unix seconds; zero when none are open |
 | `open_issues_by_age` | Count per mutually exclusive `age_bucket` |
 | `issue_snapshot_timestamp_seconds` | Last successful scan completion, in Unix seconds |
 
-Age starts at the current opening or reopening; repeated reports do not reset it.
+For a positive oldest-issue timestamp, calculate age as
+`max(0, query_time_seconds - timestamp)`. Repeated reports do not reset the
+opening timestamp.
 The collector checks open-index entries against lifecycle summaries. Reads are
 not transactional; concurrent changes may appear in the next snapshot.
 Failed or canceled scans publish no backlog gauges or success timestamp.
@@ -24,4 +26,5 @@ with an overflow band. Labels use Go durations, such as `0s_to_1m0s` and
 Collection health uses standard `issue_snapshot.start` and
 `issue_snapshot.finish` operation metrics. Storage setup failures increment
 `issue_snapshot_storage_errors`; future opening timestamps increment
-`issue_timestamp_future` and contribute age zero.
+`issue_timestamp_future` and fall in the youngest age band; their raw timestamps
+are preserved.

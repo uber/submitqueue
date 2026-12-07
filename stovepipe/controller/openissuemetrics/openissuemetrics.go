@@ -75,14 +75,16 @@ func (c *task) Observe(ctx context.Context, queue string) error {
 }
 
 type issueAgeSnapshot struct {
-	openCount    int
-	oldestAge    time.Duration
-	bucketCounts [len(_issueAgeBuckets) + 1]int
+	openCount        int
+	oldestOpenedAtMs int64
+	bucketCounts     [len(_issueAgeBuckets) + 1]int
 }
 
-func (s *issueAgeSnapshot) add(age time.Duration) {
+func (s *issueAgeSnapshot) add(openedAtMs int64, age time.Duration) {
 	s.openCount++
-	s.oldestAge = max(s.oldestAge, age)
+	if s.oldestOpenedAtMs == 0 || openedAtMs < s.oldestOpenedAtMs {
+		s.oldestOpenedAtMs = openedAtMs
+	}
 
 	bucket := 0
 	for bucket < len(_issueAgeBuckets) && age >= _issueAgeBuckets[bucket] {
@@ -137,7 +139,7 @@ func (c *task) observeIssues(ctx context.Context, queue string, stores storage.S
 				age = 0
 			}
 
-			snapshot.add(age)
+			snapshot.add(summary.ChangedAtMs, age)
 		}
 
 		if len(page) < bounds.Limit {
@@ -152,13 +154,13 @@ func (c *task) observeIssues(ctx context.Context, queue string, stores storage.S
 	}
 
 	c.reportIssueAges(snapshot, queueTag)
-	metrics.NamedGauge(c.scope, _metricsName, "issue_snapshot_timestamp_seconds", float64(c.now().Unix()), queueTag)
+	metrics.NamedGauge(c.scope, _metricsName, "issue_snapshot_timestamp_seconds", float64(c.now().UnixMilli())/1000, queueTag)
 	return nil
 }
 
 func (c *task) reportIssueAges(snapshot issueAgeSnapshot, queueTag metrics.Tag) {
 	metrics.NamedGauge(c.scope, _metricsName, "open_issues", float64(snapshot.openCount), queueTag)
-	metrics.NamedGauge(c.scope, _metricsName, "oldest_open_issue_age_seconds", snapshot.oldestAge.Seconds(), queueTag)
+	metrics.NamedGauge(c.scope, _metricsName, "oldest_open_issue_timestamp_seconds", float64(snapshot.oldestOpenedAtMs)/1000, queueTag)
 
 	lower := time.Duration(0)
 	for bucket := 0; bucket <= len(_issueAgeBuckets); bucket++ {
