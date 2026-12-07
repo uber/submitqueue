@@ -107,6 +107,15 @@ describe("request return context", () => {
     },
   );
 
+  it("does not transfer return context when clicking the already-active tab before reloading", () => {
+    const view = openRequest();
+    fireEvent.click(screen.getByRole("link", { name: "Summary" }));
+    view.unmount();
+    render(<RequestDetail model={detail} basePath="/sq" />);
+    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", { name: "alpha-queue" }).getAttribute("href"))
+      .toBe("/sq/queue/alpha-queue");
+  });
+
   it("does not accept context for another queue or an arbitrary return URL", () => {
     window.sessionStorage.setItem("submitqueue.request-return", JSON.stringify({
       queue: "other-queue", sqid: detail.request.sqid, basePath: "/sq", statuses: ["landed"], href: "https://other.example",

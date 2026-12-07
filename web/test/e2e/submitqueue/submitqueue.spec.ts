@@ -381,6 +381,7 @@ test("finds queues and requests, retains only in-app filters, and names source-r
   const queueReturn = page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: queue, exact: true });
   await expect(queueReturn).toHaveAttribute("href", `/queue/${queue}?status=landed`);
   await page.getByRole("link", { name: /^History/u }).click();
+  await expect(page).toHaveURL(new RegExp(`\\?view=history$`));
   await expect(queueReturn).toHaveAttribute("href", `/queue/${queue}?status=landed`);
   const sharedURL = page.url();
   expect(new URL(sharedURL).search).toBe("?view=history");
