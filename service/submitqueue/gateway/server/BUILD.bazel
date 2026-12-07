@@ -92,6 +92,7 @@ go_test(
     srcs = [
         "log_consumer_test.go",
         "main_test.go",
+        "queue_status_test.go",
     ],
     embed = [":gateway_lib"],  # keep
     deps = [
@@ -109,7 +110,9 @@ go_test(
         "//submitqueue/core/messagequeue:go_default_library",
         "//submitqueue/core/topickey:go_default_library",
         "//submitqueue/entity:go_default_library",
+        "//submitqueue/extension/queueconfig:go_default_library",
         "//submitqueue/extension/queueconfig/mock:go_default_library",
+        "//submitqueue/extension/queuepause/mock:go_default_library",
         "//submitqueue/gateway/controller:go_default_library",
         "//submitqueue/gateway/core/request:go_default_library",
         "//submitqueue/gateway/extension/storage:go_default_library",
@@ -120,7 +123,10 @@ go_test(
         "@com_github_uber_go_tally//:go_default_library",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
+        "@org_golang_google_grpc//credentials/insecure:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
+        "@org_golang_google_grpc//test/bufconn:go_default_library",
+        "@org_golang_google_protobuf//encoding/protojson:go_default_library",
         "@org_uber_go_mock//gomock:go_default_library",
         "@org_uber_go_zap//:go_default_library",
     ],

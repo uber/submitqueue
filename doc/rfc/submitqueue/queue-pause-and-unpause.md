@@ -23,6 +23,12 @@ All four combinations are meaningful, so two booleans are enough and no mode enu
 - Only `Land()` is gated at the gateway. Status, list, and history reads are unaffected. The gateway's own request-log consumer is not frozen, so request status and history keep materializing while a queue is frozen.
 - All orchestrator stages share the consumer group `orchestrator`, so freeze covers a queue's whole pipeline. Freezing a single stage is out of scope.
 
+### Read-only status
+
+`GetQueueStatus` validates one configured queue and reads its two pause switches without changing state. The response's observation time is when that successful read completed, not when an operator set the switches. Unknown queues are rejected, and unavailable pause/configuration backends return an error rather than a running state. This read is independent of list and request-history reads, so its failure does not make those reads unavailable.
+
+The read deliberately omits the operator's free-text reason: that text has no separate audience or redaction contract. Existing land rejection behavior is unchanged. Hosts authorize this endpoint for the same queue audience as their other queue reads; no request carries an actor or a permission grant. Clients must distinguish an older server's `Unimplemented` response from both a successful running observation and a failed read.
+
 ### Unpause
 
 - **Reject** stops applying on the first `Land()` after the store reflects the change. There is nothing to drain or replay.

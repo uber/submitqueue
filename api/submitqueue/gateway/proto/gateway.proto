@@ -186,6 +186,25 @@ message ListQueuesResponse {
     repeated Queue queues = 1;
 }
 
+// GetQueueStatusRequest selects the pause switches of one configured queue.
+message GetQueueStatusRequest {
+    // Exact configured queue name.
+    string queue = 1;
+}
+
+// GetQueueStatusResponse is a successful observation, not a promise about in-flight work.
+// An unreadable backend returns an error, never an unpaused response.
+message GetQueueStatusResponse {
+    // Configured queue name.
+    string queue = 1;
+    // Whether new land requests are refused.
+    bool reject_lands = 2;
+    // Whether accepted requests are prevented from advancing. Already-running work is not preempted.
+    bool freeze_processing = 3;
+    // Time the successful read completed, in Unix milliseconds, not when the switches changed.
+    int64 observed_at_ms = 4;
+}
+
 // GetRequestHistoryByIDRequest selects one retained request history by sqid.
 message GetRequestHistoryByIDRequest {
     // Canonical decimal identifier for the request, resolved within queue.
@@ -281,6 +300,10 @@ service SubmitQueueGateway {
 
     // ListQueues returns all configured submit queues ordered by name ascending.
     rpc ListQueues(ListQueuesRequest) returns (ListQueuesResponse) {}
+
+    // GetQueueStatus reads one configured queue's independent pause switches.
+    // Older servers return Unimplemented; an unavailable read must not be treated as running.
+    rpc GetQueueStatus(GetQueueStatusRequest) returns (GetQueueStatusResponse) {}
 
     // Land lands a set of code changes into a target branch, performing the necessary validations across all other changes in the queue.
     // The processing is asynchronous and returns a LandResponse immediately. The land request is processed in the background.

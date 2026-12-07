@@ -28,7 +28,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file api/submitqueue/gateway/proto/gateway.proto.
  */
 export const file_api_submitqueue_gateway_proto_gateway: GenFile = /*@__PURE__*/
-  fileDesc("CithcGkvc3VibWl0cXVldWUvZ2F0ZXdheS9wcm90by9nYXRld2F5LnByb3RvEhh1YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkiHgoLUGluZ1JlcXVlc3QSDwoHbWVzc2FnZRgBIAEoCSJaCgxQaW5nUmVzcG9uc2USDwoHbWVzc2FnZRgBIAEoCRIUCgxzZXJ2aWNlX25hbWUYAiABKAkSEQoJdGltZXN0YW1wGAMgASgDEhAKCGhvc3RuYW1lGAQgASgJInsKC0xhbmRSZXF1ZXN0Eg0KBXF1ZXVlGAEgASgJEigKBmNoYW5nZRgCIAEoCzIYLnViZXIuYmFzZS5jaGFuZ2UuQ2hhbmdlEjMKCHN0cmF0ZWd5GAQgASgOMiEudWJlci5iYXNlLm1lcmdlc3RyYXRlZ3kuU3RyYXRlZ3kiHAoMTGFuZFJlc3BvbnNlEgwKBHNxaWQYASABKAkiPAoNQ2FuY2VsUmVxdWVzdBIMCgRzcWlkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRINCgVxdWV1ZRgDIAEoCSIQCg5DYW5jZWxSZXNwb25zZSKQAgoOUmVxdWVzdFN1bW1hcnkSDAoEc3FpZBgBIAEoCRINCgVxdWV1ZRgCIAEoCRITCgtjaGFuZ2VfdXJpcxgDIAMoCRIWCg5yZWNlaXZlZF9hdF9tcxgEIAEoAxIOCgZzdGF0dXMYBSABKAkSEgoKbGFzdF9lcnJvchgGIAEoCRJICghtZXRhZGF0YRgHIAMoCzI2LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5SZXF1ZXN0U3VtbWFyeS5NZXRhZGF0YUVudHJ5EhUKDXVwZGF0ZWRfYXRfbXMYCCABKAMaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIjsKHEdldFJlcXVlc3RTdW1tYXJ5QnlJRFJlcXVlc3QSDAoEc3FpZBgBIAEoCRINCgVxdWV1ZRgCIAEoCSJaCh1HZXRSZXF1ZXN0U3VtbWFyeUJ5SURSZXNwb25zZRI5CgdyZXF1ZXN0GAEgASgLMigudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LlJlcXVlc3RTdW1tYXJ5IkgKI0dldFJlcXVlc3RTdW1tYXJ5QnlDaGFuZ2VVUklSZXF1ZXN0EhIKCmNoYW5nZV91cmkYASABKAkSDQoFcXVldWUYAiABKAkiYgokR2V0UmVxdWVzdFN1bW1hcnlCeUNoYW5nZVVSSVJlc3BvbnNlEjoKCHJlcXVlc3RzGAEgAygLMigudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LlJlcXVlc3RTdW1tYXJ5IsYBCgtMaXN0UmVxdWVzdBINCgVxdWV1ZRgBIAEoCRIhChdyZWNlaXZlZF9hdF9vcl9hZnRlcl9tcxgCIAEoA0gAEhwKEnJlY2VpdmVkX2JlZm9yZV9tcxgDIAEoA0gBEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJEhAKCHN0YXR1c2VzGAYgAygJQhYKFHJlY2VpdmVkX2xvd2VyX2JvdW5kQhYKFHJlY2VpdmVkX3VwcGVyX2JvdW5kIqABCgxMaXN0UmVzcG9uc2USOgoIcmVxdWVzdHMYASADKAsyKC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUmVxdWVzdFN1bW1hcnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEh8KF3JlY2VpdmVkX2F0X29yX2FmdGVyX21zGAMgASgDEhoKEnJlY2VpdmVkX2JlZm9yZV9tcxgEIAEoAyIVCgVRdWV1ZRIMCgRuYW1lGAEgASgJIhMKEUxpc3RRdWV1ZXNSZXF1ZXN0IkUKEkxpc3RRdWV1ZXNSZXNwb25zZRIvCgZxdWV1ZXMYASADKAsyHy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUXVldWUiOwocR2V0UmVxdWVzdEhpc3RvcnlCeUlEUmVxdWVzdBIMCgRzcWlkGAEgASgJEg0KBXF1ZXVlGAIgASgJIt4BCgxIaXN0b3J5RXZlbnQSFAoMdGltZXN0YW1wX21zGAEgASgDEg4KBnN0YXR1cxgCIAEoCRISCgpsYXN0X2Vycm9yGAMgASgJEkYKCG1ldGFkYXRhGAQgAygLMjQudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkhpc3RvcnlFdmVudC5NZXRhZGF0YUVudHJ5EgwKBHR5cGUYBSABKAkSDQoFZXZlbnQYBiABKAkaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIlcKHUdldFJlcXVlc3RIaXN0b3J5QnlJRFJlc3BvbnNlEjYKBmV2ZW50cxgBIAMoCzImLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5IaXN0b3J5RXZlbnQiSAojR2V0UmVxdWVzdEhpc3RvcnlCeUNoYW5nZVVSSVJlcXVlc3QSEgoKY2hhbmdlX3VyaRgBIAEoCRINCgVxdWV1ZRgCIAEoCSJWCg5SZXF1ZXN0SGlzdG9yeRIMCgRzcWlkGAEgASgJEjYKBmV2ZW50cxgCIAMoCzImLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5IaXN0b3J5RXZlbnQiYwokR2V0UmVxdWVzdEhpc3RvcnlCeUNoYW5nZVVSSVJlc3BvbnNlEjsKCWhpc3RvcmllcxgBIAMoCzIoLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5SZXF1ZXN0SGlzdG9yeSIYCgVFcnJvchIPCgdtZXNzYWdlGAEgASgJIlcKFlVucmVjb2duaXplZFF1ZXVlRXJyb3ISLgoFZXJyb3IYASABKAsyHy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuRXJyb3ISDQoFcXVldWUYAiABKAkiaAoUUmVxdWVzdE5vdEZvdW5kRXJyb3ISLgoFZXJyb3IYASABKAsyHy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuRXJyb3ISDAoEc3FpZBgCIAEoCRISCgpjaGFuZ2VfdXJpGAMgASgJMscIChJTdWJtaXRRdWV1ZUdhdGV3YXkSVwoEUGluZxIlLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5QaW5nUmVxdWVzdBomLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5QaW5nUmVzcG9uc2UiABJpCgpMaXN0UXVldWVzEisudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkxpc3RRdWV1ZXNSZXF1ZXN0GiwudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkxpc3RRdWV1ZXNSZXNwb25zZSIAElcKBExhbmQSJS51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuTGFuZFJlcXVlc3QaJi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuTGFuZFJlc3BvbnNlIgASXQoGQ2FuY2VsEicudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkNhbmNlbFJlcXVlc3QaKC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuQ2FuY2VsUmVzcG9uc2UiABKKAQoVR2V0UmVxdWVzdFN1bW1hcnlCeUlEEjYudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RTdW1tYXJ5QnlJRFJlcXVlc3QaNy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdFN1bW1hcnlCeUlEUmVzcG9uc2UiABKfAQocR2V0UmVxdWVzdFN1bW1hcnlCeUNoYW5nZVVSSRI9LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0U3VtbWFyeUJ5Q2hhbmdlVVJJUmVxdWVzdBo+LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0U3VtbWFyeUJ5Q2hhbmdlVVJJUmVzcG9uc2UiABJXCgRMaXN0EiUudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkxpc3RSZXF1ZXN0GiYudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkxpc3RSZXNwb25zZSIAEooBChVHZXRSZXF1ZXN0SGlzdG9yeUJ5SUQSNi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdEhpc3RvcnlCeUlEUmVxdWVzdBo3LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0SGlzdG9yeUJ5SURSZXNwb25zZSIAEp8BChxHZXRSZXF1ZXN0SGlzdG9yeUJ5Q2hhbmdlVVJJEj0udWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RIaXN0b3J5QnlDaGFuZ2VVUklSZXF1ZXN0Gj4udWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RIaXN0b3J5QnlDaGFuZ2VVUklSZXNwb25zZSIAQmsKHGNvbS51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXlCDEdhdGV3YXlQcm90b1ABWjtnaXRodWIuY29tL3ViZXIvc3VibWl0cXVldWUvYXBpL3N1Ym1pdHF1ZXVlL2dhdGV3YXkvcHJvdG9wYmIGcHJvdG8z", [file_api_base_change_proto_change, file_api_base_mergestrategy_proto_mergestrategy]);
+  fileDesc("CithcGkvc3VibWl0cXVldWUvZ2F0ZXdheS9wcm90by9nYXRld2F5LnByb3RvEhh1YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkiHgoLUGluZ1JlcXVlc3QSDwoHbWVzc2FnZRgBIAEoCSJaCgxQaW5nUmVzcG9uc2USDwoHbWVzc2FnZRgBIAEoCRIUCgxzZXJ2aWNlX25hbWUYAiABKAkSEQoJdGltZXN0YW1wGAMgASgDEhAKCGhvc3RuYW1lGAQgASgJInsKC0xhbmRSZXF1ZXN0Eg0KBXF1ZXVlGAEgASgJEigKBmNoYW5nZRgCIAEoCzIYLnViZXIuYmFzZS5jaGFuZ2UuQ2hhbmdlEjMKCHN0cmF0ZWd5GAQgASgOMiEudWJlci5iYXNlLm1lcmdlc3RyYXRlZ3kuU3RyYXRlZ3kiHAoMTGFuZFJlc3BvbnNlEgwKBHNxaWQYASABKAkiPAoNQ2FuY2VsUmVxdWVzdBIMCgRzcWlkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRINCgVxdWV1ZRgDIAEoCSIQCg5DYW5jZWxSZXNwb25zZSKQAgoOUmVxdWVzdFN1bW1hcnkSDAoEc3FpZBgBIAEoCRINCgVxdWV1ZRgCIAEoCRITCgtjaGFuZ2VfdXJpcxgDIAMoCRIWCg5yZWNlaXZlZF9hdF9tcxgEIAEoAxIOCgZzdGF0dXMYBSABKAkSEgoKbGFzdF9lcnJvchgGIAEoCRJICghtZXRhZGF0YRgHIAMoCzI2LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5SZXF1ZXN0U3VtbWFyeS5NZXRhZGF0YUVudHJ5EhUKDXVwZGF0ZWRfYXRfbXMYCCABKAMaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIjsKHEdldFJlcXVlc3RTdW1tYXJ5QnlJRFJlcXVlc3QSDAoEc3FpZBgBIAEoCRINCgVxdWV1ZRgCIAEoCSJaCh1HZXRSZXF1ZXN0U3VtbWFyeUJ5SURSZXNwb25zZRI5CgdyZXF1ZXN0GAEgASgLMigudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LlJlcXVlc3RTdW1tYXJ5IkgKI0dldFJlcXVlc3RTdW1tYXJ5QnlDaGFuZ2VVUklSZXF1ZXN0EhIKCmNoYW5nZV91cmkYASABKAkSDQoFcXVldWUYAiABKAkiYgokR2V0UmVxdWVzdFN1bW1hcnlCeUNoYW5nZVVSSVJlc3BvbnNlEjoKCHJlcXVlc3RzGAEgAygLMigudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LlJlcXVlc3RTdW1tYXJ5IsYBCgtMaXN0UmVxdWVzdBINCgVxdWV1ZRgBIAEoCRIhChdyZWNlaXZlZF9hdF9vcl9hZnRlcl9tcxgCIAEoA0gAEhwKEnJlY2VpdmVkX2JlZm9yZV9tcxgDIAEoA0gBEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJEhAKCHN0YXR1c2VzGAYgAygJQhYKFHJlY2VpdmVkX2xvd2VyX2JvdW5kQhYKFHJlY2VpdmVkX3VwcGVyX2JvdW5kIqABCgxMaXN0UmVzcG9uc2USOgoIcmVxdWVzdHMYASADKAsyKC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUmVxdWVzdFN1bW1hcnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEh8KF3JlY2VpdmVkX2F0X29yX2FmdGVyX21zGAMgASgDEhoKEnJlY2VpdmVkX2JlZm9yZV9tcxgEIAEoAyIVCgVRdWV1ZRIMCgRuYW1lGAEgASgJIhMKEUxpc3RRdWV1ZXNSZXF1ZXN0IkUKEkxpc3RRdWV1ZXNSZXNwb25zZRIvCgZxdWV1ZXMYASADKAsyHy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUXVldWUiJgoVR2V0UXVldWVTdGF0dXNSZXF1ZXN0Eg0KBXF1ZXVlGAEgASgJInAKFkdldFF1ZXVlU3RhdHVzUmVzcG9uc2USDQoFcXVldWUYASABKAkSFAoMcmVqZWN0X2xhbmRzGAIgASgIEhkKEWZyZWV6ZV9wcm9jZXNzaW5nGAMgASgIEhYKDm9ic2VydmVkX2F0X21zGAQgASgDIjsKHEdldFJlcXVlc3RIaXN0b3J5QnlJRFJlcXVlc3QSDAoEc3FpZBgBIAEoCRINCgVxdWV1ZRgCIAEoCSLeAQoMSGlzdG9yeUV2ZW50EhQKDHRpbWVzdGFtcF9tcxgBIAEoAxIOCgZzdGF0dXMYAiABKAkSEgoKbGFzdF9lcnJvchgDIAEoCRJGCghtZXRhZGF0YRgEIAMoCzI0LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5IaXN0b3J5RXZlbnQuTWV0YWRhdGFFbnRyeRIMCgR0eXBlGAUgASgJEg0KBWV2ZW50GAYgASgJGi8KDU1ldGFkYXRhRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJXCh1HZXRSZXF1ZXN0SGlzdG9yeUJ5SURSZXNwb25zZRI2CgZldmVudHMYASADKAsyJi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuSGlzdG9yeUV2ZW50IkgKI0dldFJlcXVlc3RIaXN0b3J5QnlDaGFuZ2VVUklSZXF1ZXN0EhIKCmNoYW5nZV91cmkYASABKAkSDQoFcXVldWUYAiABKAkiVgoOUmVxdWVzdEhpc3RvcnkSDAoEc3FpZBgBIAEoCRI2CgZldmVudHMYAiADKAsyJi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuSGlzdG9yeUV2ZW50ImMKJEdldFJlcXVlc3RIaXN0b3J5QnlDaGFuZ2VVUklSZXNwb25zZRI7CgloaXN0b3JpZXMYASADKAsyKC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUmVxdWVzdEhpc3RvcnkiGAoFRXJyb3ISDwoHbWVzc2FnZRgBIAEoCSJXChZVbnJlY29nbml6ZWRRdWV1ZUVycm9yEi4KBWVycm9yGAEgASgLMh8udWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkVycm9yEg0KBXF1ZXVlGAIgASgJImgKFFJlcXVlc3ROb3RGb3VuZEVycm9yEi4KBWVycm9yGAEgASgLMh8udWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkVycm9yEgwKBHNxaWQYAiABKAkSEgoKY2hhbmdlX3VyaRgDIAEoCTK+CQoSU3VibWl0UXVldWVHYXRld2F5ElcKBFBpbmcSJS51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUGluZ1JlcXVlc3QaJi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUGluZ1Jlc3BvbnNlIgASaQoKTGlzdFF1ZXVlcxIrLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5MaXN0UXVldWVzUmVxdWVzdBosLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5MaXN0UXVldWVzUmVzcG9uc2UiABJ1Cg5HZXRRdWV1ZVN0YXR1cxIvLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRRdWV1ZVN0YXR1c1JlcXVlc3QaMC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UXVldWVTdGF0dXNSZXNwb25zZSIAElcKBExhbmQSJS51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuTGFuZFJlcXVlc3QaJi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuTGFuZFJlc3BvbnNlIgASXQoGQ2FuY2VsEicudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkNhbmNlbFJlcXVlc3QaKC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuQ2FuY2VsUmVzcG9uc2UiABKKAQoVR2V0UmVxdWVzdFN1bW1hcnlCeUlEEjYudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RTdW1tYXJ5QnlJRFJlcXVlc3QaNy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdFN1bW1hcnlCeUlEUmVzcG9uc2UiABKfAQocR2V0UmVxdWVzdFN1bW1hcnlCeUNoYW5nZVVSSRI9LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0U3VtbWFyeUJ5Q2hhbmdlVVJJUmVxdWVzdBo+LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0U3VtbWFyeUJ5Q2hhbmdlVVJJUmVzcG9uc2UiABJXCgRMaXN0EiUudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkxpc3RSZXF1ZXN0GiYudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkxpc3RSZXNwb25zZSIAEooBChVHZXRSZXF1ZXN0SGlzdG9yeUJ5SUQSNi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdEhpc3RvcnlCeUlEUmVxdWVzdBo3LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0SGlzdG9yeUJ5SURSZXNwb25zZSIAEp8BChxHZXRSZXF1ZXN0SGlzdG9yeUJ5Q2hhbmdlVVJJEj0udWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RIaXN0b3J5QnlDaGFuZ2VVUklSZXF1ZXN0Gj4udWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RIaXN0b3J5QnlDaGFuZ2VVUklSZXNwb25zZSIAQmsKHGNvbS51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXlCDEdhdGV3YXlQcm90b1ABWjtnaXRodWIuY29tL3ViZXIvc3VibWl0cXVldWUvYXBpL3N1Ym1pdHF1ZXVlL2dhdGV3YXkvcHJvdG9wYmIGcHJvdG8z", [file_api_base_change_proto_change, file_api_base_mergestrategy_proto_mergestrategy]);
 
 /**
  * PingRequest is the request for the Ping method
@@ -549,6 +549,70 @@ export const ListQueuesResponseSchema: GenMessage<ListQueuesResponse> = /*@__PUR
   messageDesc(file_api_submitqueue_gateway_proto_gateway, 15);
 
 /**
+ * GetQueueStatusRequest selects the pause switches of one configured queue.
+ *
+ * @generated from message uber.submitqueue.gateway.GetQueueStatusRequest
+ */
+export type GetQueueStatusRequest = Message<"uber.submitqueue.gateway.GetQueueStatusRequest"> & {
+  /**
+   * Exact configured queue name.
+   *
+   * @generated from field: string queue = 1;
+   */
+  queue: string;
+};
+
+/**
+ * Describes the message uber.submitqueue.gateway.GetQueueStatusRequest.
+ * Use `create(GetQueueStatusRequestSchema)` to create a new message.
+ */
+export const GetQueueStatusRequestSchema: GenMessage<GetQueueStatusRequest> = /*@__PURE__*/
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 16);
+
+/**
+ * GetQueueStatusResponse is a successful observation, not a promise about in-flight work.
+ * An unreadable backend returns an error, never an unpaused response.
+ *
+ * @generated from message uber.submitqueue.gateway.GetQueueStatusResponse
+ */
+export type GetQueueStatusResponse = Message<"uber.submitqueue.gateway.GetQueueStatusResponse"> & {
+  /**
+   * Configured queue name.
+   *
+   * @generated from field: string queue = 1;
+   */
+  queue: string;
+
+  /**
+   * Whether new land requests are refused.
+   *
+   * @generated from field: bool reject_lands = 2;
+   */
+  rejectLands: boolean;
+
+  /**
+   * Whether accepted requests are prevented from advancing. Already-running work is not preempted.
+   *
+   * @generated from field: bool freeze_processing = 3;
+   */
+  freezeProcessing: boolean;
+
+  /**
+   * Time the successful read completed, in Unix milliseconds, not when the switches changed.
+   *
+   * @generated from field: int64 observed_at_ms = 4;
+   */
+  observedAtMs: bigint;
+};
+
+/**
+ * Describes the message uber.submitqueue.gateway.GetQueueStatusResponse.
+ * Use `create(GetQueueStatusResponseSchema)` to create a new message.
+ */
+export const GetQueueStatusResponseSchema: GenMessage<GetQueueStatusResponse> = /*@__PURE__*/
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 17);
+
+/**
  * GetRequestHistoryByIDRequest selects one retained request history by sqid.
  *
  * @generated from message uber.submitqueue.gateway.GetRequestHistoryByIDRequest
@@ -575,7 +639,7 @@ export type GetRequestHistoryByIDRequest = Message<"uber.submitqueue.gateway.Get
  * Use `create(GetRequestHistoryByIDRequestSchema)` to create a new message.
  */
 export const GetRequestHistoryByIDRequestSchema: GenMessage<GetRequestHistoryByIDRequest> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 16);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 18);
 
 /**
  * HistoryEvent is one retained append-only request-log event.
@@ -633,7 +697,7 @@ export type HistoryEvent = Message<"uber.submitqueue.gateway.HistoryEvent"> & {
  * Use `create(HistoryEventSchema)` to create a new message.
  */
 export const HistoryEventSchema: GenMessage<HistoryEvent> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 17);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 19);
 
 /**
  * GetRequestHistoryByIDResponse contains all retained events for one request.
@@ -654,7 +718,7 @@ export type GetRequestHistoryByIDResponse = Message<"uber.submitqueue.gateway.Ge
  * Use `create(GetRequestHistoryByIDResponseSchema)` to create a new message.
  */
 export const GetRequestHistoryByIDResponseSchema: GenMessage<GetRequestHistoryByIDResponse> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 18);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 20);
 
 /**
  * GetRequestHistoryByChangeURIRequest selects retained histories by an exact pinned change URI.
@@ -683,7 +747,7 @@ export type GetRequestHistoryByChangeURIRequest = Message<"uber.submitqueue.gate
  * Use `create(GetRequestHistoryByChangeURIRequestSchema)` to create a new message.
  */
 export const GetRequestHistoryByChangeURIRequestSchema: GenMessage<GetRequestHistoryByChangeURIRequest> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 19);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 21);
 
 /**
  * RequestHistory groups retained events for one request.
@@ -711,7 +775,7 @@ export type RequestHistory = Message<"uber.submitqueue.gateway.RequestHistory"> 
  * Use `create(RequestHistorySchema)` to create a new message.
  */
 export const RequestHistorySchema: GenMessage<RequestHistory> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 20);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 22);
 
 /**
  * GetRequestHistoryByChangeURIResponse contains retained histories ordered by numeric sqid counter ascending.
@@ -732,7 +796,7 @@ export type GetRequestHistoryByChangeURIResponse = Message<"uber.submitqueue.gat
  * Use `create(GetRequestHistoryByChangeURIResponseSchema)` to create a new message.
  */
 export const GetRequestHistoryByChangeURIResponseSchema: GenMessage<GetRequestHistoryByChangeURIResponse> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 21);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 23);
 
 /**
  * Generic error with metadata. Each custom error type should extend this message.
@@ -753,7 +817,7 @@ export type Error = Message<"uber.submitqueue.gateway.Error"> & {
  * Use `create(ErrorSchema)` to create a new message.
  */
 export const ErrorSchema: GenMessage<Error> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 22);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 24);
 
 /**
  * UnrecognizedQueueError is returned when a queue name is not recognized. Typically this indicates a typo in the queue name or server misconfiguration.
@@ -781,7 +845,7 @@ export type UnrecognizedQueueError = Message<"uber.submitqueue.gateway.Unrecogni
  * Use `create(UnrecognizedQueueErrorSchema)` to create a new message.
  */
 export const UnrecognizedQueueErrorSchema: GenMessage<UnrecognizedQueueError> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 23);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 25);
 
 /**
  * RequestNotFoundError is returned when no request is found for the given sqid. Typically this indicates a typo in the sqid or that the request has not been accepted yet.
@@ -816,7 +880,7 @@ export type RequestNotFoundError = Message<"uber.submitqueue.gateway.RequestNotF
  * Use `create(RequestNotFoundErrorSchema)` to create a new message.
  */
 export const RequestNotFoundErrorSchema: GenMessage<RequestNotFoundError> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 24);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 26);
 
 /**
  * SubmitQueueGateway provides the gateway API
@@ -843,6 +907,17 @@ export const SubmitQueueGateway: GenService<{
     methodKind: "unary";
     input: typeof ListQueuesRequestSchema;
     output: typeof ListQueuesResponseSchema;
+  },
+  /**
+   * GetQueueStatus reads one configured queue's independent pause switches.
+   * Older servers return Unimplemented; an unavailable read must not be treated as running.
+   *
+   * @generated from rpc uber.submitqueue.gateway.SubmitQueueGateway.GetQueueStatus
+   */
+  getQueueStatus: {
+    methodKind: "unary";
+    input: typeof GetQueueStatusRequestSchema;
+    output: typeof GetQueueStatusResponseSchema;
   },
   /**
    * Land lands a set of code changes into a target branch, performing the necessary validations across all other changes in the queue.
