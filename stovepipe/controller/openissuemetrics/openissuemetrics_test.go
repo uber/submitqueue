@@ -150,9 +150,10 @@ func TestObserveIssues_AgeDistribution(t *testing.T) {
 	require.NoError(t, c.observeIssues(context.Background(), _testQueue, m.store))
 
 	snapshot := scope.Snapshot()
+	require.Len(t, snapshot.Gauges(), len(_issueAgeBuckets)+4)
 	assertIssueGauge(t, snapshot, "open_issues", float64(len(summaries)), nil)
-	assertIssueGauge(t, snapshot, "oldest_open_issue_age_seconds", (60 * 24 * time.Hour).Seconds(), nil)
-	assertIssueGauge(t, snapshot, "issue_snapshot_timestamp_seconds", float64(_testNowMs/1000), nil)
+	assertIssueGauge(t, snapshot, "oldest_open_issue_timestamp_seconds", float64(_testNowMs-(60*24*time.Hour).Milliseconds())/1000, nil)
+	assertIssueGauge(t, snapshot, "issue_snapshot_timestamp_seconds", float64(_testNowMs)/1000, nil)
 
 	lower := time.Duration(0)
 	for i := 0; i <= len(_issueAgeBuckets); i++ {
@@ -210,7 +211,7 @@ func TestObserveIssues_PaginatesPastStaleEntries(t *testing.T) {
 	require.NoError(t, c.observeIssues(context.Background(), _testQueue, m.store))
 
 	assertIssueGauge(t, scope.Snapshot(), "open_issues", 1, nil)
-	assertIssueGauge(t, scope.Snapshot(), "oldest_open_issue_age_seconds", (5 * time.Minute).Seconds(), nil)
+	assertIssueGauge(t, scope.Snapshot(), "oldest_open_issue_timestamp_seconds", float64(reopened.ChangedAtMs)/1000, nil)
 }
 
 func TestObserveIssues_EmptyBacklogClearsPreviousSeries(t *testing.T) {
@@ -237,7 +238,7 @@ func TestObserveIssues_EmptyBacklogClearsPreviousSeries(t *testing.T) {
 		}
 	}
 	assertIssueGauge(t, snapshot, "open_issues", 0, nil)
-	assertIssueGauge(t, snapshot, "issue_snapshot_timestamp_seconds", float64(_testNowMs/1000+60), nil)
+	assertIssueGauge(t, snapshot, "issue_snapshot_timestamp_seconds", float64(_testNowMs)/1000+60, nil)
 }
 
 func TestObserveIssues_LaterPageFailureDiscardsCollectedAges(t *testing.T) {
@@ -261,19 +262,21 @@ func TestObserveIssues_LaterPageFailureDiscardsCollectedAges(t *testing.T) {
 	assert.Empty(t, scope.Snapshot().Gauges())
 }
 
-func TestObserveIssues_ClockAdvancesWithoutNewReports(t *testing.T) {
+func TestObserveIssues_TimestampStaysFixedWhileAgeBucketsAdvance(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
 	c, m, scope := newTestTask(t, ctrl)
 	m.store.EXPECT().GetOpenIssueStore().Return(m.openIssues).Times(2)
 	m.store.EXPECT().GetIssueSummaryStore().Return(m.summaries).Times(2)
-	summary := openIssueSummary("buildtest", "unit", time.Hour)
+	summary := openIssueSummary("buildtest", "unit", time.Minute-time.Second)
 	for i := 0; i < 2; i++ {
 		expectIssuePage(m, storage.OpenIssueRange{Limit: _issuePageSize}, []entity.IssueSummary{summary})
-		c.now = func() time.Time { return time.UnixMilli(_testNowMs).Add(time.Duration(i) * time.Minute) }
+		c.now = func() time.Time { return time.UnixMilli(_testNowMs).Add(time.Duration(i) * 2 * time.Second) }
 		require.NoError(t, c.observeIssues(context.Background(), _testQueue, m.store))
-		assertIssueGauge(t, scope.Snapshot(), "oldest_open_issue_age_seconds", (time.Hour + time.Duration(i)*time.Minute).Seconds(), nil)
+		assertIssueGauge(t, scope.Snapshot(), "oldest_open_issue_timestamp_seconds", float64(summary.ChangedAtMs)/1000, nil)
+		assertIssueGauge(t, scope.Snapshot(), "open_issues_by_age", float64(1-i), map[string]string{"age_bucket": "0s_to_1m0s"})
+		assertIssueGauge(t, scope.Snapshot(), "open_issues_by_age", float64(i), map[string]string{"age_bucket": "1m0s_to_5m0s"})
 	}
 }
 
@@ -290,7 +293,8 @@ func TestObserveIssues_FutureTimestamp(t *testing.T) {
 	require.NoError(t, c.observeIssues(context.Background(), _testQueue, m.store))
 
 	assertIssueGauge(t, scope.Snapshot(), "open_issues", 1, nil)
-	assertIssueGauge(t, scope.Snapshot(), "oldest_open_issue_age_seconds", 0, nil)
+	assertIssueGauge(t, scope.Snapshot(), "oldest_open_issue_timestamp_seconds", float64(_testNowMs+time.Minute.Milliseconds())/1000, nil)
+	assertIssueGauge(t, scope.Snapshot(), "open_issues_by_age", 1, map[string]string{"age_bucket": "0s_to_1m0s"})
 	assertCounter(t, scope.Snapshot(), "issue_timestamp_future")
 }
 

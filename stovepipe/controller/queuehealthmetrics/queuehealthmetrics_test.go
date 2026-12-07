@@ -39,9 +39,7 @@ const (
 	_testHeadURI = "git://github.com/example/repo/refs%2Fheads%2Fmain/def"
 
 	_timestampSeconds     = "stovepipe.queuehealthmetrics.last_green_timestamp_seconds+queue=example-queue"
-	_durationSeconds      = "stovepipe.queuehealthmetrics.last_green_duration_seconds+queue=example-queue"
 	_headTimestampSeconds = "stovepipe.queuehealthmetrics.ref_head_timestamp_seconds+queue=example-queue"
-	_behindHeadSeconds    = "stovepipe.queuehealthmetrics.last_green_behind_head_seconds+queue=example-queue"
 	_counterPrefix        = "stovepipe.queuehealthmetrics."
 	_queueTagSuffix       = "+queue=example-queue"
 )
@@ -105,11 +103,9 @@ func TestObserve_ReportsLastGreen(t *testing.T) {
 
 	timestamp, ok := snapshot.Gauges()[_timestampSeconds]
 	require.True(t, ok)
-	assert.EqualValues(t, createdAt.Unix(), timestamp.Value())
+	assert.Equal(t, float64(createdAt.UnixMilli())/1000, timestamp.Value())
 
-	duration, ok := snapshot.Gauges()[_durationSeconds]
-	require.True(t, ok)
-	assert.Equal(t, time.Hour.Seconds(), duration.Value())
+	require.Len(t, snapshot.Gauges(), 2)
 
 	assertCounter(t, snapshot, "observed")
 }
@@ -132,40 +128,14 @@ func TestObserve_ReportsRefHead(t *testing.T) {
 
 	headTimestamp, ok := snapshot.Gauges()[_headTimestampSeconds]
 	require.True(t, ok)
-	assert.EqualValues(t, headCreatedAt.Unix(), headTimestamp.Value())
+	assert.Equal(t, float64(headCreatedAt.UnixMilli())/1000, headTimestamp.Value())
 
-	behind, ok := snapshot.Gauges()[_behindHeadSeconds]
-	require.True(t, ok)
-	assert.Equal(t, (40 * time.Minute).Seconds(), behind.Value())
+	require.Len(t, snapshot.Gauges(), 2)
 
 	assertCounter(t, snapshot, "observed")
 }
 
-func TestObserve_ReportsNothingBehindACaughtUpRef(t *testing.T) {
-	t.Parallel()
-
-	ctrl := gomock.NewController(t)
-	c, m, scope := newTestTask(t, ctrl)
-	createdAt := time.UnixMilli(_testNowMs).Add(-72 * time.Hour)
-
-	m.expectQueue(_testURI)
-	m.expectChangeInfo(sourcecontrol.ChangeInfo{CreatedAt: createdAt.UnixMilli()}, nil)
-	m.expectRefHead(sourcecontrol.ChangeInfo{CreatedAt: createdAt.UnixMilli()}, nil)
-
-	require.NoError(t, c.Observe(context.Background(), _testQueue))
-
-	snapshot := scope.Snapshot()
-
-	behind, ok := snapshot.Gauges()[_behindHeadSeconds]
-	require.True(t, ok)
-	assert.Zero(t, behind.Value())
-
-	duration, ok := snapshot.Gauges()[_durationSeconds]
-	require.True(t, ok)
-	assert.Equal(t, (72 * time.Hour).Seconds(), duration.Value())
-}
-
-func TestObserve_ReportsNoNegativeDistance(t *testing.T) {
+func TestObserve_PreservesHeadBeforeLastGreen(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
@@ -181,13 +151,9 @@ func TestObserve_ReportsNoNegativeDistance(t *testing.T) {
 
 	snapshot := scope.Snapshot()
 
-	behind, ok := snapshot.Gauges()[_behindHeadSeconds]
-	require.True(t, ok)
-	assert.Zero(t, behind.Value())
-
 	headTimestamp, ok := snapshot.Gauges()[_headTimestampSeconds]
 	require.True(t, ok)
-	assert.EqualValues(t, headCreatedAt.Unix(), headTimestamp.Value())
+	assert.Equal(t, float64(headCreatedAt.UnixMilli())/1000, headTimestamp.Value())
 
 	assertCounter(t, snapshot, "last_green_ahead_of_head")
 }
@@ -238,7 +204,7 @@ func TestObserve_RefHeadErrors(t *testing.T) {
 
 			snapshot := scope.Snapshot()
 			assert.NotContains(t, snapshot.Gauges(), _headTimestampSeconds)
-			assert.NotContains(t, snapshot.Gauges(), _behindHeadSeconds)
+			require.Len(t, snapshot.Gauges(), 1)
 			assert.Contains(t, snapshot.Gauges(), _timestampSeconds)
 			assert.NotContains(t, snapshot.Counters(), _counterPrefix+"observed"+_queueTagSuffix)
 			assertCounter(t, snapshot, tt.counter)
@@ -246,7 +212,7 @@ func TestObserve_RefHeadErrors(t *testing.T) {
 	}
 }
 
-func TestObserve_ReportsNoNegativeDuration(t *testing.T) {
+func TestObserve_PreservesFutureLastGreenTimestamp(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
@@ -261,13 +227,9 @@ func TestObserve_ReportsNoNegativeDuration(t *testing.T) {
 
 	snapshot := scope.Snapshot()
 
-	duration, ok := snapshot.Gauges()[_durationSeconds]
-	require.True(t, ok)
-	assert.Zero(t, duration.Value())
-
 	timestamp, ok := snapshot.Gauges()[_timestampSeconds]
 	require.True(t, ok)
-	assert.EqualValues(t, createdAt.Unix(), timestamp.Value())
+	assert.Equal(t, float64(createdAt.UnixMilli())/1000, timestamp.Value())
 
 	assertCounter(t, snapshot, "last_green_timestamp_future")
 }

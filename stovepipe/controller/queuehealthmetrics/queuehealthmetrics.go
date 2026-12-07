@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Package queuehealthmetrics implements the last-green/ref-head collection task.
-// Gauges use Unix seconds or elapsed seconds and are tagged by queue.
+// Timestamp gauges use Unix seconds and are tagged by queue.
 // A ref-head lookup failure leaves the last-green gauges available.
 package queuehealthmetrics
 
@@ -120,15 +120,11 @@ func (c *task) observeLastGreen(
 	}
 
 	createdAt := time.UnixMilli(info.CreatedAt)
-	metrics.NamedGauge(c.scope, _metricsName, "last_green_timestamp_seconds", float64(createdAt.Unix()), queueTag)
+	metrics.NamedGauge(c.scope, _metricsName, "last_green_timestamp_seconds", float64(info.CreatedAt)/1000, queueTag)
 
-	// Clock skew must not produce a negative age.
-	duration := c.now().Sub(createdAt)
-	if duration < 0 {
+	if createdAt.After(c.now()) {
 		metrics.NamedCounter(c.scope, _metricsName, "last_green_timestamp_future", 1, queueTag)
-		duration = 0
 	}
-	metrics.NamedGauge(c.scope, _metricsName, "last_green_duration_seconds", duration.Seconds(), queueTag)
 
 	return createdAt, nil
 }
@@ -159,15 +155,12 @@ func (c *task) observeRefHead(
 	}
 
 	createdAt := time.UnixMilli(info.CreatedAt)
-	metrics.NamedGauge(c.scope, _metricsName, "ref_head_timestamp_seconds", float64(createdAt.Unix()), queueTag)
+	metrics.NamedGauge(c.scope, _metricsName, "ref_head_timestamp_seconds", float64(info.CreatedAt)/1000, queueTag)
 
 	// Rewritten history or clock skew can date the head before last green.
-	behind := createdAt.Sub(lastGreen)
-	if behind < 0 {
+	if createdAt.Before(lastGreen) {
 		metrics.NamedCounter(c.scope, _metricsName, "last_green_ahead_of_head", 1, queueTag)
-		behind = 0
 	}
-	metrics.NamedGauge(c.scope, _metricsName, "last_green_behind_head_seconds", behind.Seconds(), queueTag)
 
 	return nil
 }
