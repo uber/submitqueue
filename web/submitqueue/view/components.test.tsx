@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "../../platform/test/rtl.
 import { describe, expect, it, vi } from "vitest";
 import { RequestPagesProvider, WebNavigationProvider, type RequestPageLoader } from "@submitqueue/web-platform";
 import { WebApp } from "./web-app.js";
-import { ChangeSubmissions, QueueDirectory, QueueRequests, RequestDetail, RequestList, RequestStatus } from "./components.js";
+import { ChangeSubmissions, QueueDirectory, QueueRequests, QueueStatusFilter, QueueStatusPresets, RequestDetail, RequestList, RequestStatus } from "./components.js";
 import type { ChangeDetailModel, RequestDetailModel } from "../entity/index.js";
 
 const request = {
@@ -110,6 +110,39 @@ describe("request components", () => {
   it("lists configured queues even when there is only one", () => {
     render(<QueueDirectory queues={[{ name: "demo-queue", description: "Demo gateway" }]} />);
     expect(screen.getByRole("link", { name: "demo-queue" }).getAttribute("href")).toBe("/queue/demo-queue");
+  });
+
+  it.each([
+    { statuses: [] as string[], selected: "All" },
+    { statuses: ["landed", "cancelled", "error"], selected: "Completed" },
+    { statuses: ["landed"], selected: null },
+    { statuses: ["waiting_for_owner"], selected: null },
+  ])("links named views without a stale cursor and distinguishes custom selections: $selected", ({ statuses, selected }) => {
+    render(<QueueStatusPresets queue="demo queue" statuses={statuses} basePath="/sq" />);
+    const views = screen.getByRole("navigation", { name: "Request views" });
+    const active = within(views).getByRole("link", { name: "Active" });
+    const activeURL = new URL(active.getAttribute("href")!, "https://example.test");
+    expect(activeURL.pathname).toBe("/sq/queue/demo%20queue");
+    expect(activeURL.searchParams.getAll("status")).toContain("cancelling");
+    expect(activeURL.searchParams.getAll("status")).not.toContain("accepting");
+    expect(activeURL.searchParams.has("page")).toBe(false);
+    expect(within(views).getByRole("link", { name: "Completed" }).getAttribute("href"))
+      .toBe("/sq/queue/demo%20queue?status=cancelled&status=error&status=landed");
+    expect(within(views).getByRole("link", { name: "All" }).getAttribute("href")).toBe("/sq/queue/demo%20queue");
+    const current = within(views).queryByRole("link", { current: "page" });
+    expect(current?.textContent ?? null).toBe(selected);
+  });
+
+  it("keeps custom statuses selectable alongside public lifecycle options", () => {
+    const push = vi.fn();
+    const page = { key: "queue", title: "demo-queue", refresh: { terminal: false, transientFailureCount: 0, refreshHref: null } };
+    render(<WebNavigationProvider value={{ push }}><WebApp model={page}>
+      <QueueStatusFilter queue="demo-queue" statuses={["waiting_for_owner"]} />
+    </WebApp></WebNavigationProvider>);
+    fireEvent.click(screen.getByRole("combobox", { name: /Filter requests by status$/ }));
+    expect(screen.queryByRole("option", { name: "Accepting" })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: "Cancelling" }));
+    expect(push).toHaveBeenCalledWith("/queue/demo-queue?status=cancelling&status=waiting_for_owner");
   });
 
   it("links change URIs to their change page by canonical label without exposing fake file hints", () => {

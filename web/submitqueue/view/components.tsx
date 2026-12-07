@@ -19,7 +19,7 @@ import type {
 import { requestChangeLabels, requestChangeLinks } from "../core/change.js";
 import { formatElapsed, quantizeElapsed, requestDurationMs } from "../core/duration.js";
 import { WebPaths } from "../core/paths.js";
-import { isTerminalStatus, knownRequestStatuses, statusDisplay } from "../core/status.js";
+import { filterableRequestStatuses, isTerminalStatus, requestStatusPresets, selectedRequestStatusPreset, statusDisplay } from "../core/status.js";
 import { observedBuildAttempts, recordedCancellation, requestDiagnosis } from "../core/request-observations.js";
 
 const MetadataRow = styled("div", ({ $theme }) => ({
@@ -183,7 +183,17 @@ export function QueueRequests({ queue, result, routeKey, basePath, filtered = fa
   </LastSuccessfulData>;
 }
 
-const filterableStatuses = knownRequestStatuses.filter(status => status !== "accepting");
+export function QueueStatusPresets({ queue, statuses, basePath }: {
+  queue: string; statuses: readonly string[]; basePath?: string;
+}) {
+  const paths = new WebPaths(basePath === undefined ? {} : { basePath });
+  const selected = selectedRequestStatusPreset(statuses);
+  return <Block as="nav" display="flex" flexWrap gridGap="scale700" marginBottom="scale600" aria-label="Request views">
+    {requestStatusPresets.map(preset => <RequestViewLink key={preset.label} $active={selected === preset.label}
+      href={paths.requests(queue, { statuses: preset.statuses })}
+      aria-current={selected === preset.label ? "page" : undefined}>{preset.label}</RequestViewLink>)}
+  </Block>;
+}
 
 /**
  * Restricts a queue list to selected statuses by navigating to its filtered URL; renders nothing outside a `WebApp`.
@@ -195,7 +205,7 @@ export function QueueStatusFilter({ queue, statuses, basePath }: { queue: string
     return null;
   }
   const paths = new WebPaths(basePath === undefined ? {} : { basePath });
-  const options = [...new Set([...filterableStatuses, ...statuses])].map(status => ({ id: status, label: statusDisplay(status).label }));
+  const options = [...new Set([...filterableRequestStatuses, ...statuses])].map(status => ({ id: status, label: statusDisplay(status).label }));
   return <Block width="360px" maxWidth="100%" font="LabelXSmall" color="contentSecondary">Statuses
     <Select aria-label="Filter requests by status" size="compact" multi placeholder="All statuses" overrides={selectOverrides}
       options={options} value={options.filter(option => statuses.includes(option.id))}

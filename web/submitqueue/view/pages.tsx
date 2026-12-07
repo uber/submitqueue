@@ -4,7 +4,7 @@ import { WebShell, type WebShellProps } from "./shell.js";
 import { Block } from "baseui/block";
 import { HeadingMedium, ParagraphSmall, ParagraphXSmall } from "baseui/typography";
 import { WebLink } from "./web-app.js";
-import { ChangeSubmissions, LastSuccessfulData, QueueBreadcrumb, QueueDirectory, QueueRequests, QueueStatusFilter, RequestDetailView } from "./components.js";
+import { ChangeSubmissions, LastSuccessfulData, QueueBreadcrumb, QueueDirectory, QueueRequests, QueueStatusFilter, QueueStatusPresets, RequestDetailView } from "./components.js";
 import type { SubmitQueuePageModel } from "../entity/index.js";
 
 export type SubmitQueueShellProps = Omit<WebShellProps, "brandMark" | "homeLabel">;
@@ -29,6 +29,7 @@ export function SubmitQueuePage({ model }: SubmitQueuePageProps) {
         </div>
         <QueueStatusFilter queue={model.queue} statuses={model.statuses} basePath={model.basePath} />
       </Block>
+      <QueueStatusPresets queue={model.queue} statuses={model.statuses} basePath={model.basePath} />
       {model.paged ? <ParagraphSmall><WebLink href={model.latestHref}>Latest requests</WebLink></ParagraphSmall> : null}
       <section className="panel" aria-label="Queue requests">
         <QueueRequests key={model.key} queue={model.queue} result={model.result} routeKey={model.key} basePath={model.basePath}
