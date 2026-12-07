@@ -44,7 +44,10 @@ func ParsePinned(raw string) (logicalURI, version string, err error) {
 		}
 	}
 	u.RawQuery, u.ForceQuery = "", false
-	pinned := u.String()
+	pinned, _, _ := strings.Cut(raw, "?")
+	if u.String() != pinned {
+		return "", "", fmt.Errorf("noncanonical pinned change URI")
+	}
 	var canonical string
 	switch u.Scheme {
 	case "github":

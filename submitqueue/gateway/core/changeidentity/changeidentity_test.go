@@ -47,6 +47,8 @@ func TestParsePinned(t *testing.T) {
 		"phab://review.example.com/D1/02",
 		"git://git.example.com/team/repo/refs%2fheads%2fmain/" + sha,
 		"unknown://example.com/change/1",
+		"github://github.example.com/team/my repo/pull/1/" + sha,
+		"git://git.example.com/team/my repo/refs%2Fheads%2Fmain/" + sha,
 		"git://git.example.com/team/repo/refs%2Fheads%2Fmain/" + sha + "?remote=other",
 	} {
 		t.Run(raw, func(t *testing.T) { _, _, err := ParsePinned(raw); require.Error(t, err) })
