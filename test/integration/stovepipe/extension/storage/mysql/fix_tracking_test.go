@@ -171,6 +171,67 @@ func pollingFixConfig(t *testing.T, queue string) cfgprovider.Store {
 	return configs
 }
 
+func testConfiguredFixPolling(t *testing.T, db *sql.DB, stores storage.Factory) {
+	const tenant = "configured-polling"
+	ctx := t.Context()
+	q, err := sqlqueue.NewQueue(sqlqueue.Params{DB: db, Logger: zaptest.NewLogger(t), MetricsScope: tally.NoopScope, Tenants: []string{tenant}})
+	require.NoError(t, err)
+	defer q.Close()
+	sub := extqueue.SingleMessageSubscriptionConfig("worker", "configured")
+	sub.PollIntervalMs, sub.PartitionDiscoveryIntervalMs = 10, 10
+	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: mq.TopicKeyFixTrack, Name: "fixtrack", Queue: q, Subscription: sub}})
+	require.NoError(t, err)
+	deliveries, err := q.Subscriber().Subscribe(ctx, "fixtrack", sub)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "queues.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("stages: {fixTrack: {initialPollDelay: 13ms, maxPollDelay: 19ms, maxPendingChecks: 3}}"), 0600))
+	configs, err := cfgyaml.NewStore(path, []string{tenant})
+	require.NoError(t, err)
+	m := gomock.NewController(t)
+	factory := fixermock.NewMockFactory(m)
+	observer := fixermock.NewMockReportTracker(m)
+	executor := struct {
+		fixer.RepairExecutor
+		fixer.ReportTracker
+	}{fixermock.NewMockRepairExecutor(m), observer}
+	factory.EXPECT().For(fixer.Config{QueueName: tenant}).Return([]fixer.Registration{{ID: "repair", Executor: executor}}, nil).Times(2)
+	report := entity.FixReport{Queue: tenant, ExecutorID: "repair", FixID: "job", Payload: []byte(`{}`)}
+	gomock.InOrder(
+		observer.EXPECT().ObserveFix(gomock.Any(), report).Return(entity.FixObservation{State: entity.FixStatePending}, nil),
+		observer.EXPECT().ObserveFix(gomock.Any(), report).Return(entity.FixObservation{State: entity.FixStateSucceeded}, nil),
+	)
+	worker := fixtrack.NewController(stores, factory, requestlog.NewMaterializer(tally.NoopScope), configs, sub.ConsumerGroup)
+	record := controller.NewRecordFixReportController(stores, []string{tenant}, registry)
+	scoped, err := stores.For(storage.Config{QueueName: tenant})
+	require.NoError(t, err)
+	require.NoError(t, record.RecordFixReport(ctx, report))
+	for pass := range 2 {
+		raw := <-deliveries
+		require.NotNil(t, raw)
+		d := consumermock.NewMockDelivery(m)
+		d.EXPECT().Message().Return(raw.Message())
+		if pass == 0 {
+			d.EXPECT().Hold(gomock.Any()).Do(func(delay int64) {
+				require.NoError(t, raw.Postpone(ctx, delay))
+			})
+		}
+		started := time.Now().UnixMilli()
+		require.NoError(t, worker.Process(ctx, d))
+		state, err := scoped.GetFixReportStore().GetTrackingState(ctx, "repair", "job")
+		require.NoError(t, err)
+		progress := state.Reports[""]
+		if pass == 0 {
+			require.Equal(t, entity.FixStatePending, progress.State)
+			require.GreaterOrEqual(t, progress.NextCheckAt, started+13)
+			require.LessOrEqual(t, progress.NextCheckAt, time.Now().UnixMilli()+13)
+		} else {
+			require.Equal(t, entity.FixStateSucceeded, progress.State)
+			require.Zero(t, progress.NextCheckAt)
+			require.NoError(t, raw.Ack(ctx))
+		}
+	}
+}
+
 func testManualFixReportPhases(t *testing.T, db *sql.DB, stores storage.Factory) {
 	const tenant, executorID, fixID, requestID = "manual-reports", "repair", "run-1", "1"
 	const url = "https://example.org/pull/18"

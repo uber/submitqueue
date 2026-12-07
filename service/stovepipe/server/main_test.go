@@ -459,6 +459,18 @@ func TestStageControllersUseHostConfiguration(t *testing.T) {
 		partition    string
 	}{
 		{
+			"queue health metrics",
+			stovepipemq.TopicKeyQueueHealthMetrics,
+			&stovepipemq.PeriodicMetrics{QueueName: queue},
+			queue,
+		},
+		{
+			"open issue metrics",
+			stovepipemq.TopicKeyOpenIssueMetrics,
+			&stovepipemq.PeriodicMetrics{QueueName: queue},
+			queue,
+		},
+		{
 			"build signal",
 			stovepipemq.TopicKeyBuildSignal,
 			&stovepipemq.BuildSignal{Id: "build", QueueName: queue},
@@ -545,7 +557,7 @@ func TestLogEffectiveQueueConfigurations(t *testing.T) {
 	}
 }
 
-func TestSeedPeriodicMetricsSchedulesBothTasksForEveryQueue(t *testing.T) {
+func TestSeedPeriodicMetricsConfigsBothTasksForEveryQueue(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	queue := queuemock.NewMockQueue(ctrl)
 	publisher := queuemock.NewMockPublisher(ctrl)

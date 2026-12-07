@@ -16,6 +16,7 @@ package fixtrack
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -46,6 +47,7 @@ func TestFixTrack(t *testing.T) {
 		observed     entity.FixObservation
 		noExecutor   bool
 		manual       bool
+		settings     *queueconfig.FixTrack
 		want         entity.FixReportProgress
 		availability map[string]entity.FixAvailability
 		holdMs       int64
@@ -57,8 +59,12 @@ func TestFixTrack(t *testing.T) {
 		{name: "early redelivery retains the persisted delay", current: entity.FixReportProgress{FixObservation: pending, NextCheckAt: now.Add(time.Minute).UnixMilli(), Checks: 1}, holdMs: 60000},
 		{name: "terminal replay does not observe again", current: entity.FixReportProgress{FixObservation: published, Checks: 1}},
 		{name: "stale write does not hold", observed: pending, want: entity.FixReportProgress{Checks: 1, FixObservation: pending, NextCheckAt: now.Add(30 * time.Second).UnixMilli()}, writeErr: storage.ErrVersionMismatch},
-		{name: "bound pending observations", current: entity.FixReportProgress{FixObservation: pending, NextCheckAt: now.UnixMilli(), Checks: maxPendingChecks - 1}, observed: pending, want: entity.FixReportProgress{Checks: maxPendingChecks, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "poll_budget_exhausted"}}},
-		{name: "manual observes despite a previous polling deadline and does not exhaust or hold", manual: true, current: entity.FixReportProgress{FixObservation: pending, NextCheckAt: now.Add(time.Hour).UnixMilli(), Checks: maxPendingChecks - 1}, observed: pending, want: entity.FixReportProgress{FixObservation: pending, Checks: maxPendingChecks - 1}},
+		{name: "bound pending observations", current: entity.FixReportProgress{FixObservation: pending, NextCheckAt: now.UnixMilli(), Checks: 128 - 1}, observed: pending, want: entity.FixReportProgress{Checks: 128, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "poll_budget_exhausted"}}},
+		{name: "manual observes despite a previous polling deadline and does not exhaust or hold", manual: true, current: entity.FixReportProgress{FixObservation: pending, NextCheckAt: now.Add(time.Hour).UnixMilli(), Checks: 128 - 1}, observed: pending, want: entity.FixReportProgress{FixObservation: pending, Checks: 128 - 1}},
+		{name: "configured initial delay", settings: &queueconfig.FixTrack{InitialPollDelayMs: 17, MaxPollDelayMs: 100, MaxPendingChecks: 20}, observed: pending, want: entity.FixReportProgress{Checks: 1, FixObservation: pending, NextCheckAt: now.UnixMilli() + 17}, holdMs: 17},
+		{name: "configured cap beyond five doublings", settings: &queueconfig.FixTrack{InitialPollDelayMs: 1, MaxPollDelayMs: 100, MaxPendingChecks: 20}, current: entity.FixReportProgress{FixObservation: pending, Checks: 7, NextCheckAt: now.UnixMilli()}, observed: pending, want: entity.FixReportProgress{Checks: 8, FixObservation: pending, NextCheckAt: now.UnixMilli() + 100}, holdMs: 100},
+		{name: "configured pending budget", settings: &queueconfig.FixTrack{InitialPollDelayMs: 1, MaxPollDelayMs: 100, MaxPendingChecks: 2}, current: entity.FixReportProgress{FixObservation: pending, Checks: 1, NextCheckAt: now.UnixMilli()}, observed: pending, want: entity.FixReportProgress{Checks: 2, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "poll_budget_exhausted"}}},
+		{name: "maximum persisted count does not overflow", current: entity.FixReportProgress{FixObservation: pending, Checks: math.MaxInt32, NextCheckAt: now.UnixMilli()}, observed: pending, want: entity.FixReportProgress{Checks: math.MaxInt32, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "poll_budget_exhausted"}}},
 		{name: "switching to polling does not reopen an acknowledged manual phase", current: entity.FixReportProgress{FixObservation: pending}},
 		{name: "missing report tracker is not a failed fix", noExecutor: true, want: entity.FixReportProgress{Checks: 1, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "tracker_unavailable"}}},
 	} {
@@ -102,6 +108,9 @@ func TestFixTrack(t *testing.T) {
 			configs := configmock.NewMockStore(mock)
 			if tt.want.State != "" || tt.holdMs != 0 {
 				cfg := queueconfig.QueueConfig{Name: report.Queue, Stages: queueconfig.DefaultStages()}
+				if tt.settings != nil {
+					cfg.Stages.FixTrack = *tt.settings
+				}
 				cfg.Stages.FixTrack.ManualWake = tt.manual
 				configs.EXPECT().Get(gomock.Any(), report.Queue).Return(cfg, nil)
 			}
@@ -114,6 +123,16 @@ func TestFixTrack(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPollingBackoffSaturatesWithoutOverflow(t *testing.T) {
+	now := time.UnixMilli(1000)
+	maxDelayMs := int64(math.MaxInt64 / int64(time.Millisecond))
+	cfg := queueconfig.FixTrack{InitialPollDelayMs: maxDelayMs/2 + 1, MaxPollDelayMs: maxDelayMs, MaxPendingChecks: math.MaxInt32}
+	progress, err := nextReportProgress(entity.FixObservation{State: entity.FixStatePending}, math.MaxInt32-2, cfg, now)
+	require.NoError(t, err)
+	require.Equal(t, now.Add(time.Duration(maxDelayMs)*time.Millisecond).UnixMilli(), progress.NextCheckAt)
+	require.Equal(t, int32(math.MaxInt32-1), progress.Checks)
 }
 
 func TestDeadLetterRetainsOutcome(t *testing.T) {

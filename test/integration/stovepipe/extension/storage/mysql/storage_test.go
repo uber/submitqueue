@@ -73,6 +73,7 @@ func TestMySQLStorage(t *testing.T) {
 		testFixTrackingDeadLetter(t, db, factory)
 		t.Run("manual callbacks observe each phase payload", func(t *testing.T) { testManualFixReportPhases(t, db, factory) })
 		t.Run("ready sibling while report held", func(t *testing.T) { testReadySiblingWhileReportHeld(t, db, factory) })
+		t.Run("configured polling redelivery", func(t *testing.T) { testConfiguredFixPolling(t, db, factory) })
 	})
 
 	t.Run("FixReport", func(t *testing.T) {

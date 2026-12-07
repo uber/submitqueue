@@ -41,6 +41,15 @@ const testStages = `stages:
     recoveryWaitDelay: 678ms
   fixTrack:
     manualWake: true
+    initialPollDelay: 17ms
+    maxPollDelay: 101ms
+    maxPendingChecks: 7
+  queueHealthMetrics:
+    period: 1s
+    timeout: 789ms
+  openIssueMetrics:
+    period: 3s
+    timeout: 1234ms
 `
 
 func writeTestConfig(t *testing.T, input string) string {
@@ -61,6 +70,12 @@ func TestStageAndQueueOverrides(t *testing.T) {
         pollDelay: 2s
       fixTrack:
         manualWake: false
+        initialPollDelay: 29ms
+        maxPendingChecks: 3
+      queueHealthMetrics:
+        timeout: 456ms
+      openIssueMetrics:
+        period: 2s
 `), []string{"ordinary", "special"})
 	require.NoError(t, err)
 
@@ -72,6 +87,20 @@ func TestStageAndQueueOverrides(t *testing.T) {
 
 	assert.True(t, ordinary.Stages.FixTrack.ManualWake)
 	assert.False(t, special.Stages.FixTrack.ManualWake)
+	assert.Equal(t, int64(17), ordinary.Stages.FixTrack.InitialPollDelayMs)
+	assert.Equal(t, int64(101), ordinary.Stages.FixTrack.MaxPollDelayMs)
+	assert.Equal(t, int32(7), ordinary.Stages.FixTrack.MaxPendingChecks)
+	assert.Equal(t, int64(29), special.Stages.FixTrack.InitialPollDelayMs)
+	assert.Equal(t, ordinary.Stages.FixTrack.MaxPollDelayMs, special.Stages.FixTrack.MaxPollDelayMs)
+	assert.Equal(t, int32(3), special.Stages.FixTrack.MaxPendingChecks)
+	assert.Equal(t, int64(1000), ordinary.Stages.QueueHealthMetrics.PeriodMs)
+	assert.Equal(t, int64(789), ordinary.Stages.QueueHealthMetrics.TimeoutMs)
+	assert.Equal(t, ordinary.Stages.QueueHealthMetrics.PeriodMs, special.Stages.QueueHealthMetrics.PeriodMs)
+	assert.Equal(t, int64(456), special.Stages.QueueHealthMetrics.TimeoutMs)
+	assert.Equal(t, int64(3000), ordinary.Stages.OpenIssueMetrics.PeriodMs)
+	assert.Equal(t, int64(1234), ordinary.Stages.OpenIssueMetrics.TimeoutMs)
+	assert.Equal(t, int64(2000), special.Stages.OpenIssueMetrics.PeriodMs)
+	assert.Equal(t, ordinary.Stages.OpenIssueMetrics.TimeoutMs, special.Stages.OpenIssueMetrics.TimeoutMs)
 	assert.Equal(t, int32(3), ordinary.Stages.Process.MaxConcurrent)
 	assert.Equal(t, int64(123), ordinary.Stages.Process.GateWaitDelayMs)
 	assert.Equal(t, int64(234), ordinary.Stages.BuildSignal.AcceptedPollDelayMs)
@@ -156,6 +185,19 @@ func TestRejectsInvalidConfiguration(t *testing.T) {
 		{"empty name", strings.Replace(valid, "name: known", "name: ''", 1)},
 		{"missing name", testStages + "queues: [{}]"},
 		{"zero concurrency", strings.Replace(valid, "maxConcurrent: 3", "maxConcurrent: 0", 1)},
+		{"zero fix delay", strings.Replace(valid, "initialPollDelay: 17ms", "initialPollDelay: 0s", 1)},
+		{"fix delay below millisecond", strings.Replace(valid, "initialPollDelay: 17ms", "initialPollDelay: 1us", 1)},
+		{"fix cap below initial", strings.Replace(valid, "maxPollDelay: 101ms", "maxPollDelay: 1ms", 1)},
+		{"zero fix budget", strings.Replace(valid, "maxPendingChecks: 7", "maxPendingChecks: 0", 1)},
+		{"negative fix budget", strings.Replace(valid, "maxPendingChecks: 7", "maxPendingChecks: -1", 1)},
+		{"overflowing fix budget", strings.Replace(valid, "maxPendingChecks: 7", "maxPendingChecks: 2147483648", 1)},
+		{"obsolete shared metrics stage", strings.Replace(valid, "queueHealthMetrics:", "periodicMetrics:", 1)},
+		{"zero open issue period", strings.Replace(valid, "period: 3s", "period: 0s", 1)},
+		{"negative open issue timeout", strings.Replace(valid, "timeout: 1234ms", "timeout: -1s", 1)},
+		{"open issue timeout below millisecond", strings.Replace(valid, "timeout: 1234ms", "timeout: 1us", 1)},
+		{"zero metrics period", strings.Replace(valid, "period: 1s", "period: 0s", 1)},
+		{"negative metrics timeout", strings.Replace(valid, "timeout: 789ms", "timeout: -1s", 1)},
+		{"metrics timeout below millisecond", strings.Replace(valid, "timeout: 789ms", "timeout: 1us", 1)},
 		{"zero wait", strings.Replace(valid, "pollDelay: 456ms", "pollDelay: 0s", 1)},
 		{"negative wait", strings.Replace(valid, "recheckDelay: 567ms", "recheckDelay: -1s", 1)},
 		{"invalid duration", strings.Replace(valid, "gateWaitDelay: 123ms", "gateWaitDelay: soon", 1)},

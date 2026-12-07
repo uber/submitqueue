@@ -10,6 +10,7 @@ go_library(
         "fix_track.go",
         "issue_track.go",
         "issue_track_overrides.go",
+        "metrics_config.go",
         "process.go",
         "process_overrides.go",
         "queue_config.go",

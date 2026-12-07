@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"slices"
 	"time"
@@ -27,20 +28,12 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/stovepipe/core/fixhistory"
 	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
 	queueconfigprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
-)
-
-// TODO: Move polling intervals and the pending-check limit into per-queue configuration.
-const (
-	initialPollDelay = 30 * time.Second
-	maxPollDelay     = 15 * time.Minute
-	// Five doublings reach the delay cap; bound the shift to avoid duration overflow.
-	maxPollDoublings = 5
-	maxPendingChecks = 128
 )
 
 type trackingController struct {
@@ -127,7 +120,7 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 		next.Availability[change] = first
 		added[change] = first
 	}
-	progress, err = nextReportProgress(observation, progress.Checks, manual, c.now())
+	progress, err = nextReportProgress(observation, progress.Checks, cfg.Stages.FixTrack, c.now())
 	if err != nil {
 		return err
 	}
@@ -150,26 +143,35 @@ func reportNeedsObservation(progress entity.FixReportProgress) bool {
 	return progress.State == "" || (progress.State == entity.FixStatePending && progress.NextCheckAt != 0)
 }
 
-func nextReportProgress(observation entity.FixObservation, checks int32, manual bool, now time.Time) (entity.FixReportProgress, error) {
+func nextReportProgress(observation entity.FixObservation, checks int32, cfg queueconfig.FixTrack, now time.Time) (entity.FixReportProgress, error) {
 	switch observation.State {
 	case entity.FixStatePending, entity.FixStateSucceeded, entity.FixStateFailed, entity.FixStateSkipped, entity.FixStateInconclusive:
 	default:
 		return entity.FixReportProgress{}, fmt.Errorf("invalid observed fix state %q", observation.State)
 	}
 	next := entity.FixReportProgress{FixObservation: observation, Checks: checks}
-	if manual {
+	if cfg.ManualWake {
 		return next, nil
 	}
-	next.Checks++
+	if next.Checks < math.MaxInt32 {
+		next.Checks++
+	}
 	if next.State != entity.FixStatePending {
 		return next, nil
 	}
-	if next.Checks >= maxPendingChecks {
+	if next.Checks >= cfg.MaxPendingChecks {
 		next.State, next.Reason = entity.FixStateInconclusive, "poll_budget_exhausted"
 		return next, nil
 	}
-	delay := min(initialPollDelay<<min(next.Checks-1, maxPollDoublings), maxPollDelay)
-	next.NextCheckAt = now.Add(delay).UnixMilli()
+	delayMs := cfg.InitialPollDelayMs
+	for remaining := next.Checks - 1; remaining > 0 && delayMs < cfg.MaxPollDelayMs; remaining-- {
+		if delayMs > cfg.MaxPollDelayMs-delayMs {
+			delayMs = cfg.MaxPollDelayMs
+		} else {
+			delayMs *= 2
+		}
+	}
+	next.NextCheckAt = now.Add(time.Duration(delayMs) * time.Millisecond).UnixMilli()
 	return next, nil
 }
 

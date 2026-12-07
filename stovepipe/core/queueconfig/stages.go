@@ -32,6 +32,12 @@ type Stages struct {
 
 	// FixTrack controls how pending fix reports receive another observation.
 	FixTrack FixTrack `json:"fix_track" yaml:"fix_track"`
+
+	// QueueHealthMetrics controls recurring queue-health observations.
+	QueueHealthMetrics MetricsConfig `json:"queue_health_metrics" yaml:"queue_health_metrics"`
+
+	// OpenIssueMetrics controls recurring open-issue observations.
+	OpenIssueMetrics MetricsConfig `json:"open_issue_metrics" yaml:"open_issue_metrics"`
 }
 
 // Validate checks each stage after all configuration layers have been applied.
@@ -50,6 +56,15 @@ func (c Stages) Validate() error {
 
 	if err := c.IssueTrack.Validate(); err != nil {
 		return fmt.Errorf("issueTrack: %w", err)
+	}
+	if err := c.FixTrack.Validate(); err != nil {
+		return fmt.Errorf("fixTrack: %w", err)
+	}
+	if err := c.QueueHealthMetrics.Validate(); err != nil {
+		return fmt.Errorf("queueHealthMetrics: %w", err)
+	}
+	if err := c.OpenIssueMetrics.Validate(); err != nil {
+		return fmt.Errorf("openIssueMetrics: %w", err)
 	}
 
 	return nil
