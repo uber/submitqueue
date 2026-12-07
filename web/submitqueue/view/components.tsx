@@ -20,6 +20,7 @@ import { requestChangeLabels, requestChangeLinks } from "../core/change.js";
 import { formatElapsed, quantizeElapsed, requestDurationMs } from "../core/duration.js";
 import { WebPaths } from "../core/paths.js";
 import { isTerminalStatus, knownRequestStatuses, statusDisplay } from "../core/status.js";
+import { observedBuildAttempts, recordedCancellation, requestDiagnosis } from "../core/request-observations.js";
 
 const MetadataRow = styled("div", ({ $theme }) => ({
   display: "grid",
@@ -298,6 +299,63 @@ export interface RequestDetailProps {
   controls?: ReactNode;
 }
 
+function RequestDiagnosis({ model, paths }: { model: RequestDetailModel; paths: WebPaths }) {
+  const diagnosis = requestDiagnosis(model.request);
+  const cancellation = recordedCancellation(model.history);
+  const cancellationReason = cancellation?.metadata.reason ||
+    ((model.request.status === "cancelled" || model.request.status === "cancelling") ? model.request.metadata.reason : undefined);
+  if (!diagnosis && !cancellation && model.request.status !== "cancelling" && model.request.status !== "cancelled") {
+    return null;
+  }
+  return <Block as="section" aria-label="Request diagnosis" marginBottom="scale700">
+    {diagnosis ? <>
+      <HeadingXSmall as="h2" marginTop="0">{diagnosis.title}</HeadingXSmall>
+      <ParagraphSmall>{diagnosis.guidance}</ParagraphSmall>
+      {diagnosis.duplicateOf ? <ParagraphSmall>Original request: <WebLink href={paths.request(model.request.queue, diagnosis.duplicateOf)}>{diagnosis.duplicateOf}</WebLink></ParagraphSmall> : null}
+      {diagnosis.conflictingFiles.length ? <><ParagraphSmall>Reported conflicting files (this list may be incomplete):</ParagraphSmall>
+        <Block as="ul">{diagnosis.conflictingFiles.map((file, index) => <li key={index}><code>{file}</code></li>)}</Block></> : null}
+    </> : null}
+    {cancellation || model.request.status === "cancelling" || model.request.status === "cancelled" ? <>
+      <HeadingXSmall as="h2">Cancellation</HeadingXSmall>
+      <ParagraphSmall>{model.request.status === "cancelled" ? "The request was cancelled." :
+        model.request.status === "cancelling" ? "Cancellation was requested, but is not confirmed. Work may still land." :
+          `Cancellation was requested. The current request status is ${statusDisplay(model.request.status).label}; the cancellation intent is not its outcome.`}</ParagraphSmall>
+      {cancellationReason ? <ParagraphSmall>Recorded reason: {cancellationReason}</ParagraphSmall> : null}
+    </> : null}
+  </Block>;
+}
+
+function ObservedBuilds({ model }: { model: RequestDetailModel }) {
+  const attempts = observedBuildAttempts(model.history);
+  const pathEvents = model.history.filter(item => item.type === "event" && (item.event === "waiting" || item.event === "invalidated"));
+  return <Block as="section" aria-label="Observed builds" marginTop="scale700" marginBottom="scale700">
+    <HeadingXSmall as="h2">Observed builds</HeadingXSmall>
+    <ParagraphSmall color="contentSecondary">Recorded observations, not live build or dependency status.</ParagraphSmall>
+    {attempts.length ? <Block as="ol" display="grid" gridTemplateColumns={["minmax(0, 1fr)", "minmax(0, 1fr)", "repeat(2, minmax(0, 1fr))"]} gridGap="scale500" padding="0"
+      overrides={{ Block: { style: { listStyleType: "none" } } }} role="list" aria-label="Build attempts">{attempts.map((attempt, index) =>
+      <Block as="li" key={attempt.key} padding="scale500" backgroundColor="backgroundSecondary">
+        <ParagraphSmall marginBottom="scale200"><strong>{attempt.attempt ? `Attempt ${attempt.attempt}` : `Observed build ${index + 1}`}</strong> · {attempt.passed ? "Passed" : "Outcome not recorded"}</ParagraphSmall>
+        <ParagraphXSmall color="contentSecondary" marginTop="0">Observed <Timestamp value={attempt.observedAtMs} /></ParagraphXSmall>
+        {attempt.buildURL ? <AccentLink href={attempt.buildURL} target="_blank" rel="noopener noreferrer" aria-label={`Open build ${attempt.buildID ?? index + 1} (new tab)`}>Open build (new tab)</AccentLink> :
+          <ParagraphXSmall color="contentSecondary">No usable build link was recorded.</ParagraphXSmall>}
+        {attempt.batchID || attempt.pathID || attempt.buildID || attempt.attempt ? <Block as="details" marginTop="scale300"><summary>Build details</summary><Metadata values={{
+          ...(attempt.batchID ? { batch_id: attempt.batchID } : {}),
+          ...(attempt.pathID ? { path_id: attempt.pathID } : {}),
+          ...(attempt.buildID ? { build_id: attempt.buildID } : {}),
+          ...(attempt.attempt ? { attempt: attempt.attempt } : {}),
+        }} /></Block> : <ParagraphXSmall color="contentSecondary">Build identifiers were not recorded.</ParagraphXSmall>}
+      </Block>
+    )}</Block> : <ParagraphSmall color="contentSecondary">{model.historyError ? "Build observations are unavailable because history could not be loaded." : "No build observations are present in the retained history."}</ParagraphSmall>}
+    {pathEvents.length ? <Block as="ul" aria-label="Path observations">{pathEvents.map((item, index) =>
+      <Block as="li" key={`${item.timestampMs}-${index}`} marginBottom="scale300"><ParagraphSmall>
+        {item.metadata.path_id ? <>Path <code>{item.metadata.path_id}</code>: </> : "An unspecified path: "}
+        {item.event === "waiting" ? "was observed waiting for dependencies." : "was observed invalidated; it could no longer support landing."}
+        {" "}<Timestamp value={item.timestampMs} />
+      </ParagraphSmall></Block>
+    )}</Block> : null}
+  </Block>;
+}
+
 export function RequestDetail({ model, view = "summary", basePath, backHref, summaryHref, historyHref, changeLinks, changeLabels, controls }: RequestDetailProps) {
   const { request } = model;
   const paths = new WebPaths(basePath === undefined ? {} : { basePath });
@@ -316,6 +374,7 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
       </RequestViewLink>
     </Block>
     {view === "history" ? model.historyError ? <ErrorState error={model.historyError} /> : <RequestHistory events={model.history} /> :
+      <><RequestDiagnosis model={model} paths={paths} /><ObservedBuilds model={model} />
       <Block display="grid" gridTemplateColumns={["minmax(0, 1fr)", "minmax(0, 1fr)", "repeat(2, minmax(0, 1fr))"]} gridGap="scale700"><Block as="dl" margin="0" aria-label="Request details">
         <Fact label="Queue">{request.queue}</Fact><Fact label="Request ID">{request.sqid}</Fact>
         <Fact label="Received"><Timestamp value={request.receivedAtMs} /></Fact>
@@ -326,7 +385,7 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
       </Block><div><Block as="section" padding="scale600" backgroundColor="backgroundSecondary" marginBottom="scale600"><HeadingXSmall as="h2" marginTop="0">Changes</HeadingXSmall><RequestChanges request={request} {...(changeLinks ? { links: changeLinks } : {})} {...(changeLabels ? { labels: changeLabels } : {})} /></Block>
         <Block as="details" padding="scale600" backgroundColor="backgroundSecondary"><summary>Request metadata</summary>{Object.keys(request.metadata).length ? <Metadata values={request.metadata} /> : <ParagraphXSmall color="contentSecondary">No additional metadata.</ParagraphXSmall>}</Block>
         {model.historyError ? <ErrorState compact error={model.historyError} /> : null}
-      </div></Block>}
+      </div></Block></>}
     {view === "summary" && model.historyError === null ?
       <Block as="ol" display="flex" flexWrap gridGap="scale400" padding="0" marginTop="scale700" font="ParagraphXSmall" color="contentSecondary"
         overrides={{ Block: { style: { listStyleType: "none" } } }} role="list" aria-label="Observed lifecycle transitions">

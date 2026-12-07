@@ -142,9 +142,85 @@ describe("request components", () => {
       },
     }} />);
     expect(screen.getByText("History unavailable")).toBeTruthy();
+    expect(screen.getByText("Build observations are unavailable because history could not be loaded.")).toBeTruthy();
+    expect(screen.queryByText("No build observations are present in the retained history.")).toBeNull();
     expect(screen.queryByText("No history has been retained for this request.")).toBeNull();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy ID" })));
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(request.sqid));
+  });
+
+  it.each([
+    ["duplicate", "Duplicate request", { duplicate_of: "other/id%2" }],
+    ["merge_conflict", "Merge conflict", { conflicting_files: "dir/file one\nother/file" }],
+    ["validation_rejected", "Validation rejected", {}],
+    ["build_failed", "Build verification failed", {}],
+    ["land_failed", "Could not land", {}],
+    ["future", "Unclassified error", {}],
+  ] as const)("explains recorded %s failures without hiding their original details", (failure_category, title, extra) => {
+    render(<RequestDetail model={{
+      request: { ...request, status: "error", lastError: "Original error", metadata: { failure_category, ...extra } },
+      history: [], historyError: null,
+    }} basePath="/sq" />);
+    expect(screen.getByRole("heading", { name: title })).toBeTruthy();
+    expect(screen.getAllByText("Original error").length).toBeGreaterThan(0);
+    expect(screen.getByText("Request metadata")).toBeTruthy();
+    if (failure_category === "duplicate") {
+      expect(screen.getByRole("link", { name: "other/id%2" }).getAttribute("href")).toBe("/sq/queue/demo-queue/request/other/id%252");
+    }
+    if (failure_category === "merge_conflict") {
+      expect(screen.getByText("Reported conflicting files (this list may be incomplete):")).toBeTruthy();
+      expect(screen.getByText("dir/file one")).toBeTruthy();
+    }
+  });
+
+  it("shows observed attempts and path events without fabricating live outcomes", () => {
+    const metadata = { batch_id: "batch", path_id: "path", attempt: "1", build_id: "build", build_url: "https://ci.example/1" };
+    const event = (name: string, values: Record<string, string>, timestampMs: number) => ({
+      type: "event" as const, status: null, event: name, lastError: null, metadata: values, timestampMs,
+    });
+    render(<RequestDetail model={{
+      request: { ...request, status: "error", metadata: { failure_category: "build_failed" } },
+      history: [
+        event("building", metadata, 1),
+        event("built", metadata, 2),
+        event("building", { ...metadata, attempt: "2", build_id: "next", build_url: "javascript:alert(1)" }, 3),
+        event("waiting", { path_id: "path" }, 4),
+        event("invalidated", { path_id: "path" }, 5),
+      ],
+      historyError: null,
+    }} />);
+    const attempts = screen.getByRole("list", { name: "Build attempts" });
+    expect(within(attempts).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(attempts).getByText("Passed", { exact: false })).toBeTruthy();
+    expect(within(attempts).getByText("Outcome not recorded", { exact: false })).toBeTruthy();
+    const link = within(attempts).getByRole("link", { name: "Open build build (new tab)" });
+    expect(link.getAttribute("href")).toBe("https://ci.example/1");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(within(attempts).getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByText(/was observed waiting for dependencies/)).toBeTruthy();
+    expect(screen.getByText(/was observed invalidated/)).toBeTruthy();
+    expect(screen.queryByText("Running", { exact: true })).toBeNull();
+  });
+
+  it.each(["cancelling", "cancelled", "landed"])("keeps cancellation intent and its %s outcome separate", status => {
+    render(<RequestDetail model={{
+      request: { ...request, status },
+      history: [{
+        type: "status", status: "cancelling", event: null, timestampMs: 1, lastError: null,
+        metadata: { reason: "Superseded by a newer change" },
+      }], historyError: null,
+    }} />);
+    expect(screen.getByText("Recorded reason: Superseded by a newer change")).toBeTruthy();
+    const explanation = status === "cancelling" ? "Cancellation was requested, but is not confirmed. Work may still land." :
+      status === "cancelled" ? "The request was cancelled." :
+        "Cancellation was requested. The current request status is Landed; the cancellation intent is not its outcome.";
+    expect(screen.getByText(explanation)).toBeTruthy();
+  });
+
+  it("does not invent a cancellation reason or actor when none was recorded", () => {
+    render(<RequestDetail model={{ request: { ...request, status: "cancelled" }, history: [], historyError: null }} />);
+    expect(screen.queryByText(/Recorded reason/)).toBeNull();
+    expect(screen.queryByText(/Cancelled by/)).toBeNull();
   });
 
   it("keeps repeated submissions for the same version separate", () => {

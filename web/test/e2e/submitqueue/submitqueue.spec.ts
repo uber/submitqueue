@@ -196,7 +196,7 @@ test("shows newest requests and an accessible readable detail history", async ({
   expect(actionBoxes.every(box => box !== null)).toBe(true);
   expect(actionBoxes.map(box => box!.y)).toEqual([actionBoxes[0]!.y, actionBoxes[0]!.y]);
   expect(actionBoxes.map(box => box!.height)).toEqual([actionBoxes[0]!.height, actionBoxes[0]!.height]);
-  const facts = page.locator(".sq-request-detail dl").first().locator(":scope > div");
+  const facts = page.locator('dl[aria-label="Request details"]').locator(":scope > div");
   await expect(facts).toHaveCount(7);
   const factLayout = await facts.evaluateAll(rows => rows.map(row => {
     const label = row.querySelector("dt")!.getBoundingClientRect();
@@ -501,4 +501,43 @@ test("keeps the timestamp popover themed and aligned while toggling appearance",
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     await timestamp.getByRole("button", { name: "Close timestamp options" }).click();
   }
+});
+
+test("explains failures and retained build evidence without inventing attempt outcomes", async ({ page }) => {
+  await page.goto(`/queue/${queue}/request/90001`);
+  await expect(page.getByRole("heading", { name: "Build verification failed" })).toBeVisible();
+  const attempts = page.getByRole("list", { name: "Build attempts" });
+  await expect(attempts.getByRole("listitem")).toHaveCount(4);
+  await expect(attempts.getByText("Passed", { exact: false })).toHaveCount(1);
+  await expect(attempts.getByText("Outcome not recorded", { exact: false })).toHaveCount(3);
+  await expect(attempts.getByRole("link")).toHaveCount(2);
+  await expect(attempts.getByRole("link", { name: "Open build build-2 (new tab)" })).toHaveAttribute("href", "https://ci.example/build/2");
+  await expect(page.getByText(/was observed waiting for dependencies/)).toBeVisible();
+  await expect(page.getByText(/was observed invalidated/)).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("request-diagnosis.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("link", { name: /^History/ }).click();
+  await expect(page.getByRole("list", { name: "Request history", exact: true }).getByRole("listitem")).toHaveCount(8);
+
+  for (const [sqid, heading] of [["90002", "Duplicate request"], ["90003", "Merge conflict"], ["90004", "Validation rejected"], ["90005", "Unclassified error"]]) {
+    await page.goto(`/queue/${queue}/request/${sqid}`);
+    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+  }
+  await page.goto(`/queue/${queue}/request/90002`);
+  const original = page.getByRole("link", { name: "90010", exact: true });
+  await expect(original).toHaveAttribute("href", `/queue/${queue}/request/90010`);
+  await original.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "90010", exact: true })).toBeVisible();
+  await page.goto(`/queue/${queue}/request/90003`);
+  await expect(page.getByText("Reported conflicting files (this list may be incomplete):")).toBeVisible();
+  await expect(page.getByText("lib/one.go", { exact: true })).toBeVisible();
+  await page.goto(`/queue/${queue}/request/90006`);
+  await expect(page.getByText("The request was cancelled.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Recorded reason: Superseded by a newer change")).toBeVisible();
+  await page.goto(`/queue/${queue}/request/90007`);
+  await expect(page.getByRole("heading", { name: "90007", exact: true })).toBeVisible();
+  await expect(page.getByText("Build observations are unavailable because history could not be loaded.")).toBeVisible();
 });
