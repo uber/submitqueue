@@ -291,12 +291,37 @@ message RequestNotFoundError {
     string change_uri = 3;
 }
 
+// ListReviewRequestsRequest selects indexed submissions for one review.
+message ListReviewRequestsRequest {
+    // Exact queue to search.
+    string queue = 1;
+    // Provider-scoped Review URI derived by the change provider.
+    string review_uri = 2;
+    // Optional exact submitted Change URI, including query decorations; empty includes all indexed submissions.
+    string change_uri = 3;
+    // Maximum results; zero uses the server default, and values above 200 are invalid.
+    int32 page_size = 4;
+    // Opaque continuation bound to queue, review identity, exact Change URI and receipt-time range.
+    string page_token = 5;
+}
+
+// ListReviewRequestsResponse is one bounded page of indexed public summaries.
+message ListReviewRequestsResponse {
+    // Requests ordered by descending receipt time, then bytewise request ID.
+    repeated RequestSummary requests = 1;
+    // Empty when the indexed range is exhausted, not a claim of complete retained history.
+    string next_page_token = 2;
+    // Always true: retained requests without a review mapping may be absent, including on empty pages.
+    bool indexed_only = 3;
+}
+
 // ***************
 // Service definitions.
 // ***************
 
 // SubmitQueueGateway provides the gateway API
 service SubmitQueueGateway {
+
     // Ping returns a response indicating the service is alive
     rpc Ping(PingRequest) returns (PingResponse) {}
 
@@ -338,4 +363,6 @@ service SubmitQueueGateway {
 
     // GetRequestHistoryByChangeURI returns retained request histories for an exact pinned change URI.
     rpc GetRequestHistoryByChangeURI(GetRequestHistoryByChangeURIRequest) returns (GetRequestHistoryByChangeURIResponse) {}
+    // ListReviewRequests reads one review key range without a queue-wide scan.
+    rpc ListReviewRequests(ListReviewRequestsRequest) returns (ListReviewRequestsResponse);
 }

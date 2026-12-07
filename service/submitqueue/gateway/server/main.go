@@ -28,6 +28,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/uber-go/tally"
 	pb "github.com/uber/submitqueue/api/submitqueue/gateway/protopb"
+	"github.com/uber/submitqueue/platform/base/change/reviewuri"
 	"github.com/uber/submitqueue/platform/extension/consumergate"
 	consumergatefile "github.com/uber/submitqueue/platform/extension/consumergate/file"
 	consumergatenoop "github.com/uber/submitqueue/platform/extension/consumergate/noop"
@@ -58,6 +59,7 @@ type GatewayServer struct {
 	landController           controller.LandController
 	cancelController         controller.CancelController
 	requestSummaryController controller.RequestSummaryController
+	reviewRequestsController controller.ReviewRequestsController
 	listController           controller.ListController
 	listQueuesController     controller.ListQueuesController
 	queueStatusController    controller.QueueStatusController
@@ -108,6 +110,15 @@ func (s *GatewayServer) GetRequestSummaryByChangeURI(ctx context.Context, req *p
 		return nil, err
 	}
 	return &pb.GetRequestSummaryByChangeURIResponse{Requests: mapper.RequestSummariesToProto(summaries)}, nil
+}
+
+// ListReviewRequests returns a scoped page of indexed review submissions.
+func (s *GatewayServer) ListReviewRequests(ctx context.Context, req *pb.ListReviewRequestsRequest) (*pb.ListReviewRequestsResponse, error) {
+	result, err := s.reviewRequestsController.ListReviewRequests(ctx, mapper.ProtoToListReviewRequestsRequest(req))
+	if err != nil {
+		return nil, err
+	}
+	return mapper.ListReviewRequestsResultToProto(result), nil
 }
 
 // List maps the wire request to an entity, delegates to the controller, and maps the result back to the wire response.
@@ -338,11 +349,13 @@ func run() error {
 	// Create controllers and wrap them for gRPC. Every store is queue-scoped and
 	// resolves through the factory adapter; land/cancel/log share one materializer.
 	storageFty := storageFactory{backend: store}
-	materializer := requestcore.NewMaterializer(storageFty, requestcore.WithMetricsScope(scope), requestcore.WithHookPublishing(registry))
+	reviewURIParser := reviewuri.Builtins()
+	materializer := requestcore.NewMaterializer(storageFty, requestcore.WithReviewURIParser(reviewURIParser), requestcore.WithMetricsScope(scope), requestcore.WithHookPublishing(registry))
 	pingController := controller.NewPingController(logger, scope)
 	landController := controller.NewLandController(logger.Sugar(), scope, cnt, storageFty, materializer, queueConfigs, queuePauses, registry)
 	cancelController := controller.NewCancelController(logger.Sugar(), scope, storageFty, materializer, registry)
 	requestSummaryController := controller.NewRequestSummaryController(logger.Sugar(), scope, storageFty)
+	reviewRequestsController := controller.NewReviewRequestsController(logger.Sugar(), scope, storageFty, queueConfigs, reviewURIParser)
 	listController := controller.NewListController(logger.Sugar(), scope, storageFty, queueConfigs)
 	listQueuesController := controller.NewListQueuesController(logger.Sugar(), scope, queueConfigs)
 	queueStatusController := controller.NewQueueStatusController(logger.Sugar(), scope, queueConfigs, queuePauses)
@@ -352,6 +365,7 @@ func run() error {
 		landController:           landController,
 		cancelController:         cancelController,
 		requestSummaryController: requestSummaryController,
+		reviewRequestsController: reviewRequestsController,
 		listController:           listController,
 		listQueuesController:     listQueuesController,
 		queueStatusController:    queueStatusController,

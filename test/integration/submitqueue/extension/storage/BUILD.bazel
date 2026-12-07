@@ -5,15 +5,19 @@ go_library(
     srcs = [
         "request_receipt.go",
         "review_request.go",
+        "review_request_reader.go",
         "suite.go",
     ],
     importpath = "github.com/uber/submitqueue/test/integration/submitqueue/extension/storage",
     visibility = ["//visibility:public"],
     deps = [
         "//platform/base/change:go_default_library",
+        "//platform/base/change/reviewuri:go_default_library",
         "//platform/base/mergestrategy:go_default_library",
         "//submitqueue/entity:go_default_library",
+        "//submitqueue/extension/queueconfig/mock:go_default_library",
         "//submitqueue/extension/storage:go_default_library",
+        "//submitqueue/gateway/controller:go_default_library",
         "//submitqueue/gateway/core/request:go_default_library",
         "//submitqueue/gateway/extension/storage:go_default_library",
         "//submitqueue/orchestrator/extension/storage:go_default_library",
@@ -21,5 +25,8 @@ go_library(
         "@com_github_stretchr_testify//assert:go_default_library",
         "@com_github_stretchr_testify//require:go_default_library",
         "@com_github_stretchr_testify//suite:go_default_library",
+        "@com_github_uber_go_tally//:go_default_library",
+        "@org_uber_go_mock//gomock:go_default_library",
+        "@org_uber_go_zap//:go_default_library",
     ],
 )
