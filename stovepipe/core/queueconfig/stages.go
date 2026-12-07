@@ -39,6 +39,9 @@ type Stages struct {
 	// OpenIssueMetrics controls recurring open-issue observations.
 	OpenIssueMetrics MetricsConfig `json:"open_issue_metrics" yaml:"open_issue_metrics"`
 
+	// BrokenProjectMetrics controls recurring broken-project observations.
+	BrokenProjectMetrics MetricsConfig `json:"broken_project_metrics" yaml:"broken_project_metrics"`
+
 	// SchedulingMetrics controls recurring scheduling-health observations.
 	SchedulingMetrics MetricsConfig `json:"scheduling_metrics" yaml:"scheduling_metrics"`
 }
@@ -68,6 +71,9 @@ func (c Stages) Validate() error {
 	}
 	if err := c.OpenIssueMetrics.Validate(); err != nil {
 		return fmt.Errorf("openIssueMetrics: %w", err)
+	}
+	if err := c.BrokenProjectMetrics.Validate(); err != nil {
+		return fmt.Errorf("brokenProjectMetrics: %w", err)
 	}
 	if err := c.SchedulingMetrics.Validate(); err != nil {
 		return fmt.Errorf("schedulingMetrics: %w", err)

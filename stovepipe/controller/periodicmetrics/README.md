@@ -29,3 +29,7 @@ See [queue-health metrics](../queuehealthmetrics/README.md) for its observations
 The open-issue task uses topic and message ID `openissuemetrics`, with consumer group
 `stovepipe-openissuemetrics`. It is also partitioned by queue, independently within
 its own topic. See [open-issue metrics](../openissuemetrics/README.md).
+
+The broken-project task uses topic and message ID `brokenprojectmetrics`, with
+consumer group `stovepipe-brokenprojectmetrics`. See
+[broken-project metrics](../brokenprojectmetrics/README.md).

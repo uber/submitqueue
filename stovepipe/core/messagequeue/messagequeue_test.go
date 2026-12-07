@@ -92,6 +92,7 @@ func TestTopicKeysBindEveryTopicKey(t *testing.T) {
 		TopicKeyQueueHealthMetrics,
 		TopicKeyOpenIssueMetrics,
 		TopicKeySchedulingMetrics,
+		TopicKeyBrokenProjectMetrics,
 		TopicKeyProcess,
 		TopicKeyBuild,
 		TopicKeyBuildSignal,

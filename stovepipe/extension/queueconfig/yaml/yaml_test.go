@@ -50,6 +50,9 @@ const testStages = `stages:
   openIssueMetrics:
     period: 3s
     timeout: 1234ms
+  brokenProjectMetrics:
+    period: 4s
+    timeout: 1500ms
   schedulingMetrics:
     period: 5m
     timeout: 40s
@@ -79,6 +82,8 @@ func TestStageAndQueueOverrides(t *testing.T) {
         timeout: 456ms
       openIssueMetrics:
         period: 2s
+      brokenProjectMetrics:
+        period: 6s
       schedulingMetrics:
         period: 2m
 `), []string{"ordinary", "special"})
@@ -106,6 +111,10 @@ func TestStageAndQueueOverrides(t *testing.T) {
 	assert.Equal(t, int64(1234), ordinary.Stages.OpenIssueMetrics.TimeoutMs)
 	assert.Equal(t, int64(2000), special.Stages.OpenIssueMetrics.PeriodMs)
 	assert.Equal(t, ordinary.Stages.OpenIssueMetrics.TimeoutMs, special.Stages.OpenIssueMetrics.TimeoutMs)
+	assert.Equal(t, int64(4000), ordinary.Stages.BrokenProjectMetrics.PeriodMs)
+	assert.Equal(t, int64(6000), special.Stages.BrokenProjectMetrics.PeriodMs)
+	assert.Equal(t, int64(1500), ordinary.Stages.BrokenProjectMetrics.TimeoutMs)
+	assert.Equal(t, ordinary.Stages.BrokenProjectMetrics.TimeoutMs, special.Stages.BrokenProjectMetrics.TimeoutMs)
 	assert.Equal(t, int64(300_000), ordinary.Stages.SchedulingMetrics.PeriodMs)
 	assert.Equal(t, int64(120_000), special.Stages.SchedulingMetrics.PeriodMs)
 	assert.Equal(t, int64(40_000), ordinary.Stages.SchedulingMetrics.TimeoutMs)

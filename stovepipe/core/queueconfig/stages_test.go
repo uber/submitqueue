@@ -22,14 +22,15 @@ import (
 
 func testStages() Stages {
 	return Stages{
-		FixTrack:           defaultFixTrack(),
-		QueueHealthMetrics: defaultMetricsConfig(),
-		OpenIssueMetrics:   defaultMetricsConfig(),
-		SchedulingMetrics:  DefaultStages().SchedulingMetrics,
-		Process:            Process{MaxConcurrent: 2, GateWaitDelayMs: 11},
-		BuildSignal:        BuildSignal{AcceptedPollDelayMs: 12, RunningPollDelayMs: 13},
-		BuildAnalysis:      BuildAnalysis{PollDelayMs: 14},
-		IssueTrack:         IssueTrack{RecheckDelayMs: 15, RecoveryWaitDelayMs: 16},
+		FixTrack:             defaultFixTrack(),
+		QueueHealthMetrics:   defaultMetricsConfig(),
+		OpenIssueMetrics:     defaultMetricsConfig(),
+		BrokenProjectMetrics: defaultMetricsConfig(),
+		SchedulingMetrics:    DefaultStages().SchedulingMetrics,
+		Process:              Process{MaxConcurrent: 2, GateWaitDelayMs: 11},
+		BuildSignal:          BuildSignal{AcceptedPollDelayMs: 12, RunningPollDelayMs: 13},
+		BuildAnalysis:        BuildAnalysis{PollDelayMs: 14},
+		IssueTrack:           IssueTrack{RecheckDelayMs: 15, RecoveryWaitDelayMs: 16},
 	}
 }
 
@@ -48,6 +49,7 @@ func TestStagesValidateEveryStage(t *testing.T) {
 		{"fix tracking", func(c *Stages) { c.FixTrack = FixTrack{} }},
 		{"queue health metrics", func(c *Stages) { c.QueueHealthMetrics = MetricsConfig{} }},
 		{"open issue metrics", func(c *Stages) { c.OpenIssueMetrics = MetricsConfig{} }},
+		{"broken project metrics", func(c *Stages) { c.BrokenProjectMetrics = MetricsConfig{} }},
 		{"scheduling metrics", func(c *Stages) { c.SchedulingMetrics = MetricsConfig{} }},
 		{"zero initial delay", func(c *Stages) { c.FixTrack.InitialPollDelayMs = 0 }},
 		{"negative initial delay", func(c *Stages) { c.FixTrack.InitialPollDelayMs = -1 }},
