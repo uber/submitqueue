@@ -148,6 +148,12 @@ func (c *IngestController) Ingest(ctx context.Context, req entity.IngestRequest)
 		return entity.IngestResult{}, err
 	}
 
+	if !request.State.IsTerminal() {
+		if err := store.GetActiveRequestStore().Create(ctx, request.ID); err != nil && !errors.Is(err, storage.ErrAlreadyExists) {
+			return entity.IngestResult{}, fmt.Errorf("track active request %s: %w", request.ID, err)
+		}
+	}
+
 	if request.State == entity.RequestStateAccepted {
 		// A strategy update is not another acceptance; retain the original occurrence and timestamp.
 		accepted := entity.Request{ID: request.ID, Queue: request.Queue, State: entity.RequestStateAccepted, Version: 1}
