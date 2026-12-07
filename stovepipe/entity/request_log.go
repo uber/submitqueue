@@ -22,6 +22,8 @@ type RequestEvent string
 const (
 	// RequestEventUnknown is the unset event value.
 	RequestEventUnknown RequestEvent = ""
+	// RequestEventAdmitted records that a request was admitted for validation.
+	RequestEventAdmitted RequestEvent = "admitted"
 	// RequestEventBuildTriggered records that a build was durably accepted.
 	RequestEventBuildTriggered RequestEvent = "build_triggered"
 	// RequestEventBuildFinished records that a build first reached a terminal status.
@@ -161,7 +163,7 @@ func (e RequestLog) validateEvent() error {
 		return fmt.Errorf("event log must not contain request-state context")
 	}
 	switch e.Event {
-	case RequestEventBuildTriggered, RequestEventBuildFinished, RequestEventValidationFactRecorded,
+	case RequestEventAdmitted, RequestEventBuildTriggered, RequestEventBuildFinished, RequestEventValidationFactRecorded,
 		RequestEventProjectFactsRecorded, RequestEventProjectIssuesRecorded, RequestEventProjectAnalysisCompleted, RequestEventProjectAnalysisAbandoned,
 		RequestEventRecordAbandoned, RequestEventBuildAnalysisAbandoned, RequestEventBuildAnalysisCompleted,
 		RequestEventIssueTrackingStarted, RequestEventIssuesReconciled, RequestEventIssueTrackingAbandoned,

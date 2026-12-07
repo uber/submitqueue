@@ -317,6 +317,17 @@ func TestNewRequestStateLogStableID(t *testing.T) {
 	assert.NotEqual(t, first.ID, next.ID)
 }
 
+func TestAdmissionEventIdentitySurvivesRequestUpdates(t *testing.T) {
+	request := entity.Request{ID: testRequestID, Queue: testQueue, State: entity.RequestStateProcessing, Version: 2}
+	first := NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil)
+	request.Version++
+	request.BuildID = "build-1"
+	retry := NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil)
+
+	assert.Equal(t, "event/admitted/"+testRequestID, first.ID)
+	assert.Equal(t, first, retry)
+}
+
 func TestNewRequestEventLogStableID(t *testing.T) {
 	request := entity.Request{ID: testRequestID, Queue: testQueue, State: entity.RequestStateProcessing, Version: 2}
 	metadata := map[string]string{MetadataKeyBuildID: "bk-1"}
@@ -403,9 +414,9 @@ func TestMaterializerRetainsOtherEventsWithoutProjectingSummary(t *testing.T) {
 	}
 }
 
-func TestRepairEventsRemainHistoryOnlyAndDeduplicate(t *testing.T) {
+func TestLifecycleEventsRemainHistoryOnlyAndDeduplicate(t *testing.T) {
 	for _, event := range []entity.RequestEvent{
-		entity.RequestEventBuildAnalysisCompleted, entity.RequestEventIssuesReconciled,
+		entity.RequestEventAdmitted, entity.RequestEventBuildAnalysisCompleted, entity.RequestEventIssuesReconciled,
 		entity.RequestEventIssueTrackingAbandoned, entity.RequestEventFixSubmitted,
 		entity.RequestEventFixAvailable, entity.RequestEventFixSubmissionSkipped, entity.RequestEventFixSubmissionAbandoned,
 	} {

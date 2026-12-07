@@ -182,6 +182,7 @@ func TestProcessBuildPublishRequiresRegisteredTopic(t *testing.T) {
 	}
 	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
 	expectProcessingLog(t, m, request)
+	expectAdmissionLog(m, request)
 
 	err := c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID)))
 
@@ -232,7 +233,8 @@ func expectProcessingLogAndHandoff(t *testing.T, m processMocks, request entity.
 	logCall := expectProcessingLog(t, m, request)
 	hookCall := expectStartValidationAnnounce(t, m, request.ID)
 	buildCall := expectBuildPublish(t, m, request.ID)
-	hookCall.After(logCall)
+	admissionCall := expectAdmissionLog(m, request).After(logCall)
+	hookCall.After(admissionCall)
 	buildCall.After(hookCall)
 	return logCall
 }
@@ -240,6 +242,13 @@ func expectProcessingLogAndHandoff(t *testing.T, m processMocks, request entity.
 func expectProcessingLog(t *testing.T, m processMocks, request entity.Request) *gomock.Call {
 	t.Helper()
 	return expectStateLog(t, m, request, entity.RequestOutcomeReasonUnknown)
+}
+
+func expectAdmissionLog(m processMocks, request entity.Request) *gomock.Call {
+	return m.materializer.EXPECT().PersistLog(
+		gomock.Any(), m.store,
+		requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil),
+	).Return(nil)
 }
 
 func expectStateLog(t *testing.T, m processMocks, request entity.Request, reason entity.RequestOutcomeReason) *gomock.Call {
@@ -518,11 +527,11 @@ func TestProcess(t *testing.T) {
 			},
 		},
 		{
-			name: "processing redelivery re-announces the start and republishes to build",
+			name: "processing redelivery repairs admission and republishes after build association",
 			setup: func(m processMocks) {
 				m.registration.Times(0)
 				request := entity.Request{
-					ID: testID, Queue: testQueue, State: entity.RequestStateProcessing, Version: 2,
+					ID: testID, Queue: testQueue, State: entity.RequestStateProcessing, Version: 3, BuildID: "build-1",
 				}
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
 				expectStartAnnounceAndBuildPublish(t, m, request)
@@ -542,6 +551,20 @@ func TestProcess(t *testing.T) {
 					m.store,
 					requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonUnknown),
 				).Return(errors.New("db down"))
+			},
+		},
+		{
+			name:    "processing redelivery stops before handoff when admission recording fails",
+			wantErr: true,
+			setup: func(m processMocks) {
+				request := entity.Request{
+					ID: testID, Queue: testQueue, State: entity.RequestStateProcessing, Version: 3, BuildID: "build-1",
+				}
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
+				stateCall := expectProcessingLog(t, m, request)
+				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store,
+					requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil),
+				).Return(errors.New("db down")).After(stateCall)
 			},
 		},
 		{
@@ -576,10 +599,11 @@ func TestProcess(t *testing.T) {
 				}, nil)
 				admitted, slotCall := expectAdmitWrites(t, m, testID)
 				logCall := expectProcessingLog(t, m, admitted).After(slotCall)
+				admissionCall := expectAdmissionLog(m, admitted).After(logCall)
 				m.publisher.EXPECT().
 					Publish(gomock.Any(), "stovepipe-hook", gomock.AssignableToTypeOf(entityqueue.Message{})).
 					Return(errors.New("queue unavailable")).
-					After(logCall)
+					After(admissionCall)
 			},
 		},
 		{
@@ -594,12 +618,28 @@ func TestProcess(t *testing.T) {
 				}, nil)
 				admitted, slotCall := expectAdmitWrites(t, m, testID)
 				logCall := expectProcessingLog(t, m, admitted).After(slotCall)
+				admissionCall := expectAdmissionLog(m, admitted).After(logCall)
 				hookCall := expectStartValidationAnnounce(t, m, testID)
 				m.publisher.EXPECT().
 					Publish(gomock.Any(), "build", gomock.AssignableToTypeOf(entityqueue.Message{})).
 					Return(errors.New("queue unavailable")).
 					After(hookCall)
-				hookCall.After(logCall)
+				hookCall.After(admissionCall)
+			},
+		},
+		{
+			name:    "admission event failure prevents build handoff",
+			wantErr: true,
+			setup: func(m processMocks) {
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(acceptedRequest(testID), nil)
+				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{
+					Name: testQueue, LatestRequestID: testID, Version: 1,
+				}, nil)
+				admitted, slotCall := expectAdmitWrites(t, m, testID)
+				stateCall := expectProcessingLog(t, m, admitted).After(slotCall)
+				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store,
+					requestlog.NewRequestEventLog(admitted, entity.RequestEventAdmitted, admitted.ID, nil),
+				).Return(errors.New("db down")).After(stateCall)
 			},
 		},
 		{
