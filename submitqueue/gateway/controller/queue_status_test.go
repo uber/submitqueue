@@ -45,7 +45,8 @@ func TestGetQueueStatus(t *testing.T) {
 		{name: "running", queue: "main"},
 		{name: "draining", queue: "main", pause: entity.QueuePause{RejectLands: true}},
 		{name: "holding", queue: "main", pause: entity.QueuePause{FreezeProcessing: true}},
-		{name: "paused with private reason", queue: "main", pause: entity.QueuePause{RejectLands: true, FreezeProcessing: true, Reason: "operator-only"}},
+		{name: "paused with multiline message", queue: "main", pause: entity.QueuePause{RejectLands: true, FreezeProcessing: true, Reason: "**Maintenance**\n\nPlease wait for [updates](https://status.example/)."}},
+		{name: "running with stored message", queue: "main", pause: entity.QueuePause{Reason: "Previous maintenance"}},
 		{name: "empty queue", wantErr: ErrInvalidRequest},
 		{name: "overlong queue", queue: strings.Repeat("q", maxQueueIdentifierBytes+1), wantErr: ErrInvalidRequest},
 		{name: "unknown queue", queue: "unknown", configErr: queueconfig.ErrNotFound},
@@ -84,6 +85,7 @@ func TestGetQueueStatus(t *testing.T) {
 			assert.Equal(t, tt.queue, got.Queue)
 			assert.Equal(t, tt.pause.RejectLands, got.RejectLands)
 			assert.Equal(t, tt.pause.FreezeProcessing, got.FreezeProcessing)
+			assert.Equal(t, tt.pause.Reason, got.Reason)
 			assert.GreaterOrEqual(t, got.ObservedAtMs, before)
 			assert.LessOrEqual(t, got.ObservedAtMs, after)
 		})

@@ -75,6 +75,7 @@ func (c *queueStatusController) GetQueueStatus(ctx context.Context, queue string
 		RejectLands:      pause.RejectLands,
 		FreezeProcessing: pause.FreezeProcessing,
 		ObservedAtMs:     time.Now().UnixMilli(),
+		Reason:           pause.Reason,
 	}
 	c.logger.Debugw("queue pause switches observed", "queue", queue, "reject_lands", result.RejectLands, "freeze_processing", result.FreezeProcessing)
 	return result, nil

@@ -27,7 +27,7 @@ All four combinations are meaningful, so two booleans are enough and no mode enu
 
 `GetQueueStatus` validates one configured queue and reads its two pause switches without changing state. The response's observation time is when that successful read completed, not when an operator set the switches. Unknown queues are rejected, and unavailable pause/configuration backends return an error rather than a running state. This read is independent of list and request-history reads, so its failure does not make those reads unavailable.
 
-The read deliberately omits the operator's free-text reason: that text has no separate audience or redaction contract. Existing land rejection behavior is unchanged. Hosts authorize this endpoint for the same queue audience as their other queue reads; no request carries an actor or a permission grant. Clients must distinguish an older server's `Unimplemented` response from both a successful running observation and a failed read.
+The read includes the existing optional free-text reason for authorized queue viewers. Hosts authorize this endpoint for the same queue audience as their other queue reads; no request carries an actor or a permission grant. Operators must therefore write messages suitable for that audience. Existing land rejection behavior is unchanged. Clients must distinguish an older server's `Unimplemented` response from both a successful running observation and a failed read.
 
 ### Unpause
 

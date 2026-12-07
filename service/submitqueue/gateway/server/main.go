@@ -146,6 +146,7 @@ func (s *GatewayServer) GetQueueStatus(ctx context.Context, req *pb.GetQueueStat
 		RejectLands:      snapshot.RejectLands,
 		FreezeProcessing: snapshot.FreezeProcessing,
 		ObservedAtMs:     snapshot.ObservedAtMs,
+		Reason:           snapshot.Reason,
 	}, nil
 }
 

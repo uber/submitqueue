@@ -36,7 +36,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
-	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func TestGetQueueStatusRPC(t *testing.T) {
@@ -48,8 +47,9 @@ func TestGetQueueStatusRPC(t *testing.T) {
 		pauseErr  error
 		wantCode  codes.Code
 	}{
-		{name: "hold", queue: "main", pause: entity.QueuePause{FreezeProcessing: true, Reason: "operator-only"}},
+		{name: "hold with multiline message", queue: "main", pause: entity.QueuePause{FreezeProcessing: true, Reason: "**Maintenance**\n\nPlease wait for [updates](https://status.example/)."}},
 		{name: "drain", queue: "main", pause: entity.QueuePause{RejectLands: true}},
+		{name: "running with stored message", queue: "main", pause: entity.QueuePause{Reason: "Previous maintenance"}},
 		{name: "empty queue", wantCode: codes.InvalidArgument},
 		{name: "unknown queue", queue: "missing", configErr: queueconfig.ErrNotFound, wantCode: codes.InvalidArgument},
 		{name: "configuration unavailable", queue: "main", configErr: errors.New("private configuration details"), wantCode: codes.Unavailable},
@@ -84,10 +84,8 @@ func TestGetQueueStatusRPC(t *testing.T) {
 			assert.Equal(t, tt.queue, got.GetQueue())
 			assert.Equal(t, tt.pause.RejectLands, got.GetRejectLands())
 			assert.Equal(t, tt.pause.FreezeProcessing, got.GetFreezeProcessing())
+			assert.Equal(t, tt.pause.Reason, got.GetReason())
 			assert.Positive(t, got.GetObservedAtMs())
-			encoded, err := protojson.Marshal(got)
-			require.NoError(t, err)
-			assert.NotContains(t, string(encoded), "operator-only")
 		})
 	}
 }

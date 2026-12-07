@@ -24,4 +24,6 @@ type QueueStatus struct {
 	FreezeProcessing bool
 	// ObservedAtMs is the successful read time in Unix milliseconds, not the time the switches changed.
 	ObservedAtMs int64
+	// Reason is the optional operator-supplied pause message, visible to authorized queue viewers.
+	Reason string
 }

@@ -203,6 +203,8 @@ message GetQueueStatusResponse {
     bool freeze_processing = 3;
     // Time the successful read completed, in Unix milliseconds, not when the switches changed.
     int64 observed_at_ms = 4;
+    // Optional operator-supplied pause message, visible to authorized queue viewers.
+    string reason = 5;
 }
 
 // GetRequestHistoryByIDRequest selects one retained request history by sqid.

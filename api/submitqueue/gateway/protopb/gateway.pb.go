@@ -1087,7 +1087,9 @@ type GetQueueStatusResponse struct {
 	// Whether accepted requests are prevented from advancing. Already-running work is not preempted.
 	FreezeProcessing bool `protobuf:"varint,3,opt,name=freeze_processing,json=freezeProcessing,proto3" json:"freeze_processing,omitempty"`
 	// Time the successful read completed, in Unix milliseconds, not when the switches changed.
-	ObservedAtMs  int64 `protobuf:"varint,4,opt,name=observed_at_ms,json=observedAtMs,proto3" json:"observed_at_ms,omitempty"`
+	ObservedAtMs int64 `protobuf:"varint,4,opt,name=observed_at_ms,json=observedAtMs,proto3" json:"observed_at_ms,omitempty"`
+	// Optional operator-supplied pause message, visible to authorized queue viewers.
+	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1148,6 +1150,13 @@ func (x *GetQueueStatusResponse) GetObservedAtMs() int64 {
 		return x.ObservedAtMs
 	}
 	return 0
+}
+
+func (x *GetQueueStatusResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
 }
 
 // GetRequestHistoryByIDRequest selects one retained request history by sqid.
@@ -1736,12 +1745,13 @@ const file_gateway_proto_rawDesc = "" +
 	"\x12ListQueuesResponse\x127\n" +
 	"\x06queues\x18\x01 \x03(\v2\x1f.uber.submitqueue.gateway.QueueR\x06queues\"-\n" +
 	"\x15GetQueueStatusRequest\x12\x14\n" +
-	"\x05queue\x18\x01 \x01(\tR\x05queue\"\xa4\x01\n" +
+	"\x05queue\x18\x01 \x01(\tR\x05queue\"\xbc\x01\n" +
 	"\x16GetQueueStatusResponse\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12!\n" +
 	"\freject_lands\x18\x02 \x01(\bR\vrejectLands\x12+\n" +
 	"\x11freeze_processing\x18\x03 \x01(\bR\x10freezeProcessing\x12$\n" +
-	"\x0eobserved_at_ms\x18\x04 \x01(\x03R\fobservedAtMs\"H\n" +
+	"\x0eobserved_at_ms\x18\x04 \x01(\x03R\fobservedAtMs\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"H\n" +
 	"\x1cGetRequestHistoryByIDRequest\x12\x12\n" +
 	"\x04sqid\x18\x01 \x01(\tR\x04sqid\x12\x14\n" +
 	"\x05queue\x18\x02 \x01(\tR\x05queue\"\xa1\x02\n" +
