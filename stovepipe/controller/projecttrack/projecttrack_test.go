@@ -130,6 +130,7 @@ func (f *fixture) request(id string, state entity.RequestState) entity.Request {
 	f.requests[id] = r
 	f.facts[r.URI] = map[string]entity.ValidationFact{}
 	log := requestlog.NewRequestEventLog(r, entity.RequestEventProjectAnalysisCompleted, r.TerminalBuildID, nil)
+	log.TimestampMs = f.now
 	f.logs[id+":"+log.ID] = log
 	recorded := requestlog.NewRequestEventLog(r, entity.RequestEventProjectFactsRecorded, "all", nil)
 	f.logs[id+":"+recorded.ID] = recorded
@@ -550,14 +551,21 @@ func assertProjectLifecycleMetrics(t *testing.T, f *fixture, broken, recovered i
 	const prefix = "projecttrack_controller.project_lifecycle."
 	snapshot := f.scope.Snapshot()
 	for name, want := range map[string]int64{"broke": broken, "recovered": recovered} {
-		key := prefix + name + "+queue=" + testQueue
-		if want == 0 {
-			assert.NotContains(t, snapshot.Counters(), key)
-			continue
+		var total int64
+		for _, counter := range snapshot.Counters() {
+			if counter.Name() != prefix+name {
+				continue
+			}
+			assert.Equal(t, testQueue, counter.Tags()["queue"])
+			if name == "recovered" {
+				assert.Contains(t, []string{"project_fact", "baseline_unchanged", "repository_green"}, counter.Tags()["reason"])
+				assert.Len(t, counter.Tags(), 2)
+			} else {
+				assert.Len(t, counter.Tags(), 1)
+			}
+			total += counter.Value()
 		}
-		require.Contains(t, snapshot.Counters(), key)
-		assert.Equal(t, want, snapshot.Counters()[key].Value())
-		assert.Equal(t, map[string]string{"queue": testQueue}, snapshot.Counters()[key].Tags())
+		assert.Equal(t, want, total, "counter %s", name)
 	}
 	key := prefix + "time_to_recovery+queue=" + testQueue
 	if len(recoveryBuckets) == 0 {
@@ -603,15 +611,23 @@ func TestProjectLifecycleMetrics(t *testing.T) {
 }
 
 func TestProjectRecoveryMetrics(t *testing.T) {
-	for _, recovery := range []string{"explicit green", "repository green", "omitted baseline result", "failed full build"} {
-		t.Run(recovery, func(t *testing.T) {
+	for _, test := range []struct {
+		recovery string
+		reason   string
+	}{
+		{"explicit green", "project_fact"},
+		{"repository green", "repository_green"},
+		{"omitted baseline result", "baseline_unchanged"},
+		{"failed full build", ""},
+	} {
+		t.Run(test.recovery, func(t *testing.T) {
 			f := newFixture(t)
 			f.request("10", entity.RequestStateFailed)
 			f.fact("10", "p", 1)
 			f.complete("10")
 			f.now += (10 * time.Minute).Milliseconds()
 			request := f.request("11", entity.RequestStateFailed)
-			switch recovery {
+			switch test.recovery {
 			case "explicit green":
 				f.fact("11", "p", 0)
 			case "repository green":
@@ -624,10 +640,13 @@ func TestProjectRecoveryMetrics(t *testing.T) {
 			}
 			f.requests[request.ID] = request
 			f.complete(request.ID)
-			if recovery == "failed full build" {
+			if test.recovery == "failed full build" {
 				assertProjectLifecycleMetrics(t, f, 1, 0, nil)
 			} else {
 				assertProjectLifecycleMetrics(t, f, 1, 1, map[time.Duration]int64{10 * time.Minute: 1})
+				key := "projecttrack_controller.project_lifecycle.recovered+queue=" + testQueue + ",reason=" + test.reason
+				require.Contains(t, f.scope.Snapshot().Counters(), key)
+				assert.Equal(t, int64(1), f.scope.Snapshot().Counters()[key].Value())
 			}
 		})
 	}
@@ -723,6 +742,131 @@ func TestProjectRecoveryDurationBounds(t *testing.T) {
 			f.fact("11", "p", 0)
 			f.complete("11")
 			assertProjectLifecycleMetrics(t, f, 1, 1, map[time.Duration]int64{test.bucket: 1})
+		})
+	}
+}
+
+func TestTrackingDelayMetrics(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		delay          time.Duration
+		bucket         time.Duration
+		withoutResults bool
+	}{
+		{"normal", 3 * time.Second, 5 * time.Second, false},
+		{"clock skew", -time.Second, 5 * time.Millisecond, false},
+		{"overflow", 5 * time.Hour, time.Duration(math.MaxInt64), false},
+		{"analysis without project results", 3 * time.Second, 5 * time.Second, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.now = 1_700_000_000_000
+			request := f.request("10", entity.RequestStateFailed)
+			if test.withoutResults {
+				recorded := requestlog.NewRequestEventLog(request, entity.RequestEventProjectFactsRecorded, "all", nil)
+				delete(f.logs, request.ID+":"+recorded.ID)
+			} else {
+				f.fact("10", "p", 1)
+			}
+			f.now += test.delay.Milliseconds()
+			f.complete("10")
+			f.now += time.Hour.Milliseconds()
+			f.complete("10")
+			key := "projecttrack_controller.process.tracking_delay+queue=" + testQueue
+			require.Contains(t, f.scope.Snapshot().Histograms(), key)
+			histogram := f.scope.Snapshot().Histograms()[key]
+			assert.Equal(t, map[string]string{"queue": testQueue}, histogram.Tags())
+			var samples int64
+			for bucket, count := range histogram.Durations() {
+				samples += count
+				if count != 0 {
+					assert.Equal(t, test.bucket, bucket)
+				}
+			}
+			assert.Equal(t, int64(1), samples)
+		})
+	}
+}
+
+func TestTrackingDelayIncludesOrderingAndBatches(t *testing.T) {
+	f := newFixture(t)
+	f.request("10", entity.RequestStateFailed)
+	for i := range _projectBatchSize + 1 {
+		f.fact("10", fmt.Sprintf("p%04d", i), 1)
+	}
+	f.checkpoint = entity.ProjectTrackingState{RequestID: "9", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+	key := "projecttrack_controller.process.tracking_delay+queue=" + testQueue
+	held, err := f.deliver(f.controller, "10")
+	require.NoError(t, err)
+	require.Equal(t, _trackingWaitDelayMs, held)
+	assert.NotContains(t, f.scope.Snapshot().Histograms(), key)
+	f.now += time.Minute.Milliseconds()
+	f.checkpoint.Phase = entity.ProjectTrackingPhaseFinalized
+	held, err = f.deliver(f.controller, "10")
+	require.NoError(t, err)
+	require.Zero(t, held)
+	assert.NotContains(t, f.scope.Snapshot().Histograms(), key)
+	f.now += time.Minute.Milliseconds()
+	f.complete("10")
+	require.Contains(t, f.scope.Snapshot().Histograms(), key)
+	assert.Equal(t, int64(1), f.scope.Snapshot().Histograms()[key].Durations()[2*time.Minute])
+}
+
+func TestTrackingDelayWaitsForFinalCheckpoint(t *testing.T) {
+	f := newFixture(t)
+	request := f.request("10", entity.RequestStateFailed)
+	request.BuildStrategy = entity.BuildStrategyFull
+	f.requests[request.ID] = request
+	f.updateTracking.Times(0)
+	failed := false
+	f.tracking.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, next entity.ProjectTrackingState, oldVersion, newVersion int32) error {
+			if next.Phase == entity.ProjectTrackingPhaseFinalized && !failed {
+				failed = true
+				return assert.AnError
+			}
+			require.Equal(t, f.checkpoint.Version, oldVersion)
+			next.Version = newVersion
+			f.checkpoint = next
+			return nil
+		}).AnyTimes()
+	f.now += time.Second.Milliseconds()
+	_, err := f.deliver(f.controller, "10")
+	require.ErrorIs(t, err, assert.AnError)
+	key := "projecttrack_controller.process.tracking_delay+queue=" + testQueue
+	assert.NotContains(t, f.scope.Snapshot().Histograms(), key)
+	f.now += time.Second.Milliseconds()
+	f.complete("10")
+	f.complete("10")
+	require.Contains(t, f.scope.Snapshot().Histograms(), key)
+	assert.Equal(t, int64(1), f.scope.Snapshot().Histograms()[key].Durations()[2500*time.Millisecond])
+}
+
+func TestTrackingDelayOmitsSkippedAndAbandonedRequests(t *testing.T) {
+	for _, scenario := range []string{"cancelled", "abandoned", "missing timestamp"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newFixture(t)
+			request := f.request("10", entity.RequestStateFailed)
+			switch scenario {
+			case "cancelled":
+				request.State = entity.RequestStateCancelled
+				f.requests[request.ID] = request
+			case "abandoned":
+				clear(f.logs)
+				abandoned := requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisAbandoned, "projects", nil)
+				f.logs[request.ID+":"+abandoned.ID] = abandoned
+				_, err := f.deliver(f.controller, "10")
+				require.Error(t, err)
+				_, err = f.deliver(f.recovery, "10")
+				require.NoError(t, err)
+			case "missing timestamp":
+				completion := requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisCompleted, request.TerminalBuildID, nil)
+				f.logs[request.ID+":"+completion.ID] = completion
+			}
+			if scenario != "abandoned" {
+				f.complete("10")
+			}
+			assert.NotContains(t, f.scope.Snapshot().Histograms(), "projecttrack_controller.process.tracking_delay+queue="+testQueue)
 		})
 	}
 }

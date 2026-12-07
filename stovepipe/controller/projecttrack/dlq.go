@@ -221,7 +221,7 @@ func (c *DLQController) reconcileCursorProject(ctx context.Context, store storag
 			err = storage.ErrVersionMismatch
 		}
 		if err == nil {
-			recordProjectTransition(ctx, c.scope, entity.ProjectSummary{}, currentSummary)
+			recordProjectTransition(ctx, c.scope, entity.ProjectSummary{}, currentSummary, "project_fact")
 		}
 	} else if !summaryMissing {
 		if currentSummary.Version == math.MaxInt32 {

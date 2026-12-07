@@ -48,7 +48,7 @@ var _projectRecoveryBuckets = tally.DurationBuckets{
 	30 * 24 * time.Hour,
 }
 
-func (c *Controller) updateProjectState(ctx context.Context, store storage.Storage, checkpoint entity.ProjectTrackingState, project string, degree float64) (entity.ProjectTrackingState, error) {
+func (c *Controller) updateProjectState(ctx context.Context, store storage.Storage, checkpoint entity.ProjectTrackingState, project string, degree float64, stateSource string) (entity.ProjectTrackingState, error) {
 	if err := ctx.Err(); err != nil {
 		return checkpoint, err
 	}
@@ -115,11 +115,11 @@ func (c *Controller) updateProjectState(ctx context.Context, store storage.Stora
 	if err != nil {
 		return nextCheckpoint, fmt.Errorf("update project summary: %w", err)
 	}
-	recordProjectTransition(ctx, c.scope, currentSummary, nextSummary)
+	recordProjectTransition(ctx, c.scope, currentSummary, nextSummary, stateSource)
 	return nextCheckpoint, updateBrokenProjectIndex(ctx, store, project)
 }
 
-func recordProjectTransition(ctx context.Context, scope tally.Scope, before, after entity.ProjectSummary) {
+func recordProjectTransition(ctx context.Context, scope tally.Scope, before, after entity.ProjectSummary, stateSource string) {
 	wasBroken := before.Version != 0 && before.Degree != entity.DegreeGreen
 	isBroken := after.Degree != entity.DegreeGreen
 	if wasBroken == isBroken {
@@ -130,7 +130,7 @@ func recordProjectTransition(ctx context.Context, scope tally.Scope, before, aft
 		metrics.NamedCounter(scope, "project_lifecycle", "broke", 1, tags...)
 		return
 	}
-	metrics.NamedCounter(scope, "project_lifecycle", "recovered", 1, tags...)
+	metrics.NamedCounter(scope, "project_lifecycle", "recovered", 1, metrics.TagsFromContext(ctx, metrics.NewTag("reason", stateSource))...)
 	elapsed := max(time.UnixMilli(after.ChangedAtMs).Sub(time.UnixMilli(before.BrokenSinceMs)), 0)
 	metrics.NamedHistogram(scope, "project_lifecycle", "time_to_recovery", _projectRecoveryBuckets, tags...).RecordDuration(elapsed)
 }

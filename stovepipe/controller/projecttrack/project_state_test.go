@@ -165,7 +165,7 @@ func TestProjectStateTransitions(t *testing.T) {
 		t.Run(result.name, func(t *testing.T) {
 			f.checkpoint.RequestID = result.requestID
 			f.now = int64(i+1) * 1000
-			_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", result.degree)
+			_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", result.degree, "project_fact")
 			require.NoError(t, err)
 			expected := entity.ProjectSummary{
 				Project: "p", Degree: result.degree, RequestID: result.requestID,
@@ -180,7 +180,7 @@ func TestProjectStateTransitions(t *testing.T) {
 			}
 
 			f.now = 10000
-			_, err = f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", result.degree)
+			_, err = f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", result.degree, "project_fact")
 			require.NoError(t, err)
 			require.Equal(t, expected, f.projects["p"])
 		})
@@ -213,13 +213,13 @@ func TestProjectStateRetriesRepairIndex(t *testing.T) {
 				f.replaceIndex.After(f.broken.EXPECT().Replace(gomock.Any(), gomock.Any(), "1").Return(false, assert.AnError))
 			}
 			f.now = 1000
-			_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", degree)
+			_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", degree, "project_fact")
 			require.ErrorIs(t, err, assert.AnError)
 			require.Equal(t, "p", f.checkpoint.CursorProject)
 			before := f.projects["p"]
 
 			f.now = 2000
-			_, err = f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", degree)
+			_, err = f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", degree, "project_fact")
 			require.NoError(t, err)
 			if before.Version != 0 {
 				require.Equal(t, before, f.projects["p"])
@@ -250,7 +250,7 @@ func TestProjectStateRejectsStaleWrites(t *testing.T) {
 			}
 			before := f.projects["p"]
 			f.now = 1000
-			_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", 1)
+			_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", 1, "project_fact")
 			require.Error(t, err)
 			require.Equal(t, before, f.projects["p"])
 			require.Empty(t, f.index)
@@ -263,7 +263,7 @@ func TestFinalizationRemovesOrphanWithoutCreatingSummary(t *testing.T) {
 	f.checkpoint = entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseFinalizing, Version: 1}
 	f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: "9"}
 	f.now = 1000
-	_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", 0)
+	_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", 0, "project_fact")
 	require.NoError(t, err)
 	require.Empty(t, f.projects)
 	require.Empty(t, f.index)
