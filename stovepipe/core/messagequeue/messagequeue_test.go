@@ -90,7 +90,7 @@ func TestTopicKeysBindEveryTopicKey(t *testing.T) {
 
 	keys := []TopicKey{
 		TopicKeyQueueHealthMetrics,
-		TopicKeyIssueAgeMetrics,
+		TopicKeyOpenIssueMetrics,
 		TopicKeyProcess,
 		TopicKeyBuild,
 		TopicKeyBuildSignal,

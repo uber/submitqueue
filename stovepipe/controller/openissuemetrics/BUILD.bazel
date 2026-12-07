@@ -2,8 +2,8 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "go_default_library",
-    srcs = ["issueagemetrics.go"],
-    importpath = "github.com/uber/submitqueue/stovepipe/controller/issueagemetrics",
+    srcs = ["openissuemetrics.go"],
+    importpath = "github.com/uber/submitqueue/stovepipe/controller/openissuemetrics",
     visibility = ["//visibility:public"],
     deps = [
         "//platform/metrics:go_default_library",
@@ -16,7 +16,7 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["issueagemetrics_test.go"],
+    srcs = ["openissuemetrics_test.go"],
     embed = [":go_default_library"],
     deps = [
         "//stovepipe/entity:go_default_library",

@@ -55,8 +55,8 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
 	"github.com/uber/submitqueue/stovepipe/controller/fix"
 	"github.com/uber/submitqueue/stovepipe/controller/fixtrack"
-	"github.com/uber/submitqueue/stovepipe/controller/issueagemetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/issuetrack"
+	"github.com/uber/submitqueue/stovepipe/controller/openissuemetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/process"
 	"github.com/uber/submitqueue/stovepipe/controller/projectanalysis"
@@ -410,7 +410,7 @@ func seedPeriodicMetrics(ctx context.Context, registry consumer.TopicRegistry, t
 	defer cancel()
 
 	for _, queue := range tenants {
-		for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyIssueAgeMetrics} {
+		for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyOpenIssueMetrics} {
 			if err := periodicmetrics.Schedule(ctx, registry, key, queue); err != nil {
 				return fmt.Errorf("schedule %s for queue %q: %w", key, queue, err)
 			}
@@ -445,12 +445,12 @@ func registerPrimaryControllers(
 	}
 	count++
 
-	issueAgeController := periodicmetrics.NewController(
-		logger, issueagemetrics.NewTask(scope, store),
-		stovepipemq.TopicKeyIssueAgeMetrics, "stovepipe-issueagemetrics",
+	openIssueController := periodicmetrics.NewController(
+		logger, openissuemetrics.NewTask(scope, store),
+		stovepipemq.TopicKeyOpenIssueMetrics, "stovepipe-openissuemetrics",
 	)
-	if err := c.Register(issueAgeController); err != nil {
-		return count, fmt.Errorf("failed to register issue age metrics controller: %w", err)
+	if err := c.Register(openIssueController); err != nil {
+		return count, fmt.Errorf("failed to register open issue metrics controller: %w", err)
 	}
 	count++
 
@@ -608,11 +608,11 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 	metricsSubscription.Retry.MaxAttempts = 0
 	metricsSubscription.DLQ.Enabled = false
 
-	issueAgeSubscription := extqueue.SingleMessageSubscriptionConfig(
-		subscriberName, "stovepipe-issueagemetrics",
+	openIssueSubscription := extqueue.SingleMessageSubscriptionConfig(
+		subscriberName, "stovepipe-openissuemetrics",
 	)
-	issueAgeSubscription.Retry.MaxAttempts = 0
-	issueAgeSubscription.DLQ.Enabled = false
+	openIssueSubscription.Retry.MaxAttempts = 0
+	openIssueSubscription.DLQ.Enabled = false
 
 	fixTrackingSubscription := extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-fixtrack")
 	return consumer.NewTopicRegistry([]consumer.TopicConfig{
@@ -623,10 +623,10 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 			Subscription: metricsSubscription,
 		},
 		{
-			Key:          stovepipemq.TopicKeyIssueAgeMetrics,
-			Name:         "issueagemetrics",
+			Key:          stovepipemq.TopicKeyOpenIssueMetrics,
+			Name:         "openissuemetrics",
 			Queue:        q,
-			Subscription: issueAgeSubscription,
+			Subscription: openIssueSubscription,
 		},
 		{
 			Key:   stovepipemq.TopicKeyProcess,
