@@ -68,6 +68,9 @@ type (
 	// ProjectAnalysis requests project-status resolution and issue attribution.
 	ProjectAnalysis = protopb.ProjectAnalysis
 
+	// ProjectTrack identifies a request whose retained project results update current state.
+	ProjectTrack = protopb.ProjectTrack
+
 	// Record identifies a terminal request whose repository outcome can be recorded.
 	Record = protopb.Record
 )

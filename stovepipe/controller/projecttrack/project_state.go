@@ -26,7 +26,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
 
-func updateProjectState(ctx context.Context, store storage.Storage, checkpoint entity.ProjectTrackingState, project string, degree float64, observedAtMs int64) (entity.ProjectTrackingState, error) {
+func (c *Controller) updateProjectState(ctx context.Context, store storage.Storage, checkpoint entity.ProjectTrackingState, project string, degree float64) (entity.ProjectTrackingState, error) {
 	if err := ctx.Err(); err != nil {
 		return checkpoint, err
 	}
@@ -75,7 +75,7 @@ func updateProjectState(ctx context.Context, store storage.Storage, checkpoint e
 	nextSummary.Degree = degree
 	nextSummary.Version = currentSummary.Version + 1
 	if summaryMissing || currentSummary.Degree != degree {
-		nextSummary.ChangedAtMs = observedAtMs
+		nextSummary.ChangedAtMs = c.nowMs()
 	}
 	if degree == entity.DegreeGreen {
 		nextSummary.FirstBrokenRequestID, nextSummary.BrokenSinceMs = "", 0
