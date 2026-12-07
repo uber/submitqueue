@@ -134,4 +134,6 @@ type Storage interface {
 	GetRequestIssuesByProjectStore() RequestIssuesByProjectStore
 
 	GetProjectSummaryStore() ProjectSummaryStore
+
+	GetBrokenProjectStore() BrokenProjectStore
 }

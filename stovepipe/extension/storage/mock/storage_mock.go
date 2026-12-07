@@ -93,6 +93,20 @@ func (mr *MockStorageMockRecorder) GetActiveRequestStore() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetActiveRequestStore", reflect.TypeOf((*MockStorage)(nil).GetActiveRequestStore))
 }
 
+// GetBrokenProjectStore mocks base method.
+func (m *MockStorage) GetBrokenProjectStore() storage.BrokenProjectStore {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetBrokenProjectStore")
+	ret0, _ := ret[0].(storage.BrokenProjectStore)
+	return ret0
+}
+
+// GetBrokenProjectStore indicates an expected call of GetBrokenProjectStore.
+func (mr *MockStorageMockRecorder) GetBrokenProjectStore() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetBrokenProjectStore", reflect.TypeOf((*MockStorage)(nil).GetBrokenProjectStore))
+}
+
 // GetBuildIssueStore mocks base method.
 func (m *MockStorage) GetBuildIssueStore() storage.BuildIssueStore {
 	m.ctrl.T.Helper()

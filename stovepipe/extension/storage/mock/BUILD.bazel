@@ -4,6 +4,7 @@ go_library(
     name = "go_default_library",
     srcs = [
         "active_request_store_mock.go",
+        "broken_project_store_mock.go",
         "build_issue_store_mock.go",
         "build_store_mock.go",
         "fix_report_store_mock.go",
