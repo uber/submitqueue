@@ -122,6 +122,9 @@ func (m *Materializer) PersistLog(ctx context.Context, log entity.RequestLog) er
 		if err := ensureRequestReceiptMapping(ctx, stores.GetRequestReceiptStore(), summary); err != nil {
 			return err
 		}
+		if err := ensureChangeRequestMappings(ctx, stores.GetChangeRequestStore(), summary); err != nil {
+			return err
+		}
 		return m.announceFinish(ctx, log, summary)
 	}
 }

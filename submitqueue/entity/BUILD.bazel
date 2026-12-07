@@ -10,6 +10,7 @@ go_library(
         "cancel.go",
         "change_provider.go",
         "change_record.go",
+        "change_request.go",
         "conflict.go",
         "failure_category.go",
         "land.go",

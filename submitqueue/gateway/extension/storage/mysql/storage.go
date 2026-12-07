@@ -51,6 +51,7 @@ func (s *Storage) For(queueName string) (storage.Storage, error) {
 		return nil, fmt.Errorf("queue name must not be empty")
 	}
 	return &boundStorage{
+		changeRequestStore:  NewChangeRequestStore(s.db, s.scope.SubScope("change_request_store"), queueName),
 		requestReceiptStore: NewRequestReceiptStore(s.db, s.scope.SubScope("request_receipt_store"), queueName),
 		requestSummaryStore: NewRequestSummaryStore(s.db, s.scope.SubScope("request_summary_store"), queueName),
 		requestLogStore:     NewRequestLogStore(s.db, s.scope.SubScope("request_log_store"), queueName),
@@ -65,6 +66,7 @@ func (s *Storage) Close() error {
 
 // boundStorage is the queue-scoped store aggregate returned by For.
 type boundStorage struct {
+	changeRequestStore  basestorage.ChangeRequestStore
 	requestReceiptStore basestorage.RequestReceiptStore
 	requestSummaryStore basestorage.RequestSummaryStore
 	requestLogStore     basestorage.RequestLogStore
@@ -92,4 +94,9 @@ func (f *boundStorage) GetRequestLogStore() basestorage.RequestLogStore {
 // GetRequestURIStore returns the bound MySQL-backed RequestURIStore.
 func (f *boundStorage) GetRequestURIStore() basestorage.RequestURIStore {
 	return f.requestURIStore
+}
+
+// GetChangeRequestStore returns the bound logical-change lookup.
+func (f *boundStorage) GetChangeRequestStore() basestorage.ChangeRequestStore {
+	return f.changeRequestStore
 }

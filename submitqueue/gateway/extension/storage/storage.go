@@ -55,4 +55,7 @@ type Storage interface {
 
 	// GetRequestURIStore returns the RequestURIStore instance.
 	GetRequestURIStore() basestorage.RequestURIStore
+
+	// GetChangeRequestStore returns the queue-scoped logical-change lookup.
+	GetChangeRequestStore() basestorage.ChangeRequestStore
 }
