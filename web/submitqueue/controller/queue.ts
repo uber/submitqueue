@@ -115,5 +115,6 @@ export async function loadQueuePage(
     kind: "queue", key: `${queue}:${statuses.join(",")}:${pageToken ?? "live"}`, title: queue,
     basePath: deps.paths.basePath, queue, statuses,
     paged: pageToken !== undefined, latestHref, result, refresh: refreshModel(result, pageToken !== undefined ? latestHref : null),
+    readAtMs: deps.now(),
   });
 }

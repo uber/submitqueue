@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "../../platform/test/rtl.
 import { describe, expect, it, vi } from "vitest";
 import { RequestPagesProvider, WebNavigationProvider, type RequestPageLoader } from "@submitqueue/web-platform";
 import { WebApp } from "./web-app.js";
-import { ChangeSubmissions, QueueDirectory, QueueRequests, QueueStatusFilter, QueueStatusPresets, RequestDetail, RequestList, RequestStatus } from "./components.js";
+import { ChangeSubmissions, QueueDirectory, QueueRequests, QueueStatusFilter, QueueStatusPresets, RequestDetail, RequestDetailView, RequestHistory, RequestList, RequestStatus } from "./components.js";
 import type { ChangeDetailModel, RequestDetailModel } from "../entity/index.js";
 
 const request = {
@@ -330,6 +330,64 @@ describe("request components", () => {
     render(<RequestDetail model={{ request: { ...request, status: "cancelled" }, history: [], historyError: null }} />);
     expect(screen.queryByText(/Recorded reason/)).toBeNull();
     expect(screen.queryByText(/Cancelled by/)).toBeNull();
+  });
+
+  it("distinguishes a history filter with no matches from missing retained history", () => {
+    render(<RequestHistory events={[{
+      timestampMs: 100, type: "status", status: "started", event: null, lastError: null, metadata: {},
+    }]} />);
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("option", { name: "Occurrence events" }));
+    expect(screen.getByText("No events match this filter.")).toBeTruthy();
+    expect(screen.queryByText("No history has been retained for this request.")).toBeNull();
+  });
+
+  it("retains history and its read time independently of a successful summary during a history outage", () => {
+    const model: RequestDetailModel = {
+      request, history: [{ timestampMs: 100, type: "event", event: "building", status: null, lastError: null, metadata: {} }],
+      historyError: null,
+    };
+    const error = { kind: "transient" as const, title: "History unavailable", message: "Try again", retryable: true };
+    const readTime = (label: string) => screen.getByText(new RegExp(`${label} last read:`)).querySelector("time")?.getAttribute("datetime");
+    const view = render(<RequestDetailView result={{ ok: true, data: model }} readAtMs={1_000} view="history" />);
+    view.rerender(<RequestDetailView result={{ ok: true, data: {
+      ...model, request: { ...request, status: "landed" }, history: [], historyError: error,
+    } }} readAtMs={2_000} view="history" />);
+    expect(screen.getByText("Landed")).toBeTruthy();
+    expect(screen.getByText("Building")).toBeTruthy();
+    expect(readTime("Request summary")).toBe(new Date(2_000).toISOString());
+    expect(readTime("History")).toBe(new Date(1_000).toISOString());
+    expect(screen.getByText(/snapshot \(stale\)/)).toBeTruthy();
+    expect(screen.queryByText("No history has been retained for this request.")).toBeNull();
+    view.rerender(<RequestDetailView result={{ ok: true, data: model }} readAtMs={3_000} view="history" />);
+    expect(readTime("History")).toBe(new Date(3_000).toISOString());
+    expect(screen.queryByText(/snapshot \(stale\)/)).toBeNull();
+    view.rerender(<RequestDetailView result={{ ok: false, error }} readAtMs={4_000} view="history" />);
+    expect(readTime("History")).toBe(new Date(3_000).toISOString());
+    expect(readTime("Request summary")).toBe(new Date(3_000).toISOString());
+  });
+
+  it("keeps current diagnosis truthful while retained history is stale", () => {
+    const loaded: RequestDetailModel = {
+      request, history: [{
+        timestampMs: 100, type: "event", event: "building", status: null, lastError: null,
+        metadata: { build_id: "build", build_url: "https://ci.example/1" },
+      }], historyError: null,
+    };
+    const view = render(<RequestDetailView result={{ ok: true, data: loaded }} readAtMs={1_000} />);
+    expect(screen.getByRole("list", { name: "Build attempts" })).toBeTruthy();
+    const unavailable: RequestDetailModel = {
+      request: { ...request, status: "error", metadata: { failure_category: "build_failed" } },
+      history: [], historyError: { kind: "transient", title: "Unavailable", message: "Try again", retryable: true },
+    };
+    view.rerender(<RequestDetailView result={{ ok: true, data: unavailable }} readAtMs={2_000} />);
+    expect(screen.getByRole("heading", { name: "Build verification failed" })).toBeTruthy();
+    expect(screen.getByText("Build observations are unavailable because history could not be loaded.")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Build attempts" })).toBeNull();
+    expect(screen.getByText(/History last read:/).querySelector("time")?.getAttribute("datetime")).toBe(new Date(1_000).toISOString());
+    view.rerender(<RequestDetailView result={{ ok: true, data: unavailable }} readAtMs={2_000} view="history" />);
+    expect(screen.getByText("Building")).toBeTruthy();
+    expect(screen.getByText(/snapshot \(stale\)/)).toBeTruthy();
   });
 
   it("keeps repeated submissions for the same version separate", () => {

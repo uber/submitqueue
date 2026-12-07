@@ -168,7 +168,7 @@ export async function loadChangePage(
   return render({
     kind: "change",
     key: `${queue}:${reference.logicalPath}:${reference.version ?? "all"}:${pageToken ?? "live"}`,
-    title: reference.review, basePath: deps.paths.basePath, result,
+    title: reference.review, basePath: deps.paths.basePath, result, readAtMs: deps.now(),
     // Each render of a scanning page reads up to MAX_CHANGE_SCAN_PAGES queue pages, too costly to poll.
     refresh: scansQueue ? { ...refresh, terminal: true } : refresh,
   });

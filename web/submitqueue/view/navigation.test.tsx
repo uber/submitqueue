@@ -99,6 +99,18 @@ describe("request return context", () => {
       .toBe("/sq/queue/alpha-queue");
   });
 
+  it("keeps the originating filter when a history refresh becomes stale", () => {
+    const view = openRequest();
+    view.rerender(routed(<RequestDetail model={{
+      ...detail,
+      historyError: { kind: "transient", title: "History unavailable", message: "Try again", retryable: true },
+    }} basePath="/sq" />));
+    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", { name: "alpha-queue" }).getAttribute("href"))
+      .toBe("/sq/queue/alpha-queue?status=landed");
+    expect(screen.getByText(/Showing the last successful snapshot \(stale\)/)).toBeTruthy();
+    expect(screen.getByText("Build observations are unavailable because history could not be loaded.")).toBeTruthy();
+  });
+
   it.each([{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }])(
     "leaves modified clicks and new tabs without return context: %j", click => {
       openRequest(click);

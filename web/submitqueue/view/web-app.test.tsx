@@ -24,7 +24,7 @@ function renderApp(model: WebPageModel, navigation: WebNavigation) {
   return render(<WebNavigationProvider value={navigation}><WebApp model={model}><Page model={model} /></WebApp></WebNavigationProvider>);
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("WebApp", () => {
   it("refreshes through the host, moving a snapshot page to its refresh target", async () => {
@@ -62,6 +62,70 @@ describe("WebApp", () => {
   it("omits auto-refresh when the host cannot refresh in place", () => {
     renderApp(pageModel("First"), {});
     expect(screen.queryByRole("button", { name: /auto-refresh/i })).toBeNull();
+  });
+
+  it("refreshes once without enabling polling, retaining focus and preventing duplicate reads", async () => {
+    vi.useFakeTimers();
+    let complete!: () => void;
+    const refresh = vi.fn(() => new Promise<void>(resolve => { complete = resolve; }));
+    renderApp(pageModel("Queue"), { refresh });
+    const button = screen.getByRole("button", { name: "Refresh page now" });
+    button.focus();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(button);
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => complete());
+    expect(button.getAttribute("aria-busy")).toBe("false");
+    expect(document.activeElement).toBe(button);
+    expect(screen.getByText("Refresh complete.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /auto-refresh/i }).getAttribute("aria-pressed")).toBe("false");
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a failed refresh retryable and never calls the host while offline or on a permanent read failure", async () => {
+    const refresh = vi.fn(async () => { throw new Error("transport unavailable"); });
+    const model = pageModel("Queue");
+    const view = renderApp(model, { refresh });
+    const button = screen.getByRole("button", { name: "Refresh page now" });
+    await act(async () => fireEvent.click(button));
+    expect(screen.getByText("Refresh failed. Try again.")).toBeTruthy();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => fireEvent.click(button));
+    expect(screen.getByText(/Refresh paused/)).toBeTruthy();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+    const permanent = { ...model, refresh: { ...model.refresh, manualRefreshAllowed: false } };
+    view.rerender(<WebNavigationProvider value={{ refresh }}><WebApp model={permanent}><Page model={permanent} /></WebApp></WebNavigationProvider>);
+    await act(async () => fireEvent.click(button));
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares an in-flight manual read with an automatic refresh instead of overlapping host transitions", async () => {
+    vi.useFakeTimers();
+    let complete!: () => void;
+    const refresh = vi.fn(() => new Promise<void>(resolve => { complete = resolve; }));
+    renderApp(pageModel("Queue"), { refresh });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh page now" }));
+    fireEvent.click(screen.getByRole("button", { name: /auto-refresh/i }));
+    await act(async () => vi.advanceTimersByTime(10_000));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => complete());
+    expect(screen.getByRole("button", { name: "Refresh page now" }).getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("does not announce an incomplete page read as successfully refreshed", async () => {
+    const model = pageModel("Queue");
+    model.refresh.readFailed = true;
+    model.refresh.terminal = true;
+    renderApp(model, { refresh: async () => undefined });
+    expect(screen.getByRole("button", { name: "Refresh page now" }).getAttribute("aria-disabled")).toBe("false");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh page now" })));
+    expect(screen.getByText("Refresh finished; some data is still unavailable.")).toBeTruthy();
+    expect(screen.queryByText("Refresh complete.")).toBeNull();
   });
 });
 

@@ -451,7 +451,33 @@ test("paginates change history through more than 500 queue requests", async ({ p
   expect(new URL(page.url()).search).toBe("");
 });
 
-test("refreshes from the header only while auto-refresh is enabled", async ({ page }) => {
+test("refreshes once from the keyboard on a narrow screen without enabling polling", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/queue/${queue}`);
+  const freshness = page.getByRole("status").filter({ hasText: "Requests last read:" });
+  await expect(freshness).toBeVisible();
+  const previous = await freshness.locator("time").getAttribute("datetime");
+  const button = page.getByRole("banner").getByRole("button", { name: "Refresh page now" });
+  const automatic = page.getByRole("banner").getByRole("button", { name: /auto-refresh/i });
+  let reads = 0;
+  page.on("request", request => {
+    if (request.headers()["rsc"] === "1" && new URL(request.url()).pathname === `/queue/${queue}`) reads++;
+  });
+  await button.focus();
+  await button.press("Enter");
+  await expect(page.getByText("Refresh complete.", { exact: true })).toBeVisible();
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute("aria-busy", "false");
+  expect(await freshness.locator("time").getAttribute("datetime")).not.toBe(previous);
+  await expect(automatic).toHaveAttribute("aria-pressed", "false");
+  await page.clock.install();
+  await page.clock.fastForward(30_000);
+  expect(reads).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test("refreshes automatically from the header only while auto-refresh is enabled", async ({ page }) => {
   await page.goto(`/queue/${queue}`);
   const automatic = page.getByRole("banner").getByRole("button", { name: /auto-refresh/i });
   await expect(automatic).toHaveAttribute("aria-pressed", "false");

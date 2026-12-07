@@ -46,6 +46,9 @@ export function AutoRefresh({
   const localFailures = useRef(transientFailureCount);
   const latestTransientFailureCount = useRef(transientFailureCount);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  if (latestTransientFailureCount.current > 0 && transientFailureCount === 0) {
+    localFailures.current = 0;
+  }
   latestTransientFailureCount.current = transientFailureCount;
 
   const runRefresh = useCallback(async () => {

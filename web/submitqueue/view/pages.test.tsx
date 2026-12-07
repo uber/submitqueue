@@ -1,5 +1,9 @@
-import { fireEvent, render, screen, within } from "../../platform/test/rtl.js";
+import { act, fireEvent, render, screen, within } from "../../platform/test/rtl.js";
 import { describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import { flushSync } from "react-dom";
+import { Code, ConnectError } from "@connectrpc/connect";
+import type { SubmitQueuePageModel } from "../entity/index.js";
 import { WebNavigationProvider } from "@submitqueue/web-platform";
 import { SubmitQueueApp } from "./app.js";
 import { SubmitQueuePage, SubmitQueueShell, SubmitQueueStatePage } from "./pages.js";
@@ -77,8 +81,40 @@ describe("default reusable application views", () => {
     }
     const { rerender } = render(<SubmitQueuePage model={result.model} />);
     rerender(<SubmitQueuePage model={{ ...result.model, result: { ok: false, error: webErrorForGatewayCode("unavailable") } }} />);
-    expect(screen.getByText("Showing the last successful snapshot; updates are unavailable.")).toBeTruthy();
+    const stale = screen.getByText(/Showing the last successful snapshot \(stale\); updates are unavailable/);
+    expect(stale.querySelector("time")?.getAttribute("datetime")).toBe(new Date(result.model.readAtMs!).toISOString());
     expect(screen.getByRole("link", { name: "demo-queue" })).toBeTruthy();
+  });
+
+  it("recovers an initial read failure through one host refresh without enabling polling", async () => {
+    const reader = createFakeGatewayReader();
+    const listQueues = vi.spyOn(reader, "listQueues").mockRejectedValueOnce(new ConnectError("offline", Code.Unavailable));
+    let clock = 1_000;
+    const module = createSubmitQueueWeb({ gateway: reader, now: () => clock });
+    const initial = await module.handle({ path: "/", search: {} });
+    if (initial.kind !== "render") throw new Error("Expected a failed page model");
+    const initialModel = initial.model;
+    function Host() {
+      const [model, setModel] = useState<SubmitQueuePageModel>(initialModel);
+      return <WebNavigationProvider value={{ refresh: async () => {
+        const result = await module.handle({ path: "/", search: {} });
+        if (result.kind === "render") flushSync(() => setModel(result.model));
+      } }}><SubmitQueueApp model={model} /></WebNavigationProvider>;
+    }
+    render(<Host />);
+    expect(screen.getByRole("alert").textContent).toContain("SubmitQueue is unavailable");
+    const retry = screen.getByRole("button", { name: "Refresh page now" });
+    expect(retry.textContent).toBe("Retry");
+    retry.focus();
+    clock = 2_000;
+    await act(async () => fireEvent.click(retry));
+    expect(screen.getByRole("link", { name: "demo-queue" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(/Queues last read:/).querySelector("time")?.getAttribute("datetime")).toBe(new Date(clock).toISOString());
+    expect(screen.getByText("Refresh complete.")).toBeTruthy();
+    expect(document.activeElement).toBe(retry);
+    expect(screen.getByRole("button", { name: /auto-refresh/i }).getAttribute("aria-pressed")).toBe("false");
+    expect(listQueues).toHaveBeenCalledTimes(2);
   });
 
   it("delegates change-version navigation through the host adapter", async () => {

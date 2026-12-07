@@ -81,29 +81,30 @@ export interface SubmitQueueWeb {
   queueRequests(request: SubmitQueueQueueRequestsRequest): Promise<QueueRequestsResult>;
 }
 
-type QueueCatalogLoader = (gateway: SubmitQueueGateway, context: SubmitQueueRequestContext) => Promise<LoadResult<QueueModel[]>>;
+type QueueCatalogRead = { catalog: LoadResult<QueueModel[]>; readAtMs: number };
+type QueueCatalogLoader = (gateway: SubmitQueueGateway, context: SubmitQueueRequestContext) => Promise<QueueCatalogRead>;
 
 function cacheQueueCatalog(load: QueueCatalogLoader, cache: QueueCatalogCache, now: () => number): QueueCatalogLoader {
-  const entries = new Map<string, { expiresAtMs: number; catalog: LoadResult<QueueModel[]> }>();
+  const entries = new Map<string, { expiresAtMs: number; read: QueueCatalogRead }>();
   return async (gateway, context) => {
     const key = cache.key(context);
     const cached = entries.get(key);
     if (cached && cached.expiresAtMs > now()) {
-      return cached.catalog;
+      return cached.read;
     }
-    const catalog = await load(gateway, context);
+    const catalogRead = await load(gateway, context);
     const loadedAtMs = now();
     for (const [cachedKey, entry] of entries) {
       if (entry.expiresAtMs <= loadedAtMs) {
         entries.delete(cachedKey);
       }
     }
-    if (catalog.ok) {
-      entries.set(key, { expiresAtMs: loadedAtMs + cache.ttlMs, catalog });
+    if (catalogRead.catalog.ok) {
+      entries.set(key, { expiresAtMs: loadedAtMs + cache.ttlMs, read: catalogRead });
     } else {
       entries.delete(key);
     }
-    return catalog;
+    return catalogRead;
   };
 }
 
@@ -124,11 +125,13 @@ export function createSubmitQueueWeb(options: SubmitQueueWebOptions): SubmitQueu
   const baseGatewayOptions: GatewayLoadOptions = {
     ...(options.classifyError ? { classifyError: options.classifyError } : {}),
   };
-  const readQueues: QueueCatalogLoader = (gateway, context) =>
-    loadQueueDirectory(gateway, {
+  const readQueues: QueueCatalogLoader = async (gateway, context) => {
+    const catalog = await loadQueueDirectory(gateway, {
       ...baseGatewayOptions,
       ...(context.onLog ? { onLog: context.onLog } : {}),
     });
+    return { catalog, readAtMs: now() };
+  };
   const loadQueues = options.queuesCache ? cacheQueueCatalog(readQueues, options.queuesCache, now) : readQueues;
 
   async function load(route: SubmitQueueWebRoute, context: SubmitQueueRequestContext): Promise<SubmitQueueWebResult> {
@@ -137,8 +140,8 @@ export function createSubmitQueueWeb(options: SubmitQueueWebOptions): SubmitQueu
       ...baseGatewayOptions,
       ...(context.onLog ? { onLog: context.onLog } : {}),
     };
-    const catalog = await loadQueues(gateway, context);
-    const deps: PageDependencies = { gateway, paths, now, gatewayOptions, catalog };
+    const { catalog, readAtMs: catalogReadAtMs } = await loadQueues(gateway, context);
+    const deps: PageDependencies = { gateway, paths, now, gatewayOptions, catalog, catalogReadAtMs };
     if (route.kind === "queues") {
       return loadDirectoryPage(deps);
     }

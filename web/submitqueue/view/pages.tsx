@@ -34,16 +34,16 @@ export function SubmitQueuePage({ model }: SubmitQueuePageProps) {
       {model.paged ? <ParagraphSmall><WebLink href={model.latestHref}>Latest requests</WebLink></ParagraphSmall> : null}
       <section className="panel" aria-label="Queue requests">
         <QueueRequests key={model.key} queue={model.queue} result={model.result} routeKey={model.key} basePath={model.basePath}
-          filtered={model.statuses.length > 0} />
+          filtered={model.statuses.length > 0} readAtMs={model.readAtMs ?? null} />
       </section>
     </> : model.kind === "request" ?
       <RequestDetailView key={model.key} result={model.result} view={model.view} basePath={model.basePath}
         backHref={model.backHref} summaryHref={model.summaryHref} historyHref={model.historyHref}
-        changeLinks={model.changeLinks} changeLabels={model.changeLabels} />
+        changeLinks={model.changeLinks} changeLabels={model.changeLabels} readAtMs={model.readAtMs ?? null} />
       : <>
       {model.kind === "queues"
-        ? <LastSuccessfulData key={model.key} result={model.result}>{queues => <QueueDirectory queues={queues} basePath={model.basePath} />}</LastSuccessfulData>
-        : <LastSuccessfulData key={model.key} result={model.result}>{change => <ChangeSubmissions model={change} basePath={model.basePath} />}</LastSuccessfulData>}
+        ? <LastSuccessfulData key={model.key} result={model.result} readAtMs={model.readAtMs ?? null} label="Queues">{queues => <QueueDirectory queues={queues} basePath={model.basePath} />}</LastSuccessfulData>
+        : <LastSuccessfulData key={model.key} result={model.result} readAtMs={model.readAtMs ?? null} label="Submissions">{change => <ChangeSubmissions model={change} basePath={model.basePath} />}</LastSuccessfulData>}
     </>}
   </Block>;
 }

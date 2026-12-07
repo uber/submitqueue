@@ -56,6 +56,7 @@ describe("server presentation mapping", () => {
     const result = await loadQueuePage({
       gateway, paths, now: () => 1_700_000_000_000, gatewayOptions: {},
       catalog: { ok: true, data: [{ name: "demo-queue", description: "" }] },
+      catalogReadAtMs: 1_699_999_000_000,
     }, "demo-queue", { status: [...statuses] });
     expect(result).toMatchObject({
       kind: "render", model: {
@@ -170,9 +171,9 @@ describe("server presentation mapping", () => {
     }
   });
 
-  it("stops a terminal summary when history cannot converge", async () => {
+  it.each(["landed", "speculating"])("stops repeated reads of a %s request when history cannot converge", async status => {
     const reader = createFakeGatewayReader({
-      summary: gatewayRequestFixture({ status: "landed" }),
+      summary: gatewayRequestFixture({ status }),
       historyError: new ConnectError("invalid history", Code.PermissionDenied),
     });
     const result = await loadRequestDetail(reader, {

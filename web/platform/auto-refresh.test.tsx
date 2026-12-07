@@ -126,11 +126,13 @@ describe("AutoRefresh", () => {
 
   it("backs off after a rejected refresh and recovers once a refresh succeeds", async () => {
     const refresh = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("network")).mockResolvedValue(undefined);
-    render(<AutoRefresh intervalMs={100} jitterMs={0} random={() => 0} refresh={refresh} />);
+    const view = render(<AutoRefresh intervalMs={100} jitterMs={0} random={() => 0} refresh={refresh} />);
     fireEvent.click(screen.getByRole("button"));
 
     await act(async () => vi.advanceTimersByTime(100));
     expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Updates unavailable · retrying")).toBeTruthy();
+    view.rerender(<AutoRefresh intervalMs={100} jitterMs={0} random={() => 0} refresh={refresh} />);
     expect(screen.getByText("Updates unavailable · retrying")).toBeTruthy();
     await act(async () => vi.advanceTimersByTime(199));
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -139,6 +141,22 @@ describe("AutoRefresh", () => {
     expect(screen.getByText("Live")).toBeTruthy();
     await act(async () => vi.advanceTimersByTime(100));
     expect(refresh).toHaveBeenCalledTimes(3);
+  });
+
+  it("clears reported failures after a successful external read without disabling polling", async () => {
+    const refresh = vi.fn(async () => undefined);
+    const view = render(<AutoRefresh intervalMs={100} jitterMs={0} refresh={refresh} transientFailureCount={1} />);
+    fireEvent.click(screen.getByRole("button"));
+    await act(async () => vi.advanceTimersByTime(200));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Updates unavailable · retrying")).toBeTruthy();
+    view.rerender(<AutoRefresh intervalMs={100} jitterMs={0} refresh={refresh} transientFailureCount={0} />);
+    expect(screen.getByText("Live")).toBeTruthy();
+    expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "true");
+    await act(async () => vi.advanceTimersByTime(99));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   it("pauses while offline and resumes when online", async () => {
