@@ -26,6 +26,7 @@ go_library(
         "request_receipt.go",
         "request_summary.go",
         "review_request.go",
+        "review_requests.go",
         "speculation.go",
         "subject.go",
     ],

@@ -148,6 +148,14 @@ The gateway scans `request_receipt` using the queue, receipt-time bounds, and op
 
 Receipt keys are created only for public summaries. A missing or inconsistent summary fails the page as an internal consistency error rather than silently omitting the request.
 
+## Review Submission History
+
+`ListReviewRequests` reads one queue-scoped Review URI key range, optionally restricted to one byte-exact submitted Change URI, including query decorations. It never scans the queue receipt list. The pure provider grammar derives the shared `change.ReviewURI` value: a GitHub pull request or Phabricator revision groups its submitted versions, while a commit-only Git Change URI is its own Review URI. Different commits on one Git ref are different reviews. Integration wiring supplies the same grammar registry to materialization and reads, independently of metadata transports.
+
+Pages contain at most 200 public summaries, newest receipt first with bytewise request ID tie-breaking. The opaque version-2 continuation binds queue, Review URI, exact Change URI filter, initial upper receipt bound, and last receipt/request key. It does not freeze mutable summaries. A mismatched or malformed scope/token is invalid; a missing or inconsistent public summary is an internal consistency error rather than an omitted row.
+
+Every response has `indexed_only = true`, even an empty final page: retained requests predating the review index, unsupported provider grammars, and malformed submitted URIs may be absent. Those inputs do not gain a new submission rejection rule. Deploy schema before the writer; deploy the reader and generated transport bindings only after their dependencies. Existing exact-Change-URI summary/history APIs and orchestration semantics are unchanged. There is no automatic backfill, outbound identity lookup, or persisted Review object.
+
 ## Consistency
 
 The request log remains the append-only audit record. The authoritative summary is an eventually consistent view of its winning current state.
