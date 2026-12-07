@@ -224,14 +224,14 @@ func TestScheduleUsesIndependentTopicsAndTaskIdentities(t *testing.T) {
 		}).Times(2)
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{Key: stovepipemq.TopicKeyQueueHealthMetrics, Name: "queuehealthmetrics", Queue: queue},
-		{Key: stovepipemq.TopicKeyIssueAgeMetrics, Name: "issueagemetrics", Queue: queue},
+		{Key: stovepipemq.TopicKeyOpenIssueMetrics, Name: "openissuemetrics", Queue: queue},
 	})
 	require.NoError(t, err)
-	for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyIssueAgeMetrics} {
+	for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyOpenIssueMetrics} {
 		require.NoError(t, Schedule(context.Background(), registry, key, _testQueue))
 	}
 	require.Len(t, published, 2)
-	assert.NotEqual(t, published["queuehealthmetrics"].ID, published["issueagemetrics"].ID)
+	assert.NotEqual(t, published["queuehealthmetrics"].ID, published["openissuemetrics"].ID)
 	for _, message := range published {
 		assert.Equal(t, _testQueue, message.PartitionKey)
 		assert.Equal(t, _testQueue, message.Tenant)

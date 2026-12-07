@@ -1,8 +1,8 @@
-# Issue-age metrics
+# Open-issue metrics
 
 Collects queue-wide snapshots through the shared
 [periodic controller](../periodicmetrics/README.md). Metrics use the
-`stovepipe.issueagemetrics` prefix and a `queue` tag.
+`stovepipe.openissuemetrics` prefix and a `queue` tag.
 
 | Gauge | Value |
 | --- | --- |

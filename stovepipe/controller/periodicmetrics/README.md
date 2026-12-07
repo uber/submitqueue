@@ -25,6 +25,6 @@ The queue-health task, topic, and message ID are named `queuehealthmetrics`.
 Its consumer group is `stovepipe-queuehealthmetrics`, and it is partitioned by queue.
 See [queue-health metrics](../queuehealthmetrics/README.md) for its observations.
 
-The issue-age task uses topic and message ID `issueagemetrics`, with consumer group
-`stovepipe-issueagemetrics`. It is also partitioned by queue, independently within
-its own topic. See [issue-age metrics](../issueagemetrics/README.md).
+The open-issue task uses topic and message ID `openissuemetrics`, with consumer group
+`stovepipe-openissuemetrics`. It is also partitioned by queue, independently within
+its own topic. See [open-issue metrics](../openissuemetrics/README.md).

@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package issueagemetrics collects age snapshots of currently open issues.
-package issueagemetrics
+// Package openissuemetrics collects age snapshots of currently open issues.
+package openissuemetrics
 
 import (
 	"context"
@@ -29,7 +29,7 @@ import (
 
 const (
 	_issuePageSize = 200
-	_metricsName   = "issueagemetrics"
+	_metricsName   = "openissuemetrics"
 )
 
 var _issueAgeBuckets = [...]time.Duration{

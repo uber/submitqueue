@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package issueagemetrics
+package openissuemetrics
 
 import (
 	"context"
@@ -32,7 +32,7 @@ import (
 const (
 	_testNowMs      = int64(1_700_000_000_123)
 	_testQueue      = "example-queue"
-	_counterPrefix  = "stovepipe.issueagemetrics."
+	_counterPrefix  = "stovepipe.openissuemetrics."
 	_queueTagSuffix = "+queue=example-queue"
 )
 
