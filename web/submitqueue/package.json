@@ -61,6 +61,7 @@
     "vitest": "4.1.11"
   },
   "dependencies": {
-    "@submitqueue/web-platform": "0.0.0"
+    "@submitqueue/web-platform": "0.0.0",
+    "react-markdown": "10.1.0"
   }
 }
