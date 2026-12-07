@@ -63,6 +63,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/queuehealthmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/record"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/extension/buildissue"
 	buildissuenoop "github.com/uber/submitqueue/stovepipe/extension/buildissue/noop"
@@ -438,6 +439,8 @@ func registerPrimaryControllers(
 	var count int
 	queueHealthController := periodicmetrics.NewController(
 		logger, queuehealthmetrics.NewTask(scope, store, sourceControl),
+		configs,
+		func(stages queueconfig.Stages) queueconfig.MetricsConfig { return stages.QueueHealthMetrics },
 		stovepipemq.TopicKeyQueueHealthMetrics, "stovepipe-queuehealthmetrics",
 	)
 	if err := c.Register(queueHealthController); err != nil {
@@ -447,6 +450,8 @@ func registerPrimaryControllers(
 
 	openIssueController := periodicmetrics.NewController(
 		logger, openissuemetrics.NewTask(scope, store),
+		configs,
+		func(stages queueconfig.Stages) queueconfig.MetricsConfig { return stages.OpenIssueMetrics },
 		stovepipemq.TopicKeyOpenIssueMetrics, "stovepipe-openissuemetrics",
 	)
 	if err := c.Register(openIssueController); err != nil {

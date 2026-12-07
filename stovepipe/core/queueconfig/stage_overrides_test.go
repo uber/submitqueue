@@ -32,11 +32,12 @@ func TestStageOverridesComposeAllStages(t *testing.T) {
 		BuildAnalysis: BuildAnalysisOverrides{PollDelay: &analysis},
 		IssueTrack:    IssueTrackOverrides{RecheckDelay: &recheck, RecoveryWaitDelay: &recovery},
 	}
-	var base Stages
+	base := DefaultStages()
+	original := base
 
 	got := overrides.Apply(base)
 	require.NoError(t, got.Validate())
-	assert.Equal(t, Stages{}, base)
+	assert.Equal(t, original, base)
 	assert.Equal(t, concurrency, got.Process.MaxConcurrent)
 	assert.Equal(t, admission.Milliseconds(), got.Process.GateWaitDelayMs)
 	assert.Equal(t, accepted.Milliseconds(), got.BuildSignal.AcceptedPollDelayMs)

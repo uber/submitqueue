@@ -30,6 +30,10 @@ import (
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	periodicmetricsmock "github.com/uber/submitqueue/stovepipe/controller/periodicmetrics/mock"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
+	cfgprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
+	cfgmock "github.com/uber/submitqueue/stovepipe/extension/queueconfig/mock"
+	cfgyaml "github.com/uber/submitqueue/stovepipe/extension/queueconfig/yaml"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -39,6 +43,59 @@ const (
 	_testNowMs = int64(1_700_000_000_123)
 	_testQueue = "example-queue"
 )
+
+func testMetricConfigs(t *testing.T) cfgprovider.Store {
+	t.Helper()
+	configs, err := cfgyaml.NewStore("", []string{_testQueue})
+	require.NoError(t, err)
+	return configs
+}
+
+func queueHealthMetricsConfig(stages queueconfig.Stages) queueconfig.MetricsConfig {
+	return stages.QueueHealthMetrics
+}
+
+func TestConfiguredMetricsTimings(t *testing.T) {
+	for _, tt := range []struct {
+		topic             consumer.TopicKey
+		metricsConfigFor  func(queueconfig.Stages) queueconfig.MetricsConfig
+		timeoutMs, holdMs int64
+	}{
+		{stovepipemq.TopicKeyQueueHealthMetrics, queueHealthMetricsConfig, 7, 12},
+		{stovepipemq.TopicKeyOpenIssueMetrics, func(stages queueconfig.Stages) queueconfig.MetricsConfig { return stages.OpenIssueMetrics }, 11, 26},
+	} {
+		t.Run(tt.topic.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctrl := gomock.NewController(t)
+				configs := cfgmock.NewMockStore(ctrl)
+				cfg := queueconfig.QueueConfig{Name: _testQueue, Stages: queueconfig.DefaultStages()}
+				cfg.Stages.QueueHealthMetrics = queueconfig.MetricsConfig{PeriodMs: 19, TimeoutMs: 7}
+				cfg.Stages.OpenIssueMetrics = queueconfig.MetricsConfig{PeriodMs: 37, TimeoutMs: 11}
+				configs.EXPECT().Get(gomock.Any(), _testQueue).Return(cfg, nil)
+				task := periodicmetricsmock.NewMockTask(ctrl)
+				task.EXPECT().Observe(gomock.Any(), _testQueue).DoAndReturn(func(ctx context.Context, _ string) error {
+					<-ctx.Done()
+					return ctx.Err()
+				})
+				delivery := metricsDelivery(t, ctrl)
+				delivery.EXPECT().Hold(tt.holdMs)
+				worker := NewController(zap.NewNop().Sugar(), task, configs, tt.metricsConfigFor, tt.topic, "metrics")
+				started := time.Now()
+				require.NoError(t, worker.Process(t.Context(), delivery))
+				require.Equal(t, time.Duration(tt.timeoutMs)*time.Millisecond, time.Since(started))
+			})
+		})
+	}
+}
+
+func TestMetricsConfigurationFailureDoesNotObserveOrHold(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	configs := cfgmock.NewMockStore(ctrl)
+	configs.EXPECT().Get(gomock.Any(), _testQueue).Return(queueconfig.QueueConfig{}, assert.AnError)
+	task := periodicmetricsmock.NewMockTask(ctrl)
+	worker := NewController(zap.NewNop().Sugar(), task, configs, queueHealthMetricsConfig, stovepipemq.TopicKeyQueueHealthMetrics, "metrics")
+	require.ErrorIs(t, worker.Process(t.Context(), metricsDelivery(t, ctrl)), assert.AnError)
+}
 
 func TestControllerReusesDeliveryAtMinuteCadence(t *testing.T) {
 	for _, tt := range []struct {
@@ -55,7 +112,7 @@ func TestControllerReusesDeliveryAtMinuteCadence(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			metricsTask := periodicmetricsmock.NewMockTask(ctrl)
 			core, logs := observer.New(zap.ErrorLevel)
-			worker := NewController(zap.New(core).Sugar(), metricsTask, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers").(*controller)
+			worker := NewController(zap.New(core).Sugar(), metricsTask, testMetricConfigs(t), queueHealthMetricsConfig, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers").(*controller)
 			now := time.UnixMilli(_testNowMs)
 			worker.now = func() time.Time { return now }
 			for range 2 {
@@ -87,7 +144,7 @@ func TestControllerObservationTimeoutKeepsRecurringTask(t *testing.T) {
 		})
 		delivery := metricsDelivery(t, ctrl)
 		delivery.EXPECT().Hold(int64(15_000))
-		worker := NewController(zap.NewNop().Sugar(), metricsTask, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers")
+		worker := NewController(zap.NewNop().Sugar(), metricsTask, testMetricConfigs(t), queueHealthMetricsConfig, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers")
 		started := time.Now()
 		require.NoError(t, worker.Process(context.Background(), delivery))
 		assert.Equal(t, 45*time.Second, time.Since(started))
@@ -103,7 +160,7 @@ func TestControllerShutdownPreservesDelivery(t *testing.T) {
 		cancel()
 		return ctx.Err()
 	})
-	worker := NewController(zap.NewNop().Sugar(), metricsTask, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers")
+	worker := NewController(zap.NewNop().Sugar(), metricsTask, testMetricConfigs(t), queueHealthMetricsConfig, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers")
 	require.ErrorIs(t, worker.Process(ctx, metricsDelivery(t, ctrl)), context.Canceled)
 }
 
@@ -125,8 +182,8 @@ func TestControllerInstancesRunTasksIndependently(t *testing.T) {
 		fastDelivery := metricsDelivery(t, ctrl)
 		fastDelivery.EXPECT().Hold(int64(60_000))
 
-		slow := NewController(zap.NewNop().Sugar(), slowTask, stovepipemq.TopicKeyQueueHealthMetrics, "slow-metrics")
-		fast := NewController(zap.NewNop().Sugar(), fastTask, consumer.TopicKey("other-metrics"), "fast-metrics")
+		slow := NewController(zap.NewNop().Sugar(), slowTask, testMetricConfigs(t), queueHealthMetricsConfig, stovepipemq.TopicKeyQueueHealthMetrics, "slow-metrics")
+		fast := NewController(zap.NewNop().Sugar(), fastTask, testMetricConfigs(t), queueHealthMetricsConfig, consumer.TopicKey("other-metrics"), "fast-metrics")
 		done := make(chan error)
 		go func() { done <- slow.Process(context.Background(), slowDelivery) }()
 		<-slowStarted
@@ -153,7 +210,7 @@ func TestControllerRejectsInvalidPayload(t *testing.T) {
 			metricsTask := periodicmetricsmock.NewMockTask(ctrl)
 			delivery := consumermock.NewMockDelivery(ctrl)
 			delivery.EXPECT().Message().Return(entityqueue.Message{Tenant: _testQueue, Payload: tt.payload})
-			worker := NewController(zap.NewNop().Sugar(), metricsTask, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers")
+			worker := NewController(zap.NewNop().Sugar(), metricsTask, testMetricConfigs(t), queueHealthMetricsConfig, stovepipemq.TopicKeyQueueHealthMetrics, "metrics-workers")
 			require.Error(t, worker.Process(context.Background(), delivery))
 		})
 	}

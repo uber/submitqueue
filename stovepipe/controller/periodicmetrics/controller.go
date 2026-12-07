@@ -27,12 +27,9 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/publish"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
+	queueconfigprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
 	"go.uber.org/zap"
-)
-
-const (
-	_observePeriod  = time.Minute
-	_observeTimeout = 45 * time.Second
 )
 
 // Task collects one kind of metrics for a queue. The controller owns recurrence
@@ -43,17 +40,18 @@ type Task interface {
 }
 
 type controller struct {
-	logger        *zap.SugaredLogger
-	task          Task
-	topicKey      consumer.TopicKey
-	consumerGroup string
-	now           func() time.Time
+	logger           *zap.SugaredLogger
+	configs          queueconfigprovider.Store
+	metricsConfigFor func(queueconfig.Stages) queueconfig.MetricsConfig
+	task             Task
+	topicKey         consumer.TopicKey
+	consumerGroup    string
+	now              func() time.Time
 }
 
-// NewController creates a handler for one task and topic. Independent task
-// topics use separately registered instances of this implementation.
-func NewController(logger *zap.SugaredLogger, task Task, topicKey consumer.TopicKey, consumerGroup string) consumer.Controller {
-	return &controller{logger: logger, task: task, topicKey: topicKey, consumerGroup: consumerGroup, now: time.Now}
+// NewController runs one task and topic using the selected per-queue configuration.
+func NewController(logger *zap.SugaredLogger, task Task, configs queueconfigprovider.Store, metricsConfigFor func(queueconfig.Stages) queueconfig.MetricsConfig, topicKey consumer.TopicKey, consumerGroup string) consumer.Controller {
+	return &controller{logger: logger, task: task, configs: configs, metricsConfigFor: metricsConfigFor, topicKey: topicKey, consumerGroup: consumerGroup, now: time.Now}
 }
 
 // Schedule seeds one recurring delivery per queue and task topic. Replicas
@@ -87,8 +85,13 @@ func (c *controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	cfg, err := c.configs.Get(ctx, request.GetQueueName())
+	if err != nil {
+		return fmt.Errorf("load periodic metrics configuration: %w", err)
+	}
+	metricsConfig := c.metricsConfigFor(cfg.Stages)
 	started := c.now()
-	observeCtx, cancel := context.WithTimeout(ctx, _observeTimeout)
+	observeCtx, cancel := context.WithTimeout(ctx, time.Duration(metricsConfig.TimeoutMs)*time.Millisecond)
 	defer cancel()
 	if err := c.task.Observe(observeCtx, request.GetQueueName()); err != nil {
 		c.logger.Errorw("failed to observe periodic metrics", "task", c.Name(), "queue", request.GetQueueName(), "error", err)
@@ -97,7 +100,7 @@ func (c *controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		return err
 	}
 	// Keep the durable task alive after observation failures; the next sample is fresh work.
-	delivery.Hold(max(_observePeriod-c.now().Sub(started), 0).Milliseconds())
+	delivery.Hold(max(time.Duration(metricsConfig.PeriodMs)*time.Millisecond-c.now().Sub(started), 0).Milliseconds())
 	return nil
 }
 

@@ -1,8 +1,9 @@
 # Periodic metrics controller
 
 `NewController` creates a controller for one injected `Task`, topic, and consumer group.
-The controller owns message validation, a 45-second observation deadline, and
-postponing the delivery to target a one-minute cadence. The task's `Observe`
+The controller owns message validation, the selected per-queue observation deadline, and
+postponing the delivery to target the selected cadence. Defaults remain 45 seconds
+per observation and one minute between observation starts. The task's `Observe`
 method owns reading its dependencies and emitting its metrics.
 
 `PeriodicMetrics` is deliberately a common trigger, not a queue-health result or

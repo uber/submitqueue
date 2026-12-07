@@ -13,6 +13,7 @@ go_library(
         "//platform/consumer:go_default_library",
         "//stovepipe/core/fixhistory:go_default_library",
         "//stovepipe/core/messagequeue:go_default_library",
+        "//stovepipe/core/queueconfig:go_default_library",
         "//stovepipe/core/requestlog:go_default_library",
         "//stovepipe/entity:go_default_library",
         "//stovepipe/extension/fixer:go_default_library",
