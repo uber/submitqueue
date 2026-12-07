@@ -17,7 +17,9 @@ export interface RequestPathOptions extends RequestsPathOptions {
 
 
 function encodePath(value: string): string {
-  return value.split("/").map(encodePathSegment).join("/");
+  // Hosts normalize empty path segments, so exceptional IDs stay in one escaped segment.
+  return value.startsWith("/") || value.endsWith("/") || value.includes("//") ?
+    encodePathSegment(value) : value.split("/").map(encodePathSegment).join("/");
 }
 
 export class WebPaths {

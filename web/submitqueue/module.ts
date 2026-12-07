@@ -48,6 +48,8 @@ export interface SubmitQueueWebOptions {
   gateway: SubmitQueueGateway | ((context: SubmitQueueRequestContext) => SubmitQueueGateway);
   /** Builds links; its base path is where the host mounts the UI. */
   paths?: WebPaths;
+  /** Trusted GitHub authorities whose source reviews may be linked; absent disables outbound review links. */
+  githubReviewHosts?: readonly string[];
   /** Decides whether the principal may see a route; `false` is reported as `forbidden`. */
   authorize?(principal: unknown, route: SubmitQueueWebRoute): boolean | Promise<boolean>;
   /** Maps transport errors to codes; defaults to gRPC status codes (Connect, grpc-js). */
@@ -168,7 +170,9 @@ export function createSubmitQueueWeb(options: SubmitQueueWebOptions): SubmitQueu
       ...(request.signal ? { signal: request.signal } : {}),
     };
     try {
-      return await load(route, context);
+      const result = await load(route, context);
+      return result.kind === "render" && options.githubReviewHosts !== undefined ?
+        { ...result, model: { ...result.model, githubReviewHosts: [...options.githubReviewHosts] } } : result;
     } catch (cause) {
       onLog("error", "Web page load failed", { error: cause });
       throw cause;

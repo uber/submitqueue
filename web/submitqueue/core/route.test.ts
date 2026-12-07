@@ -19,6 +19,10 @@ describe("parseRoute", () => {
       { kind: "request", queue: "demo-queue", sqid: "demo-queue/42", search: {} }],
     ["an escaped sqid", paths.request("demo-queue", "opaque/id?query#~."),
       { kind: "request", queue: "demo-queue", sqid: "opaque/id?query#~.", search: {} }],
+    ["a slash-only sqid", paths.request("demo-queue", "/"),
+      { kind: "request", queue: "demo-queue", sqid: "/", search: {} }],
+    ["empty segments inside an sqid", paths.request("demo-queue", "/a//b/"),
+      { kind: "request", queue: "demo-queue", sqid: "/a//b/", search: {} }],
     ["a change", "/queue/demo-queue/change/git/git.example.com/demo/refs%2Fheads%2Fmain",
       { kind: "change", queue: "demo-queue", reference: ["git", "git.example.com", "demo", "refs/heads/main"], search: {} }],
   ])("round-trips %s produced by WebPaths", (_name, href, route) => {

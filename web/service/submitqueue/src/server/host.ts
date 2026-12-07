@@ -15,6 +15,7 @@ let web: SubmitQueueWeb | undefined;
 export function resolveReferenceWeb(): SubmitQueueWeb {
   web ??= instrumentSubmitQueueWeb(createSubmitQueueWeb({
     gateway: resolveReferenceGateway,
+    githubReviewHosts: ["github.com"],
   }), resolveReferenceMeter(), referenceTracer);
   return web;
 }

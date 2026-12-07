@@ -14,6 +14,8 @@ export interface WebAppControls {
   refresh(): Promise<void>;
   /** Whether the host refreshes without a document reload, so polling is worthwhile. */
   readonly automaticRefresh: boolean;
+  /** Source-review authorities selected by the host for the current page. */
+  readonly githubReviewHosts: readonly string[];
 }
 
 const AppContext = createContext<WebAppControls | null>(null);
@@ -39,6 +41,7 @@ export function WebApp({ model, children }: WebAppProps) {
 
   const controls = useMemo<WebAppControls>(() => ({
     automaticRefresh: navigation.refresh !== undefined,
+    get githubReviewHosts() { return modelRef.current.githubReviewHosts ?? []; },
     async navigate(href) {
       if (navigation.push) {
         navigation.push(href);

@@ -347,6 +347,57 @@ test("preserves literal percent escapes in Git refs when opening change history"
   await expect(page.getByRole("heading", { name: "refs/heads/web-demo%2Fpercent", exact: true })).toBeVisible();
 });
 
+test("finds queues and requests, retains only in-app filters, and names source-review links separately", async ({ page, context }) => {
+  const sqid = await submitRequest(
+    "github://github.com/uber/submitqueue/pull/543/3333333333333333333333333333333333333333",
+  );
+  await page.goto("/");
+  const search = page.getByRole("searchbox", { name: "Find a queue" });
+  await search.fill("DEMO");
+  await expect(page.locator(".sq-directory h2 a")).toHaveText([queue]);
+  await search.fill("not-a-configured-queue");
+  await expect(page.getByText("No queues match your search.")).toBeVisible();
+  await expect(page.getByText("No queues are configured.")).toHaveCount(0);
+  await search.focus();
+  await search.press("ControlOrMeta+A");
+  await search.press("Backspace");
+  await expect(page.locator(".sq-directory h2 a")).toHaveCount((await gateway.listQueues({})).queues.length);
+
+  const lookup = page.getByRole("form", { name: "Find a request" });
+  await expect(lookup.getByRole("button", { name: "Open request" })).toBeDisabled();
+  await lookup.getByRole("combobox", { name: "Queue for request lookup" }).click();
+  await page.getByRole("option", { name: queue, exact: true }).click();
+  await lookup.getByRole("textbox", { name: "Request ID" }).fill(sqid);
+  await lookup.getByRole("textbox", { name: "Request ID" }).press("Enter");
+  await expect(page.getByRole("heading", { name: sqid, exact: true })).toBeVisible();
+  expect(new URL(page.url()).search).toBe("");
+  await expect(page.getByRole("link", { name: "Open source review for PR #543 (opens in a new tab)" }))
+    .toHaveAttribute("href", "https://github.com/uber/submitqueue/pull/543");
+  const internal = page.locator(".sq-request-detail").getByRole("link", { name: /github:\/\/github.com/u });
+  await expect(internal).toHaveAttribute("href", `/queue/${queue}/change/github/github.com/uber/submitqueue/pull/543`);
+
+  await page.goto(`/queue/${queue}?status=landed`);
+  await page.getByRole("link", { name: sqid, exact: true }).click();
+  const queueReturn = page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: queue, exact: true });
+  await expect(queueReturn).toHaveAttribute("href", `/queue/${queue}?status=landed`);
+  await page.getByRole("link", { name: /^History/u }).click();
+  await expect(queueReturn).toHaveAttribute("href", `/queue/${queue}?status=landed`);
+  const sharedURL = page.url();
+  expect(new URL(sharedURL).search).toBe("?view=history");
+  const independent = await context.newPage();
+  await independent.goto(sharedURL);
+  await expect(independent.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: queue, exact: true }))
+    .toHaveAttribute("href", `/queue/${queue}`);
+  await independent.close();
+  await page.reload();
+  await expect(queueReturn).toHaveAttribute("href", `/queue/${queue}`);
+  await page.goto(`/queue/${queue}`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("form", { name: "Find a request" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
 test("paginates change history through more than 500 queue requests", async ({ page }) => {
   const changePath = `/queue/${queue}/change/git/git.example.com/demo/refs%2Fheads%2Fpagination`;
   const oldest = await submitRequest("git://git.example.com/demo/refs%2Fheads%2Fpagination/5555555555555555555555555555555555555555");
