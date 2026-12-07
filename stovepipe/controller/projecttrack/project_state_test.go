@@ -29,38 +29,62 @@ import (
 )
 
 type projectStateFixture struct {
-	createSummary  *gomock.Call
-	updateSummary  *gomock.Call
-	createIndex    *gomock.Call
-	deleteIndex    *gomock.Call
-	replaceIndex   *gomock.Call
-	updateTracking *gomock.Call
+	createSummary    *gomock.Call
+	updateSummary    *gomock.Call
+	createIndex      *gomock.Call
+	deleteIndex      *gomock.Call
+	replaceIndex     *gomock.Call
+	updateTracking   *gomock.Call
+	createProjectLog *gomock.Call
+	getProjectLog    *gomock.Call
 
-	controller *Controller
-	t          *testing.T
-	mocks      *gomock.Controller
-	store      *storagemock.MockStorage
-	tracking   *storagemock.MockProjectTrackingStore
-	summaries  *storagemock.MockProjectSummaryStore
-	broken     *storagemock.MockBrokenProjectStore
-	checkpoint entity.ProjectTrackingState
-	projects   map[string]entity.ProjectSummary
-	index      map[string]entity.BrokenProject
-	now        int64
+	projectLogs  *storagemock.MockProjectLogStore
+	observations map[string]map[string]entity.ProjectLog
+	controller   *Controller
+	t            *testing.T
+	mocks        *gomock.Controller
+	store        *storagemock.MockStorage
+	tracking     *storagemock.MockProjectTrackingStore
+	summaries    *storagemock.MockProjectSummaryStore
+	broken       *storagemock.MockBrokenProjectStore
+	checkpoint   entity.ProjectTrackingState
+	projects     map[string]entity.ProjectSummary
+	index        map[string]entity.BrokenProject
+	now          int64
 }
 
 func newProjectStateFixture(t *testing.T) *projectStateFixture {
 	t.Helper()
 	f := &projectStateFixture{
 		t: t, mocks: gomock.NewController(t), now: 1000,
-		projects: map[string]entity.ProjectSummary{},
-		index:    map[string]entity.BrokenProject{},
+		projects:     map[string]entity.ProjectSummary{},
+		index:        map[string]entity.BrokenProject{},
+		observations: map[string]map[string]entity.ProjectLog{},
 	}
 	f.controller = &Controller{scope: tally.NoopScope, nowMs: func() int64 { return f.now }}
 	f.store = storagemock.NewMockStorage(f.mocks)
 	f.tracking = storagemock.NewMockProjectTrackingStore(f.mocks)
 	f.summaries = storagemock.NewMockProjectSummaryStore(f.mocks)
 	f.broken = storagemock.NewMockBrokenProjectStore(f.mocks)
+	f.projectLogs = storagemock.NewMockProjectLogStore(f.mocks)
+	f.store.EXPECT().GetProjectLogStore().Return(f.projectLogs).AnyTimes()
+	f.createProjectLog = f.projectLogs.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, log entity.ProjectLog) error {
+		if _, exists := f.observations[log.Project][log.RequestID]; exists {
+			return storage.ErrAlreadyExists
+		}
+		require.NoError(t, log.Validate())
+		if f.observations[log.Project] == nil {
+			f.observations[log.Project] = map[string]entity.ProjectLog{}
+		}
+		f.observations[log.Project][log.RequestID] = log
+		return nil
+	}).AnyTimes()
+	f.getProjectLog = f.projectLogs.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, project, requestID string) (entity.ProjectLog, error) {
+		if log, exists := f.observations[project][requestID]; exists {
+			return log, nil
+		}
+		return entity.ProjectLog{}, storage.ErrNotFound
+	}).AnyTimes()
 	f.store.EXPECT().GetProjectTrackingStore().Return(f.tracking).AnyTimes()
 	f.store.EXPECT().GetProjectSummaryStore().Return(f.summaries).AnyTimes()
 	f.store.EXPECT().GetBrokenProjectStore().Return(f.broken).AnyTimes()
@@ -254,6 +278,7 @@ func TestProjectStateRejectsStaleWrites(t *testing.T) {
 			require.Error(t, err)
 			require.Equal(t, before, f.projects["p"])
 			require.Empty(t, f.index)
+			require.Empty(t, f.observations)
 		})
 	}
 }
@@ -266,6 +291,7 @@ func TestFinalizationRemovesOrphanWithoutCreatingSummary(t *testing.T) {
 	_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", 0, "project_fact")
 	require.NoError(t, err)
 	require.Empty(t, f.projects)
+	require.Empty(t, f.observations)
 	require.Empty(t, f.index)
 }
 

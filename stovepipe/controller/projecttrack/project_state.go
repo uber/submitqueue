@@ -48,7 +48,7 @@ var _projectRecoveryBuckets = tally.DurationBuckets{
 	30 * 24 * time.Hour,
 }
 
-func (c *Controller) updateProjectState(ctx context.Context, store storage.Storage, checkpoint entity.ProjectTrackingState, project string, degree float64, stateSource string) (entity.ProjectTrackingState, error) {
+func (c *Controller) updateProjectState(ctx context.Context, store storage.Storage, checkpoint entity.ProjectTrackingState, project string, degree float64, stateSource entity.ProjectStateSource) (entity.ProjectTrackingState, error) {
 	if err := ctx.Err(); err != nil {
 		return checkpoint, err
 	}
@@ -91,19 +91,16 @@ func (c *Controller) updateProjectState(ctx context.Context, store storage.Stora
 		return nextCheckpoint, fmt.Errorf("project summary version exhausted")
 	}
 
-	nextSummary := currentSummary
-	nextSummary.Project = project
-	nextSummary.RequestID = checkpoint.RequestID
-	nextSummary.Degree = degree
-	nextSummary.Version = currentSummary.Version + 1
-	if summaryMissing || currentSummary.Degree != degree {
-		nextSummary.ChangedAtMs = c.nowMs()
+	// The retained observation is the retry source if the summary write is interrupted.
+	log, err := retainProjectLog(ctx, store.GetProjectLogStore(),
+		newProjectLog(currentSummary, checkpoint.RequestID, project, degree, stateSource, c.nowMs()))
+	if err != nil {
+		return nextCheckpoint, err
 	}
-	if degree == entity.DegreeGreen {
-		nextSummary.FirstBrokenRequestID, nextSummary.BrokenSinceMs = "", 0
-	} else if summaryMissing || currentSummary.Degree == entity.DegreeGreen {
-		nextSummary.FirstBrokenRequestID, nextSummary.BrokenSinceMs = checkpoint.RequestID, nextSummary.ChangedAtMs
+	if !summaryMissing && currentSummary.RequestID == log.RequestID && currentSummary.Degree == log.Degree {
+		return nextCheckpoint, updateBrokenProjectIndex(ctx, store, project)
 	}
+	nextSummary := projectSummaryFromLog(currentSummary, log)
 	if summaryMissing {
 		err = summaries.Create(ctx, nextSummary)
 	} else {
@@ -115,11 +112,56 @@ func (c *Controller) updateProjectState(ctx context.Context, store storage.Stora
 	if err != nil {
 		return nextCheckpoint, fmt.Errorf("update project summary: %w", err)
 	}
-	recordProjectTransition(ctx, c.scope, currentSummary, nextSummary, stateSource)
+	recordProjectTransition(ctx, c.scope, currentSummary, nextSummary, log.StateSource)
 	return nextCheckpoint, updateBrokenProjectIndex(ctx, store, project)
 }
 
-func recordProjectTransition(ctx context.Context, scope tally.Scope, before, after entity.ProjectSummary, stateSource string) {
+func newProjectLog(current entity.ProjectSummary, requestID, project string, degree float64, source entity.ProjectStateSource, nowMs int64) entity.ProjectLog {
+	log := entity.ProjectLog{Project: project, RequestID: requestID, Degree: degree, TimestampMs: nowMs,
+		StateSource: source, FirstBrokenRequestID: current.FirstBrokenRequestID, BrokenSinceMs: current.BrokenSinceMs}
+	if degree != entity.DegreeGreen && (current.Version == 0 || current.Degree == entity.DegreeGreen) {
+		log.FirstBrokenRequestID, log.BrokenSinceMs = requestID, nowMs
+	}
+	return log
+}
+
+func retainProjectLog(ctx context.Context, logs storage.ProjectLogStore, log entity.ProjectLog) (entity.ProjectLog, error) {
+	if err := log.Validate(); err != nil {
+		return entity.ProjectLog{}, err
+	}
+	if err := logs.Create(ctx, log); err != nil {
+		if !errors.Is(err, storage.ErrAlreadyExists) {
+			return entity.ProjectLog{}, fmt.Errorf("retain project observation: %w", err)
+		}
+		retained, err := logs.Get(ctx, log.Project, log.RequestID)
+		if err != nil {
+			return entity.ProjectLog{}, fmt.Errorf("read retained project observation: %w", err)
+		}
+		if retained.Project != log.Project || retained.RequestID != log.RequestID {
+			return entity.ProjectLog{}, fmt.Errorf("retained project observation has a different identity")
+		}
+		if err := retained.Validate(); err != nil {
+			return entity.ProjectLog{}, err
+		}
+		return retained, nil
+	}
+	return log, nil
+}
+
+func projectSummaryFromLog(current entity.ProjectSummary, log entity.ProjectLog) entity.ProjectSummary {
+	next := entity.ProjectSummary{Project: log.Project, RequestID: log.RequestID, Degree: log.Degree,
+		ChangedAtMs: current.ChangedAtMs, FirstBrokenRequestID: log.FirstBrokenRequestID,
+		BrokenSinceMs: log.BrokenSinceMs, Version: current.Version + 1}
+	if current.Version == 0 || current.Degree != log.Degree {
+		next.ChangedAtMs = log.TimestampMs
+	}
+	if log.Degree == entity.DegreeGreen {
+		next.FirstBrokenRequestID, next.BrokenSinceMs = "", 0
+	}
+	return next
+}
+
+func recordProjectTransition(ctx context.Context, scope tally.Scope, before, after entity.ProjectSummary, stateSource entity.ProjectStateSource) {
 	wasBroken := before.Version != 0 && before.Degree != entity.DegreeGreen
 	isBroken := after.Degree != entity.DegreeGreen
 	if wasBroken == isBroken {
@@ -130,7 +172,7 @@ func recordProjectTransition(ctx context.Context, scope tally.Scope, before, aft
 		metrics.NamedCounter(scope, "project_lifecycle", "broke", 1, tags...)
 		return
 	}
-	metrics.NamedCounter(scope, "project_lifecycle", "recovered", 1, metrics.TagsFromContext(ctx, metrics.NewTag("reason", stateSource))...)
+	metrics.NamedCounter(scope, "project_lifecycle", "recovered", 1, metrics.TagsFromContext(ctx, metrics.NewTag("reason", string(stateSource)))...)
 	elapsed := max(time.UnixMilli(after.ChangedAtMs).Sub(time.UnixMilli(before.BrokenSinceMs)), 0)
 	metrics.NamedHistogram(scope, "project_lifecycle", "time_to_recovery", _projectRecoveryBuckets, tags...).RecordDuration(elapsed)
 }

@@ -28,6 +28,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "dlq_test.go",
+        "project_history_test.go",
         "project_state_test.go",
         "projecttrack_test.go",
     ],

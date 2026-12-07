@@ -188,26 +188,56 @@ func (c *DLQController) reconcileCursorProject(ctx context.Context, store storag
 		if err := currentSummary.Validate(); err != nil {
 			return checkpoint, err
 		}
-	} else {
-		fact, err := store.GetValidationFactStore().Get(ctx, recoveryRequest.URI, checkpoint.CursorProject)
-		if err != nil && !errors.Is(err, storage.ErrNotFound) {
-			return checkpoint, fmt.Errorf("read recovery project fact: %w", err)
+		order, err := id.Compare(recoveryRequest.ID, currentSummary.RequestID)
+		if err != nil {
+			return checkpoint, err
 		}
-		if err == nil && fact.Project == checkpoint.CursorProject {
+		if order < 0 {
+			return checkpoint, fmt.Errorf("recovery summary has a newer request: %w", storage.ErrVersionMismatch)
+		}
+	}
+	if currentSummary.Version == math.MaxInt32 {
+		return checkpoint, fmt.Errorf("project summary version exhausted")
+	}
+	logs := store.GetProjectLogStore()
+	observation, err := logs.Get(ctx, checkpoint.CursorProject, recoveryRequest.ID)
+	observationMissing := errors.Is(err, storage.ErrNotFound)
+	if err != nil && !observationMissing {
+		return checkpoint, fmt.Errorf("read recovery project observation: %w", err)
+	}
+	if !observationMissing {
+		if observation.Project != checkpoint.CursorProject || observation.RequestID != recoveryRequest.ID {
+			return checkpoint, fmt.Errorf("recovery project observation has a different identity")
+		}
+		if err := observation.Validate(); err != nil {
+			return checkpoint, err
+		}
+	} else {
+		fact, factErr := store.GetValidationFactStore().Get(ctx, recoveryRequest.URI, checkpoint.CursorProject)
+		if factErr != nil && !errors.Is(factErr, storage.ErrNotFound) {
+			return checkpoint, fmt.Errorf("read recovery project fact: %w", factErr)
+		}
+		hasExactProjectFact := factErr == nil && fact.Project == checkpoint.CursorProject
+		degree, stateSource := currentSummary.Degree, entity.ProjectStateSourceFact
+		switch {
+		case hasExactProjectFact:
 			if err := validateProjectFact(recoveryRequest, fact); err != nil {
 				return checkpoint, err
 			}
-
-			currentSummary = entity.ProjectSummary{
-				Project:     fact.Project,
-				Degree:      fact.Degree,
-				RequestID:   recoveryRequest.ID,
-				ChangedAtMs: c.nowMs(),
-				Version:     1,
+			degree = fact.Degree
+			if recoveryRequest.State == entity.RequestStateSucceeded && degree != entity.DegreeGreen {
+				degree, stateSource = entity.DegreeGreen, entity.ProjectStateSourceRepositoryGreen
 			}
-			if !fact.IsGreen() {
-				currentSummary.FirstBrokenRequestID, currentSummary.BrokenSinceMs = recoveryRequest.ID, currentSummary.ChangedAtMs
-			}
+		case summaryMissing:
+		case recoveryRequest.State == entity.RequestStateSucceeded:
+			degree, stateSource = entity.DegreeGreen, entity.ProjectStateSourceRepositoryGreen
+		case recoveryRequest.BuildStrategy == entity.BuildStrategyIncrementalSinceGreen:
+			degree, stateSource = entity.DegreeGreen, entity.ProjectStateSourceBaselineUnchanged
+		case currentSummary.RequestID != recoveryRequest.ID:
+			return checkpoint, fmt.Errorf("missing recovery project fact: %w", storage.ErrNotFound)
+		}
+		if !summaryMissing || hasExactProjectFact {
+			observation = newProjectLog(currentSummary, recoveryRequest.ID, checkpoint.CursorProject, degree, stateSource, c.nowMs())
 		}
 	}
 
@@ -215,23 +245,26 @@ func (c *DLQController) reconcileCursorProject(ctx context.Context, store storag
 	if err != nil {
 		return checkpoint, err
 	}
-	if summaryMissing && currentSummary.Version != 0 {
-		err = summaries.Create(ctx, currentSummary)
-		if errors.Is(err, storage.ErrAlreadyExists) {
-			err = storage.ErrVersionMismatch
+	if observation.Project != "" {
+		if observationMissing {
+			observation, err = retainProjectLog(ctx, logs, observation)
+			if err != nil {
+				return checkpoint, err
+			}
 		}
-		if err == nil {
-			recordProjectTransition(ctx, c.scope, entity.ProjectSummary{}, currentSummary, "project_fact")
+		next := projectSummaryFromLog(currentSummary, observation)
+		if summaryMissing {
+			err = summaries.Create(ctx, next)
+			if errors.Is(err, storage.ErrAlreadyExists) {
+				err = storage.ErrVersionMismatch
+			}
+		} else {
+			err = summaries.Update(ctx, next, currentSummary.Version, next.Version)
 		}
-	} else if !summaryMissing {
-		if currentSummary.Version == math.MaxInt32 {
-			return checkpoint, fmt.Errorf("project summary version exhausted")
+		if err != nil {
+			return checkpoint, fmt.Errorf("fence project recovery cursor: %w", err)
 		}
-
-		err = summaries.Update(ctx, currentSummary, currentSummary.Version, currentSummary.Version+1)
-	}
-	if err != nil {
-		return checkpoint, fmt.Errorf("fence project recovery cursor: %w", err)
+		recordProjectTransition(ctx, c.scope, currentSummary, next, observation.StateSource)
 	}
 	return checkpoint, updateBrokenProjectIndex(ctx, store, checkpoint.CursorProject)
 }
