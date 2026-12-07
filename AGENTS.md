@@ -371,6 +371,12 @@ CI runs on every PR and enforces all checks via a `required-checks` gate. **Befo
 
 New CI work is a job in `.github/workflows/ci.yml` that runs alongside the existing e2e and integration jobs, not a separate workflow or a nightly schedule. A test that needs a credential reads a repository secret plus a repository variable naming its target, so any contributor or fork can point it at their own resources. Do not use a GitHub environment, which records deployments, and do not hard-code a repository. Such a test skips only when the repository has not opted in, and fails when it has opted in but the credential is missing, so a deleted or expired secret cannot leave CI silently green.
 
+### Web UI Review Evidence
+
+Every PR that changes web UI appearance or behavior, including shared components and host UI, requires labeled **Before** and **After** screenshots in its description's Summary or Test Plan before owner review or Ready for review. Capture the actual rendered UI at the baseline and proposed head with comparable fixture data, viewport, theme, and interaction steps. Identify both revisions and the reproduction steps; for behavioral changes, show the affected state after the same interaction, not just the page at rest.
+
+Use public-safe fixtures and stable, reviewer-accessible image attachments or links that survive local checkout cleanup. Mockups, generated images, code screenshots, and local or temporary URLs do not qualify. If captures are unavailable, report the blocker and keep the PR in Draft. Screenshots complement tests and do not waive review, approval, or CI. Backend-only and tooling changes that do not alter the UI are outside this requirement.
+
 ### Commit Style
 
 1. Use conventional commits specification
