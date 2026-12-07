@@ -22,6 +22,15 @@ describe("WebPaths", () => {
     );
   });
 
+  it("canonicalizes repeated status predicates and omits a cursor for a fresh view", () => {
+    const paths = new WebPaths({ basePath: "/sq" });
+    expect(paths.requests("demo queue", { statuses: ["landed", "error", "landed", "cancelled"] }))
+      .toBe("/sq/queue/demo%20queue?status=cancelled&status=error&status=landed");
+    expect(paths.requests("demo queue", { statuses: [] })).toBe("/sq/queue/demo%20queue");
+    expect(paths.requests("demo queue", { statuses: ["waiting_for_owner"], pageToken: "opaque+/=" }))
+      .toBe("/sq/queue/demo%20queue?status=waiting_for_owner&page=opaque%2B%2F%3D");
+  });
+
   it("URL-escapes reserved characters without interpreting the sqid", () => {
     const paths = new WebPaths();
 

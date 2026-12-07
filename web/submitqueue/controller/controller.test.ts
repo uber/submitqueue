@@ -8,7 +8,9 @@ import { grpcStatusErrorCode } from "../extension/gateway/grpcstatus/index.js";
 import { webErrorForGatewayCode } from "./error.js";
 
 const classifyGatewayError = (error: unknown) => webErrorForGatewayCode(grpcStatusErrorCode(error));
-import { loadRequestList } from "./queue.js";
+import { loadQueuePage, loadRequestList } from "./queue.js";
+import { WebPaths } from "../core/paths.js";
+import { requestStatusPresets } from "../core/status.js";
 import { loadRequestDetail, requestDetailIsComplete, requestDetailRefreshState } from "./request.js";
 
 const FAILURE_MESSAGE = "SubmitQueue gateway call failed";
@@ -46,6 +48,23 @@ describe("queue discovery mapping", () => {
 
 describe("server presentation mapping", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it.each(requestStatusPresets)("loads the $label predicate and preserves incomplete empty-page continuation", async ({ statuses }) => {
+    const gateway = createFakeGatewayReader({ requests: [], nextPageToken: "continue" });
+    const list = vi.spyOn(gateway, "list");
+    const paths = new WebPaths({ basePath: "/sq" });
+    const result = await loadQueuePage({
+      gateway, paths, now: () => 1_700_000_000_000, gatewayOptions: {},
+      catalog: { ok: true, data: [{ name: "demo-queue", description: "" }] },
+    }, "demo-queue", { status: [...statuses] });
+    expect(result).toMatchObject({
+      kind: "render", model: {
+        statuses, result: { ok: true, data: { requests: [], nextHref: paths.requests("demo-queue", { statuses, pageToken: "continue" }) } },
+      },
+    });
+    expect(list).toHaveBeenCalledOnce();
+    expect(list.mock.calls[0]![0].statuses).toEqual(statuses.length ? statuses : undefined);
+  });
 
   it.each([false, true])("maps change submissions with optional host pagination (paged: %s)", async paged => {
     const request = gatewayRequestFixture();

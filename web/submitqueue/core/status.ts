@@ -25,6 +25,9 @@ const UNKNOWN_STATUS: StatusDisplay = {
 
 export const knownRequestStatuses = Object.freeze(Object.keys(STATUS_DISPLAY));
 
+/** The gateway hides internal accepting receipts from public reads. */
+export const filterableRequestStatuses = Object.freeze(knownRequestStatuses.filter(status => status !== "accepting"));
+
 export function statusDisplay(status: string): StatusDisplay {
   const known = STATUS_DISPLAY[status];
   if (known !== undefined) {
@@ -46,4 +49,22 @@ export function statusDisplay(status: string): StatusDisplay {
 
 export function isTerminalStatus(status: string): boolean {
   return statusDisplay(status).terminal;
+}
+
+/** Status predicates in canonical URL order; an empty predicate includes unknown future statuses. */
+export const requestStatusPresets = [
+  { label: "Active", statuses: filterableRequestStatuses.filter(status => !isTerminalStatus(status)).sort() },
+  { label: "Completed", statuses: filterableRequestStatuses.filter(isTerminalStatus).sort() },
+  { label: "All", statuses: [] },
+] as const;
+
+export function canonicalRequestStatuses(statuses: readonly string[]): string[] {
+  return [...new Set(statuses)].sort();
+}
+
+/** The matching named view, or null for a custom status selection. */
+export function selectedRequestStatusPreset(statuses: readonly string[]): string | null {
+  const selected = new Set(statuses);
+  return requestStatusPresets.find(preset =>
+    preset.statuses.length === selected.size && preset.statuses.every(status => selected.has(status)))?.label ?? null;
 }

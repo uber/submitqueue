@@ -176,9 +176,32 @@ test("shows newest requests and an accessible readable detail history", async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1280, height: 720 });
 
+  const views = page.getByRole("navigation", { name: "Request views" });
+  await expect(views.getByRole("link", { name: "All", exact: true })).toHaveAttribute("aria-current", "page");
+  const completed = views.getByRole("link", { name: "Completed", exact: true });
+  await completed.focus();
+  await completed.press("Enter");
+  await expect(page).toHaveURL(url => url.search === "?status=cancelled&status=error&status=landed");
+  await expect(requestLinks).toHaveCount(3);
+  await page.reload();
+  await expect(completed).toHaveAttribute("aria-current", "page");
+  await views.getByRole("link", { name: "Active", exact: true }).click();
+  await expect(page).toHaveURL(url => url.searchParams.getAll("status").includes("cancelling") && !url.searchParams.getAll("status").includes("landed"));
+  await expect(requestLinks).toHaveCount(0);
+  await expect(page.getByText("No requests on this queue have the selected statuses.")).toBeVisible();
+  await expect(views.getByRole("link", { name: "Active", exact: true })).toHaveAttribute("aria-current", "page");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.goBack();
+  await expect(completed).toHaveAttribute("aria-current", "page");
+  await expect(requestLinks).toHaveCount(3);
+  await views.getByRole("link", { name: "All", exact: true }).click();
+  await expect(page).toHaveURL(url => url.search === "");
+  await expect(requestLinks).toHaveCount(3);
+
   await page.getByRole("combobox", { name: "Filter requests by status" }).click();
   await page.getByRole("option", { name: "Landed", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/queue/${queue}\\?status=landed$`));
+  await expect(views.locator('a[aria-current="page"]')).toHaveCount(0);
   await page.goto(`/queue/${queue}`);
 
   await requestLinks.nth(0).click();

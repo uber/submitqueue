@@ -1,4 +1,5 @@
 import { encodePathSegment } from "@submitqueue/web-platform/path-segment";
+import { canonicalRequestStatuses } from "./status.js";
 
 export interface RequestsPathOptions {
   pageToken?: string | null;
@@ -31,7 +32,7 @@ export class WebPaths {
 
   requests(queue: string, options: RequestsPathOptions = {}): string {
     const parameters = new URLSearchParams();
-    for (const status of options.statuses ?? []) {
+    for (const status of canonicalRequestStatuses(options.statuses ?? [])) {
       parameters.append("status", status);
     }
     if (options.pageToken) {

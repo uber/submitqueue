@@ -3,6 +3,7 @@ import type { LoadResult } from "../entity/index.js";
 import type { QueueRequestsModel, RequestListModel, RequestSummaryModel } from "../entity/index.js";
 import type { GatewayReader } from "../extension/gateway/index.js";
 import { allReceiptsWindow, REQUEST_PAGE_SIZE, type RequestPageStart } from "../core/window.js";
+import { canonicalRequestStatuses } from "../core/status.js";
 import { INTERNAL_ERROR, INVALID_INPUT } from "./error.js";
 import { callGateway, type GatewayLoadOptions } from "./gateway-call.js";
 import { mapRequestSummary, mapResponseWindow } from "./mapping.js";
@@ -85,7 +86,7 @@ export async function loadQueuePage(
   search: WebSearchParams,
 ): Promise<SubmitQueueWebResult> {
   const requested = search.status === undefined ? [] : typeof search.status === "string" ? [search.status] : search.status;
-  const statuses = [...new Set(requested)].sort();
+  const statuses = canonicalRequestStatuses(requested);
   const latestHref = deps.paths.requests(queue, { statuses });
   if (statuses.includes("") || search.from !== undefined || search.to !== undefined ||
     (search.page !== undefined && (typeof search.page !== "string" || search.page === ""))) {
