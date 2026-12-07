@@ -26,8 +26,9 @@
 // Where the credential is expected — SQ_GITHUB_TEST_REQUIRED=true, which CI sets
 // on every run that can read its secrets — a missing one fails the test instead,
 // so a deleted secret cannot quietly turn these suites into skips. A token GitHub
-// rejects (expired or revoked) always fails. Fixtures are named under sq-it/<run id>/ and closed and deleted when the test
-// ends; what a test merges stays on the repository's default branch.
+// rejects (expired or revoked) always fails. Each fixture merges into its own
+// target branch under sq-it/<run id>/; its pull requests and branches are removed
+// when the test ends, without changing the repository's default branch.
 package githubtestrepo
 
 import (
@@ -134,8 +135,10 @@ func New(t testing.TB) *TestRepo {
 		DefaultBranch string `json:"default_branch"`
 	}
 	r.call(http.MethodGet, r.path(""), nil, &repoInfo)
-	r.trunk = repoInfo.DefaultBranch
 	t.Cleanup(r.cleanup)
+	r.trunk = fmt.Sprintf("sq-it/%s/target", r.runID)
+	r.createBranchAt(r.trunk, r.branchSHA(repoInfo.DefaultBranch))
+	r.branches = append(r.branches, r.trunk)
 	return r
 }
 
@@ -151,7 +154,7 @@ func (r *TestRepo) Owner() string { return r.owner }
 // Repo is the test repository's name.
 func (r *TestRepo) Repo() string { return r.repo }
 
-// Trunk is the test repository's default branch.
+// Trunk is this fixture's isolated merge-target branch.
 func (r *TestRepo) Trunk() string { return r.trunk }
 
 // RunID uniquely names this test run's fixtures.
