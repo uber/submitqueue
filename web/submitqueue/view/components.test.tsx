@@ -145,14 +145,13 @@ describe("request components", () => {
     expect(push).toHaveBeenCalledWith("/queue/demo-queue?status=cancelling&status=waiting_for_owner");
   });
 
-  it("links change URIs to their change page by canonical label without exposing fake file hints", () => {
+  it("keeps a commit-only Git URI verbatim and escapes its query inside the commit route", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
     const raw = `git://git.example.com/demo/refs%2Fheads%2Fmain/${sha}?sq-files=demo%2Ffile.txt`;
-    const clean = raw.split("?")[0]!;
     render(<RequestList queue="demo-queue" requests={[{ ...request, changeUris: [raw] }]} basePath="/sq" />);
-    expect(screen.getByRole("link", { name: clean }).getAttribute("href"))
-      .toBe("/sq/queue/demo-queue/change/git/git.example.com/demo/refs%2Fheads%2Fmain");
-    expect(screen.queryByText(/sq-files=/)).toBeNull();
+    expect(screen.getByRole("link", { name: raw }).getAttribute("href"))
+      .toBe(`/sq/queue/demo-queue/change/git/git.example.com/demo/refs%2Fheads%2Fmain/${sha}%3Fsq-files%3Ddemo%252Ffile.txt`);
+    expect(screen.getByRole("link", { name: raw }).textContent).toBe(raw);
   });
 
   it("retains the last successful list on a transient failure, but not a permanent failure", () => {
@@ -447,6 +446,7 @@ describe("request components", () => {
     fireEvent.click(screen.getByRole("option", { name: version }));
     expect(push).toHaveBeenCalledWith(`/logical/${version}`);
     expect(screen.getByRole("link", { name: version }).getAttribute("href")).toBe(`/logical/${version}`);
+    expect(screen.getByRole("link", { name: version }).textContent).toBe(version);
   });
 
   it.each([
@@ -467,6 +467,23 @@ describe("request components", () => {
     } else {
       expect(screen.queryByRole("link", { name: "Continue history scan" })).toBeNull();
       expect(screen.getByRole("link", { name: "Latest history" }).getAttribute("href")).toBe(pagination.latestHref);
+    }
+  });
+
+  it.each([true, false])("shows partial indexed coverage without implying a complete queue scan (empty: %s)", empty => {
+    render(<ChangeSubmissions model={{
+      queue: "demo-queue", provider: "GitHub", host: "github.com",
+      repository: "uber/submitqueue", review: "PR #123", pinnedVersion: null,
+      window: null, indexedOnly: true,
+      submissions: empty ? [] : [{ request, version: "recorded-version", versionHref: "/version" }],
+      pagination: { nextHref: "/change?page=index-page", latestHref: null },
+    }} />);
+    expect(screen.getByRole("status").textContent).toContain("Older unindexed submissions may be missing");
+    expect(screen.queryByText(/Showing matches from this page of queue requests/u)).toBeNull();
+    expect(screen.queryByText("Retained submissions for this exact version")).toBeNull();
+    expect(screen.getByRole("link", { name: "Older indexed submissions" }).getAttribute("href")).toBe("/change?page=index-page");
+    if (empty) {
+      expect(screen.getByText("No indexed submissions were found on this page.")).toBeTruthy();
     }
   });
 

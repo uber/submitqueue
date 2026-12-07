@@ -170,6 +170,7 @@ py_test(
         ":node_modules/@submitqueue/api",
         "package.json",
         "playwright.config.ts",
+        "fixture/logical-history.sql",
         "//web/api:lib",
         "//web/api:lib_types",
         "//web/service/submitqueue:image_load",

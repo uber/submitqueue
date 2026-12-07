@@ -96,3 +96,112 @@ describe("bounded change history reader", () => {
     await expect(readChangeSubmissions(client, "demo-queue", reference, start)).rejects.toBeInstanceOf(Error);
   });
 });
+
+
+describe("indexed logical change history", () => {
+  const logical = parseChangePath(["github", "github.com", "uber", "submitqueue", "pull", "123"])!;
+  const indexedRequest = (sqid: string) => ({ ...request(sqid), queue: "demo-queue" });
+
+  it("finds retained older submissions without scanning unrelated receipts", async () => {
+    const list = vi.fn();
+    const listReviewRequests = vi.fn().mockResolvedValue({
+      requests: [{ ...indexedRequest("recent"), receivedAtMs: 150n }, { ...indexedRequest("older"), receivedAtMs: 1n }],
+      nextPageToken: "", indexedOnly: true,
+    });
+    const result = await readChangeSubmissions({ list, listReviewRequests } as unknown as SubmitQueueGateway, "demo-queue", logical, start);
+    expect(result.submissions.map(value => value.request.sqid)).toEqual(["recent", "older"]);
+    expect(result.window).toBeNull();
+    expect(result.indexedOnly).toBe(true);
+    expect(result.nextPageToken).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+    expect(listReviewRequests).toHaveBeenCalledExactlyOnceWith({
+      queue: "demo-queue", reviewUri: "github://github.com/uber/submitqueue/pull/123", changeUri: "", pageSize: 50, pageToken: "",
+    });
+  });
+
+  it("uses the same scoped method for continuation without receipt-window bounds", async () => {
+    const listReviewRequests = vi.fn().mockResolvedValue({ requests: [], nextPageToken: "", indexedOnly: true });
+    const result = await readChangeSubmissions({ listReviewRequests } as unknown as SubmitQueueGateway, "demo-queue", logical, { pageToken: "opaque-index-page" });
+    expect(result.submissions).toEqual([]);
+    expect(result.indexedOnly).toBe(true);
+    expect(listReviewRequests).toHaveBeenCalledExactlyOnceWith({
+      queue: "demo-queue", reviewUri: "github://github.com/uber/submitqueue/pull/123", changeUri: "", pageSize: 50, pageToken: "opaque-index-page",
+    });
+  });
+
+  it("uses the original Git Change URI as its review key and exact filter", async () => {
+    const gitUri = "git://git.example.com/demo/refs%2Fheads%2Fweb-demo%252Fpercent/" + "a".repeat(40) + "?sq-files=example.go";
+    const listReviewRequests = vi.fn().mockResolvedValue({ requests: [{ sqid: "42", queue: "demo-queue", changeUris: [gitUri] }], nextPageToken: "", indexedOnly: true });
+    const getRequestSummaryByChangeURI = vi.fn();
+    const result = await readChangeSubmissions({ listReviewRequests, getRequestSummaryByChangeURI } as unknown as SubmitQueueGateway, "demo-queue", parseChangeUri(gitUri)!, start);
+    expect(result.submissions[0]?.request.sqid).toBe("42");
+    expect(listReviewRequests).toHaveBeenCalledWith(expect.objectContaining({ reviewUri: gitUri, changeUri: gitUri }));
+    expect(getRequestSummaryByChangeURI).not.toHaveBeenCalled();
+  });
+
+  it("never groups another commit or raw decoration in the legacy Git fallback", async () => {
+    const prefix = "git://git.example.com/demo/refs%2Fheads%2Fweb-demo%252Fpercent/";
+    const raw = prefix + "a".repeat(40) + "?sq-files=demo%2Ffile.go";
+    const list = vi.fn().mockResolvedValue(listPage([
+      { sqid: "right", changeUris: [raw] },
+      { sqid: "other-commit", changeUris: [prefix + "b".repeat(40) + "?sq-files=demo%2Ffile.go"] },
+      { sqid: "undecorated", changeUris: [prefix + "a".repeat(40)] },
+      { sqid: "other-ref", changeUris: [raw.replace("%252F", "%2F")] },
+    ], ""));
+    const result = await readChangeSubmissions({ list } as unknown as SubmitQueueGateway, "demo-queue", parseChangeUri(raw)!, start);
+    expect(result.submissions.map(item => item.request.sqid)).toEqual(["right"]);
+  });
+
+  it("rejects an indexed row for another Git commit instead of presenting ref-wide history", async () => {
+    const prefix = "git://git.example.com/demo/refs%2Fheads%2Fmain/";
+    const listReviewRequests = vi.fn().mockResolvedValue({ requests: [{ sqid: "wrong", queue: "demo-queue", changeUris: [prefix + "b".repeat(40)] }], nextPageToken: "", indexedOnly: true });
+    await expect(readChangeSubmissions({ listReviewRequests } as unknown as SubmitQueueGateway, "demo-queue", parseChangeUri(prefix + "a".repeat(40))!, start)).rejects.toThrow("does not match");
+  });
+
+  it("keeps the existing exact GitHub pin lookup even when the index is available", async () => {
+    const listReviewRequests = vi.fn();
+    const getRequestSummaryByChangeURI = vi.fn().mockResolvedValue({ requests: [request("42")] });
+    const result = await readChangeSubmissions({ listReviewRequests, getRequestSummaryByChangeURI } as unknown as SubmitQueueGateway, "demo-queue", parseChangeUri(uri)!, start);
+    expect(result.window).toBeNull();
+    expect(result.indexedOnly).toBeUndefined();
+    expect(listReviewRequests).not.toHaveBeenCalled();
+    expect(getRequestSummaryByChangeURI).toHaveBeenCalledWith({ queue: "demo-queue", changeUri: uri });
+  });
+
+  it("falls back only for an explicitly unsupported endpoint", async () => {
+    const listReviewRequests = vi.fn().mockRejectedValue({ code: 12 });
+    const list = vi.fn().mockResolvedValue(listPage([request("42")], ""));
+    const result = await readChangeSubmissions({ listReviewRequests, list } as unknown as SubmitQueueGateway, "demo-queue", logical, start);
+    expect(result.window).toEqual(start.window);
+    expect(result.indexedOnly).toBeUndefined();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles an older transport that throws unsupported synchronously", async () => {
+    const listReviewRequests = vi.fn(() => { throw Object.assign(new Error("unsupported"), { code: 12 }); });
+    const list = vi.fn().mockResolvedValue(listPage([request("42")], ""));
+    const result = await readChangeSubmissions({ listReviewRequests, list } as unknown as SubmitQueueGateway, "demo-queue", logical, start);
+    expect(result.submissions[0]?.request.sqid).toBe("42");
+    expect(result.window).toEqual(start.window);
+  });
+
+  it.each([14, 7, 3])("does not hide an outage, forbidden or invalid index read (code %s) behind a queue scan", async code => {
+    const failure = { code };
+    const listReviewRequests = vi.fn().mockRejectedValue(failure);
+    const list = vi.fn();
+    await expect(readChangeSubmissions({ listReviewRequests, list } as unknown as SubmitQueueGateway, "demo-queue", logical, start)).rejects.toBe(failure);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    undefined,
+    { requests: [], nextPageToken: "", indexedOnly: false },
+    { requests: [{ ...indexedRequest("42"), queue: "other" }], nextPageToken: "", indexedOnly: true },
+    { requests: [{ ...indexedRequest("42"), changeUris: ["phab://review.example.com/D1/2"] }], nextPageToken: "", indexedOnly: true },
+    { requests: [], nextPageToken: "same-page", indexedOnly: true },
+  ])("rejects invalid coverage, foreign rows and repeated cursors", async (response) => {
+    const list = vi.fn();
+    await expect(readChangeSubmissions({ list, listReviewRequests: vi.fn().mockResolvedValue(response) } as unknown as SubmitQueueGateway, "demo-queue", logical, { pageToken: "same-page" })).rejects.toBeInstanceOf(Error);
+    expect(list).not.toHaveBeenCalled();
+  });
+});

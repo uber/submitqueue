@@ -412,41 +412,73 @@ test("shows newest requests and an accessible readable detail history", async ({
   await page.goto(`/queue/${queue}?from=1&to=2`);
   await expect(page.getByRole("heading", { name: queue, exact: true })).toBeVisible();
   expect(new URL(page.url()).search).toBe("");
-  const gitUri = "git://git.example.com/demo/refs%2Fheads%2Fweb-demo/3333333333333333333333333333333333333333";
-  const gitRequest = await submitRequest(`${gitUri}?sq-files=demo%2F00%2Ffile.txt`);
+  const gitUri = "git://git.example.com/demo/refs%2Fheads%2Fweb-demo%252Fpercent/3333333333333333333333333333333333333333?sq-files=demo%2F00%2Ffile.txt";
+  const gitRequest = await submitRequest(gitUri);
+  const otherCommit = await submitRequest(gitUri.replace("3333333333333333333333333333333333333333", "4444444444444444444444444444444444444444"));
   await page.reload();
   await expect(page.getByRole("link", { name: gitRequest, exact: true })).toBeVisible();
   const changeLink = page.getByRole("link", { name: gitUri, exact: true });
-  await expect(changeLink).toBeVisible();
-  await expect(changeLink).toHaveAttribute("href", `/queue/${queue}/change/git/git.example.com/demo/refs%2Fheads%2Fweb-demo`);
-  await expect(page.getByText(/sq-files=/)).toHaveCount(0);
+  const gitPath = `/queue/${queue}/change/git/git.example.com/demo/refs%2Fheads%2Fweb-demo%252Fpercent/3333333333333333333333333333333333333333%3Fsq-files%3Ddemo%252F00%252Ffile.txt`;
+  await expect(changeLink).toHaveAttribute("href", gitPath);
   await page.screenshot({ path: test.info().outputPath("queue-live.png"), fullPage: true });
   await changeLink.click();
-  await expect(page.getByRole("heading", { name: "refs/heads/web-demo", exact: true })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Change submissions" }).locator("tbody tr")).toHaveCount(1);
+  const gitSubmissionTable = page.getByRole("table", { name: "Change submissions" });
+  await expect(page.getByRole("heading", { name: "refs/heads/web-demo%2Fpercent", exact: true })).toBeVisible();
+  await expect(gitSubmissionTable.locator("tbody tr")).toHaveCount(1);
+  await expect(gitSubmissionTable.getByRole("link", { name: gitRequest, exact: true })).toBeVisible();
+  await expect(gitSubmissionTable.getByRole("link", { name: otherCommit, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: /Filter submissions by version/ })).toHaveCount(0);
+  expect(new URL(page.url()).pathname).toBe(gitPath);
   expect(new URL(page.url()).search).toBe("");
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.screenshot({ path: test.info().outputPath("git-change.png"), fullPage: true });
-  const logicalChangeUrl = page.url();
+  const copiedCommitUrl = page.url();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "refs/heads/web-demo", exact: true })).toBeVisible();
-  await page.getByRole("combobox", { name: /Filter submissions by version/ }).click();
-  await page.getByRole("option", { name: "3333333333333333333333333333333333333333", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "refs/heads/web-demo", exact: true })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Change submissions" }).locator("tbody tr")).toHaveCount(1);
-  await page.goto(logicalChangeUrl);
-  await expect(page.getByRole("heading", { name: "refs/heads/web-demo", exact: true })).toBeVisible();
+  await expect(gitSubmissionTable.getByRole("link", { name: gitRequest, exact: true })).toBeVisible();
+  await page.goto(`/queue/${queue}`);
+  await page.goto(copiedCommitUrl);
+  await expect(gitSubmissionTable.locator("tbody tr")).toHaveCount(1);
+  await expect(gitSubmissionTable.getByRole("link", { name: gitRequest, exact: true })).toBeVisible();
+  await expect(gitSubmissionTable.getByRole("link", { name: otherCommit, exact: true })).toHaveCount(0);
+  expect(new URL(page.url()).pathname).toBe(gitPath);
+});
+
+test("finds indexed retained submissions older than the legacy receipt window", async ({ page }) => {
+  const changePath = "/queue/test-queue/change/github/github.example.com/example/history/pull/124";
+  await page.goto(changePath);
+  const table = page.getByRole("table", { name: "Change submissions" });
+  await expect(table.getByRole("link", { name: "990002", exact: true })).toBeVisible();
+  await expect(table.getByRole("link", { name: "990001", exact: true })).toBeVisible();
+  await expect(page.getByText(/Older unindexed submissions may be missing/u)).toBeVisible();
+  await expect(page.getByText(/Receipt window:/u)).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe("");
+  await page.reload();
+  await expect(table.getByRole("link", { name: "990001", exact: true })).toBeVisible();
+  await page.getByRole("combobox", { name: /Filter submissions by version/u }).click();
+  await page.getByRole("option", { name: "a".repeat(40), exact: true }).click();
+  await expect(page.getByText("Retained submissions for this exact version")).toBeVisible();
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await expect(table.getByRole("link", { name: "990001", exact: true })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(changePath);
+  await expect(table.getByRole("link", { name: "990001", exact: true })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
 test("preserves literal percent escapes in Git refs when opening change history", async ({ page }) => {
-  const uri = "git://git.example.com/demo/refs%2Fheads%2Fweb-demo%252Fpercent/4444444444444444444444444444444444444444";
-  const sqid = await submitRequest(`${uri}?sq-files=demo%2F00%2Fpercent.txt`);
+  const uri = "git://git.example.com/demo/refs%2Fheads%2Fweb-demo%252Fpercent/4444444444444444444444444444444444444444?sq-files=demo%2F00%2Fpercent.txt";
+  const sqid = await submitRequest(uri);
   await page.goto(`/queue/${queue}`);
   await page.getByRole("link", { name: uri, exact: true }).click();
   await expect(page.getByRole("heading", { name: "refs/heads/web-demo%2Fpercent", exact: true })).toBeVisible();
   await expect(page.getByRole("table", { name: "Change submissions" }).getByRole("link", { name: sqid, exact: true })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(`/queue/${queue}/change/git/git.example.com/demo/refs%2Fheads%2Fweb-demo%252Fpercent/4444444444444444444444444444444444444444%3Fsq-files%3Ddemo%252F00%252Fpercent.txt`);
+  expect(new URL(page.url()).search).toBe("");
+  await expect(page.getByRole("combobox", { name: /Filter submissions by version/u })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("heading", { name: "refs/heads/web-demo%2Fpercent", exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Change submissions" }).getByRole("link", { name: sqid, exact: true })).toBeVisible();
 });
 
 test("finds queues and requests, retains only in-app filters, and names source-review links separately", async ({ page, context }) => {
@@ -501,9 +533,9 @@ test("finds queues and requests, retains only in-app filters, and names source-r
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
-test("paginates change history through more than 500 queue requests", async ({ page }) => {
-  const changePath = `/queue/${queue}/change/git/git.example.com/demo/refs%2Fheads%2Fpagination`;
-  const oldest = await submitRequest("git://git.example.com/demo/refs%2Fheads%2Fpagination/5555555555555555555555555555555555555555");
+test("finds indexed change history past more than 500 unrelated queue requests", async ({ page }) => {
+  const changePath = `/queue/${queue}/change/github/github.com/uber/submitqueue/pull/125`;
+  const oldest = await submitRequest("github://github.com/uber/submitqueue/pull/125/5555555555555555555555555555555555555555");
   const expectedIds = [oldest];
   for (let offset = 0; offset < 501; offset += 25) {
     const replies = await Promise.all(Array.from({ length: Math.min(25, 501 - offset) }, (_, index) => gateway.land({
@@ -515,7 +547,7 @@ test("paginates change history through more than 500 queue requests", async ({ p
   }
   const newest = (await gateway.land({
     queue,
-    change: { uris: ["git://git.example.com/demo/refs%2Fheads%2Fpagination/7777777777777777777777777777777777777777"] },
+    change: { uris: ["github://github.com/uber/submitqueue/pull/125/7777777777777777777777777777777777777777"] },
     strategy: Strategy.SQUASH_REBASE,
   })).sqid;
   expectedIds.push(newest);
@@ -535,22 +567,25 @@ test("paginates change history through more than 500 queue requests", async ({ p
     return expectedIds.every(id => ids.has(id));
   }, { timeout: 0 }).toBe(true);
 
+  await expect.poll(async () => {
+    const indexed = await gateway.listReviewRequests({
+      queue, reviewUri: "github://github.com/uber/submitqueue/pull/125", pageSize: 50,
+    });
+    return [oldest, newest].every(id => indexed.requests.some(request => request.sqid === id));
+  }, { timeout: 0 }).toBe(true);
   await page.goto(changePath);
-  await expect(page.getByRole("heading", { name: "refs/heads/pagination", exact: true })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Change submissions" }).getByRole("link", { name: newest, exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: oldest, exact: true })).toHaveCount(0);
-  await expect(page.getByText("More queue requests remain to be searched.", { exact: false })).toBeVisible();
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.getByRole("link", { name: "Continue history scan", exact: true }).click();
-  await expect(page.getByRole("table", { name: "Change submissions" }).getByRole("link", { name: oldest, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "PR #125", exact: true })).toBeVisible();
+  const indexed = page.getByRole("table", { name: "Change submissions" });
+  await expect(indexed.getByRole("link", { name: newest, exact: true })).toBeVisible();
+  await expect(indexed.getByRole("link", { name: oldest, exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Continue history scan", exact: true })).toHaveCount(0);
-  expect(new URL(page.url()).searchParams.has("page")).toBe(true);
-  await page.reload();
-  await expect(page.getByRole("link", { name: oldest, exact: true })).toBeVisible();
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.getByRole("link", { name: "Latest history", exact: true }).click();
-  await expect(page.getByRole("link", { name: newest, exact: true })).toBeVisible();
+  await expect(page.getByText(/More queue requests remain to be searched/u)).toHaveCount(0);
+  await expect(page.getByText(/Older unindexed submissions may be missing/u)).toBeVisible();
   expect(new URL(page.url()).search).toBe("");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.reload();
+  await expect(indexed.getByRole("link", { name: oldest, exact: true })).toBeVisible();
+  await expect(indexed.getByRole("link", { name: newest, exact: true })).toBeVisible();
 });
 
 test("refreshes once from the keyboard on a narrow screen without enabling polling", async ({ page }) => {
@@ -646,7 +681,7 @@ test.describe("time zone selection", () => {
     await expect(timeZones.getByRole("radio", { name: "UTC", exact: true })).toBeChecked();
     await expectTimeZone("UTC");
     await closeTimeZones();
-    const changePath = `/queue/${queue}/change/git/git.example.com/demo/refs%2Fheads%2Fpagination`;
+    const changePath = `/queue/${queue}/change/github/github.com/uber/submitqueue/pull/125`;
     for (const path of [changePath, `${changePath}/7777777777777777777777777777777777777777`]) {
       await page.goto(path);
       await expect(page.getByRole("table", { name: "Change submissions" })).toBeVisible();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { changeHref, parseChangePath, parseChangeUri, requestChangeLabels, requestChangeLinks, sourceReviewHref } from "./change";
+import { parseRoute } from "./route.js";
 import type { RequestSummaryModel } from "../entity/index.js";
 
 const sha = "0123456789abcdef0123456789abcdef01234567";
@@ -20,7 +21,7 @@ describe("readable change identity", () => {
     const logical = parseChangePath(["github", "github.com", "uber", "submitqueue", "pull", "123"]);
     expect(logical?.uri).toBeNull();
     expect(logical?.version).toBeNull();
-    expect(parseChangeUri(`github://github.com/uber/submitqueue/pull/123/${sha}`)?.logicalPath).toBe(logical?.logicalPath);
+    expect(parseChangeUri(`github://github.com/uber/submitqueue/pull/123/${sha}`)?.reviewPath).toBe(logical?.reviewPath);
   });
 
   it.each([
@@ -37,7 +38,6 @@ describe("readable change identity", () => {
   });
 
   it.each([
-    [`git://git.example.com/demo/refs%2Fheads%2Fmain/${sha}`, "?sq-files=demo%2F00%2Ffile.txt", "/queue/demo-queue/change/git/git.example.com/demo/refs%2Fheads%2Fmain"],
     [`github://github.com/uber/submitqueue/pull/123/${sha}`, "?sq-fake=build-fail&attempt=2", "/queue/demo-queue/change/github/github.com/uber/submitqueue/pull/123"],
   ])("hides URI query markers in labels/links without changing the submitted URI: %s", (clean, query, expectedHref) => {
     const raw = `${clean}${query}`;
@@ -79,4 +79,33 @@ describe("readable change identity", () => {
       expect(sourceReviewHref({ scheme: "github", host: "github.com", repository, review: "PR #1" }, ["github.com"])).toBeNull();
     },
   );
+});
+
+describe("commit-only Git review identity", () => {
+  const prefix = "git://git.example.com/demo/refs%2Fheads%2Ffeature%252Fname/";
+  it.each(["", "?", "?sq-files=demo%2F00%2Ffile.txt&attempt=2", "?sq-files=demo%252Ffile.txt"])("round-trips the exact original commit URI and raw query %s through a copied route", query => {
+    const raw = prefix + sha + query;
+    const reference = parseChangeUri(raw)!;
+    expect(reference.reviewUri).toBe(raw);
+    const href = changeHref("demo-queue", reference);
+    expect(changeHref("demo-queue", reference, true)).toBe(href);
+    const copied = new URL(href, "https://example.test");
+    expect(copied.search).toBe("");
+    const route = parseRoute(copied.pathname.split("/").slice(1));
+    expect(route?.kind).toBe("change");
+    if (route?.kind !== "change") throw new Error("Expected a change route");
+    expect(parseChangePath(route.reference)?.uri).toBe(raw);
+    expect(parseChangePath(route.reference)?.reviewUri).toBe(raw);
+    expect(parseChangePath(route.reference)?.review).toBe("refs/heads/feature%2Fname");
+    const request: RequestSummaryModel = { sqid: "42", queue: "demo-queue", changeUris: [raw], receivedAtMs: 1, updatedAtMs: null, status: "landed", lastError: null, metadata: {} };
+    expect(requestChangeLabels([request])).toEqual({});
+    expect(requestChangeLinks("demo-queue", [request])[raw]).toBe(href);
+  });
+  it("does not group another commit, decoration, or differently escaped ref", () => {
+    const original = parseChangeUri(prefix + sha)!;
+    for (const other of [prefix + "a".repeat(40), prefix + sha + "?sq-files=file.go", prefix.replace("%252F", "%2F") + sha]) {
+      expect(parseChangeUri(other)?.reviewUri).not.toBe(original.reviewUri);
+    }
+    expect(parseChangePath(["git", "git.example.com", "demo", "refs/heads/feature%2Fname"])).toBeNull();
+  });
 });

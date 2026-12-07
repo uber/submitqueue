@@ -560,7 +560,7 @@ export function ChangeSubmissions({ model, basePath }: ChangeSubmissionsProps) {
     <HeadingMedium as="h1" marginTop="0" marginBottom="scale300">{model.review}</HeadingMedium><ParagraphXSmall color="contentSecondary">{model.pinnedVersion ? `Submitted version: ${model.pinnedVersion}` : "Submissions across versions"}</ParagraphXSmall>
     {sourceHref ? <ParagraphSmall><AccentLink href={sourceHref} target="_blank" rel="noopener noreferrer"
       aria-label={`Open source review for ${model.review} (opens in a new tab)`}>Open source review</AccentLink></ParagraphSmall> : null}
-    {model.pagination ? <ParagraphXSmall color="contentSecondary" role="status">
+    {model.pagination && !model.indexedOnly ? <ParagraphXSmall color="contentSecondary" role="status">
       Showing matches from this page of queue requests only.
       {model.pagination.nextHref ? " More queue requests remain to be searched." : " The history scan is complete for this receipt window."}
     </ParagraphXSmall> : null}
@@ -572,15 +572,15 @@ export function ChangeSubmissions({ model, basePath }: ChangeSubmissionsProps) {
           onChange={({ value }) => { if (value[0]?.id) void app.navigate(String(value[0].id)); }} /></Block> :
         model.pinnedVersion !== null && model.logicalHref ? <WebLink href={model.logicalHref}>All submitted versions</WebLink> : null}
     </Block>
-    {model.window ? <ParagraphXSmall color="contentSecondary">Receipt window: <Timestamp value={model.window.fromMs} /> — <Timestamp value={model.window.toMs} />. This is not unlimited retained history.</ParagraphXSmall> : <ParagraphXSmall color="contentSecondary">Retained submissions for this exact version</ParagraphXSmall>}
-    {model.submissions.length === 0 ? <ParagraphSmall color="contentSecondary">{model.pagination ? "No submissions were found on this page." : "No submissions were found in this scope."}</ParagraphSmall> :
+    {model.indexedOnly ? <ParagraphXSmall color="contentSecondary" role="status">Indexed retained submissions{model.pinnedVersion ? " for this exact version" : " across versions"}. Older unindexed submissions may be missing.</ParagraphXSmall> : model.window ? <ParagraphXSmall color="contentSecondary">Receipt window: <Timestamp value={model.window.fromMs} /> — <Timestamp value={model.window.toMs} />. This is not unlimited retained history.</ParagraphXSmall> : <ParagraphXSmall color="contentSecondary">Retained submissions for this exact version</ParagraphXSmall>}
+    {model.submissions.length === 0 ? <ParagraphSmall color="contentSecondary">{model.indexedOnly ? "No indexed submissions were found on this page." : model.pagination ? "No submissions were found on this page." : "No submissions were found in this scope."}</ParagraphSmall> :
       <Table label="Change submissions" headers={["Request", "Submitted version", "Received", "Status"]}>
         {model.submissions.map(item => <StyledTableBodyRow key={item.request.sqid}><StyledTableBodyCell><WebLink href={paths.request(model.queue, item.request.sqid)}>{item.request.sqid}</WebLink></StyledTableBodyCell>
-          <StyledTableBodyCell><WebLink aria-label={item.version} title={item.version} href={item.versionHref}>{item.version.length > 20 ? `${item.version.slice(0, 8)}…${item.version.slice(-4)}` : item.version}</WebLink></StyledTableBodyCell><StyledTableBodyCell><Timestamp value={item.request.receivedAtMs} /></StyledTableBodyCell>
+          <StyledTableBodyCell><WebLink aria-label={item.version} title={item.version} href={item.versionHref}>{item.version}</WebLink></StyledTableBodyCell><StyledTableBodyCell><Timestamp value={item.request.receivedAtMs} /></StyledTableBodyCell>
           <StyledTableBodyCell><RequestStatus status={item.request.status} />{item.request.lastError ? <ParagraphXSmall color="contentNegative">{item.request.lastError}</ParagraphXSmall> : null}</StyledTableBodyCell></StyledTableBodyRow>)}</Table>}
-    <ParagraphXSmall color="contentSecondary">{model.submissions.length} requests{model.pagination ? " on this page" : ""} · newest received first · repeated submissions remain separate</ParagraphXSmall>
+    <ParagraphXSmall color="contentSecondary">{model.submissions.length} {model.indexedOnly ? "indexed " : ""}requests{model.pagination ? " on this page" : ""} · newest received first · repeated submissions remain separate</ParagraphXSmall>
     {model.pagination ? <Block as="nav" display="flex" alignItems="center" flexWrap gridGap="scale500" marginTop="scale500" aria-label="Change history pagination">
-      {model.pagination.nextHref ? <WebLink href={model.pagination.nextHref}>Continue history scan</WebLink> : null}
+      {model.pagination.nextHref ? <WebLink href={model.pagination.nextHref}>{model.indexedOnly ? "Older indexed submissions" : "Continue history scan"}</WebLink> : null}
       {model.pagination.latestHref ? <WebLink href={model.pagination.latestHref}>Latest history</WebLink> : null}
     </Block> : null}
   </section>;
