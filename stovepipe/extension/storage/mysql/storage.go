@@ -69,6 +69,7 @@ func (s *Storage) For(queueName string) (storage.Storage, error) {
 		projectFactByDegreeStore:    NewProjectFactByDegreeStore(s.db, queueScope.SubScope("project_fact_by_degree_store"), queueName),
 		requestProjectsByIssueStore: NewRequestProjectsByIssueStore(s.db, queueScope.SubScope("request_projects_by_issue_store"), queueName),
 		requestIssuesByProjectStore: NewRequestIssuesByProjectStore(s.db, queueScope.SubScope("request_issues_by_project_store"), queueName),
+		projectLogStore:             NewProjectLogStore(s.db, queueScope.SubScope("project_log_store"), queueName),
 		projectSummaryStore:         NewProjectSummaryStore(s.db, queueScope.SubScope("project_summary_store"), queueName),
 		brokenProjectStore:          NewBrokenProjectStore(s.db, queueScope.SubScope("broken_project_store"), queueName),
 		projectTrackingStore:        NewProjectTrackingStore(s.db, queueScope.SubScope("project_tracking_store"), queueName),
@@ -105,6 +106,7 @@ type mysqlStorage struct {
 	projectFactByDegreeStore    storage.ProjectFactByDegreeStore
 	requestProjectsByIssueStore storage.RequestProjectsByIssueStore
 	requestIssuesByProjectStore storage.RequestIssuesByProjectStore
+	projectLogStore             storage.ProjectLogStore
 	projectSummaryStore         storage.ProjectSummaryStore
 	brokenProjectStore          storage.BrokenProjectStore
 	projectTrackingStore        storage.ProjectTrackingStore
@@ -209,6 +211,10 @@ func (f *mysqlStorage) GetRequestIssueSummaryStore() storage.RequestIssueSummary
 
 func (f *mysqlStorage) GetFixReportStore() storage.FixReportStore {
 	return f.fixReportStore
+}
+
+func (f *mysqlStorage) GetProjectLogStore() storage.ProjectLogStore {
+	return f.projectLogStore
 }
 
 func (f *mysqlStorage) GetProjectSummaryStore() storage.ProjectSummaryStore {

@@ -253,6 +253,11 @@ func TestMySQLStorage(t *testing.T) {
 		testOpenIssueStore(t, ctx, factory)
 	})
 
+	t.Run("ProjectLogStore", func(t *testing.T) {
+		resetStorage(t, db)
+		testProjectLogStore(t, ctx, backend)
+	})
+
 	t.Run("ProjectSummaryStore", func(t *testing.T) {
 		resetStorage(t, db)
 		testProjectSummaryStore(t, ctx, backend)
@@ -367,6 +372,7 @@ func resetStorage(t *testing.T, db *sql.DB) {
 		"TRUNCATE TABLE issue_state",
 		"TRUNCATE TABLE issue_summary",
 		"TRUNCATE TABLE open_issue",
+		"TRUNCATE TABLE project_log",
 		"TRUNCATE TABLE project_summary",
 		"TRUNCATE TABLE broken_project",
 		"TRUNCATE TABLE project_tracking",

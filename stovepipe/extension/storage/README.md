@@ -10,6 +10,12 @@ This is a separate contract from `submitqueue/extension/storage` — same shape 
 
 Entities that support concurrent mutation (`Request`, `Build`, `IssueState`, `IssueTrackingState`, `IssueRepair`) carry an `int32 Version` field. `Update` methods take both `oldVersion` (the where-clause guard) and `newVersion` (the value to write) — the store performs a pure conditional write and never computes `oldVersion + 1` itself. Version arithmetic is owned by the controller: it computes `newVersion`, calls `Update`, and only assigns `entity.Version = newVersion` after the call succeeds. See [AGENTS.md](../../../AGENTS.md) and the [submitqueue storage README](../../../submitqueue/extension/storage/README.md#optimistic-locking-contract) for the full rationale and the caller pattern — the convention is identical here.
 
+## Project history
+
+`ProjectLogStore` retains immutable degree observations under `(queue, project, request_id)`. Each project has at most one retained observation per request. Degree, timestamp, and state source are payload, not identity; duplicate creates never replace the original values. Records carry an optional breakage opening: green observations may have none, while an observation that ends a breakage preserves its opening after the current summary clears it. Timestamps describe observed tracking state and may be skewed, not the original defect's onset. No event labels are stored or derived.
+
+Reads do not depend on retained request rows or validation facts. MySQL uses byte-exact string keys and a signed 64-bit source request ID. Apply `mysql/schema/project_log.sql` before enabling writers. Observation recording, backfill, and a history API are outside this storage contract.
+
 ## Project summaries
 
 `ProjectSummaryStore` retains the latest applied project state and any active
