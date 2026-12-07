@@ -220,6 +220,9 @@ func (c *DLQController) reconcileCursorProject(ctx context.Context, store storag
 		if errors.Is(err, storage.ErrAlreadyExists) {
 			err = storage.ErrVersionMismatch
 		}
+		if err == nil {
+			recordProjectTransition(ctx, c.scope, entity.ProjectSummary{}, currentSummary)
+		}
 	} else if !summaryMissing {
 		if currentSummary.Version == math.MaxInt32 {
 			return checkpoint, fmt.Errorf("project summary version exhausted")

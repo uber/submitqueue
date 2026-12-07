@@ -20,11 +20,33 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
+	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/platform/base/id"
+	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
+
+var _projectRecoveryBuckets = tally.DurationBuckets{
+	time.Minute,
+	5 * time.Minute,
+	10 * time.Minute,
+	15 * time.Minute,
+	30 * time.Minute,
+	45 * time.Minute,
+	time.Hour,
+	2 * time.Hour,
+	4 * time.Hour,
+	8 * time.Hour,
+	12 * time.Hour,
+	24 * time.Hour,
+	48 * time.Hour,
+	7 * 24 * time.Hour,
+	14 * 24 * time.Hour,
+	30 * 24 * time.Hour,
+}
 
 func (c *Controller) updateProjectState(ctx context.Context, store storage.Storage, checkpoint entity.ProjectTrackingState, project string, degree float64) (entity.ProjectTrackingState, error) {
 	if err := ctx.Err(); err != nil {
@@ -93,7 +115,24 @@ func (c *Controller) updateProjectState(ctx context.Context, store storage.Stora
 	if err != nil {
 		return nextCheckpoint, fmt.Errorf("update project summary: %w", err)
 	}
+	recordProjectTransition(ctx, c.scope, currentSummary, nextSummary)
 	return nextCheckpoint, updateBrokenProjectIndex(ctx, store, project)
+}
+
+func recordProjectTransition(ctx context.Context, scope tally.Scope, before, after entity.ProjectSummary) {
+	wasBroken := before.Version != 0 && before.Degree != entity.DegreeGreen
+	isBroken := after.Degree != entity.DegreeGreen
+	if wasBroken == isBroken {
+		return
+	}
+	tags := metrics.TagsFromContext(ctx)
+	if isBroken {
+		metrics.NamedCounter(scope, "project_lifecycle", "broke", 1, tags...)
+		return
+	}
+	metrics.NamedCounter(scope, "project_lifecycle", "recovered", 1, tags...)
+	elapsed := max(time.UnixMilli(after.ChangedAtMs).Sub(time.UnixMilli(before.BrokenSinceMs)), 0)
+	metrics.NamedHistogram(scope, "project_lifecycle", "time_to_recovery", _projectRecoveryBuckets, tags...).RecordDuration(elapsed)
 }
 
 func updateBrokenProjectIndex(ctx context.Context, store storage.Storage, project string) error {

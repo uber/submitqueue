@@ -17,6 +17,7 @@ package projecttrack
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -292,4 +293,53 @@ func TestRecoveryFencesPausedAbsentProjectClosure(t *testing.T) {
 	_, err = f.deliver(f.recovery, "11")
 	require.NoError(t, err)
 	require.Equal(t, "12", f.checkpoint.RequestID)
+}
+
+func TestRecoveryLifecycleMetrics(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		degree float64
+		fail   string
+	}{
+		{"initial green", 0, ""},
+		{"initial broken", 1, ""},
+		{"failed summary create", 1, "summary"},
+		{"failed index create", 1, "index"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.request("10", entity.RequestStateFailed)
+			f.fact("10", "p", test.degree)
+			f.checkpoint = entity.ProjectTrackingState{RequestID: "10", CursorProject: "p", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+			switch test.fail {
+			case "summary":
+				f.createSummary.After(f.summaries.EXPECT().Create(gomock.Any(), gomock.Any()).Return(assert.AnError))
+			case "index":
+				f.createIndex.After(f.broken.EXPECT().Create(gomock.Any(), gomock.Any()).Return(assert.AnError))
+			}
+			if test.fail != "" {
+				_, err := f.deliver(f.recovery, "10")
+				require.ErrorIs(t, err, assert.AnError)
+				if test.fail == "summary" {
+					assertProjectLifecycleMetrics(t, f, 0, 0, nil)
+				} else {
+					assertProjectLifecycleMetrics(t, f, 1, 0, nil)
+				}
+			}
+			for range 2 {
+				_, err := f.deliver(f.recovery, "10")
+				require.NoError(t, err)
+			}
+			assertProjectLifecycleMetrics(t, f, int64(test.degree), 0, nil)
+			f.now += time.Minute.Milliseconds()
+			f.request("11", entity.RequestStateFailed)
+			f.fact("11", "p", 0)
+			f.complete("11")
+			if test.degree == 0 {
+				assertProjectLifecycleMetrics(t, f, 0, 0, nil)
+			} else {
+				assertProjectLifecycleMetrics(t, f, 1, 1, map[time.Duration]int64{time.Minute: 1})
+			}
+		})
+	}
 }

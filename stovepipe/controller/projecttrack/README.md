@@ -34,3 +34,21 @@ partition's head. Normal
 processing waits for retained project-analysis completion; abandoned analysis goes
 through recovery. Pair the primary consumer with unlimited-retry, always-retryable
 recovery. Retain requests, analysis history, and source facts until tracking ends.
+
+## Lifecycle metrics
+
+Metrics under `projecttrack_controller.project_lifecycle` carry the queue tag:
+
+| Metric | Type | Value |
+| --- | --- | --- |
+| `broke` | Counter | New broken periods, including breaking again after recovery |
+| `recovered` | Counter | Broken-to-green transitions |
+| `time_to_recovery` | Histogram | Observed time from the current breakage's start to recovery |
+
+Initially green projects and changes between broken degrees emit no transition.
+Recovery durations use 1-minute through 30-day buckets, with overflow; clock skew
+is clamped to zero.
+
+Accepted summary writes emit samples, including cursor creation during DLQ cleanup.
+Retries, index repairs, and version fences do not repeat them. Emission is best-effort:
+a crash or ambiguous storage response between persistence and emission can lose a sample.
