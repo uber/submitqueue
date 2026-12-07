@@ -592,6 +592,42 @@ message RecordFixReportRequest {
 
 message RecordFixReportResponse {}
 
+// ProjectSummary is the latest applied state of one project within a queue.
+message ProjectSummary {
+    // Consumer-defined project identity.
+    string project = 1;
+    // Observed breakage degree in [0, 1]; ListBrokenProjects returns only values greater than zero.
+    double degree = 2;
+    // Latest applied request in queue admission order.
+    string request_id = 3;
+    // When this state was first recorded or last changed, in Unix milliseconds.
+    int64 changed_at_ms = 4;
+    // Request where the current breakage was first observed.
+    string first_broken_request_id = 5;
+    // When the current breakage was first recorded, in Unix milliseconds.
+    int64 broken_since_ms = 6;
+}
+
+// ListBrokenProjectsRequest selects current broken projects within one queue.
+message ListBrokenProjectsRequest {
+    // Required configured queue.
+    string queue = 1;
+    // Maximum projects to return. Zero selects 50; otherwise 1 through 200.
+    int32 page_size = 2;
+    // Opaque continuation bound to the queue and bytewise project ordering.
+    string page_token = 3;
+}
+
+// ListBrokenProjectsResponse is not a snapshot across calls.
+message ListBrokenProjectsResponse {
+    // Broken summaries in ascending bytewise project order.
+    // The inspection budget can leave this partial or empty even with a continuation.
+    repeated ProjectSummary projects = 1;
+    // Continues after the last examined index row, including skipped references.
+    // Empty means no further index row was observed, not that project tracking is current.
+    string next_page_token = 2;
+}
+
 // Stovepipe provides the Stovepipe API.
 service Stovepipe {
     // Ping returns a response indicating the service is alive
@@ -625,4 +661,6 @@ service Stovepipe {
     rpc ListRequestProjectsByIssue(ListRequestProjectsByIssueRequest) returns (ListRequestProjectIssuesResponse) {}
     // ListRequestIssuesByProject returns the issues affecting one request's project.
     rpc ListRequestIssuesByProject(ListRequestIssuesByProjectRequest) returns (ListRequestProjectIssuesResponse) {}
+    // ListBrokenProjects returns current broken projects validated against their summaries.
+    rpc ListBrokenProjects(ListBrokenProjectsRequest) returns (ListBrokenProjectsResponse) {}
 }
