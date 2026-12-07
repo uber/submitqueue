@@ -10,6 +10,7 @@ go_test(
         "issuetrack_test.go",
         "list_test.go",
         "open_issues_test.go",
+        "project_history_test.go",
         "project_issues_test.go",
         "projectanalysis_test.go",
         "projecttrack_test.go",

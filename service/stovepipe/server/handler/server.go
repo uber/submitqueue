@@ -42,6 +42,7 @@ type StovepipeServer struct {
 	listController           controller.ListController
 	openIssuesController     controller.ListOpenIssuesController
 	brokenProjectsController controller.ListBrokenProjectsController
+	projectHistoryController controller.ListProjectHistoryController
 	requestIssuesController  controller.GetIssuesByRequestIDController
 	projectIssuesController  controller.ProjectIssuesController
 	queueStatusController    controller.GetQueueStatusController
@@ -63,6 +64,7 @@ func NewStovepipeServer(
 	issueHistoryController controller.ListIssueHistoryController,
 	fixReportController controller.RecordFixReportController,
 	brokenProjectsController controller.ListBrokenProjectsController,
+	projectHistoryController controller.ListProjectHistoryController,
 ) *StovepipeServer {
 	return &StovepipeServer{
 		pingController:           pingController,
@@ -72,6 +74,7 @@ func NewStovepipeServer(
 		listController:           listController,
 		openIssuesController:     openIssuesController,
 		brokenProjectsController: brokenProjectsController,
+		projectHistoryController: projectHistoryController,
 		requestIssuesController:  requestIssuesController,
 		projectIssuesController:  projectIssuesController,
 		queueStatusController:    queueStatusController,
@@ -216,6 +219,21 @@ func (s *StovepipeServer) ListBrokenProjects(ctx context.Context, req *pb.ListBr
 		}
 	}
 	return mapper.ListBrokenProjectsResultToProto(result), nil
+}
+
+func (s *StovepipeServer) ListProjectHistory(ctx context.Context, req *pb.ListProjectHistoryRequest) (*pb.ListProjectHistoryResponse, error) {
+	result, err := s.projectHistoryController.ListProjectHistory(ctx, mapper.ProtoToListProjectHistoryRequest(req))
+	if err != nil {
+		switch {
+		case controller.IsInvalidRequest(err):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			return nil, status.FromContextError(err).Err()
+		default:
+			return nil, err
+		}
+	}
+	return mapper.ListProjectHistoryResultToProto(result), nil
 }
 
 // GetIssuesByRequestID returns accepted results and their recording status.

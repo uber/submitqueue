@@ -36,6 +36,39 @@ func testProjectLogStore(t *testing.T, ctx context.Context, backend *mysqlstorag
 	opening := entity.ProjectLog{Project: "service", RequestID: "9", Degree: 0.5,
 		TimestampMs: 1000, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: "9", BrokenSinceMs: 1000}
 
+	t.Run("request prefix pagination independent of requests", func(t *testing.T) {
+		var expected []entity.ProjectLog
+		for i, project := range []string{"history/A", "history/a", "history/a ", "history/z", "history/𐐷"} {
+			log := entity.ProjectLog{Project: project, RequestID: "10", TimestampMs: int64(i + 1), StateSource: entity.ProjectStateSourceFact}
+			require.NoError(t, logs.Create(ctx, log))
+			expected = append(expected, log)
+		}
+		otherRequest := expected[0]
+		for _, requestID := range []string{"9", "100"} {
+			otherRequest.RequestID = requestID
+			require.NoError(t, logs.Create(ctx, otherRequest))
+		}
+		otherQueue, err := backend.For("other-history-queue")
+		require.NoError(t, err)
+		require.NoError(t, otherQueue.GetProjectLogStore().Create(ctx, expected[0]))
+		var actual []entity.ProjectLog
+		bounds := storage.ProjectLogRange{Limit: 2}
+		for {
+			page, err := logs.List(ctx, "10", bounds)
+			require.NoError(t, err)
+			if len(page) == 0 {
+				break
+			}
+			require.LessOrEqual(t, len(page), 2)
+			actual = append(actual, page...)
+			bounds.AfterProject = page[len(page)-1].Project
+		}
+		require.Equal(t, expected, actual)
+		empty, err := logs.List(ctx, "11", storage.ProjectLogRange{Limit: 2})
+		require.NoError(t, err)
+		require.Empty(t, empty)
+	})
+
 	t.Run("immutable degrees and request-independent retention", func(t *testing.T) {
 		_, err := logs.Get(ctx, opening.Project, opening.RequestID)
 		require.ErrorIs(t, err, storage.ErrNotFound)

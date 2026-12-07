@@ -628,6 +628,61 @@ message ListBrokenProjectsResponse {
     string next_page_token = 2;
 }
 
+// ProjectHistoryEntry is one immutable retained project-degree observation.
+message ProjectHistoryEntry {
+    // Consumer-defined project identity.
+    string project = 1;
+    // Source request in queue admission order.
+    string request_id = 2;
+    // Observed breakage degree in [0, 1]; zero is green.
+    double degree = 3;
+    // When this observation was first retained, in Unix milliseconds.
+    int64 timestamp_ms = 4;
+    // "project_fact", "baseline_unchanged", or "repository_green".
+    string state_source = 5;
+    // Opening request associated with this observation; empty when none applies.
+    string first_broken_request_id = 6;
+    // First-observed breakage timestamp in Unix milliseconds; zero when none applies.
+    // A recovery observation retains the prior opening even though the current summary clears it.
+    int64 broken_since_ms = 7;
+}
+
+message ListProjectHistoryRequest {
+    // Required configured queue.
+    string queue = 1;
+    // Optional exact project identity; empty includes all projects in the queue.
+    string project = 2;
+    // Maximum observations to return. Zero selects 50; otherwise 1 through 200.
+    int32 page_size = 3;
+    // Opaque continuation bound to the project filter and resolved acceptance-time window.
+    string page_token = 4;
+    oneof accepted_lower_bound {
+        // Inclusive request-acceptance timestamp in Unix milliseconds; omitted defaults to zero.
+        int64 accepted_at_or_after_ms = 5;
+    }
+    oneof accepted_upper_bound {
+        // Exclusive request-acceptance timestamp in Unix milliseconds; omitted defaults to server now.
+        int64 accepted_before_ms = 6;
+    }
+}
+
+// History covers retained observations linked to accepted requests in the window.
+// Missing acceptance mappings or observations can leave gaps; older requests are not backfilled.
+// An observation can be visible before its summary/index update completes.
+message ListProjectHistoryResponse {
+    // Descending request-acceptance order, then ascending bytewise project order.
+    // Original observation timestamps and unchanged degrees are preserved, not used to sort history.
+    repeated ProjectHistoryEntry entries = 1;
+    // Continues after the last examined request/project; pages can be empty with a continuation.
+    // Each call examines at most 200 requests and 200 observations, plus lookahead rows.
+    // Empty ends the observed request window. Pages are live, not snapshots.
+    string next_page_token = 2;
+    // Resolved inclusive request-acceptance window bound in Unix milliseconds.
+    int64 accepted_at_or_after_ms = 3;
+    // Resolved exclusive request-acceptance window bound in Unix milliseconds.
+    int64 accepted_before_ms = 4;
+}
+
 // Stovepipe provides the Stovepipe API.
 service Stovepipe {
     // Ping returns a response indicating the service is alive
@@ -663,4 +718,6 @@ service Stovepipe {
     rpc ListRequestIssuesByProject(ListRequestIssuesByProjectRequest) returns (ListRequestProjectIssuesResponse) {}
     // ListBrokenProjects returns current broken projects validated against their summaries.
     rpc ListBrokenProjects(ListBrokenProjectsRequest) returns (ListBrokenProjectsResponse) {}
+    // ListProjectHistory returns retained observations across accepted requests, optionally filtered to one project.
+    rpc ListProjectHistory(ListProjectHistoryRequest) returns (ListProjectHistoryResponse) {}
 }
