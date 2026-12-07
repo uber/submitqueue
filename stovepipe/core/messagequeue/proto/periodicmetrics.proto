@@ -28,6 +28,7 @@ option java_package = "com.uber.submitqueue.stovepipe.messagequeue";
 message PeriodicMetrics {
     option (uber.base.messagequeue.topic_keys) = "queuehealthmetrics";
     option (uber.base.messagequeue.topic_keys) = "openissuemetrics";
+    option (uber.base.messagequeue.topic_keys) = "schedulingmetrics";
 
     // queue_name is the queue whose metrics are sampled.
     string queue_name = 1;

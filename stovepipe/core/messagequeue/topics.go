@@ -29,6 +29,9 @@ const (
 	// TopicKeyOpenIssueMetrics carries recurring open-issue observations, partitioned by queue.
 	TopicKeyOpenIssueMetrics TopicKey = "openissuemetrics"
 
+	// TopicKeySchedulingMetrics carries recurring validation-progress observations, partitioned by queue.
+	TopicKeySchedulingMetrics TopicKey = "schedulingmetrics"
+
 	// TopicKeyProcess carries newly accepted requests from ingest to the process
 	// stage. ingest publishes a ProcessRequest (the request id) here; the process
 	// controller consumes it, reloads the Request, and decides the build strategy.
