@@ -16,7 +16,7 @@ import { HeadingMedium, HeadingXSmall, LabelXSmall, ParagraphSmall, ParagraphXSm
 import { AccentLink, useWebApp, WebLink } from "./web-app.js";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import type {
-  ChangeDetailModel, HistoryEventModel, LoadResult, QueueModel, QueueRequestsModel, RequestDetailModel, RequestSummaryModel,
+  ChangeDetailModel, HistoryEventModel, LoadResult, QueueModel, QueueRequestsModel, QueueStatusModel, RequestDetailModel, RequestSummaryModel,
 } from "../entity/index.js";
 import { parseChangeUri, requestChangeLabels, requestChangeLinks, sourceReviewHref } from "../core/change.js";
 import { rememberQueueReturn, RequestLink, useRequestReturn } from "./request-navigation.js";
@@ -63,6 +63,43 @@ export function RequestStatus({ status }: { status: string }) {
   const display = statusDisplay(status);
   const kind = ({ neutral: "neutral", success: "positive", danger: "negative", warning: "warning", progress: "accent" } as const)[display.tone];
   return <span className="sq-status" data-status={status || "unknown"} data-tone={display.tone}><Tag closeable={false} kind={kind} size="small">{display.label}</Tag></span>;
+}
+
+export function QueuePauseNotice({ status }: { status: QueueStatusModel | null }) {
+  if (status === null) {
+    return null;
+  }
+  if (status.kind !== "observed") {
+    if (status.kind === "unsupported") {
+      return <ParagraphXSmall color="contentSecondary">This server does not report whether the queue is paused.</ParagraphXSmall>;
+    }
+    return <Block as="section" aria-label="Queue status" marginBottom="scale600">
+      <LabelXSmall as="h2" marginTop="0">Queue status unavailable</LabelXSmall>
+      <ParagraphSmall marginBottom="0">Whether submissions or processing are paused could not be checked. Request lists and history may still be available.</ParagraphSmall>
+    </Block>;
+  }
+  const frozen = status.freezeProcessing;
+  const rejecting = status.rejectLands;
+  const title = frozen ? (rejecting ? "Queue is paused" : "Queue is on hold") : "Queue is draining";
+  const observed = <ParagraphXSmall color="contentSecondary" marginBottom="0">
+    {status.queue} · Status read <Timestamp value={status.observedAtMs} />
+  </ParagraphXSmall>;
+  if (!rejecting && !frozen) {
+    return <Block as="section" aria-label="Queue status" marginBottom="scale600">
+      <ParagraphXSmall marginBottom="0" color="contentSecondary">Submissions and queue processing are not paused.</ParagraphXSmall>
+      {observed}
+    </Block>;
+  }
+  return <Block as="section" aria-label="Queue status" backgroundColor="backgroundWarningLight" padding="scale500" marginBottom="scale600">
+    <LabelXSmall as="h2" marginTop="0">{title}</LabelXSmall>
+    <ParagraphSmall marginBottom="0">
+      {rejecting ? "New submissions are paused. " : "New submissions are allowed. "}
+      {frozen
+        ? "Further queue processing is on hold. Cancellation requests may wait until processing resumes; work and builds already running may continue."
+        : "Accepted requests may continue processing."}
+    </ParagraphSmall>
+    {observed}
+  </Block>;
 }
 
 function RequestChanges({ request, links = {}, labels = {} }: {
@@ -373,6 +410,7 @@ export interface RequestDetailProps {
   controls?: ReactNode;
   readAtMs?: number | null;
   current?: boolean;
+  queueStatus?: QueueStatusModel | null;
 }
 
 function RequestDiagnosis({ model, paths }: { model: RequestDetailModel; paths: WebPaths }) {
@@ -436,7 +474,7 @@ function ObservedBuilds({ model }: { model: RequestDetailModel }) {
   </Block>;
 }
 
-export function RequestDetail({ model, view = "summary", basePath, backHref, summaryHref, historyHref, changeLinks, changeLabels, controls, readAtMs = null, current = true }: RequestDetailProps) {
+export function RequestDetail({ model, view = "summary", basePath, backHref, summaryHref, historyHref, changeLinks, changeLabels, controls, readAtMs = null, current = true, queueStatus = null }: RequestDetailProps) {
   const { request } = model;
   const paths = new WebPaths(basePath === undefined ? {} : { basePath });
   const returnNavigation = useRequestReturn(request.queue, request.sqid, paths, backHref ?? paths.requests(request.queue), view);
@@ -447,6 +485,7 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
   return <Block as="article" className="sq-request-detail">
     <QueueBreadcrumb queue={request.queue} page="Request" {...(basePath === undefined ? {} : { basePath })} queueHref={returnNavigation.href} />
     <Block as="header" display="flex" justifyContent="space-between" alignItems="flex-start" flexWrap gridGap="scale600" marginBottom="scale600"><div><HeadingMedium as="h1" marginTop="0" marginBottom="scale300">{request.sqid}</HeadingMedium><RequestStatus status={request.status} /></div><Block display="flex" alignItems="flex-start" flexWrap gridGap="scale500"><CopyControls id={request.sqid} />{controls}</Block></Block>
+    <QueuePauseNotice status={queueStatus} />
     {request.lastError ? <Notification kind={KIND.negative} overrides={{ Body: { props: { role: "alert" }, style: { width: "auto" } } }}>{request.lastError}</Notification> : null}
     <RequestCancellationControl request={request} current={current} />
     <Block as="nav" display="flex" alignItems="center" flexWrap gridGap="scale700" marginBottom="scale600" aria-label="Request views"

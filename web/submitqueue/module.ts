@@ -134,7 +134,7 @@ export function createSubmitQueueWeb(options: SubmitQueueWebOptions): SubmitQueu
   };
   const loadQueues = options.queuesCache ? cacheQueueCatalog(readQueues, options.queuesCache, now) : readQueues;
 
-  async function load(route: SubmitQueueWebRoute, context: SubmitQueueRequestContext): Promise<SubmitQueueWebResult> {
+  async function load(route: SubmitQueueWebRoute, context: SubmitQueueRequestContext, includeQueueStatus: boolean): Promise<SubmitQueueWebResult> {
     const gateway = typeof options.gateway === "function" ? options.gateway(context) : options.gateway;
     const gatewayOptions = {
       ...baseGatewayOptions,
@@ -151,7 +151,7 @@ export function createSubmitQueueWeb(options: SubmitQueueWebOptions): SubmitQueu
     const search = route.search ?? {};
     switch (route.kind) {
       case "queue":
-        return loadQueuePage(deps, route.queue, search);
+        return loadQueuePage(deps, route.queue, search, includeQueueStatus);
       case "request":
         return route.sqid ? loadRequestPage(deps, route.queue, route.sqid, search) : notFound;
       case "change":
@@ -159,7 +159,7 @@ export function createSubmitQueueWeb(options: SubmitQueueWebOptions): SubmitQueu
     }
   }
 
-  async function serve(route: SubmitQueueWebRoute, request: SubmitQueueWebRequest): Promise<SubmitQueueWebResult> {
+  async function serve(route: SubmitQueueWebRoute, request: SubmitQueueWebRequest, includeQueueStatus = true): Promise<SubmitQueueWebResult> {
     const requestId = request.requestId ?? newRequestId();
     const onLog = createLogCallback(request.onLog, { requestId, path: request.path });
     if (options.authorize && !(await options.authorize(request.principal, route))) {
@@ -173,7 +173,7 @@ export function createSubmitQueueWeb(options: SubmitQueueWebOptions): SubmitQueu
       ...(request.signal ? { signal: request.signal } : {}),
     };
     try {
-      const result = await load(route, context);
+      const result = await load(route, context, includeQueueStatus);
       return result.kind === "render" && options.githubReviewHosts !== undefined ?
         { ...result, model: { ...result.model, githubReviewHosts: [...options.githubReviewHosts] } } : result;
     } catch (cause) {
@@ -195,7 +195,7 @@ export function createSubmitQueueWeb(options: SubmitQueueWebOptions): SubmitQueu
       if (queue === "") {
         return { kind: "not-found" };
       }
-      const result = await serve({ kind: "queue", queue, search: request.search }, { ...request, path: paths.requests(queue) });
+      const result = await serve({ kind: "queue", queue, search: request.search }, { ...request, path: paths.requests(queue) }, false);
       switch (result.kind) {
         case "render":
           if (result.model.kind !== "queue") {

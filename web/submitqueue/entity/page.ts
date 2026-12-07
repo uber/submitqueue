@@ -1,6 +1,6 @@
 import type { LoadResult } from "./result.js";
 import type { ChangeDetailModel } from "./change.js";
-import type { QueueModel } from "./queue.js";
+import type { QueueModel, QueueStatusModel } from "./queue.js";
 import type { QueueRequestsModel, RequestDetailModel } from "./request.js";
 
 /** How the client keeps a rendered page current. */
@@ -59,6 +59,8 @@ export interface QueueRequestsPageModel extends SubmitQueuePagePresentation {
   latestHref: string;
   /** The first displayed page of requests, or why it could not be loaded. */
   result: LoadResult<QueueRequestsModel>;
+  /** Queue pause observation, or `null` when this is a data-only load. */
+  queueStatus: QueueStatusModel | null;
 }
 
 /** One request's summary or history. */
@@ -79,6 +81,8 @@ export interface RequestPageModel extends SubmitQueuePagePresentation {
   changeLinks: Record<string, string>;
   /** Display labels for change URIs, keyed by URI. */
   changeLabels: Record<string, string>;
+  /** Queue pause observation for an active request; `null` for an unreadable or terminal request. */
+  queueStatus: QueueStatusModel | null;
 }
 
 /** Submissions of one change. */

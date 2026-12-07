@@ -4,6 +4,7 @@ import path from "node:path";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 import { expect, test } from "@playwright/test";
+import { rename, writeFile } from "node:fs/promises";
 
 import { Strategy } from "@submitqueue/api/base/mergestrategy";
 import { SubmitQueueGateway } from "@submitqueue/api/submitqueue/gateway";
@@ -72,6 +73,65 @@ const gateway = createClient(
   SubmitQueueGateway,
   createGrpcTransport({ baseUrl: gatewayURL }),
 );
+
+test("shows real pause observations on queue and active-request pages without blocking reads", async ({ page }, testInfo) => {
+  const pauseQueue = "e2e-pause-queue";
+  const pauseFile = process.env.SUBMITQUEUE_E2E_QUEUE_PAUSE_PATH;
+  if (!pauseFile) {
+    throw new Error("The queue-pause fixture path is required");
+  }
+  const setPause = async (rejectLands: boolean, freezeProcessing: boolean) => {
+    const next = `${pauseFile}.next`;
+    await writeFile(next, `queues:\n  - name: ${pauseQueue}\n    reject_lands: ${rejectLands}\n    freeze_processing: ${freezeProcessing}\n    reason: private operator detail\n`);
+    await rename(next, pauseFile);
+  };
+  try {
+    await setPause(false, true);
+    const { sqid } = await gateway.land({
+      queue: pauseQueue,
+      change: { uris: [`github://github.example.com/ui/pause/pull/${Date.now()}/0123456789abcdef0123456789abcdef01234567`] },
+      strategy: Strategy.SQUASH_REBASE,
+    });
+    await expect.poll(async () => (await gateway.getRequestSummaryByID({ queue: pauseQueue, sqid })).request?.sqid, { timeout: 0 }).toBe(sqid);
+    await page.goto(`/queue/${pauseQueue}`);
+    await expect(page.getByRole("heading", { name: "Queue is on hold" })).toBeVisible();
+    await expect(page.getByRole("link", { name: sqid, exact: true })).toBeVisible();
+    const notice = page.getByRole("region", { name: "Queue status" });
+    await expect(notice).toContainText("Cancellation requests may wait");
+    await expect(notice).toContainText("Status read");
+    await expect(page.getByText("private operator detail")).toHaveCount(0);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath("queue-on-hold.png"), fullPage: true });
+
+    await page.getByRole("link", { name: sqid, exact: true }).click();
+    await expect(page.getByRole("heading", { name: sqid, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Queue is on hold" })).toBeVisible();
+    await page.getByRole("link", { name: "History", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Queue is on hold" })).toBeVisible();
+    await expect(page.getByRole("list", { name: "Request history" })).toBeVisible();
+
+    await setPause(true, true);
+    await page.goto(`/queue/${pauseQueue}`);
+    await expect(page.getByRole("heading", { name: "Queue is paused" })).toBeVisible();
+    await setPause(true, false);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Queue is draining" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Queue status" })).toContainText("Accepted requests may continue processing.");
+
+    await writeFile(pauseFile, "queues: [\n");
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Queue status unavailable" })).toBeVisible();
+    await expect(page.getByRole("link", { name: sqid, exact: true })).toBeVisible();
+    await setPause(false, false);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(page.getByText("Submissions and queue processing are not paused.")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  } finally {
+    await writeFile(pauseFile, "queues: []\n");
+  }
+});
 
 async function submitRequest(uri: string): Promise<string> {
   const response = await gateway.land({

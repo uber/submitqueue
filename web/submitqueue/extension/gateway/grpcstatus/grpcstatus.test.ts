@@ -10,6 +10,7 @@ describe("grpcStatusErrorCode", () => {
     [Code.ResourceExhausted, "resource-exhausted"],
     [Code.Unavailable, "unavailable"],
     [Code.DeadlineExceeded, "unavailable"],
+    [Code.Unimplemented, "unimplemented"],
     [Code.PermissionDenied, "internal"],
   ] as const)("classifies Connect code %s", (code, expected) => {
     expect(grpcStatusErrorCode(new ConnectError("detail", code))).toBe(expected);

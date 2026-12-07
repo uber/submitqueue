@@ -1,4 +1,4 @@
-import type { GatewayHistoryEvent, GatewayRequestSummary, SubmitQueueGateway } from "../gateway.js";
+import type { GatewayHistoryEvent, GatewayQueueStatusReader, GatewayRequestSummary, SubmitQueueGateway } from "../gateway.js";
 
 const DEFAULT_TIMESTAMP = 1_700_000_000_000n;
 const DEFAULT_WINDOW_MS = 86_400_000n;
@@ -47,11 +47,23 @@ export interface FakeGatewayReaderOptions {
   historyError?: unknown;
   changeRequests?: readonly GatewayRequestSummary[];
   changeError?: unknown;
+  queueStatus?: Awaited<ReturnType<NonNullable<GatewayQueueStatusReader["getQueueStatus"]>>>;
+  queueStatusError?: unknown;
 }
 
 export function createFakeGatewayReader(options: FakeGatewayReaderOptions = {}): SubmitQueueGateway {
   const summary = options.summary ?? options.requests?.[0] ?? gatewayRequestFixture();
   return {
+    ...(options.queueStatus === undefined && options.queueStatusError === undefined ? {} : {
+      async getQueueStatus(input: { queue: string }) {
+        if (options.queueStatusError !== undefined) {
+          throw options.queueStatusError;
+        }
+        return options.queueStatus ?? {
+          queue: input.queue, rejectLands: false, freezeProcessing: false, observedAtMs: DEFAULT_TIMESTAMP,
+        };
+      },
+    }),
     async listQueues() {
       if (options.queuesError !== undefined) {
         throw options.queuesError;

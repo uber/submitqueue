@@ -7,6 +7,7 @@ import { isTerminalStatus } from "../core/status.js";
 import { INTERNAL_ERROR, INVALID_INPUT } from "./error.js";
 import { callGateway, type GatewayLoadOptions } from "./gateway-call.js";
 import { mapHistoryEvent, mapRequestSummary } from "./mapping.js";
+import { loadQueueStatus } from "./queue-status.js";
 import { notFound, redirect, refreshModel, render, type PageDependencies, type SubmitQueueWebResult } from "./page.js";
 
 export interface LoadRequestDetailInput {
@@ -92,9 +93,12 @@ export async function loadRequestPage(
   if (!result.ok && result.error.kind === "not-found") {
     return notFound;
   }
+  const queueStatus = result.ok && !isTerminalStatus(result.data.request.status)
+    ? await loadQueueStatus(deps.gateway, queue, deps.gatewayOptions)
+    : null;
   return render({
     kind: "request", key: `${queue}:${sqid}`, title: view === "history" ? `${sqid} · History` : sqid,
-    basePath: deps.paths.basePath, view, result,
+    basePath: deps.paths.basePath, view, result, queueStatus,
     backHref: deps.paths.requests(queue), summaryHref: deps.paths.request(queue, sqid),
     historyHref: deps.paths.request(queue, sqid, { view: "history" }),
     changeLinks: result.ok ? requestChangeLinks(queue, [result.data.request], deps.paths) : {},
