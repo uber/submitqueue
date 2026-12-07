@@ -294,7 +294,7 @@ func pollDelay(status entity.BuildStatus) int64 {
 // publishBuildLogs records this build's progress against every request in the
 // batch it verifies.
 //
-// Both entries are events rather than positions. A head funds several paths and
+// Build observations are events rather than positions. A head funds several paths and
 // each is built separately, so one build starting or finishing says nothing
 // about where the request as a whole is — it is still speculating — and letting
 // either become the current status would report a request as finished while its
@@ -333,14 +333,19 @@ func (c *Controller) publishBuildLogs(
 		return err
 	}
 
-	// Only success is built. A build that failed or was cancelled has no
-	// completion to report — its path is refuted, and what happens next is the
-	// speculate run's decision, not this one's.
-	if status != entity.BuildStatusSucceeded {
+	var event entity.RequestEvent
+	switch status {
+	case entity.BuildStatusSucceeded:
+		event = entity.RequestEventBuilt
+	case entity.BuildStatusFailed:
+		event = entity.RequestEventBuildFailed
+	case entity.BuildStatusCancelled:
+		event = entity.RequestEventBuildCancelled
+	default:
 		return nil
 	}
 	return corerequest.PublishBatchEvents(ctx, c.registry, batch.Queue, batch.Contains,
-		entity.RequestEventBuilt, build.ID, logMeta)
+		event, build.ID, logMeta)
 }
 
 // unwanted reports whether nothing wants this build running any more: its

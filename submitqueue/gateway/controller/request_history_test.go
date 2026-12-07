@@ -34,21 +34,20 @@ func TestGetRequestHistoryByID(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	logStore := storagemock.NewMockRequestLogStore(ctrl)
 	uriStore := storagemock.NewMockRequestURIStore(ctrl)
-	logStore.EXPECT().List(gomock.Any(), "1").Return([]entity.RequestLog{
+	retained := []entity.RequestLog{
 		{RequestID: "1", TimestampMs: 10, Status: entity.RequestStatusAccepted, Metadata: map[string]string{}},
 		{RequestID: "1", TimestampMs: 20, Status: entity.RequestStatusStarted, LastError: "retry", Metadata: map[string]string{"attempt": "1"}},
 		{RequestID: "1", TimestampMs: 20, Status: entity.RequestStatusStarted, LastError: "retry", Metadata: map[string]string{"attempt": "1"}},
-	}, nil)
+		{RequestID: "1", TimestampMs: 30, Type: entity.RequestLogTypeEvent, Event: entity.RequestEventBuildFailed, Metadata: map[string]string{"build_id": "build/1", "path_id": "path/1", "attempt": "1", "build_url": "https://ci.example.com/build/1"}},
+		{RequestID: "1", TimestampMs: 40, Type: entity.RequestLogTypeEvent, Event: entity.RequestEventBuildCancelled, Metadata: map[string]string{"build_id": "build/2", "path_id": "path/1", "attempt": "2"}},
+	}
+	logStore.EXPECT().List(gomock.Any(), "1").Return(retained, nil)
 
 	controller := NewRequestHistoryController(zap.NewNop().Sugar(), tally.NoopScope, readModelFactory(ctrl, nil, logStore, uriStore))
 	events, err := controller.GetRequestHistoryByID(context.Background(), entity.GetRequestHistoryByIDRequest{ID: "1", Queue: "queue"})
 
 	require.NoError(t, err)
-	require.Len(t, events, 3)
-	assert.Equal(t, []entity.RequestStatus{entity.RequestStatusAccepted, entity.RequestStatusStarted, entity.RequestStatusStarted}, []entity.RequestStatus{events[0].Status, events[1].Status, events[2].Status})
-	assert.Equal(t, int64(20), events[1].TimestampMs)
-	assert.Equal(t, "retry", events[1].LastError)
-	assert.Equal(t, map[string]string{"attempt": "1"}, events[1].Metadata)
+	assert.Equal(t, retained, events)
 }
 
 func TestGetRequestHistoryByChangeURI(t *testing.T) {

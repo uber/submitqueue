@@ -635,6 +635,7 @@ func (s *E2EIntegrationSuite) TestLand_DependentBatch_BypassesAnUnresolvedDepend
 	s.openGate(queue, gateGroup, leaderBatch)
 	assert.Equal(s.T(), entity.RequestStatusError, s.awaitTerminal(leader),
 		"the leader's build carries a failure marker, so it must not land")
+	s.awaitEvent(leader, entity.RequestEventBuildFailed)
 
 	s.assertStatusesInOrder(follower,
 		entity.RequestStatusSpeculating,

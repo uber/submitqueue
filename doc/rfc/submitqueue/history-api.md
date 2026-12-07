@@ -71,6 +71,8 @@ service SubmitQueueGateway {
 
 Keeping the wire field as a string allows SubmitQueue to add request statuses without requiring clients to adopt a new generated enum before they can read the response. Clients must tolerate status strings they do not recognize.
 
+History entries with `type=event` carry an `event` string instead of a request status. For build attempts, `building` records an observed attempt; `built`, `build_failed`, and `build_cancelled` record an observed successful, failed, or cancelled outcome. Their metadata identifies the batch, path, attempt and build, with `build_url` when supplied by the build runner. These events never update the current request status: a failed path can coexist with another successful path, and cancelling an obsolete build does not cancel its request. A missing outcome is unknown, including older retained history and attempts whose terminal result was never observed; cancellation intent alone is not a cancelled outcome. Clients must retain or tolerate unfamiliar event strings.
+
 ## Event Projection
 
 The history APIs do not introduce a projection table or persist a second history model. Their controllers read retained rows directly from `RequestLogStore` and map each stored `RequestLog` row to exactly one `HistoryEvent` in the protobuf response:
