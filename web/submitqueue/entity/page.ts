@@ -5,6 +5,10 @@ import type { QueueRequestsModel, RequestDetailModel } from "./request.js";
 
 /** How the client keeps a rendered page current. */
 export interface WebRefreshModel {
+  /** Whether the last page load left any requested data unavailable. */
+  readFailed?: boolean;
+  /** Whether a manual retry could recover the page; defaults to true. */
+  manualRefreshAllowed?: boolean;
   /** Whether polling has stopped because the page can no longer change, or is too costly to poll. */
   terminal: boolean;
   /** Consecutive retryable failures behind this page; drives polling backoff. */
@@ -15,6 +19,8 @@ export interface WebRefreshModel {
 
 /** Fields every serializable page model carries; `WebApp` relies on exactly these. */
 export interface WebPageModel {
+  /** Completion time of this page's read attempt, Unix epoch milliseconds; only successful reads renew data freshness. */
+  readAtMs?: number;
   /** Identity of the rendered resource; changes whenever client state must reset. */
   key: string;
   /** Document title for the page, without any host-specific suffix. */

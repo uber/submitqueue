@@ -13,7 +13,7 @@ import { Tag } from "baseui/tag";
 import { StyledTableBodyCell, StyledTableBodyRow } from "baseui/table-semantic";
 import { HeadingMedium, HeadingXSmall, LabelXSmall, ParagraphSmall, ParagraphXSmall } from "baseui/typography";
 import { AccentLink, useWebApp, WebLink } from "./web-app.js";
-import { useCallback, useId, useState, type ReactNode } from "react";
+import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import type {
   ChangeDetailModel, HistoryEventModel, LoadResult, QueueModel, QueueRequestsModel, RequestDetailModel, RequestSummaryModel,
 } from "../entity/index.js";
@@ -215,15 +215,16 @@ export function RequestList({ queue, requests, basePath, complete = true, filter
 const requestSqid = (request: RequestSummaryModel) => request.sqid;
 
 /** A queue's requests from `result`, loading older pages through the enclosing `RequestPagesProvider`. */
-export function QueueRequests({ queue, result, routeKey, basePath, filtered = false }: {
+export function QueueRequests({ queue, result, routeKey, basePath, filtered = false, readAtMs = null }: {
   queue: string;
   result: LoadResult<QueueRequestsModel>;
   /** Identity of the list for retained rows and scroll position. */
   routeKey: string;
   basePath?: string;
   filtered?: boolean;
+  readAtMs?: number | null;
 }) {
-  return <LastSuccessfulData result={result}>{data =>
+  return <LastSuccessfulData result={result} readAtMs={readAtMs} label="Requests">{data =>
     <PagedRequests initial={data} routeKey={routeKey} requestKey={requestSqid} replaceOnRefresh={filtered}>
       {(requests, complete) => <RequestList queue={queue} requests={requests} complete={complete} filtered={filtered}
         {...(basePath === undefined ? {} : { basePath })} />}
@@ -293,6 +294,7 @@ export function RequestHistory({ events }: { events: HistoryEventModel[] }) {
       options={filters} value={filters.filter(option => option.id === filter)}
       onChange={({ value }) => setFilter(String(value[0]?.id ?? "all"))} /></Block></Block>
     {events.length === 0 ? <ParagraphSmall color="contentSecondary">No history has been retained for this request.</ParagraphSmall> :
+      shown.length === 0 ? <ParagraphSmall role="status" color="contentSecondary">No events match this filter.</ParagraphSmall> :
       <Block as="ol" padding="0" overrides={{ Block: { style: { listStyleType: "none" } } }} role="list" aria-label="Request history">{shown.map((item, index) =>
         <Block as="li" className="sq-history__item" key={`${item.timestampMs}-${index}`} display="grid"
           gridTemplateColumns={["minmax(0, 1fr)", "minmax(0, 1fr)", "220px minmax(0, 1fr)"]}
@@ -314,17 +316,30 @@ export function RequestHistory({ events }: { events: HistoryEventModel[] }) {
   </section>;
 }
 
-/** Shows the result's data, keeping the last successful data visible below the error while a failure is retryable. */
-export function LastSuccessfulData<T>({ result, fallback = null, children }: {
+function ReadFreshness({ readAtMs, stale, label = "Data" }: { readAtMs: number | null; stale: boolean; label?: string }) {
+  if (readAtMs === null && !stale) return null;
+  return <ParagraphXSmall color="contentSecondary" role="status">
+    {stale ? "Showing the last successful snapshot (stale); updates are unavailable. " : null}
+    {readAtMs !== null ? <>{label} last read: <Timestamp value={readAtMs} />.</> : null}
+  </ParagraphXSmall>;
+}
+
+/** Keeps successful data and its read time visible while a failure is retryable. */
+export function LastSuccessfulData<T>({ result, fallback = null, readAtMs = null, label, children }: {
   result: LoadResult<T>;
   /** Rendered when there is no data to show. */
   fallback?: ReactNode;
-  children: (data: T) => ReactNode;
+  readAtMs?: number | null;
+  label?: string;
+  children: (data: T, readAtMs: number | null) => ReactNode;
 }) {
-  const data = useLastSuccessfulData(result);
+  const snapshot = useLastSuccessfulData(result, readAtMs);
   return <>
-    {!result.ok ? <><ErrorState compact={data !== undefined} error={result.error} />{data !== undefined ? <ParagraphXSmall color="contentSecondary">Showing the last successful snapshot; updates are unavailable.</ParagraphXSmall> : null}</> : null}
-    {data !== undefined ? children(data) : fallback}
+    {!result.ok ? <ErrorState compact={snapshot.data !== undefined} error={result.error} /> : null}
+    {snapshot.data !== undefined ? <>
+      <ReadFreshness readAtMs={snapshot.readAtMs} stale={!result.ok} {...(label ? { label } : {})} />
+      {children(snapshot.data, snapshot.readAtMs)}
+    </> : fallback}
   </>;
 }
 
@@ -355,6 +370,7 @@ export interface RequestDetailProps {
   changeLinks?: Record<string, string>;
   changeLabels?: Record<string, string>;
   controls?: ReactNode;
+  readAtMs?: number | null;
 }
 
 function RequestDiagnosis({ model, paths }: { model: RequestDetailModel; paths: WebPaths }) {
@@ -414,11 +430,14 @@ function ObservedBuilds({ model }: { model: RequestDetailModel }) {
   </Block>;
 }
 
-export function RequestDetail({ model, view = "summary", basePath, backHref, summaryHref, historyHref, changeLinks, changeLabels, controls }: RequestDetailProps) {
+export function RequestDetail({ model, view = "summary", basePath, backHref, summaryHref, historyHref, changeLinks, changeLabels, controls, readAtMs = null }: RequestDetailProps) {
   const { request } = model;
   const paths = new WebPaths(basePath === undefined ? {} : { basePath });
-  const latest = model.history.at(-1);
   const returnNavigation = useRequestReturn(request.queue, request.sqid, paths, backHref ?? paths.requests(request.queue), view);
+  const historyResult = useMemo<LoadResult<HistoryEventModel[]>>(() => model.historyError
+    ? { ok: false, error: model.historyError } : { ok: true, data: model.history }, [model.history, model.historyError]);
+  const history = useLastSuccessfulData(historyResult, readAtMs);
+  const latest = history.data?.at(-1);
   return <Block as="article" className="sq-request-detail">
     <QueueBreadcrumb queue={request.queue} page="Request" {...(basePath === undefined ? {} : { basePath })} queueHref={returnNavigation.href} />
     <Block as="header" display="flex" justifyContent="space-between" alignItems="flex-start" flexWrap gridGap="scale600" marginBottom="scale600"><div><HeadingMedium as="h1" marginTop="0" marginBottom="scale300">{request.sqid}</HeadingMedium><RequestStatus status={request.status} /></div><Block display="flex" alignItems="flex-start" flexWrap gridGap="scale500"><CopyControls id={request.sqid} />{controls}</Block></Block>
@@ -432,7 +451,9 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
         <Block as="span" font={view === "history" ? "LabelMedium" : "ParagraphMedium"} color={view === "history" ? "contentPrimary" : "contentSecondary"}>History{model.historyError ? "" : ` (${model.history.length})`}</Block>
       </RequestViewLink>
     </Block>
-    {view === "history" ? model.historyError ? <ErrorState error={model.historyError} /> : <RequestHistory events={model.history} /> :
+    {model.historyError ? <ErrorState compact={history.data !== undefined} error={model.historyError} /> : null}
+    {history.data !== undefined ? <ReadFreshness readAtMs={history.readAtMs} stale={model.historyError !== null} label="History" /> : null}
+    {view === "history" ? history.data !== undefined ? <RequestHistory events={history.data} /> : null :
       <><RequestDiagnosis model={model} paths={paths} /><ObservedBuilds model={model} />
       <Block display="grid" gridTemplateColumns={["minmax(0, 1fr)", "minmax(0, 1fr)", "repeat(2, minmax(0, 1fr))"]} gridGap="scale700"><Block as="dl" margin="0" aria-label="Request details">
         <Fact label="Queue">{request.queue}</Fact><Fact label="Request ID">{request.sqid}</Fact>
@@ -443,7 +464,6 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
         <Fact label="Last error">{request.lastError ?? "None reported"}</Fact>
       </Block><div><Block as="section" padding="scale600" backgroundColor="backgroundSecondary" marginBottom="scale600"><HeadingXSmall as="h2" marginTop="0">Changes</HeadingXSmall><RequestChanges request={request} {...(changeLinks ? { links: changeLinks } : {})} {...(changeLabels ? { labels: changeLabels } : {})} /></Block>
         <Block as="details" padding="scale600" backgroundColor="backgroundSecondary"><summary>Request metadata</summary>{Object.keys(request.metadata).length ? <Metadata values={request.metadata} /> : <ParagraphXSmall color="contentSecondary">No additional metadata.</ParagraphXSmall>}</Block>
-        {model.historyError ? <ErrorState compact error={model.historyError} /> : null}
       </div></Block></>}
     {view === "summary" && model.historyError === null ?
       <Block as="ol" display="flex" flexWrap gridGap="scale400" padding="0" marginTop="scale700" font="ParagraphXSmall" color="contentSecondary"
@@ -460,7 +480,9 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
 export function RequestDetailView({ result, ...props }: Omit<RequestDetailProps, "model"> & {
   result: LoadResult<RequestDetailModel>;
 }) {
-  return <LastSuccessfulData result={result} fallback={props.controls}>{data => <RequestDetail model={data} {...props} />}</LastSuccessfulData>;
+  return <LastSuccessfulData result={result} readAtMs={props.readAtMs ?? null} label="Request summary" fallback={props.controls}>
+    {(data, readAtMs) => <RequestDetail model={data} {...props} readAtMs={readAtMs} />}
+  </LastSuccessfulData>;
 }
 
 export interface ChangeSubmissionsProps {

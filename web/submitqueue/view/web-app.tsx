@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import type { WebPageModel } from "../entity/index.js";
 import { useWebNavigation, type WebLinkProps } from "@submitqueue/web-platform";
 import { styled } from "baseui";
@@ -16,6 +16,8 @@ export interface WebAppControls {
   readonly automaticRefresh: boolean;
   /** Source-review authorities selected by the host for the current page. */
   readonly githubReviewHosts: readonly string[];
+  /** Whether a manual or automatic page refresh is already in flight. */
+  readonly refreshing: boolean;
 }
 
 const AppContext = createContext<WebAppControls | null>(null);
@@ -37,11 +39,14 @@ export interface WebAppProps {
 export function WebApp({ model, children }: WebAppProps) {
   const navigation = useWebNavigation();
   const modelRef = useRef(model);
+  const pageRefreshInFlight = useRef<Promise<void> | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   modelRef.current = model;
 
   const controls = useMemo<WebAppControls>(() => ({
     automaticRefresh: navigation.refresh !== undefined,
     get githubReviewHosts() { return modelRef.current.githubReviewHosts ?? []; },
+    refreshing,
     async navigate(href) {
       if (navigation.push) {
         navigation.push(href);
@@ -50,14 +55,26 @@ export function WebApp({ model, children }: WebAppProps) {
       }
     },
     async refresh() {
-      const refreshHref = modelRef.current.refresh.refreshHref;
-      if (navigation.refresh) {
-        await navigation.refresh(refreshHref);
-      } else {
-        window.location.assign(refreshHref ?? `${window.location.pathname}${window.location.search}`);
+      if (pageRefreshInFlight.current) return pageRefreshInFlight.current;
+      if (!navigator.onLine || document.visibilityState === "hidden") return;
+      const refreshCurrentPage = async () => {
+        const refreshHref = modelRef.current.refresh.refreshHref;
+        if (navigation.refresh) {
+          await navigation.refresh(refreshHref);
+        } else {
+          window.location.assign(refreshHref ?? `${window.location.pathname}${window.location.search}`);
+        }
+      };
+      setRefreshing(true);
+      pageRefreshInFlight.current = refreshCurrentPage();
+      try {
+        await pageRefreshInFlight.current;
+      } finally {
+        pageRefreshInFlight.current = null;
+        setRefreshing(false);
       }
     },
-  }), [navigation]);
+  }), [navigation, refreshing]);
 
   return <AppContext.Provider value={controls}>{children}</AppContext.Provider>;
 }

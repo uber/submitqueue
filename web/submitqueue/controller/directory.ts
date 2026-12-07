@@ -29,6 +29,6 @@ export async function loadQueueDirectory(
 export function loadDirectoryPage(deps: PageDependencies): SubmitQueueWebResult {
   return render({
     kind: "queues", key: "queues", title: "Queues", basePath: deps.paths.basePath,
-    result: deps.catalog, refresh: refreshModel(deps.catalog),
+    result: deps.catalog, refresh: refreshModel(deps.catalog), readAtMs: deps.catalogReadAtMs,
   });
 }

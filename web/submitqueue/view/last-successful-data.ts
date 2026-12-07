@@ -4,19 +4,20 @@ import { useState } from "react";
 import type { LoadResult } from "../entity/index.js";
 
 /**
- * Returns the current data, or the last successful data while the current
- * result is a retryable failure. Permanent failures clear the snapshot, so key
- * the caller by resource to avoid carrying data across resources.
+ * Keeps successful data and its read time through retryable failures.
+ * Permanent failures clear both; key the caller by resource.
  */
-export function useLastSuccessfulData<T>(result: LoadResult<T>): T | undefined {
-  const [snapshot, setSnapshot] = useState<{ result: LoadResult<T>; data: T | undefined }>(() => ({
-    result, data: result.ok ? result.data : undefined,
+export function useLastSuccessfulData<T>(result: LoadResult<T>, readAtMs: number | null = null) {
+  const [snapshot, setSnapshot] = useState<{ result: LoadResult<T>; data: T | undefined; readAtMs: number | null }>(() => ({
+    result, data: result.ok ? result.data : undefined, readAtMs: result.ok ? readAtMs : null,
   }));
-  if (snapshot.result !== result) {
+  if (snapshot.result !== result || (result.ok && snapshot.readAtMs !== readAtMs)) {
     setSnapshot({
       result,
       data: result.ok ? result.data : result.error.retryable ? snapshot.data : undefined,
+      readAtMs: result.ok ? readAtMs : result.error.retryable ? snapshot.readAtMs : null,
     });
   }
-  return result.ok ? result.data : result.error.retryable ? snapshot.data : undefined;
+  return result.ok ? { data: result.data, readAtMs } : result.error.retryable
+    ? { data: snapshot.data, readAtMs: snapshot.readAtMs } : { data: undefined, readAtMs: null };
 }

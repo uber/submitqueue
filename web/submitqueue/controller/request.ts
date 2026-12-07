@@ -29,16 +29,15 @@ export interface RequestDetailRefreshState {
 }
 
 /**
- * Stops polling once a terminal summary is matched by loaded history, or when
- * a terminal summary pairs with a non-retryable history error that polling
- * cannot fix.
+ * Stops polling once a terminal summary is matched by loaded history, or
+ * history has a non-retryable error that another full page read cannot fix.
  */
 export function requestDetailRefreshState(model: RequestDetailModel): RequestDetailRefreshState {
   const historyError = model.historyError;
   return {
     terminal:
       requestDetailIsComplete(model) ||
-      (isTerminalStatus(model.request.status) && historyError !== null && !historyError.retryable),
+      (historyError !== null && !historyError.retryable),
     transientFailureCount: historyError?.retryable ? 1 : 0,
   };
 }
@@ -100,6 +99,9 @@ export async function loadRequestPage(
     historyHref: deps.paths.request(queue, sqid, { view: "history" }),
     changeLinks: result.ok ? requestChangeLinks(queue, [result.data.request], deps.paths) : {},
     changeLabels: result.ok ? requestChangeLabels([result.data.request]) : {},
-    refresh: result.ok ? { ...requestDetailRefreshState(result.data), refreshHref: null } : refreshModel(result),
+    refresh: result.ok ? {
+      ...requestDetailRefreshState(result.data), refreshHref: null, readFailed: result.data.historyError !== null,
+    } : refreshModel(result),
+    readAtMs: deps.now(),
   });
 }

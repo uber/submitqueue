@@ -18,10 +18,14 @@ export interface PageDependencies {
   gatewayOptions: GatewayLoadOptions;
   /** Queues the viewer may see; a failure is shown instead of the page's own data. */
   catalog: LoadResult<QueueModel[]>;
+  /** Completion time of the catalog read, preserved when the host caches it. */
+  catalogReadAtMs: number;
 }
 
 export function refreshModel<T>(result: LoadResult<T>, refreshHref: string | null = null): WebRefreshModel {
   return {
+    readFailed: !result.ok,
+    manualRefreshAllowed: result.ok || result.error.retryable,
     terminal: refreshHref !== null || (!result.ok && !result.error.retryable),
     transientFailureCount: !result.ok && result.error.retryable ? 1 : 0,
     refreshHref,

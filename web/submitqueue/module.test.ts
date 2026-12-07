@@ -281,13 +281,14 @@ describe("createSubmitQueueWeb", () => {
     const gateway = createFakeGatewayReader();
     const listQueues = vi.spyOn(gateway, "listQueues");
     const get = newWeb({ gateway, now: () => clock, queuesCache: { ttlMs: 1_000, key: context => String(context.principal) } });
-    await get("/sq", {}, { principal: "a" });
-    await get("/sq", {}, { principal: "a" });
+    expect(await get("/sq", {}, { principal: "a" })).toMatchObject({ kind: "render", model: { readAtMs: now } });
+    clock += 500;
+    expect(await get("/sq", {}, { principal: "a" })).toMatchObject({ kind: "render", model: { readAtMs: now } });
     expect(listQueues).toHaveBeenCalledTimes(1);
-    await get("/sq", {}, { principal: "b" });
+    expect(await get("/sq", {}, { principal: "b" })).toMatchObject({ kind: "render", model: { readAtMs: clock } });
     expect(listQueues).toHaveBeenCalledTimes(2);
     clock += 1_001;
-    await get("/sq", {}, { principal: "a" });
+    expect(await get("/sq", {}, { principal: "a" })).toMatchObject({ kind: "render", model: { readAtMs: clock } });
     expect(listQueues).toHaveBeenCalledTimes(3);
   });
 
