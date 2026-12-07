@@ -100,7 +100,7 @@ func testFixTrackingDeadLetter(t *testing.T, db *sql.DB, stores storage.Factory)
 		require.NoError(t, delivery.Ack(t.Context()))
 		progress, err := scoped.GetFixReportStore().GetTrackingState(t.Context(), "rep", tt.id)
 		require.NoError(t, err)
-		require.Equal(t, entity.FixStateInconclusive, progress.State)
+		require.Equal(t, entity.FixStateInconclusive, progress.Reports[report.ReportID].State)
 		require.EqualValues(t, 1, progress.Version)
 	}
 }

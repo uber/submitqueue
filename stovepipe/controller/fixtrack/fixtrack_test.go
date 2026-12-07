@@ -39,26 +39,28 @@ func TestFixTrack(t *testing.T) {
 	pending := entity.FixObservation{State: entity.FixStatePending}
 	published := entity.FixObservation{State: entity.FixStateSucceeded, ChangeURLs: []string{"https://example.org/repo/pull/2"}}
 	report := entity.FixReport{Queue: "main", ExecutorID: "repair", FixID: "42", Payload: json.RawMessage(`{}`)}
+	const version int32 = 200 // The fix snapshot version is not a report's poll count.
 	for _, tt := range []struct {
-		name       string
-		current    entity.FixTrackingState
-		observed   entity.FixObservation
-		noExecutor bool
-		manual     bool
-		want       entity.FixTrackingState
-		holdMs     int64
-		writeErr   error
+		name         string
+		current      entity.FixReportProgress
+		observed     entity.FixObservation
+		noExecutor   bool
+		manual       bool
+		want         entity.FixReportProgress
+		availability map[string]entity.FixAvailability
+		holdMs       int64
+		writeErr     error
 	}{
-		{name: "persist links and acknowledge", observed: published, want: entity.FixTrackingState{UnnamedChecks: 1, FixObservation: published, Availability: map[string]entity.FixAvailability{published.ChangeURLs[0]: {}}}},
-		{name: "persist pending before holding", observed: pending, want: entity.FixTrackingState{UnnamedChecks: 1, FixObservation: pending, NextCheckAt: now.Add(30 * time.Second).UnixMilli()}, holdMs: 30000},
-		{name: "increase delay on the next check", current: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.UnixMilli(), Version: 1}, observed: pending, want: entity.FixTrackingState{UnnamedChecks: 2, FixObservation: pending, NextCheckAt: now.Add(time.Minute).UnixMilli()}, holdMs: 60000},
-		{name: "early redelivery retains the persisted delay", current: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.Add(time.Minute).UnixMilli(), Version: 1}, holdMs: 60000},
-		{name: "terminal replay does not observe again", current: entity.FixTrackingState{FixObservation: published, Version: 1}},
-		{name: "stale write does not hold", observed: pending, want: entity.FixTrackingState{UnnamedChecks: 1, FixObservation: pending, NextCheckAt: now.Add(30 * time.Second).UnixMilli()}, writeErr: storage.ErrVersionMismatch},
-		{name: "bound pending observations", current: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.UnixMilli(), Version: maxPendingChecks - 1}, observed: pending, want: entity.FixTrackingState{UnnamedChecks: maxPendingChecks, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "poll_budget_exhausted"}}},
-		{name: "manual observes despite a previous polling deadline and does not exhaust or hold", manual: true, current: entity.FixTrackingState{FixObservation: pending, NextCheckAt: now.Add(time.Hour).UnixMilli(), Version: maxPendingChecks - 1}, observed: pending, want: entity.FixTrackingState{FixObservation: pending, UnnamedChecks: maxPendingChecks - 1}},
-		{name: "switching to polling does not reopen an acknowledged manual phase", current: entity.FixTrackingState{FixObservation: pending, Version: 1}},
-		{name: "missing report tracker is not a failed fix", noExecutor: true, want: entity.FixTrackingState{UnnamedChecks: 1, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "tracker_unavailable"}}},
+		{name: "persist links and acknowledge", observed: published, want: entity.FixReportProgress{Checks: 1, FixObservation: published}, availability: map[string]entity.FixAvailability{published.ChangeURLs[0]: {}}},
+		{name: "persist pending before holding", observed: pending, want: entity.FixReportProgress{Checks: 1, FixObservation: pending, NextCheckAt: now.Add(30 * time.Second).UnixMilli()}, holdMs: 30000},
+		{name: "increase delay on the next check", current: entity.FixReportProgress{FixObservation: pending, NextCheckAt: now.UnixMilli(), Checks: 1}, observed: pending, want: entity.FixReportProgress{Checks: 2, FixObservation: pending, NextCheckAt: now.Add(time.Minute).UnixMilli()}, holdMs: 60000},
+		{name: "early redelivery retains the persisted delay", current: entity.FixReportProgress{FixObservation: pending, NextCheckAt: now.Add(time.Minute).UnixMilli(), Checks: 1}, holdMs: 60000},
+		{name: "terminal replay does not observe again", current: entity.FixReportProgress{FixObservation: published, Checks: 1}},
+		{name: "stale write does not hold", observed: pending, want: entity.FixReportProgress{Checks: 1, FixObservation: pending, NextCheckAt: now.Add(30 * time.Second).UnixMilli()}, writeErr: storage.ErrVersionMismatch},
+		{name: "bound pending observations", current: entity.FixReportProgress{FixObservation: pending, NextCheckAt: now.UnixMilli(), Checks: maxPendingChecks - 1}, observed: pending, want: entity.FixReportProgress{Checks: maxPendingChecks, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "poll_budget_exhausted"}}},
+		{name: "manual observes despite a previous polling deadline and does not exhaust or hold", manual: true, current: entity.FixReportProgress{FixObservation: pending, NextCheckAt: now.Add(time.Hour).UnixMilli(), Checks: maxPendingChecks - 1}, observed: pending, want: entity.FixReportProgress{FixObservation: pending, Checks: maxPendingChecks - 1}},
+		{name: "switching to polling does not reopen an acknowledged manual phase", current: entity.FixReportProgress{FixObservation: pending}},
+		{name: "missing report tracker is not a failed fix", noExecutor: true, want: entity.FixReportProgress{Checks: 1, FixObservation: entity.FixObservation{State: entity.FixStateInconclusive, Reason: "tracker_unavailable"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock := gomock.NewController(t)
@@ -73,7 +75,11 @@ func TestFixTrack(t *testing.T) {
 			stores.EXPECT().For(storage.Config{QueueName: report.Queue}).Return(queue, nil)
 			queue.EXPECT().GetFixReportStore().Return(store).AnyTimes()
 			store.EXPECT().ListRequests(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
-			last := store.EXPECT().GetTrackingState(gomock.Any(), report.ExecutorID, report.FixID).Return(tt.current, nil)
+			current := entity.FixTrackingState{Version: version}
+			if tt.current.State != "" {
+				current.Reports = map[string]entity.FixReportProgress{"": tt.current}
+			}
+			last := store.EXPECT().GetTrackingState(gomock.Any(), report.ExecutorID, report.FixID).Return(current, nil)
 			if tt.want.State != "" {
 				store.EXPECT().Get(gomock.Any(), report.ExecutorID, report.FixID, "").Return(report, nil)
 				var registrations []fixer.Registration
@@ -87,8 +93,8 @@ func TestFixTrack(t *testing.T) {
 					registrations = []fixer.Registration{{ID: report.ExecutorID, Executor: executor}}
 				}
 				executors.EXPECT().For(fixer.Config{QueueName: report.Queue}).Return(registrations, nil)
-				tt.want.Version = tt.current.Version
-				last = store.EXPECT().UpdateTrackingState(gomock.Any(), report.ExecutorID, report.FixID, tt.want, tt.current.Version, tt.current.Version+1).Return(tt.writeErr)
+				want := entity.FixTrackingState{Version: version, Reports: map[string]entity.FixReportProgress{"": tt.want}, Availability: tt.availability}
+				last = store.EXPECT().UpdateTrackingState(gomock.Any(), report.ExecutorID, report.FixID, want, version, version+1).Return(tt.writeErr)
 			}
 			if tt.holdMs != 0 {
 				delivery.EXPECT().Hold(tt.holdMs).After(last)
@@ -111,20 +117,21 @@ func TestFixTrack(t *testing.T) {
 }
 
 func TestDeadLetterRetainsOutcome(t *testing.T) {
-	pending := entity.FixTrackingState{FixObservation: entity.FixObservation{State: entity.FixStatePending, ChangeURLs: []string{"https://example.org/pr/3"}}, NextCheckAt: 1000, Version: 3}
+	pending := entity.FixReportProgress{FixObservation: entity.FixObservation{State: entity.FixStatePending, ChangeURLs: []string{"https://example.org/pr/3"}}, NextCheckAt: 1000, Checks: 2}
 	terminal := pending
 	terminal.State, terminal.Reason, terminal.NextCheckAt = entity.FixStateInconclusive, "tracking_abandoned", 0
+	const version int32 = 3
 	for _, tt := range []struct {
 		name    string
-		current entity.FixTrackingState
+		current entity.FixReportProgress
 		write   bool
 		err     error
 	}{
-		{"rejected before first observation", entity.FixTrackingState{}, true, nil},
+		{"rejected before first observation", entity.FixReportProgress{}, true, nil},
 		{"exhausted retries preserve links", pending, true, nil},
 		{"lost CAS retries instead of acknowledging", pending, true, storage.ErrVersionMismatch},
 		{"duplicate delivery preserves winner", terminal, false, nil},
-		{"late dead letter preserves an acknowledged manual phase", entity.FixTrackingState{FixObservation: pending.FixObservation, Version: 1}, false, nil},
+		{"late dead letter preserves an acknowledged manual phase", entity.FixReportProgress{FixObservation: pending.FixObservation}, false, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := gomock.NewController(t)
@@ -137,13 +144,18 @@ func TestDeadLetterRetainsOutcome(t *testing.T) {
 			d.EXPECT().Message().Return(entityqueue.Message{Tenant: "q", Payload: payload})
 			stores.EXPECT().For(storage.Config{QueueName: "q"}).Return(scoped, nil)
 			scoped.EXPECT().GetFixReportStore().Return(store)
-			store.EXPECT().GetTrackingState(gomock.Any(), "e", "f").Return(tt.current, nil)
+			current := entity.FixTrackingState{Version: version}
+			if tt.current.State != "" {
+				current.Reports = map[string]entity.FixReportProgress{"": tt.current}
+			}
+			store.EXPECT().GetTrackingState(gomock.Any(), "e", "f").Return(current, nil)
 			if tt.write {
 				store.EXPECT().Get(gomock.Any(), "e", "f", "").Return(entity.FixReport{}, nil)
-				want := tt.current
-				want.UnnamedChecks = tt.current.Version + 1
-				want.State, want.Reason, want.NextCheckAt = entity.FixStateInconclusive, "tracking_abandoned", 0
-				store.EXPECT().UpdateTrackingState(gomock.Any(), "e", "f", want, tt.current.Version, tt.current.Version+1).Return(tt.err)
+				abandoned := tt.current
+				abandoned.Checks++
+				abandoned.State, abandoned.Reason, abandoned.NextCheckAt = entity.FixStateInconclusive, "tracking_abandoned", 0
+				want := entity.FixTrackingState{Version: version, Reports: map[string]entity.FixReportProgress{"": abandoned}}
+				store.EXPECT().UpdateTrackingState(gomock.Any(), "e", "f", want, version, version+1).Return(tt.err)
 			}
 			c := NewDLQController(zap.NewNop().Sugar(), stores, nil, "fixtrack_dlq", "dlq")
 			require.ErrorIs(t, c.Process(t.Context(), d), tt.err)

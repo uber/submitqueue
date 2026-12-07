@@ -87,7 +87,7 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 		return err
 	}
 	reportID := request.GetReportId()
-	progress := reportProgress(current, reportID)
+	progress := current.Reports[reportID]
 	if !reportNeedsObservation(progress) {
 		return nil
 	}
@@ -189,28 +189,10 @@ func (c *trackingController) observeFix(ctx context.Context, report entity.FixRe
 	return entity.FixObservation{State: entity.FixStateInconclusive, Reason: "tracker_unavailable"}, nil
 }
 
-func reportProgress(snapshot entity.FixTrackingState, reportID string) entity.FixReportProgress {
-	if reportID != "" {
-		return snapshot.Reports[reportID]
-	}
-	checks := snapshot.UnnamedChecks
-	// Older poll-only snapshots used the shared version as their unnamed budget. A pending manual check has no deadline.
-	if checks == 0 && len(snapshot.Reports) == 0 && snapshot.NextCheckAt != 0 {
-		checks = snapshot.Version
-	}
-	return entity.FixReportProgress{FixObservation: snapshot.FixObservation, NextCheckAt: snapshot.NextCheckAt, Checks: checks}
-}
-
 func withReportProgress(snapshot entity.FixTrackingState, reportID string, progress entity.FixReportProgress) entity.FixTrackingState {
-	if reportID == "" {
-		snapshot.FixObservation, snapshot.NextCheckAt = progress.FixObservation, progress.NextCheckAt
-		snapshot.UnnamedChecks = progress.Checks
-		return snapshot
-	}
 	snapshot.Reports = maps.Clone(snapshot.Reports)
-	if len(snapshot.Reports) == 0 {
-		snapshot.UnnamedChecks = reportProgress(snapshot, "").Checks
-		snapshot.Reports = make(map[string]entity.FixReportProgress)
+	if snapshot.Reports == nil {
+		snapshot.Reports = map[string]entity.FixReportProgress{}
 	}
 	snapshot.Reports[reportID] = progress
 	return snapshot

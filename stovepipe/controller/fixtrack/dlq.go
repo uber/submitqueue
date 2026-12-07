@@ -65,7 +65,7 @@ func (c *terminalController) Process(ctx context.Context, delivery consumer.Deli
 	if err := fixhistory.ProjectAvailability(ctx, scoped, c.logs, key.QueueName, key.ExecutorId, key.FixId, snapshot.Availability); err != nil {
 		return err
 	}
-	progress := reportProgress(snapshot, key.ReportId)
+	progress := snapshot.Reports[key.ReportId]
 	if !reportNeedsObservation(progress) {
 		return nil
 	}

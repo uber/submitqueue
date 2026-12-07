@@ -24,7 +24,8 @@ import (
 
 // FixReportStore retains immutable executor reports within one queue.
 type FixReportStore interface {
-	// Create returns ErrAlreadyExists if this executor, fix and report ID already have a report.
+	// Create records the immutable report and ensures tracking state exists.
+	// ErrAlreadyExists means the report already exists and tracking state is initialized.
 	Create(context.Context, entity.FixReport) error
 	// Get returns ErrNotFound when the key has no recorded report.
 	Get(ctx context.Context, executorID, fixID, reportID string) (entity.FixReport, error)

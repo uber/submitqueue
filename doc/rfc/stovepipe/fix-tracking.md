@@ -12,6 +12,8 @@ Stovepipe tracks three different facts: **the backend accepted work**, **a chang
 
 A callback can arrive before the submission receipt. The worker retains verified URLs even when no request is associated yet. Both sides write first, then read the other side: a new association checks for known URLs, and a new observation checks for associated requests. Replaying either step fills in missing history using the same event ID. It never rewrites **Fix accepted**. Read both events through the [request history API](request-history-api.md); `fix_available` is a history event, not a hook notification.
 
+The request association is for history fan-out, not issue attribution. Two issues in the same request can each have an acceptance receipt for the same fix, but the request shows each verified URL only once for that fix. A verified URL does not identify which of the fix's issues it addresses.
+
 ## Integrating a custom fixer
 
 1. **Register and submit.** In host wiring, have `fixer.Factory.For` return a queue-local `Registration` with a stable ID and your `RepairExecutor`. Do not reuse that ID for another backend. `Submit` receives a batch and returns a `Submission` per accepted or deliberately skipped opening: return the backend run ID as `FixID`, or return a `SkipReason`, not both. Deduplicate backend submissions by issue opening across retries, even when the batch changes. If some items were accepted before an error, return their receipts alongside the error.

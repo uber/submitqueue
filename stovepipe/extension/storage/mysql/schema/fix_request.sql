@@ -1,4 +1,4 @@
--- Independent of callback arrival: acceptance may be durable before a fix_report exists.
+-- Request-history destinations for a fix, independent of callback arrival.
 CREATE TABLE IF NOT EXISTS fix_request (
     queue VARBINARY(255) NOT NULL,
     executor_id VARBINARY(128) NOT NULL,
