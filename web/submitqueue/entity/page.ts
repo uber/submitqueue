@@ -21,6 +21,8 @@ export interface WebPageModel {
   title: string;
   /** Refresh policy for the page. */
   refresh: WebRefreshModel;
+  /** GitHub review hosts explicitly permitted by this host; absent means no source-review links. */
+  githubReviewHosts?: readonly string[];
 }
 
 /** Fields shared by every SubmitQueue page model. */

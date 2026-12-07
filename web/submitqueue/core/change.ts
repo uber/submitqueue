@@ -131,3 +131,27 @@ export function requestChangeLinks(queue: string, requests: readonly RequestSumm
   }
   return links;
 }
+
+/** A supported source review on an explicitly permitted host, never a submitted outbound URL. */
+export function sourceReviewHref(
+  reference: Pick<ChangeReference, "scheme" | "host" | "repository" | "review">,
+  githubReviewHosts: readonly string[],
+): string | null {
+  const number = /^PR #([1-9][0-9]*)$/u.exec(reference.review)?.[1];
+  const repository = reference.repository.split("/");
+  if (reference.scheme !== "github" || !githubReviewHosts.includes(reference.host) ||
+    !number || repository.length !== 2 ||
+    repository.some(part => !part || part === "." || part === ".." || /[/?#\\]/u.test(part))) {
+    return null;
+  }
+  try {
+    const origin = new URL(`https://${reference.host}`);
+    if (origin.host !== reference.host || origin.username || origin.password ||
+      origin.pathname !== "/" || origin.search || origin.hash) {
+      return null;
+    }
+    return `${origin.origin}/${repository.map(encodeURIComponent).join("/")}/pull/${number}`;
+  } catch {
+    return null;
+  }
+}

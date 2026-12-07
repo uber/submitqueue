@@ -6,17 +6,19 @@ import { Fact, PagedRequests, selectOverrides, Table, Timestamp, useNow, useWebN
 import { styled, withStyle } from "baseui";
 import { Block } from "baseui/block";
 import { Button, KIND as BUTTON_KIND, SIZE } from "baseui/button";
+import { Input } from "baseui/input";
 import { KIND, Notification } from "baseui/notification";
 import { Select } from "baseui/select";
 import { Tag } from "baseui/tag";
 import { StyledTableBodyCell, StyledTableBodyRow } from "baseui/table-semantic";
 import { HeadingMedium, HeadingXSmall, LabelXSmall, ParagraphSmall, ParagraphXSmall } from "baseui/typography";
 import { AccentLink, useWebApp, WebLink } from "./web-app.js";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useId, useState, type ReactNode } from "react";
 import type {
   ChangeDetailModel, HistoryEventModel, LoadResult, QueueModel, QueueRequestsModel, RequestDetailModel, RequestSummaryModel,
 } from "../entity/index.js";
-import { requestChangeLabels, requestChangeLinks } from "../core/change.js";
+import { parseChangeUri, requestChangeLabels, requestChangeLinks, sourceReviewHref } from "../core/change.js";
+import { rememberQueueReturn, RequestLink, useRequestReturn } from "./request-navigation.js";
 import { formatElapsed, quantizeElapsed, requestDurationMs } from "../core/duration.js";
 import { WebPaths } from "../core/paths.js";
 import { filterableRequestStatuses, isTerminalStatus, requestStatusPresets, selectedRequestStatusPreset, statusDisplay } from "../core/status.js";
@@ -65,9 +67,16 @@ export function RequestStatus({ status }: { status: string }) {
 function RequestChanges({ request, links = {}, labels = {} }: {
   request: RequestSummaryModel; links?: Record<string, string>; labels?: Record<string, string>;
 }) {
-  return <Block as="ul" padding="0" margin="0" aria-label="Changes" overrides={{ Block: { style: { listStyleType: "none" } } }}>{request.changeUris.map(uri =>
-    <Block as="li" key={uri} font="MonoParagraphXSmall">{links[uri] ? <ChangeLink href={links[uri]}>{labels[uri] ?? uri}</ChangeLink> : <Block as="code" font="MonoParagraphXSmall">{labels[uri] ?? uri}</Block>}</Block>
-  )}</Block>;
+  const app = useWebApp();
+  return <Block as="ul" padding="0" margin="0" aria-label="Changes" overrides={{ Block: { style: { listStyleType: "none" } } }}>{request.changeUris.map(uri => {
+    const reference = parseChangeUri(uri);
+    const sourceHref = reference ? sourceReviewHref(reference, app?.githubReviewHosts ?? []) : null;
+    return <Block as="li" key={uri} font="MonoParagraphXSmall">
+      {links[uri] ? <ChangeLink href={links[uri]}>{labels[uri] ?? uri}</ChangeLink> : <Block as="code" font="MonoParagraphXSmall">{labels[uri] ?? uri}</Block>}
+      {sourceHref ? <Block font="ParagraphXSmall"><AccentLink href={sourceHref} target="_blank" rel="noopener noreferrer"
+        aria-label={`Open source review for ${reference!.review} (opens in a new tab)`}>Open source review</AccentLink></Block> : null}
+    </Block>;
+  })}</Block>;
 }
 
 const QueueGrid = styled("ul", ({ $theme }) => ({
@@ -104,6 +113,9 @@ const QueueCardLink = withStyle(AccentLink, ({ $theme }) => ({
 
 export function QueueDirectory({ queues, basePath }: { queues: readonly QueueModel[]; basePath?: string }) {
   const { Link } = useWebNavigation();
+  const [search, setSearch] = useState("");
+  const searchID = useId();
+  const shown = queues.filter(queue => queue.name.toLowerCase().includes(search.trim().toLowerCase()));
   const paths = new WebPaths(basePath === undefined ? {} : { basePath });
   return <section className="sq-directory">
     <Block display="flex" justifyContent="space-between" alignItems="flex-end" flexWrap gridGap="scale600" marginBottom="scale800">
@@ -113,13 +125,49 @@ export function QueueDirectory({ queues, basePath }: { queues: readonly QueueMod
       </div>
       {queues.length > 0 ? <LabelXSmall as="span" color="contentSecondary">{queues.length === 1 ? "1 queue" : `${queues.length} queues`}</LabelXSmall> : null}
     </Block>
-    {queues.length === 0 ? <ParagraphSmall color="contentSecondary">No queues are configured.</ParagraphSmall> :
-      <QueueGrid>{queues.map(queue => <QueueCard key={queue.name}>
+    {queues.length === 0 ? <ParagraphSmall color="contentSecondary">No queues are configured.</ParagraphSmall> : <>
+      <Block maxWidth="480px" marginBottom="scale700"><LabelXSmall as="label" htmlFor={searchID}>Find a queue</LabelXSmall>
+        <Input id={searchID} type="search" value={search} clearable onChange={event => setSearch(event.currentTarget.value)} /></Block>
+      <ParagraphXSmall role="status" color="contentSecondary">{shown.length} of {queues.length} queues</ParagraphXSmall>
+      {shown.length === 0 ? <ParagraphSmall color="contentSecondary">No queues match your search.</ParagraphSmall> :
+      <QueueGrid>{shown.map(queue => <QueueCard key={queue.name}>
         <HeadingXSmall as="h2" margin="0"><QueueCardLink $as={Link ?? "a"} href={paths.requests(queue.name)}>{queue.name}</QueueCardLink></HeadingXSmall>
         {queue.description ? <ParagraphSmall margin="0" color="contentSecondary">{queue.description}</ParagraphSmall> : null}
         <Block as="span" aria-hidden="true" marginTop="auto" paddingTop="scale300" font="LabelXSmall" color="contentAccent">View requests →</Block>
       </QueueCard>)}</QueueGrid>}
+      <Block marginTop="scale800"><RequestLookup queues={queues} {...(basePath === undefined ? {} : { basePath })} /></Block>
+    </>}
   </section>;
+}
+
+export function RequestLookup({ queue, queues = [], basePath = "" }: {
+  queue?: string; queues?: readonly QueueModel[]; basePath?: string;
+}) {
+  const app = useWebApp();
+  const [selectedQueue, setSelectedQueue] = useState("");
+  const [sqid, setSqid] = useState("");
+  const inputID = useId();
+  const selected = queue ?? selectedQueue;
+  const paths = new WebPaths({ basePath });
+  return <form aria-label="Find a request" onSubmit={event => {
+    event.preventDefault();
+    if (!selected || !sqid) return;
+    rememberQueueReturn(selected, sqid, paths);
+    const href = paths.request(selected, sqid);
+    if (app) void app.navigate(href);
+    else window.location.assign(href);
+  }}>
+    <Block display="flex" alignItems="flex-end" flexWrap gridGap="scale500">
+      {!queue ? <Block width="280px" maxWidth="100%" font="LabelXSmall" color="contentSecondary">Queue
+        <Select aria-label="Queue for request lookup" size="compact" clearable={false} overrides={selectOverrides}
+          options={queues.map(item => ({ id: item.name, label: item.name }))}
+          value={selectedQueue ? [{ id: selectedQueue, label: selectedQueue }] : []}
+          onChange={({ value }) => setSelectedQueue(String(value[0]?.id ?? ""))} /></Block> : null}
+      <Block width="280px" maxWidth="100%"><LabelXSmall as="label" htmlFor={inputID}>Request ID</LabelXSmall>
+        <Input id={inputID} value={sqid} size="compact" required onChange={event => setSqid(event.currentTarget.value)} /></Block>
+      <Button type="submit" size={SIZE.compact} kind={BUTTON_KIND.secondary} disabled={!selected || !sqid}>Open request</Button>
+    </Block>
+  </form>;
 }
 
 /** Trail from the queue directory to a queue, and on to `page` within it when given. */
@@ -154,7 +202,7 @@ export function RequestList({ queue, requests, basePath, complete = true, filter
   }
   return <Table label={`Requests in ${queue}`} headers={["Request ID", "Status", "Changes", "Received", "Updated", "Duration"].map(header => <Secondary key={header}>{header}</Secondary>)}>
     {requests.map(request => <StyledTableBodyRow className="sq-request-list__item" key={request.sqid}>
-      <StyledTableBodyCell><WebLink href={paths.request(queue, request.sqid)}>{request.sqid}</WebLink></StyledTableBodyCell>
+      <StyledTableBodyCell><RequestLink queue={queue} sqid={request.sqid} {...(basePath === undefined ? {} : { basePath })}>{request.sqid}</RequestLink></StyledTableBodyCell>
       <StyledTableBodyCell><RequestStatus status={request.status} />{request.lastError ? <ParagraphXSmall color="contentNegative">{request.lastError}</ParagraphXSmall> : null}</StyledTableBodyCell>
       <StyledTableBodyCell><RequestChanges request={request} links={changeLinks} labels={changeLabels} /></StyledTableBodyCell>
       <StyledTableBodyCell><Secondary><Timestamp value={request.receivedAtMs} /></Secondary></StyledTableBodyCell>
@@ -370,16 +418,17 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
   const { request } = model;
   const paths = new WebPaths(basePath === undefined ? {} : { basePath });
   const latest = model.history.at(-1);
+  const returnNavigation = useRequestReturn(request.queue, request.sqid, paths, backHref ?? paths.requests(request.queue), view);
   return <Block as="article" className="sq-request-detail">
-    <QueueBreadcrumb queue={request.queue} page="Request" {...(basePath === undefined ? {} : { basePath })} {...(backHref ? { queueHref: backHref } : {})} />
+    <QueueBreadcrumb queue={request.queue} page="Request" {...(basePath === undefined ? {} : { basePath })} queueHref={returnNavigation.href} />
     <Block as="header" display="flex" justifyContent="space-between" alignItems="flex-start" flexWrap gridGap="scale600" marginBottom="scale600"><div><HeadingMedium as="h1" marginTop="0" marginBottom="scale300">{request.sqid}</HeadingMedium><RequestStatus status={request.status} /></div><Block display="flex" alignItems="flex-start" flexWrap gridGap="scale500"><CopyControls id={request.sqid} />{controls}</Block></Block>
     {request.lastError ? <Notification kind={KIND.negative} overrides={{ Body: { props: { role: "alert" }, style: { width: "auto" } } }}>{request.lastError}</Notification> : null}
     <Block as="nav" display="flex" alignItems="center" flexWrap gridGap="scale700" marginBottom="scale600" aria-label="Request views"
       overrides={{ Block: { style: ({ $theme }) => ({ borderBottom: `1px solid ${$theme.colors.borderOpaque}` }) } }}>
-      <RequestViewLink $active={view === "summary"} aria-current={view === "summary" ? "page" : undefined} href={summaryHref ?? paths.request(request.queue, request.sqid)}>
+      <RequestViewLink $active={view === "summary"} aria-current={view === "summary" ? "page" : undefined} onClick={returnNavigation.rememberTab} href={summaryHref ?? paths.request(request.queue, request.sqid)}>
         <Block as="span" font={view === "summary" ? "LabelMedium" : "ParagraphMedium"} color={view === "summary" ? "contentPrimary" : "contentSecondary"}>Summary</Block>
       </RequestViewLink>
-      <RequestViewLink $active={view === "history"} aria-current={view === "history" ? "page" : undefined} href={historyHref ?? paths.request(request.queue, request.sqid, { view: "history" })}>
+      <RequestViewLink $active={view === "history"} aria-current={view === "history" ? "page" : undefined} onClick={returnNavigation.rememberTab} href={historyHref ?? paths.request(request.queue, request.sqid, { view: "history" })}>
         <Block as="span" font={view === "history" ? "LabelMedium" : "ParagraphMedium"} color={view === "history" ? "contentPrimary" : "contentSecondary"}>History{model.historyError ? "" : ` (${model.history.length})`}</Block>
       </RequestViewLink>
     </Block>
@@ -427,9 +476,14 @@ export function ChangeSubmissions({ model, basePath }: ChangeSubmissionsProps) {
   const selectedVersion = model.pinnedVersion === null ? model.logicalHref :
     model.submissions.find(item => item.version === model.pinnedVersion)?.versionHref;
   const versionOptions = [{ id: model.logicalHref ?? "", label: "All submitted versions" }, ...versions.map(([href, version]) => ({ id: href, label: version }))];
+  const sourceHref = model.provider === "GitHub" ? sourceReviewHref({
+    scheme: "github", host: model.host, repository: model.repository, review: model.review,
+  }, app?.githubReviewHosts ?? []) : null;
   return <section className="sq-change-detail" ref={setMenuMountNode}>
     <QueueBreadcrumb queue={model.queue} page="Change" {...(basePath === undefined ? {} : { basePath })} />
     <HeadingMedium as="h1" marginTop="0" marginBottom="scale300">{model.review}</HeadingMedium><ParagraphXSmall color="contentSecondary">{model.pinnedVersion ? `Submitted version: ${model.pinnedVersion}` : "Submissions across versions"}</ParagraphXSmall>
+    {sourceHref ? <ParagraphSmall><AccentLink href={sourceHref} target="_blank" rel="noopener noreferrer"
+      aria-label={`Open source review for ${model.review} (opens in a new tab)`}>Open source review</AccentLink></ParagraphSmall> : null}
     {model.pagination ? <ParagraphXSmall color="contentSecondary" role="status">
       Showing matches from this page of queue requests only.
       {model.pagination.nextHref ? " More queue requests remain to be searched." : " The history scan is complete for this receipt window."}

@@ -37,6 +37,14 @@ describe("createSubmitQueueWeb", () => {
     expect(() => JSON.stringify(result)).not.toThrow();
   });
 
+  it("carries the host's source-review policy without an extra catalog or provider fetch", async () => {
+    const gateway = createFakeGatewayReader();
+    const listQueues = vi.spyOn(gateway, "listQueues");
+    const result = await newWeb({ gateway, githubReviewHosts: ["github.com"] })("/sq");
+    expect(result).toMatchObject({ kind: "render", model: { githubReviewHosts: ["github.com"] } });
+    expect(listQueues).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["outside the mount", "/elsewhere"],
     ["an unknown page", "/sq/queue/demo-queue/unknown/x"],
@@ -123,6 +131,14 @@ describe("createSubmitQueueWeb", () => {
         refresh: { terminal: true }, result: { ok: true, data: { request: { sqid } } },
       },
     });
+  });
+
+  it.each(["/a//%/../", "/..", "/~.", "~root//~."])("passes exceptional opaque ID %s unchanged to the same scoped gateway read", async sqid => {
+    const gateway = createFakeGatewayReader({ summary: gatewayRequestFixture({ sqid }) });
+    const summary = vi.spyOn(gateway, "getRequestSummaryByID");
+    const result = await newWeb({ gateway })(paths.request("demo-queue", sqid));
+    expect(summary).toHaveBeenCalledWith({ queue: "demo-queue", sqid });
+    expect(result).toMatchObject({ kind: "render", model: { result: { ok: true, data: { request: { sqid } } } } });
   });
 
   it("returns explicit not-found decisions without exceptions for absent resources", async () => {

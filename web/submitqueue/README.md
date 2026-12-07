@@ -25,6 +25,8 @@ Instrumentation belongs in the host: wrap `handle` to observe page results and i
 
 The header offers optional ten-second auto-refresh, off by default. The circular-arrow button toggles polling, stays selected while enabled, and animates only during a refresh; BaseUI tooltips identify Enable auto-refresh and Disable auto-refresh. Browser reload remains available for manual updates. Polling pauses while the page is hidden or offline and stops for terminal views.
 
+The directory searches its already-loaded catalog and offers queue-scoped request lookup; queue pages also accept an opaque request ID directly. Same-tab request visits remember the originating status filter in temporary browser session state, never in the shared request URL. Copied links, reloads and unavailable browser storage fall back to the request's queue. Hosts can explicitly permit GitHub source-review authorities with `githubReviewHosts`; unsupported or unconfigured sources keep their in-app submission history without an outbound link. The reference host permits only `github.com`.
+
 Timestamps default to the browser's time zone. Click a dotted-underlined timestamp to inspect its local, UTC and ISO values, copy the ISO timestamp, or change the Local/UTC display preference for the entire page. The browser remembers the selection across navigation and reloads when local storage is available. Server-rendered timestamps use UTC until the browser resolves its time zone and preference.
 
 ```bash

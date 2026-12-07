@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeHref, parseChangePath, parseChangeUri, requestChangeLabels, requestChangeLinks } from "./change";
+import { changeHref, parseChangePath, parseChangeUri, requestChangeLabels, requestChangeLinks, sourceReviewHref } from "./change";
 import type { RequestSummaryModel } from "../entity/index.js";
 
 const sha = "0123456789abcdef0123456789abcdef01234567";
@@ -58,4 +58,25 @@ describe("readable change identity", () => {
     };
     expect(requestChangeLabels([request])).toEqual({});
   });
+
+  it("links only supported source reviews on hosts the application permits", () => {
+    const reference = parseChangeUri(`github://github.com/uber/submitqueue/pull/123/${sha}`)!;
+    expect(sourceReviewHref(reference, ["github.com"])).toBe("https://github.com/uber/submitqueue/pull/123");
+    expect(sourceReviewHref(reference, [])).toBeNull();
+    expect(sourceReviewHref(reference, ["other.example"])).toBeNull();
+    expect(sourceReviewHref({ ...reference, scheme: "git" }, ["github.com"])).toBeNull();
+    expect(sourceReviewHref({ ...reference, scheme: "phab" }, ["github.com"])).toBeNull();
+  });
+
+  it.each(["https://github.com", "github.com@other.example", "github.com/path", "github.com?next=other", "github.com#fragment"])(
+    "rejects an unsafe configured authority %s", host => {
+      expect(sourceReviewHref({ scheme: "github", host, repository: "owner/repo", review: "PR #1" }, [host])).toBeNull();
+    },
+  );
+
+  it.each(["../repo", "owner/..", "owner/repo/extra", "owner/repo?query", "owner\\other/repo"])(
+    "does not turn an invalid repository into an outbound path: %s", repository => {
+      expect(sourceReviewHref({ scheme: "github", host: "github.com", repository, review: "PR #1" }, ["github.com"])).toBeNull();
+    },
+  );
 });

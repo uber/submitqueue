@@ -52,4 +52,13 @@ describe("WebPaths", () => {
   it("makes the history view shareable without consuming part of an opaque ID", () => {
     expect(new WebPaths().request("demo-queue", "42", { view: "history" })).toBe("/queue/demo-queue/request/42?view=history");
   });
+
+  it.each([
+    ["/", "%2F"],
+    ["/a/", "%2Fa%2F"],
+    ["a//b", "a%2F%2Fb"],
+    ["/..", "%2F.."],
+  ])("escapes an ID with normalized-away empty segments: %s", (sqid, suffix) => {
+    expect(new WebPaths().request("demo-queue", sqid)).toBe(`/queue/demo-queue/request/${suffix}`);
+  });
 });
