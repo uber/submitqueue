@@ -28,6 +28,9 @@ type StageOverrides struct {
 
 	// IssueTrack contains optional configuration for the issue-tracking stage.
 	IssueTrack IssueTrackOverrides `yaml:"issueTrack"`
+
+	// FixTrack contains optional configuration for the fix-tracking stage.
+	FixTrack FixTrackOverrides `yaml:"fixTrack"`
 }
 
 // Apply copies base and applies each stage's overrides.
@@ -37,6 +40,7 @@ func (o StageOverrides) Apply(base Stages) Stages {
 		BuildSignal:   o.BuildSignal.Apply(base.BuildSignal),
 		BuildAnalysis: o.BuildAnalysis.Apply(base.BuildAnalysis),
 		IssueTrack:    o.IssueTrack.Apply(base.IssueTrack),
+		FixTrack:      o.FixTrack.Apply(base.FixTrack),
 	}
 }
 

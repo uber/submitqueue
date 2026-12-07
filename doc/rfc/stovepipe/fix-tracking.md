@@ -20,8 +20,14 @@ A callback can arrive before the submission receipt. The worker retains verified
 
 For example, a formatter accepts two issues from one request under `fix_id=run-42`. Its dispatcher sends an unnamed report; its two workers report `job/17/completed` and `job/18/completed`, **both under `run-42`**. Worker 17 can finish before the dispatcher reports. If its output is not yet published, `ObserveFix` returns `pending`; when the backend links job 17 to PR 81, that request gets a link to PR 81 without waiting for job 18. If job 18 finds the same PR, history still shows one link. A different PR gets its own entry.
 
+## Polling vs. reporting new phases
+
+By default, the worker polls a pending report with backoff. If the backend sends a callback as each phase occurs, set `stages.fixTrack.manualWake: true` in the [queue configuration](../../../stovepipe/extension/queueconfig/README.md). The worker verifies each new report and saves any verified links, but does not schedule a poll. If no later callback arrives, Stovepipe does not discover later changes on its own.
+
+For example, under `fix_id=run-42`, call `RecordFixReport` with `report_id=job/17/started` and `payload_json={"job_id":17}`. When the backend publishes the change, call the same RPC with `report_id=job/17/published` and `payload_json={"job_id":17,"change_id":81}`. `ObserveFix` receives the published phase's payload, not a merge with the earlier one. It verifies change 81 before the request shows a link. A retry repeats the same report ID and payload; it does not start another phase.
+
 ## Retry and deployment boundaries
 
-Each report has its own poll budget and terminal outcome (`succeeded`, `failed`, `skipped`, or `inconclusive`). One terminal report does not close the fix to later reports. Progress for the fix is versioned together so concurrent reports cannot erase each other's verified links. An unavailable tracker or an exhausted polling budget yields `inconclusive`; the [dead-letter worker](../../../stovepipe/controller/fixtrack/README.md) preserves verified links without calling the executor again.
+Each report has its own poll budget and terminal outcome (`succeeded`, `failed`, `skipped`, or `inconclusive`). One terminal report does not close the fix to later reports. Progress for the fix is versioned together so concurrent reports cannot erase each other's verified links. An unavailable tracker or an exhausted automatic polling budget yields `inconclusive`; the [dead-letter worker](../../../stovepipe/controller/fixtrack/README.md) preserves verified links without calling the executor again.
 
 The [reference host](../../../service/stovepipe/README.md) uses a no-op fixer and restricts the callback RPC to loopback. A custom host must authorize its executor workloads. Deploy the [storage schema](../../../stovepipe/extension/storage/README.md), RPC writers, and primary and dead-letter workers before enabling callbacks. In particular, drain workers that do not understand `report_id` before sending named reports: they interpret a named task as the unnamed report.

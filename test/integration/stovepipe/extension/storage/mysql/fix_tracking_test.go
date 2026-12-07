@@ -16,6 +16,8 @@ package mysql
 
 import (
 	"database/sql"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -36,6 +38,8 @@ import (
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
 	fixermock "github.com/uber/submitqueue/stovepipe/extension/fixer/mock"
+	cfgprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
+	cfgyaml "github.com/uber/submitqueue/stovepipe/extension/queueconfig/yaml"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/yarpc/yarpcerrors"
@@ -72,7 +76,7 @@ func testFixTrackingDeadLetter(t *testing.T, db *sql.DB, stores storage.Factory)
 	}{fixermock.NewMockRepairExecutor(mocks), observer}
 	factory.EXPECT().For(fixer.Config{QueueName: tenant}).Return([]fixer.Registration{{ID: "rep", Executor: executor}}, nil).AnyTimes()
 	worker := consumer.New(logger.Sugar(), tally.NoopScope, registry, errs.NewClassifierProcessor(yarpcclassifier.Classifier), noop.New())
-	require.NoError(t, worker.Register(fixtrack.NewController(stores, factory, requestlog.NewMaterializer(tally.NoopScope), sub.ConsumerGroup)))
+	require.NoError(t, worker.Register(fixtrack.NewController(stores, factory, requestlog.NewMaterializer(tally.NoopScope), pollingFixConfig(t, tenant), sub.ConsumerGroup)))
 	require.NoError(t, worker.Start(t.Context()))
 	defer func() { require.NoError(t, worker.Stop(time.Minute.Milliseconds())) }()
 	record := controller.NewRecordFixReportController(stores, []string{tenant}, registry)
@@ -128,7 +132,7 @@ func testReadySiblingWhileReportHeld(t *testing.T, db *sql.DB, stores storage.Fa
 		fixer.ReportTracker
 	}{fixermock.NewMockRepairExecutor(m), observer}
 	factory.EXPECT().For(fixer.Config{QueueName: tenant}).Return([]fixer.Registration{{ID: executorID, Executor: executor}}, nil).Times(2)
-	worker := fixtrack.NewController(stores, factory, requestlog.NewMaterializer(tally.NoopScope), "siblings")
+	worker := fixtrack.NewController(stores, factory, requestlog.NewMaterializer(tally.NoopScope), pollingFixConfig(t, tenant), "siblings")
 	for _, id := range []string{"pending-job", "ready-job"} {
 		report := entity.FixReport{Queue: tenant, ExecutorID: executorID, FixID: fixID, ReportID: id, Payload: []byte(`{}`)}
 		require.NoError(t, record.RecordFixReport(ctx, report))
@@ -158,4 +162,86 @@ func testReadySiblingWhileReportHeld(t *testing.T, db *sql.DB, stores storage.Fa
 	require.Len(t, events, 1)
 	require.Equal(t, entity.RequestEventFixAvailable, events[0].Event)
 	require.Equal(t, link, events[0].Metadata[requestlog.MetadataKeyChangeURL])
+}
+
+func pollingFixConfig(t *testing.T, queue string) cfgprovider.Store {
+	t.Helper()
+	configs, err := cfgyaml.NewStore("", []string{queue})
+	require.NoError(t, err)
+	return configs
+}
+
+func testManualFixReportPhases(t *testing.T, db *sql.DB, stores storage.Factory) {
+	const tenant, executorID, fixID, requestID = "manual-reports", "repair", "run-1", "1"
+	const url = "https://example.org/pull/18"
+	ctx := t.Context()
+	q, err := sqlqueue.NewQueue(sqlqueue.Params{DB: db, Logger: zaptest.NewLogger(t), MetricsScope: tally.NoopScope, Tenants: []string{tenant}})
+	require.NoError(t, err)
+	defer q.Close()
+	sub := extqueue.SingleMessageSubscriptionConfig("worker", "manual")
+	sub.PollIntervalMs = 10
+	sub.PartitionDiscoveryIntervalMs = 10
+	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: mq.TopicKeyFixTrack, Name: "fixtrack", Queue: q, Subscription: sub}})
+	require.NoError(t, err)
+	deliveries, err := q.Subscriber().Subscribe(ctx, "fixtrack", sub)
+	require.NoError(t, err)
+	configFile := filepath.Join(t.TempDir(), "queues.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("queues:\n  - name: manual-reports\n    stages:\n      fixTrack:\n        manualWake: true\n"), 0600))
+	cfg, err := cfgyaml.NewStore(configFile, []string{tenant})
+	require.NoError(t, err)
+	m := gomock.NewController(t)
+	factory := fixermock.NewMockFactory(m)
+	observer := fixermock.NewMockReportTracker(m)
+	executor := struct {
+		fixer.RepairExecutor
+		fixer.ReportTracker
+	}{fixermock.NewMockRepairExecutor(m), observer}
+	factory.EXPECT().For(fixer.Config{QueueName: tenant}).Return([]fixer.Registration{{ID: executorID, Executor: executor}}, nil).Times(2)
+	worker := fixtrack.NewController(stores, factory, requestlog.NewMaterializer(tally.NoopScope), cfg, "manual")
+	record := controller.NewRecordFixReportController(stores, []string{tenant}, registry)
+	scoped, err := stores.For(storage.Config{QueueName: tenant})
+	require.NoError(t, err)
+	reports := scoped.GetFixReportStore()
+	require.NoError(t, reports.AssociateRequest(ctx, executorID, fixID, requestID))
+
+	processPhase := func(report entity.FixReport, observation entity.FixObservation) entity.FixTrackingState {
+		t.Helper()
+		require.NoError(t, record.RecordFixReport(ctx, report))
+		require.NoError(t, record.RecordFixReport(ctx, report))
+		raw := <-deliveries
+		require.NotNil(t, raw)
+		d := consumermock.NewMockDelivery(m)
+		d.EXPECT().Message().Return(raw.Message()).Times(2)
+		observer.EXPECT().ObserveFix(gomock.Any(), report).Return(observation, nil)
+		require.NoError(t, worker.Process(ctx, d))
+		require.NoError(t, worker.Process(ctx, d)) // Redelivery after persistence but before acknowledgment.
+		require.NoError(t, raw.Ack(ctx))
+		snapshot, err := reports.GetTrackingState(ctx, executorID, fixID)
+		require.NoError(t, err)
+		return snapshot
+	}
+
+	started := entity.FixReport{Queue: tenant, ExecutorID: executorID, FixID: fixID, ReportID: "job/17/started", Payload: []byte(`{"job_id":17}`)}
+	pending := entity.FixObservation{State: entity.FixStatePending}
+	first := processPhase(started, pending)
+	require.Equal(t, entity.FixReportProgress{FixObservation: pending}, first.Reports[started.ReportID])
+	_, err = scoped.GetRequestLogStore().List(ctx, requestID)
+	require.ErrorIs(t, err, storage.ErrNotFound)
+
+	published := started
+	published.Payload = []byte(`{"job_id":17,"change_id":18}`)
+	require.ErrorIs(t, record.RecordFixReport(ctx, published), storage.ErrAlreadyExists)
+	published.ReportID = "job/17/published"
+	verified := entity.FixObservation{State: entity.FixStateSucceeded, ChangeURLs: []string{url}}
+	second := processPhase(published, verified)
+	require.Equal(t, first.Reports[started.ReportID], second.Reports[started.ReportID])
+	require.Equal(t, entity.FixReportProgress{FixObservation: verified}, second.Reports[published.ReportID])
+	original, err := reports.Get(ctx, executorID, fixID, started.ReportID)
+	require.NoError(t, err)
+	require.Equal(t, started, original)
+	events, err := scoped.GetRequestLogStore().List(ctx, requestID)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, entity.RequestEventFixAvailable, events[0].Event)
+	require.Equal(t, url, events[0].Metadata[requestlog.MetadataKeyChangeURL])
 }

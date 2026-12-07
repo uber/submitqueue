@@ -63,9 +63,9 @@ type FixAvailability struct {
 type FixReportProgress struct {
 	// FixObservation contains only the outcome of this report.
 	FixObservation
-	// Checks is the number of observations or terminal dispositions recorded for the report.
+	// Checks counts automatic observations or terminal dispositions; manual observations do not consume the poll budget.
 	Checks int32 `json:"checks"`
-	// NextCheckAt is the earliest next observation time in Unix milliseconds; zero when terminal.
+	// NextCheckAt is the earliest next poll in Unix milliseconds, or zero if no poll is scheduled.
 	NextCheckAt int64 `json:"next_check_at,omitempty"`
 }
 
@@ -75,11 +75,11 @@ type FixTrackingState struct {
 	FixObservation
 	// Availability retains the first observation per distinct change URL, even if a later snapshot omits it.
 	Availability map[string]FixAvailability `json:"availability,omitempty"`
-	// NextCheckAt is the earliest time for another check, in Unix milliseconds. Zero for terminal outcomes.
+	// NextCheckAt is the unnamed report's earliest next poll in Unix milliseconds, or zero if none is scheduled.
 	NextCheckAt int64 `json:"next_check_at,omitempty"`
 	// Reports contains the independent progress of named reports, keyed by occurrence ID.
 	Reports map[string]FixReportProgress `json:"reports,omitempty"`
-	// UnnamedChecks is the unnamed report’s budget used after named reports begin sharing the version.
+	// UnnamedChecks is the automatic poll budget used by the unnamed report.
 	UnnamedChecks int32 `json:"unnamed_checks,omitempty"`
 	// Version guards replacement of the entire snapshot, including shared availability.
 	Version int32 `json:"-"`

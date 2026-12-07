@@ -4,9 +4,11 @@ Queue configuration is deployment policy, separate from mutable queue state in s
 
 ## Stage ownership
 
-Configuration is grouped by stage: process, build signal, build analysis, and issue tracking. Resolved configuration types, validation, standard values, and source-independent optional overrides live together in `stovepipe/core/queueconfig`, organized by stage. Stage-specific application helpers copy values, truncate durations to milliseconds, and replace only explicitly supplied fields. Providers can use these helpers but are not required to expose or use overrides. Aggregates compose stages rather than inspecting individual settings.
+Configuration is grouped by stage: process, build signal, build analysis, issue tracking, and fix tracking. Resolved configuration types, validation, standard values, and source-independent optional overrides live together in `stovepipe/core/queueconfig`, organized by stage. Stage-specific application helpers copy values, truncate durations to milliseconds, and replace only explicitly supplied fields. Providers can use these helpers but are not required to expose or use overrides. Aggregates compose stages rather than inspecting individual settings.
 
 The process stage owns concurrency and admission waits. The other current stage settings control build-status polling, build-issue analysis polling, and issue-tracking recheck and recovery waits. Stage configuration can contain both timing and non-timing settings. Immediate batch continuation and consumer error-retry policies remain separate.
+
+`stages.fixTrack.manualWake` defaults to `false` (automatic polling). Set it to `true` when the backend calls `RecordFixReport` for each phase with a new report ID and payload under the same fix ID. Such queues still verify each report, but do not poll it. Like other stage settings it can be inherited or overridden per queue, including explicitly switching polling back on with `false`.
 
 ## YAML provider
 
