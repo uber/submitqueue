@@ -165,6 +165,10 @@ def main() -> int:
     context = Path(tempfile.mkdtemp(prefix="submitqueue-web-e2e."))
     gate_dir = context / "consumer-gate"
     gate_dir.mkdir()
+    pause_dir = context / "queue-pause"
+    pause_dir.mkdir()
+    pause_file = pause_dir / "queues.yaml"
+    pause_file.write_text("queues: []\n", encoding="utf-8")
 
     env = os.environ.copy()
     docker_config = context / "docker-config"
@@ -201,6 +205,8 @@ def main() -> int:
                 "REPO_ROOT": str(context),
                 "SQ_PROVIDER_CONFIG_DIR": str(context / "provider"),
                 "SQ_CONSUMER_GATE_DIR": str(gate_dir),
+                "SQ_QUEUE_PAUSE_DIR": str(pause_dir),
+                "SQ_QUEUE_PAUSE_CONFIG_PATH": "/var/submitqueue/queuepause/queues.yaml",
                 "SQ_DOCKER_IMAGE_PREFIX": _PROJECT,
                 "SUBMITQUEUE_WEB_TOKEN": _TOKEN,
                 "SQ_MYSQL_INITDB_SKIP_TZINFO": "1",
@@ -218,6 +224,7 @@ def main() -> int:
             {
                 "SUBMITQUEUE_E2E_GATEWAY_URL": f"http://127.0.0.1:{gateway_port}",
                 "SUBMITQUEUE_E2E_WEB_URL": f"http://127.0.0.1:{web_port}",
+                "SUBMITQUEUE_E2E_QUEUE_PAUSE_PATH": str(pause_file),
                 "PLAYWRIGHT_OUTPUT_DIR": str(Path(env.get("TEST_UNDECLARED_OUTPUTS_DIR", context)) / "playwright"),
                 "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH": str(_chromium_executable(chromium)),
                 "JS_BINARY__PATCH_NODE_FS": "0",

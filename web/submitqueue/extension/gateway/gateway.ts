@@ -74,6 +74,19 @@ export interface GatewayQueueReader {
   ): Promise<{ queues: readonly { name: string }[] }>;
 }
 
+/** Optional read supported by gateways that expose queue pause observations. */
+export interface GatewayQueueStatusReader {
+  getQueueStatus?(
+    input: { queue: string },
+    options?: GatewayCallOptions,
+  ): Promise<{
+    queue: string;
+    rejectLands: boolean;
+    freezeProcessing: boolean;
+    observedAtMs: Int64Value;
+  }>;
+}
+
 export interface GatewayChangeReader {
   getRequestSummaryByChangeURI(
     input: { queue: string; changeUri: string },
@@ -90,10 +103,10 @@ export interface GatewayCanceller {
 }
 
 /** Every gateway read the SubmitQueue UI performs. */
-export type SubmitQueueGateway = GatewayReader & GatewayQueueReader & GatewayChangeReader;
+export type SubmitQueueGateway = GatewayReader & GatewayQueueReader & GatewayChangeReader & GatewayQueueStatusReader;
 
 /** Transport-neutral outcome of a failed gateway call. */
-export type GatewayErrorCode = "invalid-argument" | "not-found" | "resource-exhausted" | "unavailable" | "internal";
+export type GatewayErrorCode = "invalid-argument" | "not-found" | "resource-exhausted" | "unavailable" | "unimplemented" | "internal";
 
 /** Maps a rejected gateway call to a {@link GatewayErrorCode}; must not throw. */
 export type GatewayErrorClassifier = (error: unknown) => GatewayErrorCode;

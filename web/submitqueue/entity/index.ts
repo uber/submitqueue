@@ -3,7 +3,7 @@ export type {
   ChangePageModel, QueueDirectoryPageModel, QueueRequestsPageModel, RequestPageModel, SubmitQueuePageModel,
   WebPageModel, WebRefreshModel,
 } from "./page.js";
-export type { QueueModel } from "./queue.js";
+export type { QueueModel, QueueStatusModel } from "./queue.js";
 export type {
   HistoryEventModel, HistoryEventType, QueueRequestsModel, RequestDetailModel, RequestListModel, RequestSummaryModel,
 } from "./request.js";

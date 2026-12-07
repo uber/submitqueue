@@ -1,5 +1,5 @@
 /** Origin of a failure shown to a viewer; unknown failures are `"internal"`. */
-export type WebErrorKind = "user" | "not-found" | "transient" | "internal";
+export type WebErrorKind = "user" | "not-found" | "transient" | "unsupported" | "internal";
 
 /** A sanitized, viewer-safe description of a failed load. */
 export interface WebError {

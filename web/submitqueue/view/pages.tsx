@@ -4,7 +4,7 @@ import { WebShell, type WebShellProps } from "./shell.js";
 import { Block } from "baseui/block";
 import { HeadingMedium, ParagraphSmall, ParagraphXSmall } from "baseui/typography";
 import { WebLink } from "./web-app.js";
-import { ChangeSubmissions, LastSuccessfulData, QueueBreadcrumb, QueueDirectory, QueueRequests, QueueStatusFilter, QueueStatusPresets, RequestDetailView, RequestLookup } from "./components.js";
+import { ChangeSubmissions, LastSuccessfulData, QueueBreadcrumb, QueueDirectory, QueuePauseNotice, QueueRequests, QueueStatusFilter, QueueStatusPresets, RequestDetailView, RequestLookup } from "./components.js";
 import type { SubmitQueuePageModel } from "../entity/index.js";
 
 export type SubmitQueueShellProps = Omit<WebShellProps, "brandMark" | "homeLabel">;
@@ -30,6 +30,7 @@ export function SubmitQueuePage({ model }: SubmitQueuePageProps) {
         <QueueStatusFilter queue={model.queue} statuses={model.statuses} basePath={model.basePath} />
       </Block>
       <QueueStatusPresets queue={model.queue} statuses={model.statuses} basePath={model.basePath} />
+      <QueuePauseNotice status={model.queueStatus} />
       <Block marginBottom="scale700"><RequestLookup queue={model.queue} basePath={model.basePath} /></Block>
       {model.paged ? <ParagraphSmall><WebLink href={model.latestHref}>Latest requests</WebLink></ParagraphSmall> : null}
       <section className="panel" aria-label="Queue requests">
@@ -39,7 +40,7 @@ export function SubmitQueuePage({ model }: SubmitQueuePageProps) {
     </> : model.kind === "request" ?
       <RequestDetailView key={model.key} result={model.result} view={model.view} basePath={model.basePath}
         backHref={model.backHref} summaryHref={model.summaryHref} historyHref={model.historyHref}
-        changeLinks={model.changeLinks} changeLabels={model.changeLabels} readAtMs={model.readAtMs ?? null} />
+        changeLinks={model.changeLinks} changeLabels={model.changeLabels} readAtMs={model.readAtMs ?? null} queueStatus={model.queueStatus} />
       : <>
       {model.kind === "queues"
         ? <LastSuccessfulData key={model.key} result={model.result} readAtMs={model.readAtMs ?? null} label="Queues">{queues => <QueueDirectory queues={queues} basePath={model.basePath} />}</LastSuccessfulData>

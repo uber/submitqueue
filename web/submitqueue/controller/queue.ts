@@ -7,6 +7,7 @@ import { canonicalRequestStatuses } from "../core/status.js";
 import { INTERNAL_ERROR, INVALID_INPUT } from "./error.js";
 import { callGateway, type GatewayLoadOptions } from "./gateway-call.js";
 import { mapRequestSummary, mapResponseWindow } from "./mapping.js";
+import { loadQueueStatus } from "./queue-status.js";
 import { redirect, refreshModel, render, type PageDependencies, type SubmitQueueWebResult } from "./page.js";
 
 export type LoadRequestListInput = RequestPageStart & {
@@ -84,6 +85,7 @@ export async function loadQueuePage(
   deps: PageDependencies,
   queue: string,
   search: WebSearchParams,
+  includeQueueStatus = true,
 ): Promise<SubmitQueueWebResult> {
   const requested = search.status === undefined ? [] : typeof search.status === "string" ? [search.status] : search.status;
   const statuses = canonicalRequestStatuses(requested);
@@ -111,10 +113,14 @@ export async function loadQueuePage(
       nextHref: loaded.data.nextPageToken === null ? null : deps.paths.requests(queue, { statuses, pageToken: loaded.data.nextPageToken }),
     },
   } : loaded;
+  const queueStatus = includeQueueStatus && deps.catalog.ok
+    ? await loadQueueStatus(deps.gateway, queue, deps.gatewayOptions)
+    : null;
   return render({
     kind: "queue", key: `${queue}:${statuses.join(",")}:${pageToken ?? "live"}`, title: queue,
     basePath: deps.paths.basePath, queue, statuses,
-    paged: pageToken !== undefined, latestHref, result, refresh: refreshModel(result, pageToken !== undefined ? latestHref : null),
+    paged: pageToken !== undefined, latestHref, result, queueStatus,
+    refresh: refreshModel(result, pageToken !== undefined ? latestHref : null),
     readAtMs: deps.now(),
   });
 }

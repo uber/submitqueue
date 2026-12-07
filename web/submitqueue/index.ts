@@ -12,7 +12,7 @@ export {
 } from "@submitqueue/web-platform";
 export type {
   ChangeDetailModel, ChangePageModel, ChangeSubmissionModel, HistoryEventModel, HistoryEventType, LoadResult,
-  QueueDirectoryPageModel, QueueModel, QueueRequestsModel, QueueRequestsPageModel, RequestDetailModel, RequestListModel,
+  QueueDirectoryPageModel, QueueModel, QueueRequestsModel, QueueRequestsPageModel, QueueStatusModel, RequestDetailModel, RequestListModel,
   RequestPageModel, RequestSummaryModel, StatusDisplay, StatusTone, SubmitQueuePageModel, WebError, WebErrorKind,
   WebPageModel, WebRefreshModel,
 } from "./entity/index.js";
