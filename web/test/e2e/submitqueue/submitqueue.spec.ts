@@ -106,7 +106,7 @@ test("shows real pause observations on queue and active-request pages without bl
     await page.getByRole("link", { name: sqid, exact: true }).click();
     await expect(page.getByRole("heading", { name: sqid, exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Queue is on hold" })).toBeVisible();
-    await page.getByRole("link", { name: "History", exact: true }).click();
+    await page.getByRole("link", { name: /^History(?: \(\d+\))?$/ }).click();
     await expect(page.getByRole("heading", { name: "Queue is on hold" })).toBeVisible();
     await expect(page.getByRole("list", { name: "Request history" })).toBeVisible();
 
