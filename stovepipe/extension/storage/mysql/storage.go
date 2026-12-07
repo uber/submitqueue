@@ -46,6 +46,7 @@ func (s *Storage) For(queueName string) (storage.Storage, error) {
 	}
 	queueScope := s.scope.Tagged(map[string]string{"queue": queueName})
 	return &mysqlStorage{
+		activeRequestStore:          NewActiveRequestStore(s.db, queueScope.SubScope("active_request_store"), queueName),
 		issueRepairStore:            NewIssueRepairStore(s.db, queueName),
 		fixReportStore:              &fixReportStore{db: s.db, queue: queueName},
 		requestStore:                NewRequestStore(s.db, queueScope.SubScope("request_store"), queueName),
@@ -78,6 +79,7 @@ func (s *Storage) Close() error {
 
 // mysqlStorage is the queue-scoped store aggregate returned by For.
 type mysqlStorage struct {
+	activeRequestStore          storage.ActiveRequestStore
 	issueRepairStore            storage.IssueRepairStore
 	fixReportStore              storage.FixReportStore
 	requestStore                storage.RequestStore
@@ -100,6 +102,10 @@ type mysqlStorage struct {
 	projectFactByDegreeStore    storage.ProjectFactByDegreeStore
 	requestProjectsByIssueStore storage.RequestProjectsByIssueStore
 	requestIssuesByProjectStore storage.RequestIssuesByProjectStore
+}
+
+func (s *mysqlStorage) GetActiveRequestStore() storage.ActiveRequestStore {
+	return s.activeRequestStore
 }
 
 // Verify mysqlStorage implements the queue-scoped aggregate at compile time.

@@ -49,6 +49,8 @@ const (
 
 // ingestMocks bundles the mocks an Ingest test case wires expectations on.
 type ingestMocks struct {
+	activeRequests            *storagemock.MockActiveRequestStore
+	activeCreate              *gomock.Call
 	queueEnablementController *queuestatemock.MockTransitionController
 	counter                   *countermock.MockCounter
 	factory                   *scmock.MockFactory
@@ -65,6 +67,7 @@ func newIngestController(t *testing.T, ctrl *gomock.Controller) (*IngestControll
 	t.Helper()
 
 	m := ingestMocks{
+		activeRequests:            storagemock.NewMockActiveRequestStore(ctrl),
 		queueEnablementController: queuestatemock.NewMockTransitionController(ctrl),
 		counter:                   countermock.NewMockCounter(ctrl),
 		factory:                   scmock.NewMockFactory(ctrl),
@@ -78,6 +81,8 @@ func newIngestController(t *testing.T, ctrl *gomock.Controller) (*IngestControll
 
 	store := storagemock.NewMockStorage(ctrl)
 	m.store = store
+	store.EXPECT().GetActiveRequestStore().Return(m.activeRequests).AnyTimes()
+	m.activeCreate = m.activeRequests.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	store.EXPECT().GetRequestStore().Return(m.reqStore).AnyTimes()
 	store.EXPECT().GetRequestURIStore().Return(m.uriStore).AnyTimes()
 	store.EXPECT().GetQueueStore().Return(m.queueStore).AnyTimes()
@@ -739,4 +744,77 @@ func TestIngestEnablementRepairsAnAppliedTransition(t *testing.T) {
 			require.Equal(t, applied, f.summary.Snapshot())
 		})
 	}
+}
+
+func TestIngestTracksUnfinishedRequestsBeforePublishing(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		state     entity.RequestState
+		createErr error
+	}{
+		{name: "accepted", state: entity.RequestStateAccepted},
+		{name: "processing repair", state: entity.RequestStateProcessing},
+		{name: "duplicate", state: entity.RequestStateAccepted, createErr: storage.ErrAlreadyExists},
+		{name: "write failure", state: entity.RequestStateAccepted, createErr: assert.AnError},
+		{name: "succeeded", state: entity.RequestStateSucceeded},
+		{name: "failed", state: entity.RequestStateFailed},
+		{name: "cancelled", state: entity.RequestStateCancelled},
+		{name: "superseded", state: entity.RequestStateSuperseded},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c, m := newIngestController(t, gomock.NewController(t))
+			expectHeadAndEnablement(m)
+			request := acceptedRequest("42")
+			request.State = test.state
+			m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(request.ID, nil)
+			m.reqStore.EXPECT().Get(gomock.Any(), request.ID).Return(request, nil)
+			if request.State.IsTerminal() {
+				m.activeCreate.Times(0)
+			} else {
+				m.activeCreate.Times(1).Do(func(_ context.Context, id string) { require.Equal(t, request.ID, id) }).Return(test.createErr)
+			}
+			failed := test.createErr != nil && !errors.Is(test.createErr, storage.ErrAlreadyExists)
+			if !failed {
+				expectAdvanceLatestRequestIDNoOp(m, testQueue, request.ID)
+				if request.State == entity.RequestStateAccepted {
+					accepted := m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, requestlog.NewRequestStateLog(acceptedRequest(request.ID), entity.RequestOutcomeReasonUnknown)).Return(nil).After(m.activeCreate)
+					m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil).After(accepted)
+				}
+			}
+			got, err := c.Ingest(context.Background(), entity.IngestRequest{Queue: testQueue})
+			if failed {
+				require.ErrorIs(t, err, test.createErr)
+				require.Empty(t, got)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, request.ID, got.ID)
+			}
+		})
+	}
+}
+
+func TestIngestRepairsAmbiguousActiveRequestWrite(t *testing.T) {
+	c, m := newIngestController(t, gomock.NewController(t))
+	for range 2 {
+		expectHeadAndEnablement(m)
+	}
+	m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("42", nil).Times(2)
+	m.reqStore.EXPECT().Get(gomock.Any(), "42").Return(acceptedRequest("42"), nil).Times(2)
+	attempts := 0
+	m.activeCreate.Times(2).DoAndReturn(func(_ context.Context, id string) error {
+		require.Equal(t, "42", id)
+		attempts++
+		if attempts == 1 {
+			return assert.AnError
+		}
+		return storage.ErrAlreadyExists
+	})
+	accepted := m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, requestlog.NewRequestStateLog(acceptedRequest("42"), entity.RequestOutcomeReasonUnknown)).Return(nil).After(m.activeCreate)
+	expectAdvanceLatestRequestIDNoOp(m, testQueue, "42")
+	m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil).After(accepted)
+	_, err := c.Ingest(context.Background(), entity.IngestRequest{Queue: testQueue})
+	require.ErrorIs(t, err, assert.AnError)
+	got, err := c.Ingest(context.Background(), entity.IngestRequest{Queue: testQueue})
+	require.NoError(t, err)
+	require.Equal(t, "42", got.ID)
 }

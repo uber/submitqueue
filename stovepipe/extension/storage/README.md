@@ -131,3 +131,7 @@ Issue history retains openings, repeat reports, and closures. Events use open, r
 ### Browsing retained issue history
 
 History pages scan request acceptances, read each request's selected issue result, and fetch its original event with the existing exact-key lookup. Pages pin the acceptance-time window and advance after examined requests, including missing projections or logs. Coverage is limited to retained mappings and projected results; an empty page can still have a continuation. No new projection or timestamp sort is required.
+
+## Active request observations
+
+The active-request index retains queue-local request identities before ingest publishes work. It does not own lifecycle state: readers reload each request and remove its entry only after observing a durable terminal state. Replayed ingestion may reinsert an identity after cleanup; re-reading and removing a terminal identity again is safe. Failed index writes stop ingestion before publication, and retries repair them.
