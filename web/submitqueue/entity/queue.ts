@@ -19,6 +19,8 @@ export type QueueStatusModel =
     freezeProcessing: boolean;
     /** Successful gateway read time, Unix milliseconds, not when an operator changed the switches. */
     observedAtMs: number;
+    /** Operator-supplied Markdown message, empty when not provided. */
+    reason: string;
   }
   | {
     /** Whether the read is unsupported or could not be completed. */

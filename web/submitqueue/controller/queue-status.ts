@@ -18,7 +18,8 @@ export async function loadQueueStatus(
   }
   const value = call.value;
   if (value === null || typeof value !== "object" || value.queue !== queue ||
-    typeof value.rejectLands !== "boolean" || typeof value.freezeProcessing !== "boolean") {
+    typeof value.rejectLands !== "boolean" || typeof value.freezeProcessing !== "boolean" ||
+    (value.reason !== undefined && typeof value.reason !== "string")) {
     return { kind: "unavailable", queue };
   }
   let observedAtMs: number | null;
@@ -30,5 +31,5 @@ export async function loadQueueStatus(
   if (observedAtMs === null || observedAtMs <= 0) {
     return { kind: "unavailable", queue };
   }
-  return { kind: "observed", queue, rejectLands: value.rejectLands, freezeProcessing: value.freezeProcessing, observedAtMs };
+  return { kind: "observed", queue, rejectLands: value.rejectLands, freezeProcessing: value.freezeProcessing, observedAtMs, reason: value.reason ?? "" };
 }

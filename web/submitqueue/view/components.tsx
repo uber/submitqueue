@@ -15,6 +15,7 @@ import { StyledTableBodyCell, StyledTableBodyRow } from "baseui/table-semantic";
 import { HeadingMedium, HeadingXSmall, LabelXSmall, ParagraphSmall, ParagraphXSmall } from "baseui/typography";
 import { AccentLink, useWebApp, WebLink } from "./web-app.js";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
+import Markdown from "react-markdown";
 import type {
   ChangeDetailModel, HistoryEventModel, LoadResult, QueueModel, QueueRequestsModel, QueueStatusModel, RequestDetailModel, RequestSummaryModel,
 } from "../entity/index.js";
@@ -98,6 +99,13 @@ export function QueuePauseNotice({ status }: { status: QueueStatusModel | null }
         ? "Further queue processing is on hold. Cancellation requests may wait until processing resumes; work and builds already running may continue."
         : "Accepted requests may continue processing."}
     </ParagraphSmall>
+    {status.reason.trim() ? <Block font="ParagraphSmall" marginTop="scale500"
+      overrides={{ Block: { style: { overflowWrap: "anywhere", minWidth: 0 } } }}>
+      <Markdown skipHtml components={{
+        img: () => null,
+        a: ({ href, children }) => <AccentLink href={href}>{children}</AccentLink>,
+      }}>{status.reason}</Markdown>
+    </Block> : null}
     {observed}
   </Block>;
 }

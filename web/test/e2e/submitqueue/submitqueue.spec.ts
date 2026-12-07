@@ -80,9 +80,10 @@ test("shows real pause observations on queue and active-request pages without bl
   if (!pauseFile) {
     throw new Error("The queue-pause fixture path is required");
   }
-  const setPause = async (rejectLands: boolean, freezeProcessing: boolean) => {
+  const pauseMessage = "**Scheduled maintenance**\n\nWe are checking queue health. [Read the update](https://status.example/maintenance).";
+  const setPause = async (rejectLands: boolean, freezeProcessing: boolean, reason = pauseMessage) => {
     const next = `${pauseFile}.next`;
-    await writeFile(next, `queues:\n  - name: ${pauseQueue}\n    reject_lands: ${rejectLands}\n    freeze_processing: ${freezeProcessing}\n    reason: private operator detail\n`);
+    await writeFile(next, `queues:\n  - name: ${pauseQueue}\n    reject_lands: ${rejectLands}\n    freeze_processing: ${freezeProcessing}\n    reason: ${JSON.stringify(reason)}\n`);
     await rename(next, pauseFile);
   };
   try {
@@ -99,7 +100,8 @@ test("shows real pause observations on queue and active-request pages without bl
     const notice = page.getByRole("region", { name: "Queue status" });
     await expect(notice).toContainText("Cancellation requests may wait");
     await expect(notice).toContainText("Status read");
-    await expect(page.getByText("private operator detail")).toHaveCount(0);
+    await expect(notice.locator("strong")).toHaveText("Scheduled maintenance");
+    await expect(notice.getByRole("link", { name: "Read the update" })).toHaveAttribute("href", "https://status.example/maintenance");
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath("queue-on-hold.png"), fullPage: true });
 
@@ -108,6 +110,7 @@ test("shows real pause observations on queue and active-request pages without bl
     await expect(page.getByRole("heading", { name: "Queue is on hold" })).toBeVisible();
     await page.getByRole("link", { name: /^History(?: \(\d+\))?$/ }).click();
     await expect(page.getByRole("heading", { name: "Queue is on hold" })).toBeVisible();
+    await expect(page.getByText("Scheduled maintenance", { exact: true })).toBeVisible();
     await expect(page.getByRole("list", { name: "Request history" })).toBeVisible();
 
     await setPause(true, true);
@@ -118,14 +121,29 @@ test("shows real pause observations on queue and active-request pages without bl
     await expect(page.getByRole("heading", { name: "Queue is draining" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Queue status" })).toContainText("Accepted requests may continue processing.");
 
+    const imageRequests: string[] = [];
+    page.on("request", request => {
+      if (request.url().startsWith("https://image.example/")) {
+        imageRequests.push(request.url());
+      }
+    });
+    await setPause(true, false, '<img src="https://image.example/raw.png" onerror="alert(1)">\n\n![remote](https://image.example/markdown.png)\n\n[unsafe](javascript:alert%281%29)\n\n**Safe update**');
+    await page.reload();
+    await expect(notice.locator("strong")).toHaveText("Safe update");
+    await expect(notice.locator("img, script")).toHaveCount(0);
+    await expect(notice.locator('a[href^="javascript:"]')).toHaveCount(0);
+    expect(imageRequests).toEqual([]);
+
     await writeFile(pauseFile, "queues: [\n");
     await page.reload();
     await expect(page.getByRole("heading", { name: "Queue status unavailable" })).toBeVisible();
+    await expect(page.getByText("Safe update", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("link", { name: sqid, exact: true })).toBeVisible();
     await setPause(false, false);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     await expect(page.getByText("Submissions and queue processing are not paused.")).toBeVisible();
+    await expect(page.getByText("Scheduled maintenance", { exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   } finally {

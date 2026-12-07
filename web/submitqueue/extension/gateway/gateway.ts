@@ -84,6 +84,8 @@ export interface GatewayQueueStatusReader {
     rejectLands: boolean;
     freezeProcessing: boolean;
     observedAtMs: Int64Value;
+    /** Optional pause message; absent from older gateways. */
+    reason?: string;
   }>;
 }
 

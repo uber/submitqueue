@@ -20,7 +20,12 @@ describe("queue pause observations", () => {
     [true, true],
   ])("preserves reject-new=%s and freeze-processing=%s", async (rejectLands, freezeProcessing) => {
     const gateway = createFakeGatewayReader({ queueStatus: { ...snapshot, rejectLands, freezeProcessing, observedAtMs: String(observedAtMs) } });
-    expect(await loadQueueStatus(gateway, queue)).toEqual({ kind: "observed", queue, rejectLands, freezeProcessing, observedAtMs });
+    expect(await loadQueueStatus(gateway, queue)).toEqual({ kind: "observed", queue, rejectLands, freezeProcessing, observedAtMs, reason: "" });
+  });
+
+  it.each(["", "**Maintenance**\n\nPlease wait for [updates](https://status.example/)."])("preserves the current optional message %j", async reason => {
+    const gateway = createFakeGatewayReader({ queueStatus: { ...snapshot, freezeProcessing: true, reason } });
+    expect(await loadQueueStatus(gateway, queue)).toEqual({ kind: "observed", ...snapshot, freezeProcessing: true, observedAtMs, reason });
   });
 
   it.each([
@@ -44,6 +49,7 @@ describe("queue pause observations", () => {
     { name: "a nondecimal time", queueStatus: { ...snapshot, observedAtMs: "not-a-time" } },
     { name: "an unsafe integer", queueStatus: { ...snapshot, observedAtMs: BigInt(Number.MAX_SAFE_INTEGER) + 1n } },
     { name: "an invalid int64 adapter", queueStatus: { ...snapshot, observedAtMs: { toString(): string { throw new Error("bad timestamp"); } } } },
+    { name: "a non-string message", queueStatus: { ...snapshot, reason: false as unknown as string } },
   ])("does not show $name as running", async ({ queueStatus }) => {
     expect(await loadQueueStatus(createFakeGatewayReader({ queueStatus }), queue)).toEqual({ kind: "unavailable", queue });
   });
