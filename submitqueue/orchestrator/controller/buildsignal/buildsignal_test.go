@@ -16,19 +16,27 @@ package buildsignal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
+	platformbuildkite "github.com/uber/submitqueue/platform/buildkite"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
+	phttp "github.com/uber/submitqueue/platform/http"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
+	"github.com/uber/submitqueue/submitqueue/extension/buildrunner"
+	buildkitebuildrunner "github.com/uber/submitqueue/submitqueue/extension/buildrunner/buildkite"
 	buildrunnermock "github.com/uber/submitqueue/submitqueue/extension/buildrunner/mock"
 	storage "github.com/uber/submitqueue/submitqueue/extension/storage"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
@@ -729,36 +737,92 @@ func TestProcess_ReportsBuildProgressToMembers(t *testing.T) {
 	}
 }
 
-func TestProcess_ReportsCancellationOfSupersededAttempt(t *testing.T) {
+func TestProcess_BuildkiteCancellationRemainsInFlightUntilConfirmed(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	h := newTestHarness(t, ctrl, entity.BatchStateSpeculating)
-	h.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(testBuild(entity.BuildStatusRunning), nil).Times(2)
-	gomock.InOrder(
-		h.br.EXPECT().Status(gomock.Any(), gomock.Any()).Return(entity.BuildStatusRunning, nil, nil),
-		h.br.EXPECT().Status(gomock.Any(), gomock.Any()).Return(entity.BuildStatusCancelled, nil, nil),
-	)
+	states := make(chan string, 4)
+	for _, state := range []string{"running", "canceling", "canceled", "canceled"} {
+		states <- state
+	}
+	close(states)
+	const buildURL = "https://buildkite.com/test-org/test-pipeline/builds/7"
+	var cancellationRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.Method == http.MethodGet && req.URL.Path == "/builds/7":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(platformbuildkite.BuildResponse{Number: 7, State: <-states, WebURL: buildURL})
+		case req.Method == http.MethodPut && req.URL.Path == "/builds/7/cancel":
+			cancellationRequests.Add(1)
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := phttp.NewClient(server.URL)
+	require.NoError(t, err)
+	runner := buildkitebuildrunner.NewBuildRunner(buildkitebuildrunner.Params{
+		Config: buildrunner.Config{QueueName: "test-queue"},
+		Client: platformbuildkite.NewClient(client),
+		Logger: zaptest.NewLogger(t).Sugar(),
+	})
+	runners := buildrunnermock.NewMockFactory(ctrl)
+	runners.EXPECT().For(buildrunner.Config{QueueName: "test-queue"}).Return(runner, nil).Times(4)
+	h.controller.buildRunners = runners
+	stored := testBuild(entity.BuildStatusAccepted)
+	stored.ID = platformbuildkite.EncodeBuildNumber(7)
+	h.builds.EXPECT().Get(gomock.Any(), stored.ID).DoAndReturn(func(context.Context, string) (entity.Build, error) {
+		return stored, nil
+	}).Times(4)
+	h.builds.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, build entity.Build) error {
+		stored = build
+		return nil
+	}).Times(2)
 	h.pathSets.EXPECT().Get(gomock.Any(), testBatchID).Return(entity.SpeculationPathSet{
 		Head: testBatchID,
 		Paths: []entity.SpeculationPathEntry{
 			{ID: testPathID, Status: entity.SpeculationPathStatusBuilding, Attempt: testAttempt + 1},
 		},
-	}, nil)
-	h.br.EXPECT().Cancel(gomock.Any(), entity.BuildID{ID: testBuildID, Queue: "test-queue"}).Return(nil)
-	h.builds.EXPECT().Update(gomock.Any(), testBuild(entity.BuildStatusCancelled)).Return(nil)
-	h.speculatePub.EXPECT().Publish(gomock.Any(), "speculate", gomock.Any()).Return(nil).Times(2)
+	}, nil).Times(2)
+	h.speculatePub.EXPECT().Publish(gomock.Any(), "speculate", gomock.Any()).Return(nil).Times(4)
+	payload, err := sqmq.MarshalID(sqmq.TopicKeyBuildSignal, stored.ID, "test-queue")
+	require.NoError(t, err)
+	message := entityqueue.NewMessage(stored.ID, payload, stored.ID, nil)
+	message.Tenant = "test-queue"
+	delivery := consumermock.NewMockDelivery(ctrl)
+	delivery.EXPECT().Message().Return(message).AnyTimes()
+	delivery.EXPECT().Attempt().Return(1).AnyTimes()
+	delivery.EXPECT().Hold(PollDelayRunningMs).Times(2)
 
-	first := delivery(t, ctrl)
-	first.EXPECT().Hold(gomock.Any())
-	require.NoError(t, h.controller.Process(context.Background(), first))
-	assert.Empty(t, h.logs, "cancellation intent is not evidence that the build stopped")
-	require.NoError(t, h.controller.Process(context.Background(), delivery(t, ctrl)))
-
-	require.Len(t, h.logs, 2)
-	assert.Equal(t, entity.RequestEventBuildCancelled, h.logs[1].Event)
-	assert.Equal(t, testBuildID, h.logs[1].Metadata["build_id"])
-	assert.Equal(t, testPathID, h.logs[1].Metadata["path_id"])
-	assert.Equal(t, "2", h.logs[1].Metadata["attempt"])
-	assert.NotContains(t, h.logs[1].Metadata, "build_url")
+	for _, checkpoint := range []struct {
+		status            entity.BuildStatus
+		cancelledOutcomes int
+	}{
+		{entity.BuildStatusRunning, 0},
+		{entity.BuildStatusRunning, 0},
+		{entity.BuildStatusCancelled, 1},
+		{entity.BuildStatusCancelled, 1},
+	} {
+		require.NoError(t, h.controller.Process(context.Background(), delivery))
+		assert.Equal(t, checkpoint.status, stored.Status)
+		var outcomes []entity.RequestLog
+		for _, log := range h.logs {
+			if log.Event == entity.RequestEventBuildCancelled {
+				outcomes = append(outcomes, log)
+			}
+		}
+		assert.Len(t, outcomes, checkpoint.cancelledOutcomes)
+	}
+	assert.Equal(t, int32(2), cancellationRequests.Load())
+	require.Len(t, h.logs, 3)
+	assert.Equal(t, h.logMessageIDs[0], h.logMessageIDs[1])
+	assert.Equal(t, entity.RequestEventBuildCancelled, h.logs[2].Event)
+	assert.Equal(t, map[string]string{
+		"batch_id": testBatchID, "build_id": stored.ID, "path_id": testPathID, "attempt": "2", "build_url": buildURL,
+	}, h.logs[2].Metadata)
+	assert.Empty(t, h.logs[2].Status)
+	assert.Zero(t, h.logs[2].RequestVersion)
 }
 
 func TestProcess_TerminalReportRetriesReuseOccurrences(t *testing.T) {
@@ -783,6 +847,7 @@ func TestProcess_TerminalReportRetriesReuseOccurrences(t *testing.T) {
 			h.speculatePub.EXPECT().Publish(gomock.Any(), "speculate", gomock.Any()).Return(nil).Times(2)
 
 			require.ErrorIs(t, h.controller.Process(context.Background(), delivery(t, ctrl)), writeErr)
+			assert.NotContains(t, h.logs[1].Metadata, "build_url")
 			require.NoError(t, h.controller.Process(context.Background(), delivery(t, ctrl)))
 			require.Len(t, h.logMessageIDs, 4)
 			assert.Equal(t, h.logMessageIDs[:2], h.logMessageIDs[2:])
