@@ -12,7 +12,12 @@ import { createFakeGatewayReader } from "@submitqueue/web-submitqueue/extension/
 
 test("renders a packaged application with its host providers", async () => {
   const web = createSubmitQueueWeb({
-    gateway: createFakeGatewayReader(),
+    gateway: createFakeGatewayReader({
+      queueStatus: {
+        queue: "demo-queue", rejectLands: false, freezeProcessing: true,
+        observedAtMs: 1_700_000_000_000n, reason: "**Queue maintenance**",
+      },
+    }),
     paths: new WebPaths({ basePath: "/queues" }),
   });
   const result = await web.handle({ path: "/queues/queue/demo-queue", search: {} });
@@ -26,6 +31,7 @@ test("renders a packaged application with its host providers", async () => {
   assert.ok(engine.getCss().length > 0);
   assert.ok(html.includes('href="/queues/queue/demo-queue/request/demo-queue/1"'));
   assert.ok(html.includes('aria-label="Queue requests"'));
+  assert.ok(html.includes("<strong>Queue maintenance</strong>"));
   const stylesheet = await readFile(new URL(import.meta.resolve("@submitqueue/web-submitqueue/styles.css")), "utf8");
   assert.ok(stylesheet.includes("@submitqueue/web-platform/styles.css"));
   const commonStyles = await readFile(new URL(import.meta.resolve("@submitqueue/web-platform/styles.css")), "utf8");

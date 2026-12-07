@@ -18,7 +18,12 @@ test("renders and hydrates packaged pages with React 18 and host themes", { time
   assert.match(React.version, /^18\./u);
 
   const web = createSubmitQueueWeb({
-    gateway: createFakeGatewayReader(),
+    gateway: createFakeGatewayReader({
+      queueStatus: {
+        queue: "demo-queue", rejectLands: false, freezeProcessing: true,
+        observedAtMs: 1_700_000_000_000n, reason: "**Queue maintenance**",
+      },
+    }),
   });
   const routes = [
     { path: "/", search: {} },
@@ -57,6 +62,7 @@ test("renders and hydrates packaged pages with React 18 and host themes", { time
     const page = createElement(SubmitQueueApp, { model: result.model });
     addPage(route, page);
   }
+  assert.ok(pages.some(({ html }) => html.includes("<strong>Queue maintenance</strong>")));
 
   const stovepipe = createStovepipeWeb({ queues: [{ name: "repo/main" }], service: {
     listIssueHistory: async () => ({ events: [
