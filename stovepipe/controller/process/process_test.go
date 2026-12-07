@@ -58,15 +58,16 @@ func queueContext(queueName string) context.Context {
 }
 
 type processMocks struct {
-	reqStore       *storagemock.MockRequestStore
-	queueStore     *storagemock.MockQueueStore
-	sourceFactory  *sourcecontrolmock.MockFactory
-	sourceControl  *sourcecontrolmock.MockSourceControl
-	store          *storagemock.MockStorage
-	materializer   *requestlogmock.MockMaterializer
-	publisher      *mqmock.MockPublisher
-	registration   *gomock.Call
-	admissionGuard *gomock.Call
+	reqStore            *storagemock.MockRequestStore
+	queueStore          *storagemock.MockQueueStore
+	sourceFactory       *sourcecontrolmock.MockFactory
+	sourceControl       *sourcecontrolmock.MockSourceControl
+	store               *storagemock.MockStorage
+	materializer        *requestlogmock.MockMaterializer
+	publisher           *mqmock.MockPublisher
+	issueRegistration   *gomock.Call
+	projectRegistration *gomock.Call
+	admissionGuard      *gomock.Call
 }
 
 func newController(t *testing.T, ctrl *gomock.Controller) (*Controller, processMocks) {
@@ -93,6 +94,7 @@ func newControllerWithScope(t *testing.T, ctrl *gomock.Controller, scope tally.S
 	queue.EXPECT().Publisher().Return(m.publisher).AnyTimes()
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{Key: stovepipemq.TopicKeyIssueTrack, Name: "issuetrack", Queue: queue},
+		{Key: stovepipemq.TopicKeyProjectTrack, Name: "projecttrack", Queue: queue},
 		{Key: stovepipemq.TopicKeyProcess, Name: "process", Queue: queue},
 		{Key: stovepipemq.TopicKeyBuild, Name: "build", Queue: queue},
 		{Key: basehook.TopicKeyHook, Name: "stovepipe-hook", Queue: queue},
@@ -118,11 +120,20 @@ func newControllerWithScope(t *testing.T, ctrl *gomock.Controller, scope tally.S
 		stovepipemq.TopicKeyProcess,
 		"stovepipe-process",
 	)
-	m.registration = m.publisher.EXPECT().Publish(gomock.Any(), "issuetrack", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
+	m.issueRegistration = m.publisher.EXPECT().Publish(gomock.Any(), "issuetrack", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
 		var job stovepipemq.IssueTrack
 		require.NoError(t, stovepipemq.Unmarshal(msg.Payload, &job))
 		require.Equal(t, testQueue, msg.PartitionKey)
 		require.Equal(t, job.RequestId+"/issues", msg.ID)
+		return nil
+	}).AnyTimes()
+	m.projectRegistration = m.publisher.EXPECT().Publish(gomock.Any(), "projecttrack", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
+		var job stovepipemq.ProjectTrack
+		require.NoError(t, stovepipemq.Unmarshal(msg.Payload, &job))
+		require.Equal(t, testQueue, msg.Tenant)
+		require.Equal(t, testQueue, msg.PartitionKey)
+		require.Equal(t, testQueue, job.QueueName)
+		require.Equal(t, job.RequestId+"/projects", msg.ID)
 		return nil
 	}).AnyTimes()
 	m.admissionGuard = m.queueStore.EXPECT().Update(gomock.Any(), gomock.Cond(func(q entity.Queue) bool {
@@ -529,7 +540,8 @@ func TestProcess(t *testing.T) {
 		{
 			name: "processing redelivery repairs admission and republishes after build association",
 			setup: func(m processMocks) {
-				m.registration.Times(0)
+				m.issueRegistration.Times(0)
+				m.projectRegistration.Times(0)
 				request := entity.Request{
 					ID: testID, Queue: testQueue, State: entity.RequestStateProcessing, Version: 3, BuildID: "build-1",
 				}
@@ -541,7 +553,8 @@ func TestProcess(t *testing.T) {
 			name:    "processing redelivery stops before handoff when log persistence fails",
 			wantErr: true,
 			setup: func(m processMocks) {
-				m.registration.Times(0)
+				m.issueRegistration.Times(0)
+				m.projectRegistration.Times(0)
 				request := entity.Request{
 					ID: testID, Queue: testQueue, State: entity.RequestStateProcessing, Version: 2,
 				}
@@ -966,12 +979,23 @@ func TestHoldForBuildSlotRequiresPositiveDelay(t *testing.T) {
 }
 
 func TestTrackingRegistrationFailureDoesNotAdmitTheRequest(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	c, m := newController(t, ctrl)
-	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(acceptedRequest(testID), nil)
-	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: testID, Version: 1}, nil)
-	m.registration.Return(assert.AnError).Times(1)
-	require.ErrorIs(t, c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID))), assert.AnError)
+	for _, stage := range []string{"issuetrack", "projecttrack"} {
+		t.Run(stage, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			c, m := newController(t, ctrl)
+			m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(acceptedRequest(testID), nil)
+			m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: testID, Version: 1}, nil)
+			if stage == "issuetrack" {
+				m.issueRegistration.Return(assert.AnError).Times(1)
+				m.projectRegistration.Times(0)
+			} else {
+				m.issueRegistration.Times(1)
+				m.projectRegistration.Return(assert.AnError).Times(1)
+			}
+			m.admissionGuard.Times(0)
+			require.ErrorIs(t, c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID))), assert.AnError)
+		})
+	}
 }
 
 func TestDelayedRegistrationDoesNotAdmitAnOlderRequest(t *testing.T) {
@@ -979,7 +1003,8 @@ func TestDelayedRegistrationDoesNotAdmitAnOlderRequest(t *testing.T) {
 	c, m := newController(t, ctrl)
 	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(acceptedRequest(testID), nil).Times(2)
 	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: testID, Version: 1}, nil)
-	m.registration.Times(1)
+	m.issueRegistration.Times(1)
+	m.projectRegistration.Times(1)
 	m.admissionGuard.Return(storage.ErrVersionMismatch).Times(1)
 	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: "8", Version: 2}, nil)
 	request := acceptedRequest(testID)
@@ -1000,7 +1025,8 @@ func TestRegistrationConflictRetriesAdmissionOnRedelivery(t *testing.T) {
 	c, m := newController(t, ctrl)
 	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(acceptedRequest(testID), nil).Times(2)
 	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: testID, Version: 1}, nil)
-	m.registration.Times(2)
+	m.issueRegistration.Times(2)
+	m.projectRegistration.Times(2)
 	m.admissionGuard.Return(storage.ErrVersionMismatch).Times(1)
 
 	first := delivery(t, ctrl, processPayload(t, testID))
@@ -1025,8 +1051,9 @@ func TestTrackingRegistrationPrecedesAdmissionAndBuildDispatch(t *testing.T) {
 	c, m := newController(t, ctrl)
 	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(acceptedRequest(testID), nil)
 	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: testID, Version: 1}, nil)
-	m.registration.Times(1)
-	m.admissionGuard.Times(1).After(m.registration)
+	m.issueRegistration.Times(1)
+	m.projectRegistration.Times(1)
+	m.admissionGuard.Times(1).After(m.issueRegistration).After(m.projectRegistration)
 	admitted, requestCAS := expectRequestAdmit(t, m, testID)
 	requestCAS.After(m.admissionGuard)
 	slotCAS := m.queueStore.EXPECT().Update(gomock.Any(), entity.Queue{
