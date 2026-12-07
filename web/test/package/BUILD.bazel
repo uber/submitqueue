@@ -91,6 +91,7 @@ vitest.vitest_test(
         "//web:node_modules/baseui",
         "//web:node_modules/react",
         "//web:node_modules/react-dom",
+        "//web:node_modules/react-markdown",
         "//web:node_modules/styletron-engine-atomic",
         "//web:node_modules/styletron-react",
         "//web:node_modules/vitest",

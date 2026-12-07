@@ -59,6 +59,9 @@ importers:
       react-dom:
         specifier: 19.3.0
         version: 19.3.0(react@19.3.0)
+      react-markdown:
+        specifier: 10.1.0
+        version: 10.1.0(@types/react@19.3.0)(react@19.3.0)
       styletron-engine-atomic:
         specifier: 1.6.2
         version: 1.6.2
@@ -460,6 +463,9 @@ importers:
       react-dom:
         specifier: 18.3.1
         version: 18.3.1(react@18.3.1)
+      react-markdown:
+        specifier: 10.1.0
+        version: 10.1.0(@types/react@19.3.0)(react@18.3.1)
       styletron-engine-atomic:
         specifier: 1.6.2
         version: 1.6.2
@@ -7356,6 +7362,24 @@ snapshots:
       viewport-mercator-project: 7.0.4
     transitivePeerDependencies:
       - react-dom
+
+  react-markdown@10.1.0(@types/react@19.3.0)(react@18.3.1):
+    dependencies:
+      '@types/hast': 3.0.5
+      '@types/mdast': 4.0.4
+      '@types/react': 19.3.0
+      devlop: 1.1.0
+      hast-util-to-jsx-runtime: 2.3.7
+      html-url-attributes: 3.0.1
+      mdast-util-to-hast: 13.2.2
+      react: 18.3.1
+      remark-parse: 11.0.0
+      remark-rehype: 11.1.2
+      unified: 11.0.5
+      unist-util-visit: 5.2.0
+      vfile: 6.0.3
+    transitivePeerDependencies:
+      - supports-color
 
   react-markdown@10.1.0(@types/react@19.3.0)(react@19.3.0):
     dependencies:
