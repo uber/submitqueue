@@ -10,6 +10,16 @@ This is a separate contract from `submitqueue/extension/storage` — same shape 
 
 Entities that support concurrent mutation (`Request`, `Build`, `IssueState`, `IssueTrackingState`, `IssueRepair`) carry an `int32 Version` field. `Update` methods take both `oldVersion` (the where-clause guard) and `newVersion` (the value to write) — the store performs a pure conditional write and never computes `oldVersion + 1` itself. Version arithmetic is owned by the controller: it computes `newVersion`, calls `Update`, and only assigns `entity.Version = newVersion` after the call succeeds. See [AGENTS.md](../../../AGENTS.md) and the [submitqueue storage README](../../../submitqueue/extension/storage/README.md#optimistic-locking-contract) for the full rationale and the caller pattern — the convention is identical here.
 
+## Project summaries
+
+`ProjectSummaryStore` retains the latest applied project state and any active
+broken-period start under `(queue, project)`. Green results can create summaries
+without a previous breakage. A missing result alone does not establish recovery,
+and a green summary does not establish coverage by later requests.
+Callers own ordering, transitions, and version advancement. The store provides
+conditional snapshot writes only; it does not populate summaries or change
+immutable validation facts.
+
 ## Read-after-write consistency
 
 A `Get` immediately following a successful write (`Create`/`Update`) — by the same caller, or a causally-dependent one such as a queue consumer processing a message published after the write committed — must return that write. This is a requirement on every storage implementation, not a condition callers negotiate around.
