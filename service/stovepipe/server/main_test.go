@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,9 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
+	"github.com/uber/submitqueue/platform/extension/consumergate"
+	consumergatemock "github.com/uber/submitqueue/platform/extension/consumergate/mock"
+	consumergatenoop "github.com/uber/submitqueue/platform/extension/consumergate/noop"
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
@@ -35,10 +39,13 @@ import (
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	buildissuenoop "github.com/uber/submitqueue/stovepipe/extension/buildissue/noop"
+	"github.com/uber/submitqueue/stovepipe/extension/buildrunner"
+	buildrunnermock "github.com/uber/submitqueue/stovepipe/extension/buildrunner/mock"
 	queueconfigprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
 	queueconfigmock "github.com/uber/submitqueue/stovepipe/extension/queueconfig/mock"
 	queueconfigyaml "github.com/uber/submitqueue/stovepipe/extension/queueconfig/yaml"
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
+	sourcecontrolmock "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
 	"go.uber.org/mock/gomock"
@@ -103,6 +110,7 @@ func registeredControllersWithConfig(t *testing.T, configs queueconfigprovider.S
 		hookResolver{},
 		buildissuenoop.New(),
 		noopRepairExecutorFactory{},
+		consumergatenoop.New(),
 	)
 	require.NoError(t, err)
 
@@ -157,7 +165,8 @@ func TestValidationStagesHaveRecovery(t *testing.T) {
 	_, primary, deadLetter := registeredControllers(t)
 	recoveryKeys := topicKeys(deadLetter)
 	for _, controller := range primary {
-		if controller.TopicKey() == stovepipemq.TopicKeyQueueHealthMetrics || controller.TopicKey() == stovepipemq.TopicKeyOpenIssueMetrics {
+		switch controller.TopicKey() {
+		case stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyOpenIssueMetrics, stovepipemq.TopicKeySchedulingMetrics:
 			continue
 		}
 		t.Run(controller.Name(), func(t *testing.T) {
@@ -170,7 +179,11 @@ func TestMetricsWorkersShareRecurringTask(t *testing.T) {
 	registry, primary, _ := registeredControllers(t)
 	otherRegistry, err := newTopicRegistry(nil, "other-worker")
 	require.NoError(t, err)
-	for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyOpenIssueMetrics} {
+	for _, key := range []consumer.TopicKey{
+		stovepipemq.TopicKeyQueueHealthMetrics,
+		stovepipemq.TopicKeyOpenIssueMetrics,
+		stovepipemq.TopicKeySchedulingMetrics,
+	} {
 		t.Run(key.String(), func(t *testing.T) {
 			assert.Contains(t, topicKeys(primary), key)
 			name, ok := registry.TopicName(key)
@@ -191,19 +204,192 @@ func TestMetricsWorkersShareRecurringTask(t *testing.T) {
 	}
 }
 
+func TestRegisteredSchedulingMetricsCollectsSnapshot(t *testing.T) {
+	const queueName = "monorepo/main"
+
+	for _, paused := range []bool{false, true} {
+		name := "running build"
+		if paused {
+			name = "paused dispatch"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			stores := storagemock.NewMockFactory(ctrl)
+			store := storagemock.NewMockStorage(ctrl)
+			queues := storagemock.NewMockQueueStore(ctrl)
+			activeRequests := storagemock.NewMockActiveRequestStore(ctrl)
+			requests := storagemock.NewMockRequestStore(ctrl)
+			history := storagemock.NewMockRequestLogStore(ctrl)
+			configs := queueconfigmock.NewMockStore(ctrl)
+			sourceControls := sourcecontrolmock.NewMockFactory(ctrl)
+			sourceControl := sourcecontrolmock.NewMockSourceControl(ctrl)
+			buildRunners := buildrunnermock.NewMockFactory(ctrl)
+			executionGate := consumergatemock.NewMockGate(ctrl)
+			gateEntry := consumergatemock.NewMockEntry(ctrl)
+
+			stores.EXPECT().For(storage.Config{QueueName: queueName}).Return(store, nil)
+			store.EXPECT().GetQueueStore().Return(queues)
+			queues.EXPECT().Get(gomock.Any(), queueName).Return(entity.Queue{
+				Name:            queueName,
+				LatestRequestID: "2",
+				InFlightCount:   1,
+				Version:         1,
+			}, nil)
+
+			store.EXPECT().GetActiveRequestStore().Return(activeRequests)
+			activeRequests.EXPECT().List(gomock.Any(), "", gomock.Any()).Return([]string{"1", "2"}, nil)
+			store.EXPECT().GetRequestStore().Return(requests).Times(2)
+			request := entity.Request{
+				ID:    "1",
+				Queue: queueName,
+				URI:   "head",
+				State: entity.RequestStateProcessing,
+			}
+			if !paused {
+				request.BuildID = "build-1"
+			}
+			requests.EXPECT().Get(gomock.Any(), "1").Return(request, nil)
+			requests.EXPECT().Get(gomock.Any(), "2").Return(entity.Request{
+				ID:    "2",
+				Queue: queueName,
+				URI:   "head",
+				State: entity.RequestStateAccepted,
+			}, nil)
+
+			stages := queueconfig.DefaultStages()
+			stages.Process.MaxConcurrent = 2
+			configs.EXPECT().Get(gomock.Any(), queueName).Return(queueconfig.QueueConfig{
+				Name:   queueName,
+				Stages: stages,
+			}, nil).Times(2)
+			sourceControls.EXPECT().For(sourcecontrol.Config{QueueName: queueName}).Return(sourceControl, nil)
+			sourceControl.EXPECT().Latest(gomock.Any()).Return("head", nil)
+
+			observedAtMs := time.Now().Add(-time.Minute).UnixMilli()
+			admission := requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil)
+			admission.TimestampMs = observedAtMs
+			history.EXPECT().Get(gomock.Any(), request.ID, admission.ID).Return(admission, nil)
+
+			if !paused {
+				trigger := requestlog.NewRequestEventLog(request, entity.RequestEventBuildTriggered, request.BuildID,
+					map[string]string{requestlog.MetadataKeyBuildID: request.BuildID})
+				trigger.TimestampMs = observedAtMs
+				history.EXPECT().Get(gomock.Any(), request.ID, trigger.ID).Return(trigger, nil)
+
+				builds := storagemock.NewMockBuildStore(ctrl)
+				runner := buildrunnermock.NewMockBuildRunner(ctrl)
+				store.EXPECT().GetBuildStore().Return(builds)
+				builds.EXPECT().Get(gomock.Any(), "build-1").Return(entity.Build{
+					ID:        "build-1",
+					RequestID: "1",
+					Status:    entity.BuildStatusRunning,
+				}, nil)
+				buildRunners.EXPECT().For(buildrunner.Config{QueueName: queueName}).Return(runner, nil)
+				runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: "build-1"}).
+					Return(entity.BuildStatusRunning, nil, nil)
+			}
+			store.EXPECT().GetRequestLogStore().Return(history)
+
+			registry, err := newTopicRegistry(nil, "subscriber")
+			require.NoError(t, err)
+
+			var schedulingController consumer.Controller
+			var processGroup, buildGroup string
+			primary := consumermock.NewMockConsumer(ctrl)
+			primary.EXPECT().Register(gomock.Any()).DoAndReturn(func(controller consumer.Controller) error {
+				switch controller.TopicKey() {
+				case stovepipemq.TopicKeySchedulingMetrics:
+					schedulingController = controller
+				case stovepipemq.TopicKeyProcess:
+					processGroup = controller.ConsumerGroup()
+				case stovepipemq.TopicKeyBuild:
+					buildGroup = controller.ConsumerGroup()
+				}
+				return nil
+			}).AnyTimes()
+
+			scope := tally.NewTestScope("stovepipe", nil)
+			_, err = registerPrimaryControllers(
+				primary, zaptest.NewLogger(t).Sugar(), scope, stores,
+				requestlog.NewMaterializer(scope), configs, registry, sourceControls, buildRunners,
+				hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{}, executionGate,
+			)
+			require.NoError(t, err)
+			require.NotNil(t, schedulingController)
+			require.NotEmpty(t, processGroup)
+			require.NotEmpty(t, buildGroup)
+
+			executionGate.EXPECT().Enter(gomock.Any(), consumergate.Key{
+				ConsumerGroup: processGroup,
+				Partition:     entityqueue.PartitionIdentity{Tenant: queueName, PartitionKey: queueName},
+			}).Return(gateEntry, nil)
+			gateEntry.EXPECT().Blocked().Return(paused)
+			if paused {
+				executionGate.EXPECT().Enter(gomock.Any(), consumergate.Key{
+					ConsumerGroup: buildGroup,
+					Partition:     entityqueue.PartitionIdentity{Tenant: queueName, PartitionKey: "1"},
+				}).Return(gateEntry, nil)
+				gateEntry.EXPECT().Blocked().Return(true)
+			}
+
+			payload, err := stovepipemq.Marshal(&stovepipemq.PeriodicMetrics{QueueName: queueName})
+			require.NoError(t, err)
+			delivery := consumermock.NewMockDelivery(ctrl)
+			delivery.EXPECT().Message().Return(entityqueue.Message{
+				ID:           "schedulingmetrics",
+				Tenant:       queueName,
+				PartitionKey: queueName,
+				Payload:      payload,
+			})
+			delivery.EXPECT().Hold(gomock.Any())
+			require.NoError(t, schedulingController.Process(context.Background(), delivery))
+
+			gauges := scope.Snapshot().Gauges()
+			gaugeValue := func(name string) float64 {
+				t.Helper()
+
+				gauge := gauges["stovepipe.schedulingmetrics."+name+"+queue="+queueName]
+				require.NotNil(t, gauge, name)
+
+				return gauge.Value()
+			}
+
+			assert.Equal(t, float64(1), gaugeValue("snapshot_valid"))
+			assert.Equal(t, float64(2), gaugeValue("concurrency_limit"))
+			assert.Equal(t, float64(1), gaugeValue("in_flight_requests"))
+
+			assert.Equal(t, float64(1), gaugeValue("pending_requests"))
+			assert.Equal(t, float64(1), gaugeValue("processing_requests"))
+			assert.Zero(t, gaugeValue("queued_builds"))
+			assert.Zero(t, gaugeValue("oldest_pending_dispatch_timestamp_seconds"))
+
+			if paused {
+				assert.Equal(t, float64(1), gaugeValue("process_paused"))
+				assert.Zero(t, gaugeValue("running_builds"))
+				assert.Zero(t, gaugeValue("oldest_active_build_timestamp_seconds"))
+			} else {
+				assert.Zero(t, gaugeValue("process_paused"))
+				assert.Equal(t, float64(1), gaugeValue("running_builds"))
+				assert.Equal(t, float64(observedAtMs)/1000, gaugeValue("oldest_active_build_timestamp_seconds"))
+			}
+		})
+	}
+}
+
 func TestSeedPeriodicMetricsReturnsWhenQueuePublishStalls(t *testing.T) {
-	for _, topic := range []string{"queuehealthmetrics", "openissuemetrics"} {
+	topics := []string{"queuehealthmetrics", "openissuemetrics", "schedulingmetrics"}
+
+	for topicIndex, topic := range topics {
 		t.Run(topic, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctrl := gomock.NewController(t)
 				queue := queuemock.NewMockQueue(ctrl)
 				publisher := queuemock.NewMockPublisher(ctrl)
-				calls := 1
-				if topic == "openissuemetrics" {
-					calls++
-					publisher.EXPECT().Publish(gomock.Any(), "queuehealthmetrics", gomock.Any()).Return(nil)
+				for _, previousTopic := range topics[:topicIndex] {
+					publisher.EXPECT().Publish(gomock.Any(), previousTopic, gomock.Any()).Return(nil)
 				}
-				queue.EXPECT().Publisher().Return(publisher).Times(calls)
+				queue.EXPECT().Publisher().Return(publisher).Times(topicIndex + 1)
 				publisher.EXPECT().Publish(gomock.Any(), topic, gomock.Any()).
 					DoAndReturn(func(ctx context.Context, _ string, _ entityqueue.Message) error {
 						<-ctx.Done()
@@ -317,7 +503,7 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	primary.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
 	_, err = registerPrimaryControllers(primary, zaptest.NewLogger(t).Sugar(), tally.NoopScope, stores,
 		requestlog.NewMaterializer(tally.NoopScope), testQueueConfigs(t), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
-		hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{})
+		hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{}, consumergatenoop.New())
 	require.NoError(t, err)
 	var fixController consumer.Controller
 	for _, controller := range primaryControllers {
@@ -471,6 +657,12 @@ func TestStageControllersUseHostConfiguration(t *testing.T) {
 			queue,
 		},
 		{
+			"scheduling metrics",
+			stovepipemq.TopicKeySchedulingMetrics,
+			&stovepipemq.PeriodicMetrics{QueueName: queue},
+			queue,
+		},
+		{
 			"build signal",
 			stovepipemq.TopicKeyBuildSignal,
 			&stovepipemq.BuildSignal{Id: "build", QueueName: queue},
@@ -557,18 +749,22 @@ func TestLogEffectiveQueueConfigurations(t *testing.T) {
 	}
 }
 
-func TestSeedPeriodicMetricsConfigsBothTasksForEveryQueue(t *testing.T) {
+func TestSeedPeriodicMetricsSchedulesAllTasksForEveryQueue(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	queue := queuemock.NewMockQueue(ctrl)
 	publisher := queuemock.NewMockPublisher(ctrl)
-	queue.EXPECT().Publisher().Return(publisher).Times(4)
-	for _, topic := range []string{"queuehealthmetrics", "openissuemetrics"} {
+	queue.EXPECT().Publisher().Return(publisher).Times(6)
+	for _, topic := range []string{"queuehealthmetrics", "openissuemetrics", "schedulingmetrics"} {
 		for _, tenant := range []string{"first-queue", "second-queue"} {
 			publisher.EXPECT().Publish(gomock.Any(), topic, gomock.Any()).
 				DoAndReturn(func(_ context.Context, _ string, message entityqueue.Message) error {
 					assert.Equal(t, tenant, message.Tenant)
 					assert.Equal(t, tenant, message.PartitionKey)
 					assert.Equal(t, topic, message.ID)
+
+					payload := &stovepipemq.PeriodicMetrics{}
+					require.NoError(t, stovepipemq.Unmarshal(message.Payload, payload))
+					assert.Equal(t, tenant, payload.GetQueueName())
 					return nil
 				})
 		}

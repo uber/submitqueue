@@ -2,6 +2,8 @@
 
 Collects queue-wide observations through the shared [periodic controller](../periodicmetrics/README.md). Metrics use the `stovepipe.schedulingmetrics` prefix and a `queue` tag.
 
+Collection defaults to every minute, with a 45-second timeout. Configure `stages.schedulingMetrics.period` and `timeout` independently of the other collectors. Freshness queries must allow for the selected collection interval.
+
 | Gauge | Value |
 | --- | --- |
 | `pending_requests` | Accepted requests eligible for admission; excludes obsolete ordinary requests but includes explicit full requests |

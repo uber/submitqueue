@@ -12,7 +12,7 @@ The process stage owns concurrency and admission waits. The other current stage 
 
 `stages.fixTrack.manualWake` defaults to `false` (automatic polling). Set it to `true` when the backend calls `RecordFixReport` for each phase with a new report ID and payload under the same fix ID. Such queues still verify each report, but do not poll it or consume the automatic observation budget. Like other stage settings it can be inherited or overridden per queue, including explicitly switching polling back on with `false`.
 
-`stages.queueHealthMetrics` and `stages.openIssueMetrics` independently supply `period` (one minute between observation starts) and `timeout` (45 seconds per observation) for their respective tasks. Each task inherits and overrides its own settings; changing one does not change the other. Collection failures retain the recurring delivery. An observation that consumes its period resumes without an additional delay.
+`stages.queueHealthMetrics`, `stages.openIssueMetrics`, and `stages.schedulingMetrics` independently supply `period` and `timeout` for their respective tasks. All collection periods default to one minute. All observation timeouts default to 45 seconds. Each task inherits and overrides its own settings; changing one does not change the others. Collection failures retain the recurring delivery. An observation that consumes its period resumes without an additional delay.
 
 ## YAML provider
 

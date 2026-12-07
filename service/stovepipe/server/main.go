@@ -37,6 +37,7 @@ import (
 	httperrs "github.com/uber/submitqueue/platform/errs/http"
 	mysqlerrs "github.com/uber/submitqueue/platform/errs/mysql"
 	yarpcerrs "github.com/uber/submitqueue/platform/errs/yarpc"
+	"github.com/uber/submitqueue/platform/extension/consumergate"
 	consumergatenoop "github.com/uber/submitqueue/platform/extension/consumergate/noop"
 	"github.com/uber/submitqueue/platform/extension/counter"
 	mysqlcounter "github.com/uber/submitqueue/platform/extension/counter/mysql"
@@ -62,6 +63,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/projectanalysis"
 	"github.com/uber/submitqueue/stovepipe/controller/queuehealthmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/record"
+	"github.com/uber/submitqueue/stovepipe/controller/schedulingmetrics"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
@@ -239,6 +241,7 @@ func run(configPath string) error {
 	// subscription is a final destination (DLQ.Enabled is false on it, so there is no
 	// further DLQ to fall back on). Stovepipe has no gated deployment yet, so both
 	// consumers use the no-op gate.
+	executionGate := consumergatenoop.New()
 	primaryConsumer := consumer.New(logger.Sugar(), scope.SubScope("consumer"), registry,
 		errs.NewClassifierProcessor(
 			genericerrs.Classifier,
@@ -246,7 +249,7 @@ func run(configPath string) error {
 			yarpcerrs.Classifier,
 			mysqlerrs.Classifier,
 		),
-		consumergatenoop.New(),
+		executionGate,
 	)
 	dlqConsumer := consumer.New(logger.Sugar(), scope.SubScope("consumer-dlq"), registry,
 		errs.AlwaysRetryableProcessor,
@@ -275,6 +278,7 @@ func run(configPath string) error {
 		hookResolver{},
 		detectorFactory,
 		repairExecutors,
+		executionGate,
 	)
 	if err != nil {
 		return err
@@ -410,8 +414,14 @@ func seedPeriodicMetrics(ctx context.Context, registry consumer.TopicRegistry, t
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
+	topics := []consumer.TopicKey{
+		stovepipemq.TopicKeyQueueHealthMetrics,
+		stovepipemq.TopicKeyOpenIssueMetrics,
+		stovepipemq.TopicKeySchedulingMetrics,
+	}
+
 	for _, queue := range tenants {
-		for _, key := range []consumer.TopicKey{stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyOpenIssueMetrics} {
+		for _, key := range topics {
 			if err := periodicmetrics.Schedule(ctx, registry, key, queue); err != nil {
 				return fmt.Errorf("schedule %s for queue %q: %w", key, queue, err)
 			}
@@ -435,6 +445,7 @@ func registerPrimaryControllers(
 	hooks hookext.Hooks,
 	detectorFactory buildissue.DetectorFactory,
 	repairExecutors fixer.Factory,
+	executionGate consumergate.Gate,
 ) (int, error) {
 	var count int
 	queueHealthController := periodicmetrics.NewController(
@@ -459,6 +470,30 @@ func registerPrimaryControllers(
 	}
 	count++
 
+	executionGroups := schedulingmetrics.ConsumerGroups{
+		Process: "stovepipe-process",
+		Build:   "stovepipe-build",
+	}
+	schedulingTask := schedulingmetrics.NewTask(
+		scope,
+		store,
+		configs,
+		sourceControl,
+		brf,
+		executionGate,
+		executionGroups,
+	)
+	schedulingController := periodicmetrics.NewController(
+		logger, schedulingTask,
+		configs,
+		func(stages queueconfig.Stages) queueconfig.MetricsConfig { return stages.SchedulingMetrics },
+		stovepipemq.TopicKeySchedulingMetrics, "stovepipe-schedulingmetrics",
+	)
+	if err := c.Register(schedulingController); err != nil {
+		return count, fmt.Errorf("failed to register scheduling metrics controller: %w", err)
+	}
+	count++
+
 	processController := process.NewController(
 		logger,
 		scope,
@@ -468,14 +503,14 @@ func registerPrimaryControllers(
 		sourceControl,
 		registry,
 		stovepipemq.TopicKeyProcess,
-		"stovepipe-process",
+		executionGroups.Process,
 	)
 	if err := c.Register(processController); err != nil {
 		return count, fmt.Errorf("failed to register process controller: %w", err)
 	}
 	count++
 
-	buildController := build.NewController(logger, scope, store, materializer, brf, registry, stovepipemq.TopicKeyBuild, "stovepipe-build")
+	buildController := build.NewController(logger, scope, store, materializer, brf, registry, stovepipemq.TopicKeyBuild, executionGroups.Build)
 	if err := c.Register(buildController); err != nil {
 		return count, fmt.Errorf("failed to register build controller: %w", err)
 	}
@@ -648,6 +683,12 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 	openIssueSubscription.Retry.MaxAttempts = 0
 	openIssueSubscription.DLQ.Enabled = false
 
+	schedulingSubscription := extqueue.SingleMessageSubscriptionConfig(
+		subscriberName, "stovepipe-schedulingmetrics",
+	)
+	schedulingSubscription.Retry.MaxAttempts = 0
+	schedulingSubscription.DLQ.Enabled = false
+
 	fixTrackingSubscription := extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-fixtrack")
 	return consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{
@@ -661,6 +702,12 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 			Name:         "openissuemetrics",
 			Queue:        q,
 			Subscription: openIssueSubscription,
+		},
+		{
+			Key:          stovepipemq.TopicKeySchedulingMetrics,
+			Name:         "schedulingmetrics",
+			Queue:        q,
+			Subscription: schedulingSubscription,
 		},
 		{
 			Key:   stovepipemq.TopicKeyProcess,
