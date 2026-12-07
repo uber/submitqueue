@@ -48,6 +48,10 @@ describe("default reusable application views", () => {
     expect(within(appHeader).getByRole("button", { name: /auto-refresh/i })).toBeTruthy();
     expect(within(screen.getByRole("main")).queryByRole("button", { name: /auto-refresh/i })).toBeNull();
     expect(refresh).not.toHaveBeenCalled();
+    if (result.model.kind === "queue") {
+      expect(screen.getByRole("navigation", { name: "Request views" })).toBeTruthy();
+      expect(screen.getByRole("form", { name: "Find a request" })).toBeTruthy();
+    }
     const queueLinks = screen.queryAllByRole("link", { name: "demo-queue" });
     queueLinks.forEach(link => expect(link.getAttribute("href")).toBe("/sq/queue/demo-queue"));
     const trail = screen.queryByRole("navigation", { name: "Breadcrumb" });

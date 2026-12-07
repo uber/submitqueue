@@ -425,10 +425,10 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
     {request.lastError ? <Notification kind={KIND.negative} overrides={{ Body: { props: { role: "alert" }, style: { width: "auto" } } }}>{request.lastError}</Notification> : null}
     <Block as="nav" display="flex" alignItems="center" flexWrap gridGap="scale700" marginBottom="scale600" aria-label="Request views"
       overrides={{ Block: { style: ({ $theme }) => ({ borderBottom: `1px solid ${$theme.colors.borderOpaque}` }) } }}>
-      <RequestViewLink $active={view === "summary"} aria-current={view === "summary" ? "page" : undefined} onClick={returnNavigation.rememberTab} href={summaryHref ?? paths.request(request.queue, request.sqid)}>
+      <RequestViewLink $active={view === "summary"} aria-current={view === "summary" ? "page" : undefined} onClick={view === "summary" ? undefined : returnNavigation.rememberTab} href={summaryHref ?? paths.request(request.queue, request.sqid)}>
         <Block as="span" font={view === "summary" ? "LabelMedium" : "ParagraphMedium"} color={view === "summary" ? "contentPrimary" : "contentSecondary"}>Summary</Block>
       </RequestViewLink>
-      <RequestViewLink $active={view === "history"} aria-current={view === "history" ? "page" : undefined} onClick={returnNavigation.rememberTab} href={historyHref ?? paths.request(request.queue, request.sqid, { view: "history" })}>
+      <RequestViewLink $active={view === "history"} aria-current={view === "history" ? "page" : undefined} onClick={view === "history" ? undefined : returnNavigation.rememberTab} href={historyHref ?? paths.request(request.queue, request.sqid, { view: "history" })}>
         <Block as="span" font={view === "history" ? "LabelMedium" : "ParagraphMedium"} color={view === "history" ? "contentPrimary" : "contentSecondary"}>History{model.historyError ? "" : ` (${model.history.length})`}</Block>
       </RequestViewLink>
     </Block>
