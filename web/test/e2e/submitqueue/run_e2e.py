@@ -115,6 +115,7 @@ def _apply_schemas(workspace: Path, *, env: dict[str, str]) -> None:
         (workspace / "submitqueue/orchestrator/extension/storage/mysql/schema", f"{_PROJECT}-mysql-app-1"),
         (workspace / "platform/extension/counter/mysql/schema", f"{_PROJECT}-mysql-app-1"),
         (workspace / "platform/extension/messagequeue/mysql/schema", f"{_PROJECT}-mysql-queue-1"),
+        (workspace / "web/test/e2e/submitqueue/fixture", f"{_PROJECT}-mysql-app-1"),
     ], env=env)
 
 

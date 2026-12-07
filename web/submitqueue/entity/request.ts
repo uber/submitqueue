@@ -70,3 +70,35 @@ export interface RequestDetailModel {
   /** Why history could not be loaded, or `null` when it loaded. */
   historyError: WebError | null;
 }
+
+/** Structured explanation of a request's current failure. */
+export interface RequestDiagnosisModel {
+  /** Human-readable failure category. */
+  title: string;
+  /** Suggested next action, without classifying arbitrary error text. */
+  guidance: string;
+  /** Same-queue request recorded as the duplicate's original, if known. */
+  duplicateOf: string | null;
+  /** Reported conflicting paths; not necessarily exhaustive. */
+  conflictingFiles: string[];
+}
+
+/** Evidence retained for one build attempt, not a live build status. */
+export interface ObservedBuildAttemptModel {
+  /** Stable grouping identity within the retained history. */
+  key: string;
+  /** Recorded batch identifier, or null. */
+  batchID: string | null;
+  /** Recorded speculation path identifier, or null. */
+  pathID: string | null;
+  /** Recorded build identifier, or null. */
+  buildID: string | null;
+  /** Recorded attempt identifier, or null. */
+  attempt: string | null;
+  /** Earliest retained observation time, Unix epoch milliseconds. */
+  observedAtMs: number;
+  /** Whether success was explicitly recorded for this attempt. */
+  passed: boolean;
+  /** Absolute HTTP(S) build link without embedded credentials, or null. */
+  buildURL: string | null;
+}
