@@ -126,7 +126,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 
 	switch request.State {
 	case entity.RequestStateProcessing:
-		if err := c.persistStateLog(ctx, store, request, entity.RequestOutcomeReasonUnknown); err != nil {
+		if err := c.persistAdmissionLogs(ctx, store, request); err != nil {
 			return err
 		}
 		// Announce here as well as at admit: this is the only path a redelivery
@@ -268,7 +268,7 @@ func (c *Controller) admitRequest(ctx context.Context, store storage.Storage, de
 		return err
 	}
 
-	if err := c.persistStateLog(ctx, store, request, entity.RequestOutcomeReasonUnknown); err != nil {
+	if err := c.persistAdmissionLogs(ctx, store, request); err != nil {
 		return err
 	}
 
@@ -291,6 +291,18 @@ func (c *Controller) admitRequest(ctx context.Context, store storage.Storage, de
 		"build_strategy", string(request.BuildStrategy),
 		"base_uri", request.BaseURI,
 	)
+	return nil
+}
+
+func (c *Controller) persistAdmissionLogs(ctx context.Context, store storage.Storage, request entity.Request) error {
+	if err := c.persistStateLog(ctx, store, request, entity.RequestOutcomeReasonUnknown); err != nil {
+		return err
+	}
+
+	log := requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil)
+	if err := c.materializer.PersistLog(ctx, store, log); err != nil {
+		return fmt.Errorf("failed to record admission for request %s: %w", request.ID, err)
+	}
 	return nil
 }
 
