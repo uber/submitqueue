@@ -71,16 +71,10 @@ type FixReportProgress struct {
 
 // FixTrackingState is a versioned snapshot shared by the reports of one fix.
 type FixTrackingState struct {
-	// FixObservation is the most recent outcome of the unnamed report.
-	FixObservation
 	// Availability retains the first observation per distinct change URL, even if a later snapshot omits it.
 	Availability map[string]FixAvailability `json:"availability,omitempty"`
-	// NextCheckAt is the unnamed report's earliest next poll in Unix milliseconds, or zero if none is scheduled.
-	NextCheckAt int64 `json:"next_check_at,omitempty"`
-	// Reports contains the independent progress of named reports, keyed by occurrence ID.
+	// Reports contains independent progress keyed by report ID; the unnamed report uses the empty key.
 	Reports map[string]FixReportProgress `json:"reports,omitempty"`
-	// UnnamedChecks is the automatic poll budget used by the unnamed report.
-	UnnamedChecks int32 `json:"unnamed_checks,omitempty"`
 	// Version guards replacement of the entire snapshot, including shared availability.
 	Version int32 `json:"-"`
 }

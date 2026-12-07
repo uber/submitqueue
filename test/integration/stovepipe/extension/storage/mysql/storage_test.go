@@ -89,12 +89,23 @@ func TestMySQLStorage(t *testing.T) {
 		progress, err := results.GetTrackingState(t.Context(), result.ExecutorID, result.FixID)
 		require.NoError(t, err)
 		require.Zero(t, progress)
-		next := entity.FixTrackingState{FixObservation: entity.FixObservation{State: entity.FixStateSucceeded, ChangeURLs: []string{"https://example.org/repo/pull/2"}}}
+		next := entity.FixTrackingState{Reports: map[string]entity.FixReportProgress{
+			"": {FixObservation: entity.FixObservation{State: entity.FixStateSucceeded, ChangeURLs: []string{"https://example.org/repo/pull/2"}}},
+		}}
 		require.NoError(t, results.UpdateTrackingState(t.Context(), result.ExecutorID, result.FixID, next, 0, 1))
 		require.ErrorIs(t, results.UpdateTrackingState(t.Context(), result.ExecutorID, result.FixID, next, 0, 1), storage.ErrVersionMismatch)
 		progress, err = results.GetTrackingState(t.Context(), result.ExecutorID, result.FixID)
 		require.NoError(t, err)
 		next.Version = 1
+		require.Equal(t, next, progress)
+		named := result
+		named.ReportID, named.Payload = "published", json.RawMessage(`{"change_id":42}`)
+		require.NoError(t, results.Create(t.Context(), named))
+		got, err = results.Get(t.Context(), named.ExecutorID, named.FixID, named.ReportID)
+		require.NoError(t, err)
+		require.Equal(t, named, got)
+		progress, err = results.GetTrackingState(t.Context(), result.ExecutorID, result.FixID)
+		require.NoError(t, err)
 		require.Equal(t, next, progress)
 		got, err = results.Get(t.Context(), result.ExecutorID, result.FixID, "")
 		require.NoError(t, err)

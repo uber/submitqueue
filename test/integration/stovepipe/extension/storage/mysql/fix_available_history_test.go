@@ -216,8 +216,8 @@ func testMultiPhaseFixReports(t *testing.T, factory storage.Factory) {
 	require.Contains(t, events, first)
 	current, err := store.GetTrackingState(ctx, executorID, fixID)
 	require.NoError(t, err)
-	require.Equal(t, entity.FixStateSkipped, current.State)
-	require.Len(t, current.Reports, 2)
+	require.Equal(t, entity.FixStateSkipped, current.Reports[""].State)
+	require.Len(t, current.Reports, 3)
 	require.EqualValues(t, 3, current.Version)
 	require.False(t, current.Availability[shared].Reused)
 }
