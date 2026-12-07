@@ -2,8 +2,8 @@
 
 `NewController` creates a controller for one injected `Task`, topic, and consumer group.
 The controller owns message validation, the selected per-queue observation deadline, and
-postponing the delivery to target the selected cadence. Defaults remain 45 seconds
-per observation and one minute between observation starts. The task's `Observe`
+postponing the delivery to target the selected cadence. Observations default to a
+45-second timeout; cadence is configured independently for each task. The task's `Observe`
 method owns reading its dependencies and emitting its metrics.
 
 `PeriodicMetrics` is deliberately a common trigger, not a queue-health result or

@@ -37,6 +37,9 @@ type StageOverrides struct {
 
 	// OpenIssueMetrics contains optional open-issue collection settings.
 	OpenIssueMetrics MetricsOverrides `yaml:"openIssueMetrics"`
+
+	// SchedulingMetrics contains optional scheduling-health collection settings.
+	SchedulingMetrics MetricsOverrides `yaml:"schedulingMetrics"`
 }
 
 // Apply copies base and applies each stage's overrides.
@@ -49,6 +52,7 @@ func (o StageOverrides) Apply(base Stages) Stages {
 		FixTrack:           o.FixTrack.Apply(base.FixTrack),
 		QueueHealthMetrics: o.QueueHealthMetrics.Apply(base.QueueHealthMetrics),
 		OpenIssueMetrics:   o.OpenIssueMetrics.Apply(base.OpenIssueMetrics),
+		SchedulingMetrics:  o.SchedulingMetrics.Apply(base.SchedulingMetrics),
 	}
 }
 
@@ -63,5 +67,6 @@ func DefaultStages() Stages {
 		FixTrack:           defaultFixTrack(),
 		QueueHealthMetrics: defaultMetricsConfig(),
 		OpenIssueMetrics:   defaultMetricsConfig(),
+		SchedulingMetrics:  defaultMetricsConfig(),
 	}
 }

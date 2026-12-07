@@ -63,6 +63,7 @@ func TestConfiguredMetricsTimings(t *testing.T) {
 	}{
 		{stovepipemq.TopicKeyQueueHealthMetrics, queueHealthMetricsConfig, 7, 12},
 		{stovepipemq.TopicKeyOpenIssueMetrics, func(stages queueconfig.Stages) queueconfig.MetricsConfig { return stages.OpenIssueMetrics }, 11, 26},
+		{stovepipemq.TopicKeySchedulingMetrics, func(stages queueconfig.Stages) queueconfig.MetricsConfig { return stages.SchedulingMetrics }, 13, 28},
 	} {
 		t.Run(tt.topic.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -71,6 +72,7 @@ func TestConfiguredMetricsTimings(t *testing.T) {
 				cfg := queueconfig.QueueConfig{Name: _testQueue, Stages: queueconfig.DefaultStages()}
 				cfg.Stages.QueueHealthMetrics = queueconfig.MetricsConfig{PeriodMs: 19, TimeoutMs: 7}
 				cfg.Stages.OpenIssueMetrics = queueconfig.MetricsConfig{PeriodMs: 37, TimeoutMs: 11}
+				cfg.Stages.SchedulingMetrics = queueconfig.MetricsConfig{PeriodMs: 41, TimeoutMs: 13}
 				configs.EXPECT().Get(gomock.Any(), _testQueue).Return(cfg, nil)
 				task := periodicmetricsmock.NewMockTask(ctrl)
 				task.EXPECT().Observe(gomock.Any(), _testQueue).DoAndReturn(func(ctx context.Context, _ string) error {
@@ -95,6 +97,30 @@ func TestMetricsConfigurationFailureDoesNotObserveOrHold(t *testing.T) {
 	task := periodicmetricsmock.NewMockTask(ctrl)
 	worker := NewController(zap.NewNop().Sugar(), task, configs, queueHealthMetricsConfig, stovepipemq.TopicKeyQueueHealthMetrics, "metrics")
 	require.ErrorIs(t, worker.Process(t.Context(), metricsDelivery(t, ctrl)), assert.AnError)
+}
+
+func TestCollectorsUseIndependentDefaultCadences(t *testing.T) {
+	for _, tt := range []struct {
+		topic            consumer.TopicKey
+		metricsConfigFor func(queueconfig.Stages) queueconfig.MetricsConfig
+		period           time.Duration
+	}{
+		{stovepipemq.TopicKeyQueueHealthMetrics, queueHealthMetricsConfig, time.Minute},
+		{stovepipemq.TopicKeyOpenIssueMetrics, func(stages queueconfig.Stages) queueconfig.MetricsConfig { return stages.OpenIssueMetrics }, time.Minute},
+		{stovepipemq.TopicKeySchedulingMetrics, func(stages queueconfig.Stages) queueconfig.MetricsConfig { return stages.SchedulingMetrics }, time.Minute},
+	} {
+		t.Run(tt.topic.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctrl := gomock.NewController(t)
+				task := periodicmetricsmock.NewMockTask(ctrl)
+				task.EXPECT().Observe(gomock.Any(), _testQueue).Return(nil)
+				delivery := metricsDelivery(t, ctrl)
+				delivery.EXPECT().Hold(tt.period.Milliseconds())
+				worker := NewController(zap.NewNop().Sugar(), task, testMetricConfigs(t), tt.metricsConfigFor, tt.topic, "metrics")
+				require.NoError(t, worker.Process(t.Context(), delivery))
+			})
+		})
+	}
 }
 
 func TestControllerReusesDeliveryAtMinuteCadence(t *testing.T) {
