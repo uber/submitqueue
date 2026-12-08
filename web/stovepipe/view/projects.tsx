@@ -135,7 +135,7 @@ export function ProjectResults({ model, pageKey, issues, active = true, loadingP
           const selected = Boolean(entry.issuesHref) && selection?.project === entry.project;
           return <Fragment key={entry.project}>
             <StyledTableBodyRow>
-              <StyledTableBodyCell>{entry.project}</StyledTableBodyCell>
+              <StyledTableBodyCell><Link href={entry.historyHref}>{entry.project}</Link></StyledTableBodyCell>
               <StyledTableBodyCell>{entry.projectType || "Unknown"}</StyledTableBodyCell>
               <StyledTableBodyCell><RecordedResult degree={entry.breakageDegree} /></StyledTableBodyCell>
               <StyledTableBodyCell>{entry.issuesHref

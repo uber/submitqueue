@@ -16,7 +16,7 @@ export function BrokenProjects({ model }: { model: BrokenProjectsModel }) {
     </ParagraphSmall>
     {model.projects.length ? <Table label="Broken projects" headers={["Project", "Broken since", "Opening request", "Last observed in"]}>
       {model.projects.map(project => <StyledTableBodyRow key={project.project}>
-        <StyledTableBodyCell><Block $style={{ overflowWrap: "anywhere" }}>{project.project}</Block></StyledTableBodyCell>
+        <StyledTableBodyCell><Block $style={{ overflowWrap: "anywhere" }}><Link href={project.historyHref}>{project.project}</Link></Block></StyledTableBodyCell>
         <StyledTableBodyCell><Timestamp value={project.brokenSinceMs} /></StyledTableBodyCell>
         <StyledTableBodyCell><Link href={project.firstBrokenRequestHref}>{project.firstBrokenRequestId}</Link></StyledTableBodyCell>
         <StyledTableBodyCell><Link href={project.requestHref}>{project.requestId}</Link></StyledTableBodyCell>

@@ -159,6 +159,18 @@ def _pagination_fixture_sql() -> str:
             f"UPDATE open_issue SET first_seen_build_id='{opening_build}' "
             f"WHERE queue='web/pagination' AND task_id='buildtest' AND unit_id='{unit}';"
         )
+    for i in range(1, 52):
+        degree = 1 if i <= 25 or i >= 29 else 0
+        source = {26: "baseline_unchanged", 27: "repository_green"}.get(i, "project_fact")
+        opening = "29" if i >= 29 else "" if i == 28 else "1"
+        broken_since = 1796688000000 if opening else 0
+        statements.append(
+            "INSERT INTO project_log VALUES "
+            f"('web/pagination','project-01','{i}',{degree},{1796688000000+i*60000},'{source}','{opening}',{broken_since});"
+        )
+    statements.append(
+        "INSERT INTO project_log VALUES ('web/pagination','//services/checkout:api?x=1&y=2#unit','51',1,1796774400000,'project_fact','1',1796688000000);"
+    )
     closed_issue_count = 500
     for i in range(closed_issue_count + 1):
         closed = i < closed_issue_count

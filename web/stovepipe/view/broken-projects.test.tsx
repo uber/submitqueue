@@ -7,7 +7,7 @@ import { StovepipeViewProvider } from "./view-sections.js";
 afterEach(cleanup);
 
 const project = {
-  project: "//services/checkout:api?x=1&y=2#unit", brokenSinceMs: "1700000000000",
+  historyHref: "/project-history", project: "//services/checkout:api?x=1&y=2#unit", brokenSinceMs: "1700000000000",
   firstBrokenRequestId: "5", firstBrokenRequestHref: "/repo%2Fmain/request/5",
   requestId: "7", requestHref: "/repo%2Fmain/request/7",
 };
@@ -25,7 +25,7 @@ it("shows recorded breakage, exact project names and request links in a separate
   expect(within(navigation).getByRole("link", { name: "Broken projects" })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("link", { name: "other" })).toHaveAttribute("href", "/other?view=broken-projects");
   const table = screen.getByRole("table", { name: "Broken projects" });
-  expect(within(table).getByText(project.project)).toBeVisible();
+  expect(within(table).getByRole("link", { name: project.project })).toHaveAttribute("href", project.historyHref);
   expect(within(table).getByRole("link", { name: "5" })).toHaveAttribute("href", project.firstBrokenRequestHref);
   expect(within(table).getByRole("link", { name: "7" })).toHaveAttribute("href", project.requestHref);
   expect(screen.getByRole("link", { name: "Next projects →" })).toHaveAttribute("href", "/repo%2Fmain?view=broken-projects&page=opaque");

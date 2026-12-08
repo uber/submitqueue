@@ -57,6 +57,7 @@ export interface BrokenProjectsModel {
   /** Recorded broken projects in backend project order. */
   projects: {
     project: string;
+    historyHref: string;
     brokenSinceMs: string;
     firstBrokenRequestId: string;
     firstBrokenRequestHref: string;
@@ -64,6 +65,22 @@ export interface BrokenProjectsModel {
     requestHref: string;
   }[];
   /** First project page; null when already on it. */
+  firstHref: string | null;
+  /** Opaque continuation URL, including for an empty page; null when exhausted. */
+  nextHref: string | null;
+}
+export interface ProjectHistoryModel {
+  /** Exact project selected for this history. */
+  project: string;
+  /** Retained observations in newest-first request-acceptance order. */
+  entries: {
+    requestId: string;
+    requestHref: string;
+    degree: number;
+    timestampMs: string;
+    stateSource: string;
+  }[];
+  /** First observation page; null when already on it. */
   firstHref: string | null;
   /** Opaque continuation URL, including for an empty page; null when exhausted. */
   nextHref: string | null;
@@ -181,7 +198,7 @@ export interface ProjectStatusModel {
   /** Supported page sizes and their first-page URLs for this request. */
   pageSizeChoices: { value: number; href: string }[];
   /** Recorded projects on this page; null breakage means no result. Issue links are only available for recorded breakage. */
-  projects: { project: string; projectType: string; breakageDegree: number | null; issuesHref: string | null }[];
+  projects: { project: string; historyHref: string; projectType: string; breakageDegree: number | null; issuesHref: string | null }[];
   /** First project page for this request; null on the first page. */
   firstHref: string | null;
   /** Opaque project continuation URL; null on the final page. */
@@ -216,6 +233,10 @@ export type StovepipePageModel = PageBase &
     | {
         kind: "broken-projects";
         brokenProjects: ReadResult<BrokenProjectsModel>;
+      }
+    | {
+        kind: "project-history";
+        projectHistory: ReadResult<ProjectHistoryModel>;
       }
     | {
         kind: "issue-history";

@@ -986,3 +986,45 @@ test("opens unit history from request issues with shareable URLs and accessible 
   await page.goBack();
   await expect(row).toBeVisible();
 });
+
+test.describe("project history without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("opens history from broken projects and paginates retained observations", async ({ page }) => {
+    await page.goto("/web%2Fpagination?view=broken-projects");
+    await page.getByRole("link", { name: "project-01", exact: true }).click();
+    const table = page.getByRole("table", { name: "Project history observations" });
+    await expect(table.locator("tbody tr")).toHaveCount(50);
+    await expect(table).toContainText("Unchanged from green baseline");
+    await expect(table).toContainText("Repository green");
+    await expect(table).toContainText("Green");
+    await expect(table).toContainText("Breakage");
+    await page.getByRole("link", { name: "Next observations →" }).click();
+    await expect(table.locator("tbody tr")).toHaveCount(1);
+    await page.reload();
+    await expect(table.locator("tbody tr")).toHaveCount(1);
+    await expect(page.getByRole("link", { name: "Next observations →" })).toHaveCount(0);
+    await page.getByRole("link", { name: "First observations" }).click();
+    await expect(table.locator("tbody tr")).toHaveCount(50);
+    await table.locator("tbody tr").first().getByRole("link", { name: "51", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Request 51", exact: true })).toBeVisible();
+  });
+});
+
+test("opens project history from request results and preserves special project identities", async ({ page }) => {
+  await page.goto("/web%2Fpagination/request/51");
+  await page.getByRole("link", { name: "project-01", exact: true }).click();
+  const table = page.getByRole("table", { name: "Project history observations" });
+  await expect(table.locator("tbody tr")).toHaveCount(50);
+  const accessibility = await new AxeBuilder({ page }).analyze();
+  expect(accessibility.violations).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(table).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.goto("/web%2Fpagination?view=broken-projects");
+  const project = "//services/checkout:api?x=1&y=2#unit";
+  await page.getByRole("link", { name: project, exact: true }).click();
+  await expect(page).toHaveURL(url => url.searchParams.get("project") === project);
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Project history", exact: true })).toContainText(project);
+});
