@@ -22,6 +22,7 @@ const summary: RequestSummary = {
 };
 function createPageTestContext(options: Pick<StovepipeWebOptions, "resolveBuildUrl"> = {}) {
   const service: StovepipeService = {
+    listProjects: vi.fn().mockResolvedValue({ projects: [], nextPageToken: "" }),
     listBrokenProjects: vi.fn().mockResolvedValue({ projects: [], nextPageToken: "" }),
     listProjectHistory: vi.fn().mockResolvedValue({ entries: [], nextPageToken: "" }),
     listIssueHistory: vi.fn().mockResolvedValue({ events: [], nextPageToken: "" }),
@@ -912,4 +913,37 @@ it("loads queue-wide project history without a filter and preserves projects wit
     } },
   } });
   expect(() => JSON.stringify(result)).not.toThrow();
+});
+
+it("lists tracked green and broken projects once each with history and request links", async () => {
+  const { app, service, paths } = createPageTestContext();
+  const project = "//services/analytics:api?foo=1&bar=2#unit";
+  vi.mocked(service.listProjects).mockResolvedValue({ projects: [
+    { project, degree: 0, requestId: "7" }, { project: "broken", degree: 1, requestId: "8" },
+  ], nextPageToken: "next+/=" });
+  const signal = new AbortController().signal;
+  const url = new URL(paths.projects("repo/main", "opaque+/="), "https://example.test");
+  const result = await app.handle({ path: url.pathname, search: url.searchParams, signal });
+  expect(service.listProjects).toHaveBeenCalledWith({ queue: "repo/main", pageSize: 50, pageToken: "opaque+/=" }, { signal });
+  expect(service.listBrokenProjects).not.toHaveBeenCalled();
+  expect(service.listProjectHistory).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ kind: "render", model: { kind: "projects", latestHref: paths.projects("repo/main"), showLatestLink: true,
+    projects: { ok: true, data: { firstHref: paths.projects("repo/main"), nextHref: paths.projects("repo/main", "next+/="), projects: [
+      { project, degree: 0, historyHref: paths.projectHistory("repo/main", project), requestId: "7", requestHref: paths.request("repo/main", "7") },
+      { project: "broken", degree: 1, historyHref: paths.projectHistory("repo/main", "broken") },
+    ] } },
+  } });
+});
+
+it("authorizes tracked-project listing and sanitizes failures", async () => {
+  const { service, paths } = createPageTestContext();
+  const app = createStovepipeWeb({ service, paths, queues: [{ name: "repo/main" }], authorize: () => false });
+  const url = new URL(paths.projects("repo/main"), "https://example.test");
+  expect(await app.handle({ path: url.pathname, search: url.searchParams })).toEqual({ kind: "forbidden" });
+  expect(service.listProjects).not.toHaveBeenCalled();
+  const allowed = createStovepipeWeb({ service, paths, queues: [{ name: "repo/main" }] });
+  vi.mocked(service.listProjects).mockRejectedValue(new Error("private details"));
+  const result = await allowed.handle({ path: url.pathname, search: url.searchParams });
+  expect(result).toMatchObject({ kind: "render", model: { projects: { ok: false, error: expect.stringContaining("Unable to load tracked projects") } } });
+  expect(JSON.stringify(result)).not.toContain("private details");
 });

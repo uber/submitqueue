@@ -1,6 +1,6 @@
 # Stovepipe web UI
 
-A framework-neutral React UI for queue requests, open issues, broken projects, issue history, queue-wide and per-project history, and request details. The host supplies authentication, backend transport, and routing adapters.
+A framework-neutral React UI for queue requests, open issues, tracked and broken projects, issue history, queue-wide and per-project history, and request details. The host supplies authentication, backend transport, and routing adapters.
 
 ## Host integration
 

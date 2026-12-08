@@ -175,6 +175,10 @@ def _pagination_fixture_sql() -> str:
         "INSERT INTO project_log VALUES ('web/pagination','project-02','51',0,1796774400000,'project_fact','',0);",
         "INSERT INTO project_log VALUES ('web/pagination','project-50','51',1,1796774400000,'project_fact','1',1796688000000);",
     ])
+    statements.extend([
+        "INSERT INTO project_summary VALUES ('web/pagination','//services/analytics:api?foo=1&bar=2#unit',0,'51',1796688000000,'',0,1);",
+        "INSERT INTO project_log VALUES ('web/pagination','//services/analytics:api?foo=1&bar=2#unit','51',0,1796688000000,'project_fact','',0);",
+    ])
     closed_issue_count = 500
     for i in range(closed_issue_count + 1):
         closed = i < closed_issue_count
