@@ -236,7 +236,12 @@ func (c *Controller) updateProjectSummaries(ctx context.Context, store storage.S
 		if err := validateProjectFact(request, fact); err != nil {
 			return checkpoint, err
 		}
-		checkpoint, err = c.updateProjectState(ctx, store, checkpoint, fact.Project, fact.Degree, "project_fact")
+		degree, stateSource := fact.Degree, entity.ProjectStateSourceFact
+		// One retained observation must describe the request's final degree.
+		if request.State == entity.RequestStateSucceeded && degree != entity.DegreeGreen {
+			degree, stateSource = entity.DegreeGreen, entity.ProjectStateSourceRepositoryGreen
+		}
+		checkpoint, err = c.updateProjectState(ctx, store, checkpoint, fact.Project, degree, stateSource)
 		if err != nil {
 			return checkpoint, err
 		}
@@ -276,9 +281,9 @@ func (c *Controller) reconcileBrokenProjects(ctx context.Context, store storage.
 
 	for _, project := range projects {
 		degree := entity.DegreeGreen
-		stateSource := "repository_green"
+		stateSource := entity.ProjectStateSourceRepositoryGreen
 		if request.State != entity.RequestStateSucceeded {
-			stateSource = "baseline_unchanged"
+			stateSource = entity.ProjectStateSourceBaselineUnchanged
 			fact, err := store.GetValidationFactStore().Get(ctx, request.URI, project)
 			if err != nil && !errors.Is(err, storage.ErrNotFound) {
 				return checkpoint, fmt.Errorf("read project recovery result: %w", err)
@@ -288,7 +293,7 @@ func (c *Controller) reconcileBrokenProjects(ctx context.Context, store storage.
 					return checkpoint, err
 				}
 				degree = fact.Degree
-				stateSource = "project_fact"
+				stateSource = entity.ProjectStateSourceFact
 			}
 		}
 

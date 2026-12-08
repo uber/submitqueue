@@ -17,12 +17,12 @@ establish absence-based recovery. Failed full builds do not establish it either.
 Each delivery handles at most 200 projects, including an inclusive checkpoint
 cursor. The cursor is saved after reading a summary and before its conditional
 write. Retries revisit that project to repair the broken-project index before
-advancing. DLQ recovery marks the checkpoint as abandoning, fences the current
-summary, repairs its index entry, and marks the request abandoned without scanning the rest.
-A cursor whose initial summary write was interrupted is completed from its retained
-fact rather than replaced with an invented result.
+advancing. DLQ recovery completes the cursor's retained observation, fences its summary,
+repairs the index, and marks the request abandoned without scanning the rest.
+When no observation was retained yet, recovery uses the cursor's source evidence
+before allowing the next request to advance.
 
-Timestamps describe observed tracking transitions, not the original defect's onset.
+Timestamps describe observed tracking state, not the original defect's onset.
 Per-request facts remain unchanged. Recovery does not consult a newer queue bookmark.
 
 ## Host requirements
@@ -33,7 +33,13 @@ and uses a single-message subscription so a waiting request remains at its queue
 partition's head. Normal
 processing waits for retained project-analysis completion; abandoned analysis goes
 through recovery. Pair the primary consumer with unlimited-retry, always-retryable
-recovery. Retain requests, analysis history, and source facts until tracking ends.
+recovery. Retain requests, analysis history, source facts, and cursor observations until tracking ends.
+
+## Degree history
+
+Each processed project retains one immutable degree observation per request, including unchanged green or broken degrees. The observation records its source, first-retained timestamp, and associated breakage opening. It is persisted before the summary; retries reuse the original observation to finish the summary and index. A green observation retains the prior opening even though the summary clears it. No event labels are recorded or derived.
+
+Recovery seals the cursor's observation key before abandoning the request, so a paused writer cannot create different history after later requests advance. Only that cursor is completed; unvisited projects receive no observations. Existing orphan index entries are repaired without inventing project history. The history table must exist before these controllers are deployed; older requests are not backfilled.
 
 ## Lifecycle metrics
 

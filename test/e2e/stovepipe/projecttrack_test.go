@@ -115,6 +115,11 @@ func (s *StovepipeE2ESuite) TestProjectTracking_DLQRepairsBeforeNextRequest() {
 	entry, err := store.GetBrokenProjectStore().Get(s.ctx, summary.Project)
 	require.NoError(t, err)
 	require.Equal(t, request.ID, entry.FirstBrokenRequestID)
+	observed, err := store.GetProjectLogStore().Get(s.ctx, summary.Project, request.ID)
+	require.NoError(t, err)
+	require.Equal(t, summary.Degree, observed.Degree)
+	require.Equal(t, summary.BrokenSinceMs, observed.BrokenSinceMs)
+	require.Equal(t, entity.ProjectStateSourceFact, observed.StateSource)
 
 	request.ID, request.URI = "101", "git://"+queue+"/green"
 	request.State, request.TerminalBuildID = entity.RequestStateSucceeded, "build/101"
@@ -140,4 +145,10 @@ func (s *StovepipeE2ESuite) TestProjectTracking_DLQRepairsBeforeNextRequest() {
 	entries, err := store.GetBrokenProjectStore().List(s.ctx, storage.BrokenProjectRange{Limit: 1})
 	require.NoError(t, err)
 	require.Empty(t, entries)
+	green, err := store.GetProjectLogStore().Get(s.ctx, summary.Project, request.ID)
+	require.NoError(t, err)
+	require.Zero(t, green.Degree)
+	require.Equal(t, summary.RequestID, green.FirstBrokenRequestID)
+	require.Equal(t, summary.BrokenSinceMs, green.BrokenSinceMs)
+	require.Equal(t, entity.ProjectStateSourceRepositoryGreen, green.StateSource)
 }
