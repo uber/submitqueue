@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 
 	"github.com/uber-go/tally"
 	"github.com/uber/tango/tangopb"
@@ -88,7 +89,7 @@ func (c *client) ChangedTargets(ctx context.Context, request tango.ChangedTarget
 	// Only each target's local ID and distance are kept, so a response with
 	// millions of targets is not buffered whole.
 	var changed []changedTarget
-	var labels map[int32]string
+	labels := map[int32]string{}
 	for {
 		response, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -109,7 +110,7 @@ func (c *client) ChangedTargets(ctx context.Context, request tango.ChangedTarget
 			changed = append(changed, changedTarget{localID: node.GetId(), distance: target.GetDistance()})
 		}
 		if metadata := response.GetMetadata(); metadata != nil {
-			labels = metadata.GetTargetIdMapping()
+			maps.Copy(labels, metadata.GetTargetIdMapping())
 		}
 	}
 
