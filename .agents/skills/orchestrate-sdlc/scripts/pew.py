@@ -279,7 +279,7 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
     issue_registration = {issue: index for index, issue in enumerate(issues)}
     agent_registration = {name: len(issues) + index for index, name in enumerate(agents)}
     earliest = datetime.min.replace(tzinfo=timezone.utc)
-    actions = []
+    actions = {}
 
     def add(text: str, name: str | None, links: list[str], created_at: str | None = None, issue: str | None = None):
         agent = agents.get(name, {})
@@ -291,14 +291,15 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
             created_at = created_at or agent.get("created_at")
             registration = agent_registration.get(name, len(issues) + len(agents))
         key = (parse_timestamp(created_at) if created_at else earliest, registration)
-        refs = list(dict.fromkeys(links))
-        rendered = text + (" · " + " ".join(refs) if refs else "")
-        actions.append((key, rendered))
+        identity = ("issue", issue) if issue in issues else ("agent", name) if name else ("campaign", created_at)
+        action = actions.setdefault((identity, text), (key, text, [], issue if issue in issues else name or "Campaign"))
+        action[2].extend(ref for ref in links if ref not in action[2])
 
     # Iterate ledger registration order, not the table's last-activity order.
     for name, entry in active.items():
         if entry.get("author_action"):
             links = [pr_action_link(n, prs[n][0], records.get(n) or {}) for n in agent_numbers(entry)]
+            links += artifact_links(name, entry)
             add(markdown_text(entry["author_action"]) + author_action_reevaluation(entry, prs), name, links)
         for n in agent_numbers(entry):
             if (records.get(n) or {}).get("owner") != name:
@@ -309,8 +310,15 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
     for entry in state.get("author_actions") or []:
         entry = {"text": entry} if isinstance(entry, str) else entry
         add(markdown_text(entry["text"]), entry.get("agent"), [action_link(ref) for ref in entry.get("links") or []], entry.get("created_at"), entry.get("issue"))
+    text_counts = {}
+    for _, text, _, _ in actions.values():
+        text_counts[text] = text_counts.get(text, 0) + 1
+    rendered = []
     # Stable sort preserves listed-PR and decision order within one task.
-    return list(dict.fromkeys(text for _, text in sorted(actions, key=lambda item: item[0])))
+    for _, text, refs, context in sorted(actions.values(), key=lambda action: action[0]):
+        label = f"**{markdown_text(context)}**: " if text_counts[text] > 1 else ""
+        rendered.append(label + text + (" · " + " ".join(refs) if refs else ""))
+    return rendered
 
 
 def require(condition, message: str) -> None:

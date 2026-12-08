@@ -189,6 +189,38 @@ class RenderPewTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     render_pew(ledger({}, **fields), NOW, fetcher({}))
 
+    def test_artifact_only_decisions_link_the_final_local_file(self):
+        state = ledger({"a": agent(
+            author_action="Approve the plan",
+            artifacts={"spec": {"path": "/tmp/final plan #1.md"}},
+        )})
+        self.assertEqual(user_actions(render_pew(state, NOW, fetcher({}))), [
+            "Approve the plan · <file:///tmp/final%20plan%20%231.md>",
+        ])
+
+    def test_identical_decision_text_does_not_hide_distinct_tasks(self):
+        state = ledger({
+            "a": agent(issue="FIRST", author_action="Approve the plan"),
+            "b": agent(issue="SECOND", author_action="Approve the plan"),
+        }, issues={"FIRST": {}, "SECOND": {}})
+        self.assertEqual(user_actions(render_pew(state, NOW, fetcher({}))), [
+            "**FIRST**: Approve the plan", "**SECOND**: Approve the plan",
+        ])
+
+    def test_same_task_decision_combines_pr_and_local_references(self):
+        state = ledger({"a": agent(
+            issue="TASK", author_action="Choose policy", prs=["7"],
+            artifacts={"spec": {"path": "/tmp/plan.md"}},
+        )}, issues={"TASK": {}}, author_actions=[{
+            "text": "Choose policy", "issue": "TASK",
+            "links": ["/tmp/plan.md", "/tmp/report.md", "https://github.com/o/r/pull/7"],
+        }])
+        original = copy.deepcopy(state)
+        self.assertEqual(user_actions(render_pew(state, NOW, fetcher({"7": pull()}))), [
+            "Choose policy · <https://github.com/o/r/pull/7> <file:///tmp/plan.md> <file:///tmp/report.md>",
+        ])
+        self.assertEqual(state, original)
+
     def test_other_human_review_is_a_note_not_an_operator_action(self):
         output = render_pew(ledger({"a": agent(prs=["7"])}), NOW, fetcher({"7": pull(review="REVIEW_REQUIRED")}))
         self.assertEqual(user_actions(output), [])
