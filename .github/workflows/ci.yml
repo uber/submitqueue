@@ -71,7 +71,7 @@ jobs:
         run: make check-mocks
 
   # ---------------------------------------------------------------------------
-  # BUILD AND UNIT TESTS (parallel jobs, separate Bazel caches)
+  # BUILD AND UNIT TESTS
   # ---------------------------------------------------------------------------
   build:
     name: Build
@@ -84,6 +84,8 @@ jobs:
           # leave the GITHUB_TOKEN in the workspace git config while it runs.
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Build project
         run: make build
