@@ -1,10 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 import { expect, test } from "@playwright/test";
-import { rename, writeFile } from "node:fs/promises";
 
 import { Strategy } from "@submitqueue/api/base/mergestrategy";
 import { SubmitQueueGateway } from "@submitqueue/api/submitqueue/gateway";
@@ -102,6 +101,15 @@ test("shows real pause observations on queue and active-request pages without bl
     await expect(notice).toContainText("Status read");
     await expect(notice.locator("strong")).toHaveText("Scheduled maintenance");
     await expect(notice.getByRole("link", { name: "Read the update" })).toHaveAttribute("href", "https://status.example/maintenance");
+    const views = page.getByRole("navigation", { name: "Request views" });
+    await views.getByRole("link", { name: "Active", exact: true }).click();
+    await expect(views.getByRole("link", { name: "Active", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(notice.locator("strong")).toHaveText("Scheduled maintenance");
+    await expect(page.getByRole("link", { name: sqid, exact: true })).toBeVisible();
+    await views.getByRole("link", { name: "All", exact: true }).click();
+    await expect(views.getByRole("link", { name: "All", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("combobox", { name: "Filter requests by status" })).toBeVisible();
+    await expect(page.getByRole("form", { name: "Find a request" })).toBeVisible();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath("queue-on-hold.png"), fullPage: true });
 
