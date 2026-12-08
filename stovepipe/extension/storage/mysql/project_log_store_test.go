@@ -160,3 +160,92 @@ func TestProjectLogCreateValidatesPayload(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectLogList(t *testing.T) {
+	for _, kind := range []string{"first page", "after cursor", "empty", "query error", "scan error", "row error", "cancelled"} {
+		t.Run(kind, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			defer db.Close()
+			store := NewProjectLogStore(db, testMetrics(), "queue")
+			bounds := storage.ProjectLogRange{Limit: 2}
+			query := `SELECT project, request_id, degree, timestamp_ms, state_source, first_broken_request_id, broken_since_ms FROM project_log WHERE queue = ? AND request_id = ?`
+			if kind == "after cursor" {
+				bounds.AfterProject = "a"
+				query += " AND project > ?"
+			}
+			expectation := mock.ExpectQuery(regexp.QuoteMeta(query + " ORDER BY project ASC LIMIT ?"))
+			if bounds.AfterProject == "" {
+				expectation.WithArgs("queue", "10", 2)
+			} else {
+				expectation.WithArgs("queue", "10", "a", 2)
+			}
+			columns := []string{"project", "request_id", "degree", "timestamp_ms", "state_source", "first_broken_request_id", "broken_since_ms"}
+			log := projectLogFixture()
+			rows := sqlmock.NewRows(columns)
+			switch kind {
+			case "query error":
+				expectation.WillReturnError(assert.AnError)
+			case "cancelled":
+				expectation.WillReturnError(context.Canceled)
+			case "scan error":
+				expectation.WillReturnRows(rows.AddRow("service", "10", "bad", 100, "project_fact", "", 0))
+			default:
+				if kind != "empty" {
+					rows.AddRow(log.Project, log.RequestID, log.Degree, log.TimestampMs, log.StateSource, log.FirstBrokenRequestID, log.BrokenSinceMs)
+				}
+				if kind == "row error" {
+					rows.AddRow(log.Project, "9", log.Degree, log.TimestampMs, log.StateSource, "", 0).RowError(1, assert.AnError)
+				}
+				expectation.WillReturnRows(rows)
+			}
+			got, err := store.List(context.Background(), "10", bounds)
+			switch kind {
+			case "first page", "after cursor":
+				require.NoError(t, err)
+				require.Equal(t, []entity.ProjectLog{log}, got)
+			case "empty":
+				require.NoError(t, err)
+				require.Empty(t, got)
+			default:
+				require.Error(t, err)
+				require.Nil(t, got)
+				if kind == "query error" || kind == "row error" {
+					require.ErrorIs(t, err, assert.AnError)
+				}
+				if kind == "cancelled" {
+					require.ErrorIs(t, err, context.Canceled)
+				}
+			}
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestProjectLogListInvalidRange(t *testing.T) {
+	for _, test := range []struct {
+		name, queue, requestID, afterProject string
+		limit                                int
+		message                              string
+	}{
+		{"empty queue", "", "10", "", 1, "requires a queue"},
+		{"oversized queue", strings.Repeat("q", 256), "10", "", 1, "requires a queue"},
+		{"empty request", "queue", "", "", 1, "invalid project log request ID"},
+		{"oversized project cursor", "queue", "10", strings.Repeat("p", 1021), 1, "1020-byte limit"},
+		{"zero limit", "queue", "10", "", 0, "positive limit"},
+		{"negative limit", "queue", "10", "", -1, "positive limit"},
+		{"noncanonical request", "queue", "010", "", 1, "invalid project log request ID"},
+		{"overflow request", "queue", "9223372036854775808", "", 1, "invalid project log request ID"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			defer db.Close()
+			store := NewProjectLogStore(db, testMetrics(), test.queue)
+			got, err := store.List(context.Background(), test.requestID, storage.ProjectLogRange{AfterProject: test.afterProject, Limit: test.limit})
+			require.ErrorContains(t, err, test.message)
+			require.Nil(t, got)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}

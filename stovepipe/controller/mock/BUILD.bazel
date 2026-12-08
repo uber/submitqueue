@@ -9,6 +9,7 @@ go_library(
         "list_issue_history_mock.go",
         "list_mock.go",
         "list_open_issues_mock.go",
+        "list_project_history_mock.go",
         "project_issues_mock.go",
         "project_status_mock.go",
         "record_fix_report_mock.go",

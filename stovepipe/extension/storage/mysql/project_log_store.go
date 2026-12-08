@@ -84,6 +84,48 @@ func (s *projectLogStore) Get(ctx context.Context, project, requestID string) (l
 	return log, nil
 }
 
+func (s *projectLogStore) List(ctx context.Context, requestID string, bounds storage.ProjectLogRange) (logs []entity.ProjectLog, retErr error) {
+	op := metrics.Begin(s.scope, "list", metrics.StorageLatencyBuckets)
+	defer func() { op.Complete(retErr) }()
+
+	if err := id.Validate(requestID); err != nil {
+		return nil, fmt.Errorf("invalid project log request ID: %w", err)
+	}
+	if err := validateProjectKey(s.queue, bounds.AfterProject); err != nil {
+		return nil, err
+	}
+	if bounds.Limit <= 0 {
+		return nil, fmt.Errorf("project log range requires a positive limit")
+	}
+	query := `
+		SELECT project, request_id, degree, timestamp_ms, state_source, first_broken_request_id, broken_since_ms
+		FROM project_log WHERE queue = ? AND request_id = ?`
+	args := []any{s.queue, requestID}
+	if bounds.AfterProject != "" {
+		query += " AND project > ?"
+		args = append(args, bounds.AfterProject)
+	}
+	query += " ORDER BY project ASC LIMIT ?"
+	args = append(args, bounds.Limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list project logs: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var log entity.ProjectLog
+		if err := rows.Scan(&log.Project, &log.RequestID, &log.Degree, &log.TimestampMs, &log.StateSource, &log.FirstBrokenRequestID, &log.BrokenSinceMs); err != nil {
+			return nil, fmt.Errorf("scan project log: %w", err)
+		}
+		logs = append(logs, log)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read project logs: %w", err)
+	}
+	return logs, nil
+}
+
 func (s *projectLogStore) validateKey(project, requestID string) error {
 	if project == "" {
 		return fmt.Errorf("project log requires a project")

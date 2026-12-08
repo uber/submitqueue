@@ -22,6 +22,14 @@ import (
 	"github.com/uber/submitqueue/stovepipe/entity"
 )
 
+// ProjectLogRange selects observations within one request in bytewise project order.
+type ProjectLogRange struct {
+	// AfterProject is an exclusive cursor; empty starts the request's project range.
+	AfterProject string
+	// Limit is the positive maximum number of observations to return.
+	Limit int
+}
+
 // ProjectLogStore retains immutable project-degree observations within the bound queue.
 // Project and request identify an observation independently of request retention.
 type ProjectLogStore interface {
@@ -31,4 +39,8 @@ type ProjectLogStore interface {
 
 	// Get returns ErrNotFound when the occurrence has not been recorded.
 	Get(ctx context.Context, project, requestID string) (entity.ProjectLog, error)
+
+	// List returns one request's retained observations within bounds.
+	// No matches returns an empty slice. Reads across calls are not a snapshot.
+	List(ctx context.Context, requestID string, bounds ProjectLogRange) ([]entity.ProjectLog, error)
 }
