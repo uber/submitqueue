@@ -74,6 +74,32 @@ describe("default reusable application views", () => {
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   });
 
+  it("keeps queue view shortcuts, filtering and request rows alongside a pause message", async () => {
+    const result = await createSubmitQueueWeb({
+      gateway: createFakeGatewayReader({
+        requests: [gatewayRequestFixture({ sqid: "12" })],
+        queueStatus: {
+          queue: "demo-queue", rejectLands: false, freezeProcessing: true,
+          observedAtMs: 1_700_000_000_000n, reason: "**Scheduled maintenance**",
+        },
+      }),
+      paths: new WebPaths({ basePath: "/sq" }),
+    }).handle({ path: "/sq/queue/demo-queue", search: {} });
+    if (result.kind !== "render") {
+      throw new Error("Expected a queue page");
+    }
+    render(<SubmitQueueApp model={result.model} />);
+    const views = screen.getByRole("navigation", { name: "Request views" });
+    for (const name of ["Active", "Completed", "All"]) {
+      expect(within(views).getByRole("link", { name }).getAttribute("href")).toMatch(/^\/sq\/queue\/demo-queue/);
+    }
+    expect(within(views).getByRole("link", { name: "All" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("combobox", { name: "Filter requests by status" })).toBeTruthy();
+    expect(screen.getByRole("form", { name: "Find a request" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "12" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Queue status" })).getByText("Scheduled maintenance")).toBeTruthy();
+  });
+
   it("keeps the queue directory visible through a transient failure", async () => {
     const result = await web.handle({ path: "/sq", search: {} });
     if (result.kind !== "render" || result.model.kind !== "queues") {
