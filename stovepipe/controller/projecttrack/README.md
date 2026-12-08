@@ -42,8 +42,10 @@ Metrics under `projecttrack_controller.project_lifecycle` carry the queue tag:
 | Metric | Type | Value |
 | --- | --- | --- |
 | `broke` | Counter | New broken periods, including breaking again after recovery |
-| `recovered` | Counter | Broken-to-green transitions |
+| `recovered` | Counter | Broken-to-green transitions, tagged by recovery reason |
 | `time_to_recovery` | Histogram | Observed time from the current breakage's start to recovery |
+
+State sources are `project_fact` (an explicit green or broken project fact), `baseline_unchanged` (absence from a completed incremental comparison), and `repository_green` (a successful repository build). The reason tag applies only to the recovery counter.
 
 Initially green projects and changes between broken degrees emit no transition.
 Recovery durations use 1-minute through 30-day buckets, with overflow; clock skew
@@ -52,3 +54,5 @@ is clamped to zero.
 Accepted summary writes emit samples, including cursor creation during DLQ cleanup.
 Retries, index repairs, and version fences do not repeat them. Emission is best-effort:
 a crash or ambiguous storage response between persistence and emission can lose a sample.
+
+The `projecttrack_controller.process.tracking_delay` histogram measures time from retained analysis completion to successful tracking completion, including ordering waits and all batches. It uses the standard long-latency buckets. Skipped or abandoned requests and missing analysis timestamps emit no sample; completed redeliveries do not repeat samples. Like lifecycle observations, emission is best-effort after persistence.

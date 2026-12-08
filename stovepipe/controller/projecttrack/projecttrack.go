@@ -132,11 +132,12 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 		return nil
 	}
 
+	var analysisCompletedAtMs int64
 	newRequestPhase := entity.ProjectTrackingPhaseFinalized
 	if request.State != entity.RequestStateCancelled && request.TerminalBuildID != "" {
 		history := store.GetRequestLogStore()
 		completion := requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisCompleted, request.TerminalBuildID, nil)
-		_, err := history.Get(ctx, request.ID, completion.ID)
+		analysis, err := history.Get(ctx, request.ID, completion.ID)
 		if err != nil && !errors.Is(err, storage.ErrNotFound) {
 			return fmt.Errorf("read project analysis completion: %w", err)
 		}
@@ -153,6 +154,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 			delivery.Hold(_trackingWaitDelayMs)
 			return nil
 		}
+		analysisCompletedAtMs = analysis.TimestampMs
 		if request.State == entity.RequestStateSucceeded {
 			newRequestPhase = entity.ProjectTrackingPhaseFinalizing
 		}
@@ -193,7 +195,6 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 
 	switch checkpoint.Phase {
 	case entity.ProjectTrackingPhaseFinalized:
-		return nil
 	case entity.ProjectTrackingPhaseRefreshing:
 		checkpoint, err = c.updateProjectSummaries(ctx, store, request, checkpoint)
 	case entity.ProjectTrackingPhaseFinalizing:
@@ -206,6 +207,10 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 	}
 	if checkpoint.Phase != entity.ProjectTrackingPhaseFinalized {
 		delivery.Hold(0)
+	} else if analysisCompletedAtMs > 0 {
+		elapsed := max(time.UnixMilli(c.nowMs()).Sub(time.UnixMilli(analysisCompletedAtMs)), 0)
+		metrics.NamedHistogram(c.scope, "process", "tracking_delay", metrics.LongLatencyBuckets,
+			metrics.TagsFromContext(ctx)...).RecordDuration(elapsed)
 	}
 	return nil
 }
@@ -231,7 +236,7 @@ func (c *Controller) updateProjectSummaries(ctx context.Context, store storage.S
 		if err := validateProjectFact(request, fact); err != nil {
 			return checkpoint, err
 		}
-		checkpoint, err = c.updateProjectState(ctx, store, checkpoint, fact.Project, fact.Degree)
+		checkpoint, err = c.updateProjectState(ctx, store, checkpoint, fact.Project, fact.Degree, "project_fact")
 		if err != nil {
 			return checkpoint, err
 		}
@@ -271,7 +276,9 @@ func (c *Controller) reconcileBrokenProjects(ctx context.Context, store storage.
 
 	for _, project := range projects {
 		degree := entity.DegreeGreen
+		stateSource := "repository_green"
 		if request.State != entity.RequestStateSucceeded {
+			stateSource = "baseline_unchanged"
 			fact, err := store.GetValidationFactStore().Get(ctx, request.URI, project)
 			if err != nil && !errors.Is(err, storage.ErrNotFound) {
 				return checkpoint, fmt.Errorf("read project recovery result: %w", err)
@@ -281,10 +288,11 @@ func (c *Controller) reconcileBrokenProjects(ctx context.Context, store storage.
 					return checkpoint, err
 				}
 				degree = fact.Degree
+				stateSource = "project_fact"
 			}
 		}
 
-		checkpoint, err = c.updateProjectState(ctx, store, checkpoint, project, degree)
+		checkpoint, err = c.updateProjectState(ctx, store, checkpoint, project, degree, stateSource)
 		if err != nil {
 			return checkpoint, err
 		}
