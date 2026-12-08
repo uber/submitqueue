@@ -155,10 +155,10 @@ type TargetLabel struct {
 
 **Interface.** The analyzer sends this request through a small interface that returns label and distance pairs, and an adapter owns the Tango client and the stream. Each deployment supplies its own adapter, the generated Tango types stay out of the extension, and tests use a fake.
 
-**Response to signature.** `GetChangedTargets` streams `ChangedTarget` chunks and then one `Metadata` message. A `ChangedTarget` has a change type, a distance, and `old_target` and `new_target`, whose IDs are local to the response. Labels exist only in `Metadata.target_id_mapping`, which arrives last. The adapter does Collect and the `target_id_mapping` label lookup from step 2, and returns label and distance pairs; the analyzer does the rest of Hash, then Merge and Dictionary.
+**Response to signature.** `GetChangedTargets` streams changed-target chunks and one or more `Metadata` frames. The IDs in `old_target` and `new_target` are local to the response. The server must map each ID to a consistent label across all metadata frames. The adapter combines `target_id_mapping` entries from all frames, resolves labels at the end of the stream, and returns label and distance pairs.
 
 1. **Collect.** For each `ChangedTarget` keep the local ID of `new_target` (`NEW`, `CHANGED`) or `old_target` (`DELETED`), with its distance. Keep only these two values so a multi-million-target response is not buffered whole.
-2. **Hash.** At the end of the stream, map each local ID through `target_id_mapping` and hash the label. The ID is the first 8 bytes of the SHA-256 of the label exactly as Tango returned it, read big-endian. A collision only adds a false conflict. The analyzer does no normalization, so Tango's label format must stay stable.
+2. **Hash.** The analyzer hashes each returned label. The ID is the first 8 bytes of the SHA-256 of the label exactly as Tango returned it, read big-endian. A collision only adds a false conflict. The analyzer does no normalization, so Tango's label format must stay stable.
 3. **Merge.** Sort by ID. If two labels share an ID (a collision), keep the smaller distance.
 4. **Dictionary.** Write each label to the dictionary under its ID, asynchronously.
 
@@ -169,7 +169,7 @@ The signature uses only each target's ID (from `new_target`, or `old_target` for
 - Hashes, tags and attributes, which the request turns off, and each target's rule type, `root` and `external` fields.
 - The `Metadata` maps for rule types, tags and attributes.
 
-An empty signature is valid and conflicts with nothing.
+A complete stream with metadata but no changed targets yields an empty signature, which conflicts with nothing.
 
 ### Example
 
@@ -208,9 +208,9 @@ The analysis can fail in these ways:
 
 - The stream ends with an error or is cancelled.
 - The stream has no `Metadata`.
-- A local ID has no label, or two different labels.
+- A changed target's local ID has no nonempty label.
 - A `NEW` or `CHANGED` target lacks `new_target`, or a `DELETED` one lacks `old_target`.
-- The change type is `INVALID`.
+- The change type is `INVALID` or unknown.
 - Tango returns any other error or times out.
 
 Any of these fails the analysis. The analyzer fails closed, and any fallback belongs outside SubmitQueue.
