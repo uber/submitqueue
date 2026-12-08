@@ -35,6 +35,7 @@ import (
 	queueconfigprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	"go.uber.org/zap"
+	"google.golang.org/protobuf/proto"
 )
 
 // Controller accumulates build issues while builds run and after completion.
@@ -192,11 +193,17 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 		}
 		switch request.State {
 		case entity.RequestStateSucceeded, entity.RequestStateFailed:
-			payload, err := stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: request.ID, QueueName: request.Queue})
-			if err != nil {
-				return fmt.Errorf("serialize project analysis: %w", err)
+			topic := stovepipemq.TopicKeyProjectAnalysis
+			var message proto.Message = &stovepipemq.ProjectAnalysis{Id: request.ID, QueueName: request.Queue}
+			if !cfg.Stages.ProjectAnalysis.Enabled {
+				topic = stovepipemq.TopicKeyRecord
+				message = &stovepipemq.Record{Id: request.ID, QueueName: request.Queue}
 			}
-			if err := publish.Message(ctx, c.registry, stovepipemq.TopicKeyProjectAnalysis, publish.MessageParams{
+			payload, err := stovepipemq.Marshal(message)
+			if err != nil {
+				return fmt.Errorf("serialize %s request: %w", topic, err)
+			}
+			if err := publish.Message(ctx, c.registry, topic, publish.MessageParams{
 				Tenant: request.Queue, ID: publish.IntentID(request.ID), Payload: payload, PartitionKey: request.ID,
 			}); err != nil {
 				return err

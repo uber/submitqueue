@@ -12,3 +12,8 @@ stages:
   fixTrack:
     initialPollDelay: 250ms
     maxPollDelay: 1s
+queues:
+  - name: e2e-stovepipe/project-analysis-disabled
+    stages:
+      projectAnalysis:
+        enabled: false

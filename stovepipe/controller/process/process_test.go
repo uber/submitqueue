@@ -102,7 +102,7 @@ func newControllerWithScope(t *testing.T, ctrl *gomock.Controller, scope tally.S
 	require.NoError(t, err)
 
 	configs := queueconfigmock.NewMockStore(ctrl)
-	cfg := queueconfig.QueueConfig{Name: testQueue}
+	cfg := queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
 	cfg.Stages.Process = queueconfig.Process{MaxConcurrent: 1, GateWaitDelayMs: 5000}
 	configs.EXPECT().Get(gomock.Any(), gomock.Any()).Return(cfg, nil).AnyTimes()
 
@@ -996,6 +996,26 @@ func TestTrackingRegistrationFailureDoesNotAdmitTheRequest(t *testing.T) {
 			require.ErrorIs(t, c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID))), assert.AnError)
 		})
 	}
+}
+
+func TestDisabledProjectAnalysisDoesNotRegisterProjectTracking(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	c, m := newController(t, ctrl)
+	configs := queueconfigmock.NewMockStore(ctrl)
+	cfg := queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
+	cfg.Stages.ProjectAnalysis.Enabled = false
+	configs.EXPECT().Get(gomock.Any(), testQueue).Return(cfg, nil)
+	c.queueConfigs = configs
+
+	m.projectRegistration.Times(0)
+	m.issueRegistration.Times(1)
+	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(acceptedRequest(testID), nil)
+	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{
+		Name: testQueue, LatestRequestID: testID, Version: 1,
+	}, nil)
+	expectAdmit(t, m, testID)
+
+	require.NoError(t, c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID))))
 }
 
 func TestDelayedRegistrationDoesNotAdmitAnOlderRequest(t *testing.T) {

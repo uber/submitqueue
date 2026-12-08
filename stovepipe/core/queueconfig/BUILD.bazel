@@ -13,6 +13,7 @@ go_library(
         "metrics_config.go",
         "process.go",
         "process_overrides.go",
+        "project_analysis.go",
         "queue_config.go",
         "stage_overrides.go",
         "stages.go",

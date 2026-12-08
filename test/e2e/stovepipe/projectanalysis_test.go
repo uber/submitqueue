@@ -44,9 +44,33 @@ import (
 )
 
 const (
-	projectAnalysisQueue    = "e2e-stovepipe/project-analysis"
-	projectAnalysisDLQQueue = "e2e-stovepipe/project-analysis-dlq"
+	projectAnalysisQueue         = "e2e-stovepipe/project-analysis"
+	projectAnalysisDLQQueue      = "e2e-stovepipe/project-analysis-dlq"
+	projectAnalysisDisabledQueue = "e2e-stovepipe/project-analysis-disabled"
 )
+
+func (s *StovepipeE2ESuite) TestDisabledProjectAnalysisStillRecordsRepositoryOutcome() {
+	t := s.T()
+	requestID := s.ingest(projectAnalysisDisabledQueue)
+	s.awaitRequestState(projectAnalysisDisabledQueue, requestID, string(entity.RequestStateSucceeded))
+
+	stores, err := s.appStorage.For(projectAnalysisDisabledQueue)
+	require.NoError(t, err)
+	request, err := stores.GetRequestStore().Get(s.ctx, requestID)
+	require.NoError(t, err)
+	fact := s.awaitRepositoryFact(stores, request.URI)
+	require.Equal(t, entity.DegreeGreen, fact.Degree)
+
+	for _, log := range []entity.RequestLog{
+		requestlog.NewRequestEventLog(request, entity.RequestEventProjectFactsRecorded, "all", nil),
+		requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisCompleted, request.TerminalBuildID, nil),
+	} {
+		_, err := stores.GetRequestLogStore().Get(s.ctx, requestID, log.ID)
+		require.ErrorIs(t, err, storage.ErrNotFound)
+	}
+	_, err = stores.GetProjectTrackingStore().Get(s.ctx)
+	require.ErrorIs(t, err, storage.ErrNotFound)
+}
 
 func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() {
 	t := s.T()
