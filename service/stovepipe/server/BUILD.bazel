@@ -27,6 +27,7 @@ go_library(
         "//service/messagequeue:go_default_library",
         "//service/stovepipe/server/handler:go_default_library",
         "//stovepipe/controller:go_default_library",
+        "//stovepipe/controller/brokenprojectmetrics:go_default_library",
         "//stovepipe/controller/build:go_default_library",
         "//stovepipe/controller/buildanalysis:go_default_library",
         "//stovepipe/controller/buildsignal:go_default_library",

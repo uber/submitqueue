@@ -50,6 +50,7 @@ import (
 	servicemq "github.com/uber/submitqueue/service/messagequeue"
 	"github.com/uber/submitqueue/service/stovepipe/server/handler"
 	"github.com/uber/submitqueue/stovepipe/controller"
+	"github.com/uber/submitqueue/stovepipe/controller/brokenprojectmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/build"
 	"github.com/uber/submitqueue/stovepipe/controller/buildanalysis"
 	"github.com/uber/submitqueue/stovepipe/controller/buildsignal"
@@ -419,6 +420,7 @@ func seedPeriodicMetrics(ctx context.Context, registry consumer.TopicRegistry, t
 		stovepipemq.TopicKeyQueueHealthMetrics,
 		stovepipemq.TopicKeyOpenIssueMetrics,
 		stovepipemq.TopicKeySchedulingMetrics,
+		stovepipemq.TopicKeyBrokenProjectMetrics,
 	}
 
 	for _, queue := range tenants {
@@ -492,6 +494,17 @@ func registerPrimaryControllers(
 	)
 	if err := c.Register(schedulingController); err != nil {
 		return count, fmt.Errorf("failed to register scheduling metrics controller: %w", err)
+	}
+	count++
+
+	brokenProjectController := periodicmetrics.NewController(
+		logger, brokenprojectmetrics.NewTask(scope, store),
+		configs,
+		func(stages queueconfig.Stages) queueconfig.MetricsConfig { return stages.BrokenProjectMetrics },
+		stovepipemq.TopicKeyBrokenProjectMetrics, "stovepipe-brokenprojectmetrics",
+	)
+	if err := c.Register(brokenProjectController); err != nil {
+		return count, fmt.Errorf("failed to register broken project metrics controller: %w", err)
 	}
 	count++
 
@@ -702,6 +715,12 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 	schedulingSubscription.Retry.MaxAttempts = 0
 	schedulingSubscription.DLQ.Enabled = false
 
+	brokenProjectSubscription := extqueue.SingleMessageSubscriptionConfig(
+		subscriberName, "stovepipe-brokenprojectmetrics",
+	)
+	brokenProjectSubscription.Retry.MaxAttempts = 0
+	brokenProjectSubscription.DLQ.Enabled = false
+
 	fixTrackingSubscription := extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-fixtrack")
 	return consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{
@@ -721,6 +740,12 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 			Name:         "schedulingmetrics",
 			Queue:        q,
 			Subscription: schedulingSubscription,
+		},
+		{
+			Key:          stovepipemq.TopicKeyBrokenProjectMetrics,
+			Name:         "brokenprojectmetrics",
+			Queue:        q,
+			Subscription: brokenProjectSubscription,
 		},
 		{
 			Key:   stovepipemq.TopicKeyProcess,

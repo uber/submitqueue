@@ -29,6 +29,7 @@ message PeriodicMetrics {
     option (uber.base.messagequeue.topic_keys) = "queuehealthmetrics";
     option (uber.base.messagequeue.topic_keys) = "openissuemetrics";
     option (uber.base.messagequeue.topic_keys) = "schedulingmetrics";
+    option (uber.base.messagequeue.topic_keys) = "brokenprojectmetrics";
 
     // queue_name is the queue whose metrics are sampled.
     string queue_name = 1;

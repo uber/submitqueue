@@ -88,10 +88,10 @@ var File_periodicmetrics_proto protoreflect.FileDescriptor
 
 const file_periodicmetrics_proto_rawDesc = "" +
 	"\n" +
-	"\x15periodicmetrics.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"q\n" +
+	"\x15periodicmetrics.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"\x89\x01\n" +
 	"\x0fPeriodicMetrics\x12\x1d\n" +
 	"\n" +
-	"queue_name\x18\x01 \x01(\tR\tqueueName:?\x8a\xb5\x18\x12queuehealthmetrics\x8a\xb5\x18\x10openissuemetrics\x8a\xb5\x18\x11schedulingmetricsB\x86\x01\n" +
+	"queue_name\x18\x01 \x01(\tR\tqueueName:W\x8a\xb5\x18\x12queuehealthmetrics\x8a\xb5\x18\x10openissuemetrics\x8a\xb5\x18\x11schedulingmetrics\x8a\xb5\x18\x14brokenprojectmetricsB\x86\x01\n" +
 	"+com.uber.submitqueue.stovepipe.messagequeueB\x14PeriodicMetricsProtoP\x01Z?github.com/uber/submitqueue/stovepipe/core/messagequeue/protopbb\x06proto3"
 
 var (

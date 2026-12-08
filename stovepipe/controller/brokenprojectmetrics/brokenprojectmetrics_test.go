@@ -1,0 +1,242 @@
+// Copyright (c) 2026 Uber Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package brokenprojectmetrics
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/storage"
+	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
+	"go.uber.org/mock/gomock"
+)
+
+const (
+	_testQueue          = "example-queue"
+	_testNowMs    int64 = 1_700_000_000_123
+	_metricPrefix       = "stovepipe.brokenprojectmetrics."
+)
+
+type fixture struct {
+	task      *task
+	scope     tally.TestScope
+	resolve   *gomock.Call
+	broken    *storagemock.MockBrokenProjectStore
+	summaries *storagemock.MockProjectSummaryStore
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	ctrl := gomock.NewController(t)
+	factory := storagemock.NewMockFactory(ctrl)
+	store := storagemock.NewMockStorage(ctrl)
+	f := &fixture{
+		scope:     tally.NewTestScope("stovepipe", nil),
+		broken:    storagemock.NewMockBrokenProjectStore(ctrl),
+		summaries: storagemock.NewMockProjectSummaryStore(ctrl),
+	}
+	f.task = NewTask(f.scope, factory).(*task)
+	f.task.now = func() time.Time { return time.UnixMilli(_testNowMs) }
+	f.resolve = factory.EXPECT().For(storage.Config{QueueName: _testQueue}).Return(store, nil).AnyTimes()
+	store.EXPECT().GetBrokenProjectStore().Return(f.broken).AnyTimes()
+	store.EXPECT().GetProjectSummaryStore().Return(f.summaries).AnyTimes()
+	return f
+}
+
+func brokenSummary(project string, age time.Duration) entity.ProjectSummary {
+	openedAt := time.UnixMilli(_testNowMs).Add(-age).UnixMilli()
+	return entity.ProjectSummary{
+		Project: project, RequestID: "20", Degree: 0.5, Version: 1,
+		FirstBrokenRequestID: "10", BrokenSinceMs: openedAt, ChangedAtMs: openedAt,
+	}
+}
+
+func expectProjectPage(f *fixture, after string, summaries []entity.ProjectSummary) {
+	entries := make([]entity.BrokenProject, 0, len(summaries))
+	for _, summary := range summaries {
+		entries = append(entries, entity.BrokenProject{Project: summary.Project, FirstBrokenRequestID: summary.FirstBrokenRequestID})
+		f.summaries.EXPECT().Get(gomock.Any(), summary.Project).Return(summary, nil)
+	}
+	f.broken.EXPECT().List(gomock.Any(), storage.BrokenProjectRange{AfterProject: after, Limit: _projectPageSize}).Return(entries, nil)
+}
+
+func assertGauge(t *testing.T, snapshot tally.Snapshot, name string, want float64, bucket string) {
+	t.Helper()
+	tags := map[string]string{"queue": _testQueue}
+	if bucket != "" {
+		tags["age_bucket"] = bucket
+	}
+	matches := 0
+	for _, gauge := range snapshot.Gauges() {
+		if gauge.Name() == _metricPrefix+name && assert.ObjectsAreEqual(tags, gauge.Tags()) {
+			assert.Equal(t, want, gauge.Value(), "%s %v", name, tags)
+			matches++
+		}
+	}
+	require.Equal(t, 1, matches, "missing gauge %s %v", name, tags)
+}
+
+func TestBrokenProjectAgeDistribution(t *testing.T) {
+	f := newFixture(t)
+	ages := []time.Duration{0}
+	for _, boundary := range _brokenProjectAgeBuckets {
+		ages = append(ages, boundary-time.Millisecond, boundary)
+	}
+	ages = append(ages, 60*24*time.Hour)
+	summaries := make([]entity.ProjectSummary, 0, len(ages))
+	for i, age := range ages {
+		summaries = append(summaries, brokenSummary(fmt.Sprintf("p/%03d", i), age))
+	}
+	expectProjectPage(f, "", summaries)
+	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+	snapshot := f.scope.Snapshot()
+	require.Len(t, snapshot.Gauges(), len(_brokenProjectAgeBuckets)+4)
+	assertGauge(t, snapshot, "broken_projects", float64(len(ages)), "")
+	assertGauge(t, snapshot, "oldest_broken_project_timestamp_seconds", float64(_testNowMs-(60*24*time.Hour).Milliseconds())/1000, "")
+	assertGauge(t, snapshot, "project_snapshot_timestamp_seconds", float64(_testNowMs)/1000, "")
+	lower := time.Duration(0)
+	for _, upper := range _brokenProjectAgeBuckets {
+		assertGauge(t, snapshot, "broken_projects_by_age", 2, lower.String()+"_to_"+upper.String())
+		lower = upper
+	}
+	assertGauge(t, snapshot, "broken_projects_by_age", 2, lower.String()+"_plus")
+}
+
+func TestBreakageTimestampStaysFixedWhileAgeBucketsAdvance(t *testing.T) {
+	f := newFixture(t)
+	summary := brokenSummary("p", time.Minute-time.Second)
+	summary.ChangedAtMs = _testNowMs - 1000
+	for i := range 2 {
+		expectProjectPage(f, "", []entity.ProjectSummary{summary})
+		f.task.now = func() time.Time { return time.UnixMilli(_testNowMs).Add(time.Duration(i) * 2 * time.Second) }
+		require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+		assertGauge(t, f.scope.Snapshot(), "oldest_broken_project_timestamp_seconds", float64(summary.BrokenSinceMs)/1000, "")
+		assertGauge(t, f.scope.Snapshot(), "broken_projects_by_age", float64(1-i), "0s_to_1m0s")
+		assertGauge(t, f.scope.Snapshot(), "broken_projects_by_age", float64(i), "1m0s_to_5m0s")
+	}
+}
+
+func TestScanContinuesPastStaleEntries(t *testing.T) {
+	f := newFixture(t)
+	var entries []entity.BrokenProject
+	for i := range _projectPageSize {
+		project := fmt.Sprintf("p/%03d", i)
+		entries = append(entries, entity.BrokenProject{Project: project, FirstBrokenRequestID: "9"})
+		summary := brokenSummary(project, time.Hour)
+		if i%2 == 0 {
+			summary.Degree, summary.FirstBrokenRequestID, summary.BrokenSinceMs = 0, "", 0
+		}
+		f.summaries.EXPECT().Get(gomock.Any(), project).Return(summary, nil)
+	}
+	f.broken.EXPECT().List(gomock.Any(), storage.BrokenProjectRange{Limit: _projectPageSize}).Return(entries, nil)
+	expectProjectPage(f, "p/199", []entity.ProjectSummary{brokenSummary("p/200", 5*time.Minute)})
+	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+	assertGauge(t, f.scope.Snapshot(), "broken_projects", 1, "")
+	assertGauge(t, f.scope.Snapshot(), "oldest_broken_project_timestamp_seconds", float64(_testNowMs-(5*time.Minute).Milliseconds())/1000, "")
+}
+
+func TestEmptySnapshotClearsPreviousGauges(t *testing.T) {
+	f := newFixture(t)
+	expectProjectPage(f, "", []entity.ProjectSummary{brokenSummary("p", time.Hour)})
+	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+	f.broken.EXPECT().List(gomock.Any(), storage.BrokenProjectRange{Limit: _projectPageSize}).Return(nil, nil)
+	f.task.now = func() time.Time { return time.UnixMilli(_testNowMs).Add(time.Minute) }
+	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+	for _, gauge := range f.scope.Snapshot().Gauges() {
+		if gauge.Name() != _metricPrefix+"project_snapshot_timestamp_seconds" {
+			assert.Zero(t, gauge.Value(), gauge.Name())
+		}
+	}
+	assertGauge(t, f.scope.Snapshot(), "project_snapshot_timestamp_seconds", float64(_testNowMs)/1000+60, "")
+}
+
+func TestFutureBreakageTimestampIsPreserved(t *testing.T) {
+	f := newFixture(t)
+	expectProjectPage(f, "", []entity.ProjectSummary{brokenSummary("p", -time.Minute)})
+	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+	assertGauge(t, f.scope.Snapshot(), "broken_projects", 1, "")
+	assertGauge(t, f.scope.Snapshot(), "oldest_broken_project_timestamp_seconds", float64(_testNowMs+time.Minute.Milliseconds())/1000, "")
+	assertGauge(t, f.scope.Snapshot(), "broken_projects_by_age", 1, "0s_to_1m0s")
+	counter, ok := f.scope.Snapshot().Counters()[_metricPrefix+"project_timestamp_future+queue="+_testQueue]
+	require.True(t, ok)
+	assert.EqualValues(t, 1, counter.Value())
+}
+
+func TestUnsuccessfulScanKeepsPreviousSnapshot(t *testing.T) {
+	for _, scenario := range []string{"storage unavailable", "list fails", "later page fails", "summary fails", "summary missing", "wrong project", "missing broken timestamp", "canceled before scan", "canceled after final page"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newFixture(t)
+			expectProjectPage(f, "", []entity.ProjectSummary{brokenSummary("p", time.Hour)})
+			require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+			before := f.scope.Snapshot().Gauges()
+			f.task.now = func() time.Time { return time.UnixMilli(_testNowMs).Add(time.Hour) }
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch scenario {
+			case "storage unavailable":
+				f.resolve.Return(nil, assert.AnError)
+			case "list fails":
+				f.broken.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, assert.AnError)
+			case "later page fails":
+				var summaries []entity.ProjectSummary
+				for i := range _projectPageSize {
+					summaries = append(summaries, brokenSummary(fmt.Sprintf("p/%03d", i), time.Hour))
+				}
+				expectProjectPage(f, "", summaries)
+				f.broken.EXPECT().List(gomock.Any(), storage.BrokenProjectRange{AfterProject: "p/199", Limit: _projectPageSize}).Return(nil, assert.AnError)
+			case "summary fails", "summary missing", "wrong project", "missing broken timestamp":
+				f.broken.EXPECT().List(gomock.Any(), gomock.Any()).Return([]entity.BrokenProject{{Project: "p", FirstBrokenRequestID: "10"}}, nil)
+				summary := brokenSummary("p", time.Hour)
+				var err error
+				switch scenario {
+				case "summary fails":
+					err = assert.AnError
+				case "summary missing":
+					err = storage.ErrNotFound
+				case "wrong project":
+					summary.Project = "other"
+				case "missing broken timestamp":
+					summary.BrokenSinceMs = 0
+				}
+				f.summaries.EXPECT().Get(gomock.Any(), "p").Return(summary, err)
+			case "canceled before scan":
+				cancel()
+			case "canceled after final page":
+				f.broken.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, storage.BrokenProjectRange) ([]entity.BrokenProject, error) {
+					cancel()
+					return nil, nil
+				})
+			}
+			require.Error(t, f.task.Observe(ctx, _testQueue))
+			after := f.scope.Snapshot().Gauges()
+			require.Len(t, after, len(before))
+			for key, gauge := range before {
+				assert.Equal(t, gauge.Value(), after[key].Value(), key)
+			}
+		})
+	}
+}
+
+func TestUnnamedQueueIsRejected(t *testing.T) {
+	f := newFixture(t)
+	require.Error(t, f.task.Observe(context.Background(), ""))
+	require.Empty(t, f.scope.Snapshot().Gauges())
+}

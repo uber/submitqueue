@@ -177,7 +177,7 @@ func TestValidationStagesHaveRecovery(t *testing.T) {
 	recoveryKeys := topicKeys(deadLetter)
 	for _, controller := range primary {
 		switch controller.TopicKey() {
-		case stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyOpenIssueMetrics, stovepipemq.TopicKeySchedulingMetrics:
+		case stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyOpenIssueMetrics, stovepipemq.TopicKeySchedulingMetrics, stovepipemq.TopicKeyBrokenProjectMetrics:
 			continue
 		}
 		t.Run(controller.Name(), func(t *testing.T) {
@@ -194,6 +194,7 @@ func TestMetricsWorkersShareRecurringTask(t *testing.T) {
 		stovepipemq.TopicKeyQueueHealthMetrics,
 		stovepipemq.TopicKeyOpenIssueMetrics,
 		stovepipemq.TopicKeySchedulingMetrics,
+		stovepipemq.TopicKeyBrokenProjectMetrics,
 	} {
 		t.Run(key.String(), func(t *testing.T) {
 			assert.Contains(t, topicKeys(primary), key)
@@ -389,7 +390,7 @@ func TestRegisteredSchedulingMetricsCollectsSnapshot(t *testing.T) {
 }
 
 func TestSeedPeriodicMetricsReturnsWhenQueuePublishStalls(t *testing.T) {
-	topics := []string{"queuehealthmetrics", "openissuemetrics", "schedulingmetrics"}
+	topics := []string{"queuehealthmetrics", "openissuemetrics", "schedulingmetrics", "brokenprojectmetrics"}
 
 	for topicIndex, topic := range topics {
 		t.Run(topic, func(t *testing.T) {
@@ -408,7 +409,6 @@ func TestSeedPeriodicMetricsReturnsWhenQueuePublishStalls(t *testing.T) {
 					})
 				registry, err := newTopicRegistry(queue, "subscriber")
 				require.NoError(t, err)
-
 				require.ErrorIs(t, seedPeriodicMetrics(context.Background(), registry, []string{"monorepo/main"}), context.DeadlineExceeded)
 			})
 		})
@@ -765,8 +765,8 @@ func TestSeedPeriodicMetricsSchedulesAllTasksForEveryQueue(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	queue := queuemock.NewMockQueue(ctrl)
 	publisher := queuemock.NewMockPublisher(ctrl)
-	queue.EXPECT().Publisher().Return(publisher).Times(6)
-	for _, topic := range []string{"queuehealthmetrics", "openissuemetrics", "schedulingmetrics"} {
+	queue.EXPECT().Publisher().Return(publisher).Times(8)
+	for _, topic := range []string{"queuehealthmetrics", "openissuemetrics", "schedulingmetrics", "brokenprojectmetrics"} {
 		for _, tenant := range []string{"first-queue", "second-queue"} {
 			publisher.EXPECT().Publish(gomock.Any(), topic, gomock.Any()).
 				DoAndReturn(func(_ context.Context, _ string, message entityqueue.Message) error {

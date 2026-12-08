@@ -38,6 +38,9 @@ type StageOverrides struct {
 	// OpenIssueMetrics contains optional open-issue collection settings.
 	OpenIssueMetrics MetricsOverrides `yaml:"openIssueMetrics"`
 
+	// BrokenProjectMetrics contains optional broken-project collection settings.
+	BrokenProjectMetrics MetricsOverrides `yaml:"brokenProjectMetrics"`
+
 	// SchedulingMetrics contains optional scheduling-health collection settings.
 	SchedulingMetrics MetricsOverrides `yaml:"schedulingMetrics"`
 }
@@ -45,14 +48,15 @@ type StageOverrides struct {
 // Apply copies base and applies each stage's overrides.
 func (o StageOverrides) Apply(base Stages) Stages {
 	return Stages{
-		Process:            o.Process.Apply(base.Process),
-		BuildSignal:        o.BuildSignal.Apply(base.BuildSignal),
-		BuildAnalysis:      o.BuildAnalysis.Apply(base.BuildAnalysis),
-		IssueTrack:         o.IssueTrack.Apply(base.IssueTrack),
-		FixTrack:           o.FixTrack.Apply(base.FixTrack),
-		QueueHealthMetrics: o.QueueHealthMetrics.Apply(base.QueueHealthMetrics),
-		OpenIssueMetrics:   o.OpenIssueMetrics.Apply(base.OpenIssueMetrics),
-		SchedulingMetrics:  o.SchedulingMetrics.Apply(base.SchedulingMetrics),
+		Process:              o.Process.Apply(base.Process),
+		BuildSignal:          o.BuildSignal.Apply(base.BuildSignal),
+		BuildAnalysis:        o.BuildAnalysis.Apply(base.BuildAnalysis),
+		IssueTrack:           o.IssueTrack.Apply(base.IssueTrack),
+		FixTrack:             o.FixTrack.Apply(base.FixTrack),
+		QueueHealthMetrics:   o.QueueHealthMetrics.Apply(base.QueueHealthMetrics),
+		OpenIssueMetrics:     o.OpenIssueMetrics.Apply(base.OpenIssueMetrics),
+		SchedulingMetrics:    o.SchedulingMetrics.Apply(base.SchedulingMetrics),
+		BrokenProjectMetrics: o.BrokenProjectMetrics.Apply(base.BrokenProjectMetrics),
 	}
 }
 
@@ -60,13 +64,14 @@ func (o StageOverrides) Apply(base Stages) Stages {
 // Providers apply explicit shared and per-queue settings over this baseline.
 func DefaultStages() Stages {
 	return Stages{
-		Process:            defaultProcess(),
-		BuildSignal:        defaultBuildSignal(),
-		BuildAnalysis:      defaultBuildAnalysis(),
-		IssueTrack:         defaultIssueTrack(),
-		FixTrack:           defaultFixTrack(),
-		QueueHealthMetrics: defaultMetricsConfig(),
-		OpenIssueMetrics:   defaultMetricsConfig(),
-		SchedulingMetrics:  defaultMetricsConfig(),
+		Process:              defaultProcess(),
+		BuildSignal:          defaultBuildSignal(),
+		BuildAnalysis:        defaultBuildAnalysis(),
+		IssueTrack:           defaultIssueTrack(),
+		FixTrack:             defaultFixTrack(),
+		QueueHealthMetrics:   defaultMetricsConfig(),
+		OpenIssueMetrics:     defaultMetricsConfig(),
+		SchedulingMetrics:    defaultMetricsConfig(),
+		BrokenProjectMetrics: defaultMetricsConfig(),
 	}
 }
