@@ -1,6 +1,7 @@
 "use client";
 
 import { ErrorState } from "./error-state.js";
+import { RequestCancellationControl } from "./cancellation.js";
 import { useLastSuccessfulData } from "./last-successful-data.js";
 import { Fact, PagedRequests, selectOverrides, Table, Timestamp, useNow, useWebNavigation } from "@submitqueue/web-platform";
 import { styled, withStyle } from "baseui";
@@ -371,6 +372,7 @@ export interface RequestDetailProps {
   changeLabels?: Record<string, string>;
   controls?: ReactNode;
   readAtMs?: number | null;
+  current?: boolean;
 }
 
 function RequestDiagnosis({ model, paths }: { model: RequestDetailModel; paths: WebPaths }) {
@@ -430,7 +432,7 @@ function ObservedBuilds({ model }: { model: RequestDetailModel }) {
   </Block>;
 }
 
-export function RequestDetail({ model, view = "summary", basePath, backHref, summaryHref, historyHref, changeLinks, changeLabels, controls, readAtMs = null }: RequestDetailProps) {
+export function RequestDetail({ model, view = "summary", basePath, backHref, summaryHref, historyHref, changeLinks, changeLabels, controls, readAtMs = null, current = true }: RequestDetailProps) {
   const { request } = model;
   const paths = new WebPaths(basePath === undefined ? {} : { basePath });
   const returnNavigation = useRequestReturn(request.queue, request.sqid, paths, backHref ?? paths.requests(request.queue), view);
@@ -442,6 +444,7 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
     <QueueBreadcrumb queue={request.queue} page="Request" {...(basePath === undefined ? {} : { basePath })} queueHref={returnNavigation.href} />
     <Block as="header" display="flex" justifyContent="space-between" alignItems="flex-start" flexWrap gridGap="scale600" marginBottom="scale600"><div><HeadingMedium as="h1" marginTop="0" marginBottom="scale300">{request.sqid}</HeadingMedium><RequestStatus status={request.status} /></div><Block display="flex" alignItems="flex-start" flexWrap gridGap="scale500"><CopyControls id={request.sqid} />{controls}</Block></Block>
     {request.lastError ? <Notification kind={KIND.negative} overrides={{ Body: { props: { role: "alert" }, style: { width: "auto" } } }}>{request.lastError}</Notification> : null}
+    <RequestCancellationControl request={request} current={current} />
     <Block as="nav" display="flex" alignItems="center" flexWrap gridGap="scale700" marginBottom="scale600" aria-label="Request views"
       overrides={{ Block: { style: ({ $theme }) => ({ borderBottom: `1px solid ${$theme.colors.borderOpaque}` }) } }}>
       <RequestViewLink $active={view === "summary"} aria-current={view === "summary" ? "page" : undefined} onClick={view === "summary" ? undefined : returnNavigation.rememberTab} href={summaryHref ?? paths.request(request.queue, request.sqid)}>
@@ -481,7 +484,7 @@ export function RequestDetailView({ result, ...props }: Omit<RequestDetailProps,
   result: LoadResult<RequestDetailModel>;
 }) {
   return <LastSuccessfulData result={result} readAtMs={props.readAtMs ?? null} label="Request summary" fallback={props.controls}>
-    {(data, readAtMs) => <RequestDetail model={data} {...props} readAtMs={readAtMs} />}
+    {(data, readAtMs) => <RequestDetail model={data} {...props} readAtMs={readAtMs} current={result.ok} />}
   </LastSuccessfulData>;
 }
 

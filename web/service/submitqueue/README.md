@@ -2,6 +2,8 @@
 
 A local/demo Next.js host for the SubmitQueue module, and the composition root that chooses every implementation (like a Go service's `server/main.go`). Not a production authentication or deployment contract.
 
+Every viewer accepted by the existing UI access gate may request cancellation. The authenticated `/api/cancel` JSON POST repeats that gate at execution time and rejects missing/foreign Origin, cross-origin Fetch Metadata, unconfirmed or oversized bodies, and non-JSON submissions before resolving the gateway. There is no GET mutation or cross-origin allowance. Cancellation uses the existing server-side gateway transport and host logs, never browser gateway credentials or inferred human identity. The confirmation covers possible whole-batch cancellation; the existing gateway and orchestrator remain authoritative for races and terminal outcomes. Fine-grained permissions are not implemented.
+
 | Path | Holds |
 |---|---|
 | `src/server/` | Wiring, free of Next.js: environment config, demo Basic auth, the Connect gateway client and transport, pino, opt-in Prometheus, and `resolveReferenceWebHost` |

@@ -4,7 +4,7 @@ import type { GatewayErrorClassifier, GatewayErrorCode } from "../extension/gate
 import { grpcStatusErrorCode } from "../extension/gateway/grpcstatus/index.js";
 import { webErrorForGatewayCode } from "./error.js";
 
-export type GatewayOperation = "list" | "summary" | "history" | "change" | "queues";
+export type GatewayOperation = "list" | "summary" | "history" | "change" | "queues" | "cancel";
 
 export interface GatewayLoadOptions {
   /** Maps transport errors to codes; defaults to {@link grpcStatusErrorCode}. */
@@ -25,7 +25,7 @@ function classifyGatewayError(classify: GatewayErrorClassifier, cause: unknown):
 }
 
 /**
- * Performs one gateway read. A failure is classified, logged with its raw cause, and
+ * Performs one gateway call. A failure is classified, logged with its raw cause, and
  * returned as a viewer-safe error; this never rejects.
  */
 export async function callGateway<T>(

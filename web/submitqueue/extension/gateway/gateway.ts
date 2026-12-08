@@ -81,6 +81,14 @@ export interface GatewayChangeReader {
   ): Promise<{ requests: readonly GatewayRequestSummary[] }>;
 }
 
+/** Server-side cancellation capability, separate from the read-only gateway contract. */
+export interface GatewayCanceller {
+  cancel(
+    input: { queue: string; sqid: string; reason: string },
+    options?: GatewayCallOptions,
+  ): Promise<unknown>;
+}
+
 /** Every gateway read the SubmitQueue UI performs. */
 export type SubmitQueueGateway = GatewayReader & GatewayQueueReader & GatewayChangeReader;
 
