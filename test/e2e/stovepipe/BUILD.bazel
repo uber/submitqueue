@@ -4,6 +4,7 @@ go_test(
     name = "go_default_test",
     timeout = "long",
     srcs = [
+        "broken_projects_test.go",
         "harness_test.go",
         "ingest_test.go",
         "issuetrack_test.go",
