@@ -145,6 +145,7 @@ func newTestController(t *testing.T) (*Controller, analysisMocks) {
 
 	cfg := queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
 	cfg.Stages.BuildAnalysis.PollDelayMs = testPollDelayMs
+	cfg.Stages.ProjectAnalysis.Enabled = true
 
 	configs.EXPECT().Get(gomock.Any(), testQueue).Return(cfg, nil).AnyTimes()
 
@@ -686,14 +687,13 @@ func TestProjectAnalysisPublicationRetries(t *testing.T) {
 	require.Equal(t, (*m.published)[0].Payload, (*m.published)[1].Payload)
 }
 
-func TestDisabledProjectAnalysisRecordsRepositoryOutcome(t *testing.T) {
+func TestProjectAnalysisDisabledByDefaultRecordsRepositoryOutcome(t *testing.T) {
 	for _, status := range []entity.BuildStatus{entity.BuildStatusSucceeded, entity.BuildStatusFailed} {
 		for _, failFirstPublish := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/retry=%t", status, failFirstPublish), func(t *testing.T) {
 				c, m := newTestController(t)
 				configs := queueconfigmock.NewMockStore(m.ctrl)
 				cfg := queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
-				cfg.Stages.ProjectAnalysis.Enabled = false
 				configs.EXPECT().Get(gomock.Any(), testQueue).Return(cfg, nil).AnyTimes()
 				c.queueConfigs = configs
 

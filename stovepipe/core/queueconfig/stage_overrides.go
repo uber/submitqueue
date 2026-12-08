@@ -71,7 +71,7 @@ func DefaultStages() Stages {
 		Process:              defaultProcess(),
 		BuildSignal:          defaultBuildSignal(),
 		BuildAnalysis:        defaultBuildAnalysis(),
-		ProjectAnalysis:      ProjectAnalysis{Enabled: true},
+		ProjectAnalysis:      defaultProjectAnalysis(),
 		IssueTrack:           defaultIssueTrack(),
 		FixTrack:             defaultFixTrack(),
 		QueueHealthMetrics:   defaultMetricsConfig(),

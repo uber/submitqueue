@@ -35,6 +35,7 @@ func TestStageOverridesComposeAllStages(t *testing.T) {
 		IssueTrack:      IssueTrackOverrides{RecheckDelay: &recheck, RecoveryWaitDelay: &recovery},
 	}
 	base := DefaultStages()
+	base.ProjectAnalysis.Enabled = true
 	original := base
 
 	got := overrides.Apply(base)

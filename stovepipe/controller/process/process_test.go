@@ -104,6 +104,7 @@ func newControllerWithScope(t *testing.T, ctrl *gomock.Controller, scope tally.S
 	configs := queueconfigmock.NewMockStore(ctrl)
 	cfg := queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
 	cfg.Stages.Process = queueconfig.Process{MaxConcurrent: 1, GateWaitDelayMs: 5000}
+	cfg.Stages.ProjectAnalysis.Enabled = true
 	configs.EXPECT().Get(gomock.Any(), gomock.Any()).Return(cfg, nil).AnyTimes()
 
 	storeFactory := storagemock.NewMockFactory(gomock.NewController(t))
@@ -998,12 +999,11 @@ func TestTrackingRegistrationFailureDoesNotAdmitTheRequest(t *testing.T) {
 	}
 }
 
-func TestDisabledProjectAnalysisDoesNotRegisterProjectTracking(t *testing.T) {
+func TestProjectAnalysisDisabledByDefaultDoesNotRegisterTracking(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	c, m := newController(t, ctrl)
 	configs := queueconfigmock.NewMockStore(ctrl)
 	cfg := queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
-	cfg.Stages.ProjectAnalysis.Enabled = false
 	configs.EXPECT().Get(gomock.Any(), testQueue).Return(cfg, nil)
 	c.queueConfigs = configs
 

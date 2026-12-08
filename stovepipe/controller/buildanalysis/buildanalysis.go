@@ -193,9 +193,14 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 		}
 		switch request.State {
 		case entity.RequestStateSucceeded, entity.RequestStateFailed:
-			topic := stovepipemq.TopicKeyProjectAnalysis
-			var message proto.Message = &stovepipemq.ProjectAnalysis{Id: request.ID, QueueName: request.Queue}
-			if !cfg.Stages.ProjectAnalysis.Enabled {
+			var (
+				topic   stovepipemq.TopicKey
+				message proto.Message
+			)
+			if cfg.Stages.ProjectAnalysis.Enabled {
+				topic = stovepipemq.TopicKeyProjectAnalysis
+				message = &stovepipemq.ProjectAnalysis{Id: request.ID, QueueName: request.Queue}
+			} else {
 				topic = stovepipemq.TopicKeyRecord
 				message = &stovepipemq.Record{Id: request.ID, QueueName: request.Queue}
 			}

@@ -33,3 +33,7 @@ func (o ProjectAnalysisOverrides) Apply(base ProjectAnalysis) ProjectAnalysis {
 	}
 	return base
 }
+
+func defaultProjectAnalysis() ProjectAnalysis {
+	return ProjectAnalysis{}
+}
