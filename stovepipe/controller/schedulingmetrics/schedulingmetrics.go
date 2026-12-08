@@ -27,6 +27,7 @@ import (
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
+	"github.com/uber/submitqueue/stovepipe/core/trackingprogress"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/buildrunner"
 	"github.com/uber/submitqueue/stovepipe/extension/queueconfig"
@@ -202,6 +203,8 @@ func (c *task) collectSnapshot(ctx context.Context, queue string) (schedulingSna
 
 	latestRequestSeen := false
 	afterRequestID := ""
+	var issueCheckpoint, projectCheckpoint trackingprogress.Checkpoint
+	checkpointsRead := false
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -232,6 +235,38 @@ func (c *task) collectSnapshot(ctx context.Context, queue string) (schedulingSna
 			}
 
 			if request.State.IsTerminal() {
+				if request.TerminalBuildID != "" {
+					if !checkpointsRead {
+						issueCheckpoint, err = trackingprogress.ReadIssueCheckpoint(ctx, store)
+						if err != nil {
+							return schedulingSnapshot{}, err
+						}
+						if queueConfig.Stages.ProjectAnalysis.Enabled {
+							projectCheckpoint, err = trackingprogress.ReadProjectCheckpoint(ctx, store)
+							if err != nil {
+								return schedulingSnapshot{}, err
+							}
+						}
+						checkpointsRead = true
+					}
+					issueFinished, err := issueCheckpoint.HasProcessed(request.ID)
+					if err != nil {
+						return schedulingSnapshot{}, err
+					}
+					if !issueFinished {
+						continue
+					}
+					if queueConfig.Stages.ProjectAnalysis.Enabled &&
+						(request.State == entity.RequestStateSucceeded || request.State == entity.RequestStateFailed) {
+						projectFinished, err := projectCheckpoint.HasProcessed(request.ID)
+						if err != nil {
+							return schedulingSnapshot{}, err
+						}
+						if !projectFinished {
+							continue
+						}
+					}
+				}
 				if err := store.GetActiveRequestStore().Delete(ctx, requestID); err != nil {
 					return schedulingSnapshot{}, fmt.Errorf("remove terminal request: %w", err)
 				}

@@ -24,3 +24,5 @@ Collection defaults to every minute, with a 45-second timeout. Configure `stages
 The oldest-event timestamps use Unix seconds; zero means no matching timestamp is available. For positive timestamps, calculate age as `max(0, query_time_seconds - timestamp)`.
 
 Failed collections set `snapshot_valid` to zero but retain previous data and the last-success timestamp. Queries must check validity and freshness from the same reporter. Do not sum whole-queue observations across replicas.
+
+Terminal requests remain in the active-request index until required issue and project tracking finishes or is abandoned. They do not count as pending or processing validations. This keeps completed analysis discoverable by the issue and project collectors without scanning request history.

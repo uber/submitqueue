@@ -18,7 +18,7 @@ package storage
 
 import "context"
 
-// ActiveRequestStore enumerates queue-local request identities awaiting terminal observation.
+// ActiveRequestStore enumerates queue-local requests awaiting terminal observation or tracking.
 // Entries are hints: readers must reload the request before interpreting or removing one.
 type ActiveRequestStore interface {
 	// Create retains an identity, returning ErrAlreadyExists if present.
@@ -26,6 +26,6 @@ type ActiveRequestStore interface {
 	// List returns at most limit identities in ascending bytewise primary-key order.
 	// An empty after starts the range; otherwise the bound is exclusive.
 	List(ctx context.Context, after string, limit int) ([]string, error)
-	// Delete removes an identity idempotently, only after its request is durably terminal.
+	// Delete removes an identity idempotently after its request is terminal and required tracking has finished or been abandoned.
 	Delete(ctx context.Context, requestID string) error
 }

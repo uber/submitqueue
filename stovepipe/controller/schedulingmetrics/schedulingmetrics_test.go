@@ -43,18 +43,21 @@ import (
 const _sampleTimeMs int64 = 1000000
 
 type taskFixture struct {
-	queueRow          entity.Queue
-	activeRequestIDs  []string
-	requests          map[string]entity.Request
-	logs              map[string][]entity.RequestLog
-	builds            map[string]entity.Build
-	deletedRequestIDs []string
-	concurrencyLimit  int32
-	failurePoint      string
-	processPaused     bool
-	dispatchPaused    bool
-	liveBuildStatuses map[string]entity.BuildStatus
-	onRequestRead     func(string)
+	queueRow               entity.Queue
+	activeRequestIDs       []string
+	requests               map[string]entity.Request
+	logs                   map[string][]entity.RequestLog
+	builds                 map[string]entity.Build
+	deletedRequestIDs      []string
+	concurrencyLimit       int32
+	failurePoint           string
+	processPaused          bool
+	dispatchPaused         bool
+	liveBuildStatuses      map[string]entity.BuildStatus
+	onRequestRead          func(string)
+	projectAnalysisEnabled bool
+	issueTracking          entity.IssueTrackingState
+	projectTracking        entity.ProjectTrackingState
 }
 
 func testRequest(id string, state entity.RequestState, buildID string) entity.Request {
@@ -97,6 +100,8 @@ func (f *taskFixture) newTask(t *testing.T) (*task, tally.TestScope) {
 	requests := storagemock.NewMockRequestStore(ctrl)
 	logs := storagemock.NewMockRequestLogStore(ctrl)
 	builds := storagemock.NewMockBuildStore(ctrl)
+	issues := storagemock.NewMockIssueTrackingStore(ctrl)
+	projects := storagemock.NewMockProjectTrackingStore(ctrl)
 	configs := configmock.NewMockStore(ctrl)
 	sources := sourcemock.NewMockFactory(ctrl)
 	source := sourcemock.NewMockSourceControl(ctrl)
@@ -147,9 +152,24 @@ func (f *taskFixture) newTask(t *testing.T) (*task, tally.TestScope) {
 	store.EXPECT().GetRequestStore().Return(requests).AnyTimes()
 	store.EXPECT().GetRequestLogStore().Return(logs).AnyTimes()
 	store.EXPECT().GetBuildStore().Return(builds).AnyTimes()
+	store.EXPECT().GetIssueTrackingStore().Return(issues).AnyTimes()
+	store.EXPECT().GetProjectTrackingStore().Return(projects).AnyTimes()
+	issues.EXPECT().Get(gomock.Any()).DoAndReturn(func(context.Context) (entity.IssueTrackingState, error) {
+		if f.issueTracking.Version == 0 {
+			return entity.IssueTrackingState{}, storage.ErrNotFound
+		}
+		return f.issueTracking, nil
+	}).AnyTimes()
+	projects.EXPECT().Get(gomock.Any()).DoAndReturn(func(context.Context) (entity.ProjectTrackingState, error) {
+		if f.projectTracking.Version == 0 {
+			return entity.ProjectTrackingState{}, storage.ErrNotFound
+		}
+		return f.projectTracking, nil
+	}).AnyTimes()
 
 	queueConfig := queueconfig.QueueConfig{
 		Stages: queueconfig.Stages{
+			ProjectAnalysis: queueconfig.ProjectAnalysis{Enabled: f.projectAnalysisEnabled},
 			Process: queueconfig.Process{
 				MaxConcurrent: f.concurrencyLimit,
 			},
@@ -237,6 +257,56 @@ func (f *taskFixture) newTask(t *testing.T) (*task, tally.TestScope) {
 	c.now = func() time.Time { return time.UnixMilli(_sampleTimeMs) }
 
 	return c, scope
+}
+
+func TestRetainTerminalRequestsUntilTrackingEnds(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		issues         entity.IssueTrackingPhase
+		projects       entity.ProjectTrackingPhase
+		projectEnabled bool
+		deleted        bool
+	}{
+		{name: "issue tracker never started"},
+		{name: "issue refresh is not terminal", issues: entity.IssueTrackingPhaseRefreshed},
+		{name: "issue finalization pending", issues: entity.IssueTrackingPhaseFinalizing},
+		{name: "issue tracking finished", issues: entity.IssueTrackingPhaseFinalized, deleted: true},
+		{name: "issue tracking abandoned", issues: entity.IssueTrackingPhaseAbandoned, deleted: true},
+		{name: "project tracker never started", issues: entity.IssueTrackingPhaseFinalized, projectEnabled: true},
+		{name: "project tracking pending", issues: entity.IssueTrackingPhaseFinalized, projects: entity.ProjectTrackingPhaseRefreshing, projectEnabled: true},
+		{name: "both trackers finished", issues: entity.IssueTrackingPhaseFinalized, projects: entity.ProjectTrackingPhaseFinalized, projectEnabled: true, deleted: true},
+		{name: "project tracking abandoned", issues: entity.IssueTrackingPhaseFinalized, projects: entity.ProjectTrackingPhaseAbandoned, projectEnabled: true, deleted: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			request := testRequest("2", entity.RequestStateFailed, "b")
+			request.TerminalBuildID = "b"
+			f := taskFixture{
+				queueRow:               entity.Queue{Name: "q", LatestRequestID: "2"},
+				activeRequestIDs:       []string{"2"},
+				requests:               map[string]entity.Request{"2": request},
+				projectAnalysisEnabled: tt.projectEnabled,
+			}
+			if tt.issues != "" {
+				f.issueTracking = entity.IssueTrackingState{
+					RequestID: "2", BuildID: "b", NotificationID: "job", Phase: tt.issues, Version: 1,
+					Finalize: tt.issues != entity.IssueTrackingPhaseRefreshed,
+				}
+			}
+			if tt.projects != "" {
+				f.projectTracking = entity.ProjectTrackingState{RequestID: "2", Phase: tt.projects, Version: 1}
+			}
+			c, _ := f.newTask(t)
+			result, err := c.collectSnapshot(context.Background(), "q")
+			require.NoError(t, err)
+			require.Zero(t, result.processingRequestCount)
+			require.Zero(t, result.pendingRequestCount)
+			if tt.deleted {
+				require.Equal(t, []string{"2"}, f.deletedRequestIDs)
+			} else {
+				require.Empty(t, f.deletedRequestIDs)
+			}
+		})
+	}
 }
 
 func TestCollectSchedulingSnapshot(t *testing.T) {
