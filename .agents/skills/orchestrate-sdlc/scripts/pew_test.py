@@ -153,6 +153,42 @@ class RenderPewTest(unittest.TestCase):
             "Newest question",
         ])
 
+    def test_canonical_task_order_survives_a_new_owner(self):
+        for old_created_at in [None, "2026-11-24T18:00:00Z"]:
+            with self.subTest(old_created_at=old_created_at):
+                state = ledger({
+                    "sdlc-owner": agent(issue="SDLC-PEW-UX", created_at="2026-11-25T18:18:00Z", author_action="Approve new SDLC"),
+                    "new-ui-owner": agent(issue="INV-UI-10", created_at="2026-11-25T18:36:00Z", author_action="Approve old UI task"),
+                }, issues={
+                    "INV-UI-10": {"created_at": old_created_at},
+                    "SDLC-PEW-UX": {"created_at": "2026-11-25T18:18:00Z"},
+                }, author_actions=[{"text": "Choose old UI policy", "issue": "INV-UI-10", "created_at": "2026-11-25T20:00:00Z"}])
+                original = copy.deepcopy(state)
+                self.assertEqual(user_actions(render_pew(state, NOW, fetcher({}))), [
+                    "Approve old UI task", "Choose old UI policy", "Approve new SDLC",
+                ])
+                self.assertEqual(state, original)
+                state["author_actions"] = []
+                self.assertNotIn("Choose old UI policy", render_pew(state, NOW, fetcher({})))
+
+    def test_legacy_canonical_tasks_use_issue_not_owner_registration(self):
+        state = ledger({
+            "second-owner": agent(issue="SECOND", created_at="2026-11-24T18:00:00Z", author_action="Second"),
+            "first-new-owner": agent(issue="FIRST", created_at="2026-11-25T18:00:00Z", author_action="First"),
+        }, issues={"FIRST": {}, "SECOND": {}})
+        self.assertEqual(user_actions(render_pew(state, NOW, fetcher({}))), ["First", "Second"])
+
+    def test_invalid_task_chronology_metadata_is_rejected(self):
+        for fields in [
+            {"issues": []},
+            {"issues": {"TASK": "not an object"}},
+            {"issues": {"TASK": {"created_at": "yesterday"}}},
+            {"issues": {}, "author_actions": [{"text": "Choose", "issue": "MISSING"}]},
+        ]:
+            with self.subTest(fields=fields):
+                with self.assertRaises(ValueError):
+                    render_pew(ledger({}, **fields), NOW, fetcher({}))
+
     def test_other_human_review_is_a_note_not_an_operator_action(self):
         output = render_pew(ledger({"a": agent(prs=["7"])}), NOW, fetcher({"7": pull(review="REVIEW_REQUIRED")}))
         self.assertEqual(user_actions(output), [])
@@ -613,7 +649,7 @@ class RenderPewTest(unittest.TestCase):
         state = ledger({"a|b": agent(author_action="x|y\nz")}, author_actions=["a|b\nc"])
         self.assertEqual(footnotes(render_pew(state, NOW, fetcher({}))), ["x\\|y z", "a\\|b c"])
 
-    def test_campaign_author_actions_are_footnotes(self):
+    def test_campaign_author_actions_are_listed(self):
         state = ledger({"a": agent(author_action="review the Draft")}, author_actions=["delete retired worktrees", "pick a merge window"])
         output = render_pew(state, NOW, fetcher({}))
         self.assertEqual(

@@ -275,13 +275,22 @@ def pr_action_link(number: str, pr: dict | None, record: dict) -> str:
 def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: int) -> list[str]:
     """Order decisions by immutable task creation, never dashboard activity."""
     agents = state.get("agents") or {}
-    registration = {name: index for index, name in enumerate(agents)}
+    issues = state.get("issues") or {}
+    issue_registration = {issue: index for index, issue in enumerate(issues)}
+    agent_registration = {name: len(issues) + index for index, name in enumerate(agents)}
     earliest = datetime.min.replace(tzinfo=timezone.utc)
     actions = []
 
-    def add(text: str, name: str | None, links: list[str], created_at: str | None = None):
-        created_at = created_at or agents.get(name, {}).get("created_at")
-        key = (parse_timestamp(created_at) if created_at else earliest, registration.get(name, len(agents)))
+    def add(text: str, name: str | None, links: list[str], created_at: str | None = None, issue: str | None = None):
+        agent = agents.get(name, {})
+        issue = issue or agent.get("issue")
+        if issue in issues:
+            created_at = issues[issue].get("created_at")
+            registration = issue_registration[issue]
+        else:
+            created_at = created_at or agent.get("created_at")
+            registration = agent_registration.get(name, len(issues) + len(agents))
+        key = (parse_timestamp(created_at) if created_at else earliest, registration)
         refs = list(dict.fromkeys(links))
         rendered = text + (" · " + " ".join(refs) if refs else "")
         actions.append((key, rendered))
@@ -299,7 +308,7 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
                 add(f"{pr_action_link(n, prs[n][0], records.get(n) or {})}: {action}", name, [])
     for entry in state.get("author_actions") or []:
         entry = {"text": entry} if isinstance(entry, str) else entry
-        add(markdown_text(entry["text"]), entry.get("agent"), [action_link(ref) for ref in entry.get("links") or []], entry.get("created_at"))
+        add(markdown_text(entry["text"]), entry.get("agent"), [action_link(ref) for ref in entry.get("links") or []], entry.get("created_at"), entry.get("issue"))
     # Stable sort preserves listed-PR and decision order within one task.
     return list(dict.fromkeys(text for _, text in sorted(actions, key=lambda item: item[0])))
 
@@ -377,6 +386,7 @@ def validate_agent(name: str, agent: dict) -> None:
     validate_optional_timestamp(agent.get("last_update"), f"agent {name}: last_update")
     validate_optional_timestamp(agent.get("created_at"), f"agent {name}: created_at")
     require(is_optional_text(agent.get("task")), f"agent {name}: task must be a string or null")
+    require(is_optional_text(agent.get("issue")), f"agent {name}: issue must be a string or null")
 
 
 def review_round_cap(state: dict) -> int:
@@ -386,6 +396,11 @@ def review_round_cap(state: dict) -> int:
 
 def validate_ledger(state: dict) -> None:
     """Accepts exactly the shapes in the ledger example in references/watch.md; pew_test.py validates that example."""
+    issues = state.get("issues")
+    require(issues is None or isinstance(issues, dict), "ledger issues must be an object keyed by task ID")
+    for issue, record in (issues or {}).items():
+        require(isinstance(record, dict), f"issue {issue} must be an object")
+        validate_optional_timestamp(record.get("created_at"), f"issue {issue}: created_at")
     agents = state.get("agents")
     require(agents is None or isinstance(agents, dict), "ledger agents must be an object keyed by agent name")
     for name, agent in (agents or {}).items():
@@ -403,6 +418,7 @@ def validate_ledger(state: dict) -> None:
         require(isinstance(action, dict) and isinstance(action.get("text"), str) and bool(action["text"]), "ledger author_actions need non-empty text")
         validate_optional_timestamp(action.get("created_at"), "author_action.created_at")
         require(action.get("agent") is None or (isinstance(action["agent"], str) and action["agent"] in (agents or {})), "author_action.agent must name a registered agent")
+        require(action.get("issue") is None or (isinstance(action["issue"], str) and action["issue"] in (issues or {})), "author_action.issue must name a registered issue")
         links = validate_list(action.get("links"), "author_action.links")
         require(all(isinstance(link, str) and (Path(link).is_absolute() or re.fullmatch(r"https://[^\s<>#]+", link)) for link in links), "author_action.links must be absolute paths or fragment-free HTTPS URLs")
     for index, reply in enumerate(validate_list(state.get("reply_ids"), "ledger reply_ids")):

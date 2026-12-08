@@ -8,7 +8,7 @@
 - Stack only when a child actually needs a parent's code. Record the dependency, coordinate affected child deltas after a parent changes, and remove the relationship when no longer necessary. Historical ancestry is not a reason to keep a stack.
 - Use actual runtime concurrency. Do not claim a requested increase is available before verifying it. Keep independent work moving while another branch is blocked; do not retain a global publication lock or a stale merged-PR hold.
 - The orchestrator maintains the ledger and assigns work; owners implement, verify, and publish in their own worktrees. A reviewer may read a frozen artifact without a checkout; checks that can rewrite files need an isolated review worktree.
-- At agent-task registration, record an immutable UTC `created_at` and a very brief, meaningful `task` description. Preserve both task identity and creation time through later activity and handoffs; do not fabricate missing legacy creation timestamps.
+- At task creation, record immutable UTC `issues[ID].created_at`; at agent registration, record its `issue`, registration `created_at`, and very brief, meaningful `task` description. Canonical task identity and creation time survive owner replacement and handoffs. Preserve legacy source registration order rather than fabricating missing historical timestamps.
 - Keep each agent's `PEW` fields current as described under PEW dashboard in `SKILL.md`. Display all reports, acknowledgments, comments, and other outputs with date, time, and short timezone abbreviation in the ledger's `display_timezone` (see Skill parameters in `SKILL.md`); persist absolute UTC timestamps and never shift a deadline when changing its display.
 
 ## Roles
