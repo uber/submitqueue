@@ -4,6 +4,7 @@ go_library(
     name = "go_default_library",
     srcs = [
         "active_request_store.go",
+        "broken_project_store.go",
         "build_issue_store.go",
         "build_store.go",
         "fix_report_store.go",
