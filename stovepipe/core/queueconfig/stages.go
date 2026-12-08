@@ -30,6 +30,9 @@ type Stages struct {
 	// ProjectAnalysis contains configuration for project analysis and tracking.
 	ProjectAnalysis ProjectAnalysis `json:"project_analysis" yaml:"project_analysis"`
 
+	// ProjectTrack contains configuration for the project-tracking stage.
+	ProjectTrack ProjectTrack `json:"project_track" yaml:"project_track"`
+
 	// IssueTrack contains configuration for the issue-tracking stage.
 	IssueTrack IssueTrack `json:"issue_track" yaml:"issue_track"`
 
@@ -61,6 +64,10 @@ func (c Stages) Validate() error {
 
 	if err := c.BuildAnalysis.Validate(); err != nil {
 		return fmt.Errorf("buildAnalysis: %w", err)
+	}
+
+	if err := c.ProjectTrack.Validate(); err != nil {
+		return fmt.Errorf("projectTrack: %w", err)
 	}
 
 	if err := c.IssueTrack.Validate(); err != nil {

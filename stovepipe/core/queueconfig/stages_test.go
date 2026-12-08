@@ -30,6 +30,7 @@ func testStages() Stages {
 		Process:              Process{MaxConcurrent: 2, GateWaitDelayMs: 11},
 		BuildSignal:          BuildSignal{AcceptedPollDelayMs: 12, RunningPollDelayMs: 13},
 		BuildAnalysis:        BuildAnalysis{PollDelayMs: 14},
+		ProjectTrack:         ProjectTrack{RecheckDelayMs: 17},
 		IssueTrack:           IssueTrack{RecheckDelayMs: 15, RecoveryWaitDelayMs: 16},
 	}
 }
@@ -45,6 +46,7 @@ func TestStagesValidateEveryStage(t *testing.T) {
 		{"process", func(c *Stages) { c.Process = Process{} }},
 		{"build signal", func(c *Stages) { c.BuildSignal = BuildSignal{} }},
 		{"build analysis", func(c *Stages) { c.BuildAnalysis = BuildAnalysis{} }},
+		{"project tracking", func(c *Stages) { c.ProjectTrack = ProjectTrack{} }},
 		{"issue tracking", func(c *Stages) { c.IssueTrack = IssueTrack{} }},
 		{"fix tracking", func(c *Stages) { c.FixTrack = FixTrack{} }},
 		{"queue health metrics", func(c *Stages) { c.QueueHealthMetrics = MetricsConfig{} }},

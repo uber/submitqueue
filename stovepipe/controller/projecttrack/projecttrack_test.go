@@ -30,8 +30,10 @@ import (
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	"github.com/uber/submitqueue/platform/metrics"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
+	configmock "github.com/uber/submitqueue/stovepipe/extension/queueconfig/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
 	"go.uber.org/mock/gomock"
@@ -43,6 +45,8 @@ const testQueue = "validation/main"
 type fixture struct {
 	*projectStateFixture
 	controller *Controller
+	config     queueconfig.QueueConfig
+	readConfig *gomock.Call
 	getFact    *gomock.Call
 	scope      tally.TestScope
 	recovery   *DLQController
@@ -62,7 +66,10 @@ func newFixture(t *testing.T) *fixture {
 	}
 	factory := storagemock.NewMockFactory(f.mocks)
 	factory.EXPECT().For(storage.Config{QueueName: testQueue}).Return(f.store, nil).AnyTimes()
-	f.controller = NewController(zap.NewNop().Sugar(), f.scope, factory, stovepipemq.TopicKeyProjectTrack, "projecttrack")
+	configs := configmock.NewMockStore(f.mocks)
+	f.config = queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
+	f.readConfig = configs.EXPECT().Get(gomock.Any(), testQueue).Return(f.config, nil).AnyTimes()
+	f.controller = NewController(zap.NewNop().Sugar(), f.scope, factory, configs, stovepipemq.TopicKeyProjectTrack, "projecttrack")
 	f.controller.nowMs = func() int64 { return f.now }
 	f.recovery = NewDLQController(zap.NewNop().Sugar(), f.scope, factory, "projecttrack_dlq", "projecttrack_dlq")
 	f.recovery.nowMs = f.controller.nowMs
@@ -370,13 +377,17 @@ func TestAbsentProjectRecoveryRepairsInterruptedIndexDelete(t *testing.T) {
 }
 
 func TestReadinessAndOrder(t *testing.T) {
-	for _, scenario := range []string{"nonterminal", "analysis pending", "earlier request active", "recovery active", "analysis abandoned"} {
+	for _, scenario := range []string{"nonterminal", "analysis pending", "earlier request active", "recovery active", "analysis abandoned", "configuration unavailable"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newFixture(t)
+			f.config.Stages.ProjectTrack.RecheckDelayMs = 123
+			f.readConfig.Return(f.config, nil)
 			r := f.request("11", entity.RequestStateFailed)
 			f.fact("11", "p", 1)
 			completion := requestlog.NewRequestEventLog(r, entity.RequestEventProjectAnalysisCompleted, r.TerminalBuildID, nil)
 			switch scenario {
+			case "configuration unavailable":
+				f.readConfig.Return(queueconfig.QueueConfig{}, assert.AnError)
 			case "nonterminal":
 				r.State = entity.RequestStateProcessing
 				f.requests[r.ID] = r
@@ -392,11 +403,19 @@ func TestReadinessAndOrder(t *testing.T) {
 				f.checkpoint = entity.ProjectTrackingState{RequestID: "11", Phase: entity.ProjectTrackingPhaseAbandoning, Version: 1}
 			}
 			held, err := f.deliver(f.controller, r.ID)
-			if scenario == "analysis abandoned" {
+			if scenario == "configuration unavailable" {
+				require.ErrorIs(t, err, assert.AnError)
+			} else if scenario == "analysis abandoned" {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
-				require.Equal(t, _trackingWaitDelayMs, held)
+				require.Equal(t, f.config.Stages.ProjectTrack.RecheckDelayMs, held)
+
+				f.config.Stages.ProjectTrack.RecheckDelayMs = 456
+				f.readConfig.Return(f.config, nil)
+				held, err = f.deliver(f.controller, r.ID)
+				require.NoError(t, err)
+				require.Equal(t, f.config.Stages.ProjectTrack.RecheckDelayMs, held)
 			}
 			require.Empty(t, f.projects)
 		})
@@ -798,7 +817,7 @@ func TestTrackingDelayIncludesOrderingAndBatches(t *testing.T) {
 	key := "projecttrack_controller.process.tracking_delay+queue=" + testQueue
 	held, err := f.deliver(f.controller, "10")
 	require.NoError(t, err)
-	require.Equal(t, _trackingWaitDelayMs, held)
+	require.Equal(t, f.config.Stages.ProjectTrack.RecheckDelayMs, held)
 	assert.NotContains(t, f.scope.Snapshot().Histograms(), key)
 	f.now += time.Minute.Milliseconds()
 	f.checkpoint.Phase = entity.ProjectTrackingPhaseFinalized

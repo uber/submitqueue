@@ -146,7 +146,7 @@ func TestRecoveryFailureKeepsLaterRequestsWaiting(t *testing.T) {
 	f.request("11", entity.RequestStateFailed)
 	held, err := f.deliver(f.controller, "11")
 	require.NoError(t, err)
-	require.Equal(t, _trackingWaitDelayMs, held)
+	require.Equal(t, f.config.Stages.ProjectTrack.RecheckDelayMs, held)
 	_, err = f.deliver(f.recovery, "10")
 	require.NoError(t, err)
 	f.complete("11")

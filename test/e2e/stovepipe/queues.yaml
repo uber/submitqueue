@@ -1,6 +1,8 @@
 stages:
   projectAnalysis:
     enabled: true
+  projectTrack:
+    recheckDelay: 250ms
   process:
     gateWaitDelay: 250ms
   buildSignal:
