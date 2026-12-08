@@ -17,7 +17,7 @@ AGENT = "/root/example"
 
 
 def record(kind, payload, at="2026-11-25T10:00:00Z"):
-    return {"timestamp": at, "ordinal": 0, "type": kind, "payload": payload}
+    return {"timestamp": at, "type": kind, "payload": payload}
 
 
 def session(**fields):
@@ -38,14 +38,17 @@ class AgentModelTest(unittest.TestCase):
     def write_rollout(self, root, records):
         path = Path(root) / f"rollout-2026-11-25T10-00-00-{THREAD}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("\n".join(json.dumps(r) if isinstance(r, dict) else r for r in records) + "\n")
+        path.write_text("\n".join(json.dumps({
+            "timestamp": r["timestamp"], "ordinal": r.get("ordinal", index),
+            "type": r["type"], "payload": r["payload"],
+        }) if isinstance(r, dict) else r for index, r in enumerate(records)) + "\n")
         return path
 
     def test_latest_actual_own_turn_wins_without_parent_or_prompt_inference(self):
         with tempfile.TemporaryDirectory() as root:
             path = self.write_rollout(root, [
-                session(), session(id=PARENT, source="cli"),
-                turn("parent-default", "2026-11-25T09:59:00Z"),
+                session(forked_from_id=PARENT, subagent_history_start_ordinal=4), session(id=PARENT, source="cli"),
+                turn("parent-default", "2026-11-25T10:05:00Z"),
                 "not JSON: conversation records are not decoded",
                 turn("model-a"), turn("model-b", "2026-11-25T10:02:00Z", "new-turn"),
             ])
@@ -55,6 +58,7 @@ class AgentModelTest(unittest.TestCase):
             self.assertEqual(result["turn_id"], "new-turn")
             self.assertEqual([r["model"] for r in result["model_history"]], ["model-a", "model-b"])
             self.assertEqual(result["thread_id"], THREAD)
+            self.assertEqual(result["own_history_start_ordinal"], 4)
             self.assertEqual(path.read_bytes(), original)
             self.assertNotIn("parent-default", json.dumps(result))
 
@@ -77,12 +81,33 @@ class AgentModelTest(unittest.TestCase):
     def test_missing_or_unknown_own_turn_does_not_reuse_old_or_inherited_model(self):
         for records in [
             [session()],
-            [session(), turn("parent", "2026-11-25T09:59:00Z")],
+            [session(forked_from_id=PARENT, subagent_history_start_ordinal=3), session(id=PARENT, source="cli"), turn("parent", "2026-11-25T10:05:00Z")],
             [session(), turn("model-a"), turn(None, "2026-11-25T10:02:00Z")],
         ]:
             with self.subTest(records=records), tempfile.TemporaryDirectory() as root:
                 with self.assertRaises(ValueError):
                     read_agent_model(self.write_rollout(root, records), THREAD, AGENT, PARENT)
+
+    def test_conflicting_or_unproven_history_never_attributes_another_model(self):
+        for records in [
+            [session(forked_from_id=PARENT), turn("unproven-parent")],
+            [session(subagent_history_start_ordinal=True), turn("unproven")],
+            [session(history_base={"thread_id": PARENT, "ordinal": 8}), turn("unproven")],
+            [session(), turn("own"), session(id=PARENT, source="cli"), turn("foreign")],
+            [session(), turn("own"), {**turn("unknown-newest"), "ordinal": None}],
+            [session(), turn("own"), {**turn("out-of-order"), "ordinal": 1}],
+        ]:
+            with self.subTest(records=records), tempfile.TemporaryDirectory() as root:
+                with self.assertRaises(ValueError):
+                    read_agent_model(self.write_rollout(root, records), THREAD, AGENT, PARENT)
+
+    def test_fresh_unforked_agent_needs_no_fabricated_boundary(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = self.write_rollout(root, [session(), turn("model-a"), session(), turn("model-b")])
+            result = read_agent_model(path, THREAD, AGENT, PARENT)
+            self.assertEqual(result["model"], "model-b")
+            self.assertIsNone(result["own_history_start_ordinal"])
+            self.assertEqual(result["history_ownership"], "fresh_unforked_thread")
 
     def test_cli_locates_only_the_requested_thread_and_rejects_ambiguity(self):
         with tempfile.TemporaryDirectory() as root:
