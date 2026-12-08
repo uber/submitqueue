@@ -86,6 +86,18 @@ func TestClient_ChangedTargets(t *testing.T) {
 			},
 		},
 		{
+			name: "labels targets across metadata messages",
+			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
+				changedTargets(target(tangopb.CHANGE_TYPE_CHANGED, 1, 1, 0), target(tangopb.CHANGE_TYPE_CHANGED, 3, 3, 2)),
+				metadata(map[int32]string{1: "//app:lib"}),
+				metadata(map[int32]string{3: "//app:bin"}),
+			}},
+			want: []tango.LabelDistance{
+				{Label: "//app:lib", Distance: 0},
+				{Label: "//app:bin", Distance: 2},
+			},
+		},
+		{
 			name: "deleted target is labeled by its old ID",
 			stream: &streamFixture{responses: []*tangopb.GetChangedTargetsResponse{
 				changedTargets(target(tangopb.CHANGE_TYPE_DELETED, 7, 0, 0)),
