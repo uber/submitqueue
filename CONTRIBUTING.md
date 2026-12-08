@@ -36,6 +36,7 @@ Thank you for your interest in contributing to SubmitQueue! Whether you are repo
 - Ensure CI passes before requesting review.
 - Follow the existing code style and patterns described in the [Architecture Guide](AGENTS.md).
 - Fill out the PR template with a description, motivation, and test plan.
+- For web UI appearance or behavior changes, include the [required Before and After screenshots](AGENTS.md#web-ui-review-evidence) before requesting review.
 
 ## Code Review
 
