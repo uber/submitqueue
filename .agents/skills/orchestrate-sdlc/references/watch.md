@@ -11,16 +11,16 @@ The ledger is one JSON object shaped like the example below. The [PEW renderer](
 ```json
 {
   "parameters": {"display_timezone": "America/Los_Angeles", "agent_review_rounds": 5, "reviewer": "opus"},
-  "author_actions": ["decide whether to delete a retired worktree"],
+  "author_actions": [{"text": "choose the rollout window", "agent": "issue-1-implementer", "links": ["/repo/.sdlc/artifact/ISSUE-1-plan.md"]}],
   "agents": {
     "issue-1-implementer": {
-      "agent_id": "a1", "task": "fix ISSUE-1", "worktree": "/repo/.sdlc/worktree/issue-1-implementer", "branch": "topic/issue-1",
+      "agent_id": "a1", "task": "Fix request retries", "created_at": "2026-11-25T17:00:00Z", "worktree": "/repo/.sdlc/worktree/issue-1-implementer", "branch": "topic/issue-1",
       "role": "implementer", "reviews": null, "model": "opus-5.5", "issue": "ISSUE-1", "prs": [1234], "artifacts": {},
       "state": "idle", "archived": false, "next_step": "await CI", "last_action": "marked Ready",
       "last_update": "2026-11-25T19:00:00Z", "author_action": null, "author_action_at": null
     },
     "issue-1-reviewer": {
-      "agent_id": "a2", "task": "review ISSUE-1", "worktree": null, "branch": null,
+      "agent_id": "a2", "task": "Review request retries", "created_at": "2026-11-25T17:05:00Z", "worktree": null, "branch": null,
       "role": "reviewer", "reviews": "issue-1-implementer", "model": "sonnet-5.5", "issue": "ISSUE-1", "prs": [1234],
       "artifacts": {"review": {"path": "/repo/.sdlc/artifact/ISSUE-1-review.md", "at": "2026-11-25T18:00:00Z"}},
       "state": "idle", "archived": false, "next_step": "review substantive updates", "last_action": "round 2: satisfied",
@@ -46,7 +46,8 @@ The ledger is one JSON object shaped like the example below. The [PEW renderer](
 }
 ```
 
-- `agents` is keyed by agent name. `model` is the spawn-time resolution, replaced by the agent's self-report. `artifacts` maps a kind to an absolute local file, never a URL. `author_action` is the pending change-author action on that agent's work and `author_action_at` the UTC time it was set or last re-evaluated; top-level `author_actions` holds those tied to no agent's work.
+- Agent `task` is a very brief plain-language description displayed in italics. Record immutable UTC `created_at` when registering each task; never replace it with activity, approval, or publication time. User actions sort by task creation, separately from table activity. Legacy records without creation timestamps retain registration order before timestamped tasks; keep that source order when editing the ledger rather than fabricating historical times.
+- `agents` is keyed by agent name. `model` is the spawn-time resolution, replaced by the agent's self-report. `artifacts` maps a kind to an absolute local file, never a URL. `author_action` is the pending change-author action on that agent's work and `author_action_at` the UTC time it was set or last re-evaluated; top-level `author_actions` holds campaign decisions. Each campaign decision may remain a legacy non-empty string or be an object with `text`, optional immutable UTC `created_at`, optional registered `agent`, and optional `links` (absolute local paths or fragment-free HTTPS URLs). Referencing an agent inherits its task creation order unless the decision records its own task creation time. Local paths become percent-encoded file autolinks.
 - `prs` is keyed by PR number; `owner` is the owning implementer's name. Every `head` is a full 40-character lowercase SHA. `review_verdict` is the latest round's verdict, with `ref` linking its GitHub review, and `review_history` lists every reviewer pass oldest first, with the `reviewer` agent's name and `comments`, the number of inline and top-level comments it posted in that pass, not counting the review body. `owner_approval.ref` is the approval comment's URL with `comment_created_at` its creation time, or for `source` `prompt` the quoted instruction with `comment_created_at` null. `outreach` lists one receipt per review-outreach action (`enqueue` or `remove`).
 - `reply_ids` records agent-authored comment and reply IDs per PR and agent; those comments never count as the owner's.
 - `parameters.agent_review_rounds` defaults to 5. Register watcher/receiver identities and verification evidence under `watch.runtime`, tagged with the current run ID.

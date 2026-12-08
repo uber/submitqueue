@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import html
 import json
 import os
 from pathlib import Path
@@ -21,8 +22,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from worktree_control import sdlc_root
 
-ROLE_ICONS = {"investigator": "🔎", "implementer": "🔨", "reviewer": "🧐"}
 WORKING_ICON = "⚙️"
+DORMANT_ICON = "🦥"
 AUTHOR_ICON = "🙋"
 UNKNOWN = "unknown"
 CI_MARKERS = {"pass": "🟢", "pending": "🟡", "fail": "🔴"}
@@ -36,7 +37,7 @@ HEAD_RECORDS = {
 }
 DEFAULT_REVIEW_ROUNDS = 5
 OUTREACH_ACTIONS = {"enqueue", "remove"}
-HEADER = "| Agent / issue-work | PR / state / artifacts | Next step / last action |\n|---|---|---|"
+HEADER = "| State | Agent / work | PR / state / artifacts | Next step / last action |\n|---|---|---|---|"
 
 PRFetcher = Callable[[str], dict]
 
@@ -59,6 +60,12 @@ def cell_text(value) -> str:
     if value is None or value == "":
         return UNKNOWN
     return str(value).replace("\n", " ").replace("|", "\\|")
+
+
+def markdown_text(value) -> str:
+    """Keep ledger prose literal inside the formatting owned by the renderer."""
+    text = UNKNOWN if value is None or value == "" else str(value).replace("\n", " ").replace("\r", " ")
+    return re.sub(r"([\\`*_\[\]|])", r"\\\1", html.escape(text, quote=False))
 
 
 def watch_summary(watch: dict | None, now: datetime, zone: ZoneInfo) -> str:
@@ -197,10 +204,9 @@ def pr_footnotes(number: str, pr: dict | None, error: str | None) -> list[str]:
 
 
 def agent_label(name: str, agent: dict) -> str:
-    role = ROLE_ICONS.get(agent.get("role"), UNKNOWN)
-    model = cell_text(agent.get("model")) if agent.get("model") else "model?"
-    state = {"working": f" {WORKING_ICON}", "idle": ""}.get(agent.get("state"), " state?")
-    return f"{role} {cell_text(name)} ({model}){state}"
+    model = markdown_text(agent.get("model")) if agent.get("model") else "model?"
+    task = markdown_text(agent.get("task") or "Description not recorded")
+    return f"**{markdown_text(name)}** ({model}) — *{task}*"
 
 
 def agent_numbers(agent: dict) -> list[str]:
@@ -250,10 +256,52 @@ def render_agent_row(name: str, agent: dict, bound_reviewer: bool, prs: dict, re
     author = f"{AUTHOR_ICON} " if needs_author(name, agent, prs, records, cap) else ""
     stats = reviewer_stats(name, records) if agent.get("role") == "reviewer" else ""
     return [
-        f"{agent_label(name, agent)} {cell_text(agent.get('issue'))}",
+        {"working": WORKING_ICON, "idle": DORMANT_ICON}.get(agent.get("state"), "❔"),
+        agent_label(name, agent),
         "; ".join(items) or ("" if bound_reviewer else "—"),
         f"{author}{activity_text(agent, now, zone)}{stats}",
     ]
+
+
+def action_link(value: str) -> str:
+    return f"<{Path(value).as_uri()}>" if Path(value).is_absolute() else f"<{value}>"
+
+
+def pr_action_link(number: str, pr: dict | None, record: dict) -> str:
+    url = (pr or {}).get("url") or record.get("url")
+    return action_link(url) if url else (action_link(number) if number.startswith("https://") else f"#{number}")
+
+
+def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: int) -> list[str]:
+    """Order decisions by immutable task creation, never dashboard activity."""
+    agents = state.get("agents") or {}
+    registration = {name: index for index, name in enumerate(agents)}
+    earliest = datetime.min.replace(tzinfo=timezone.utc)
+    actions = []
+
+    def add(text: str, name: str | None, links: list[str], created_at: str | None = None):
+        created_at = created_at or agents.get(name, {}).get("created_at")
+        key = (parse_timestamp(created_at) if created_at else earliest, registration.get(name, len(agents)))
+        refs = list(dict.fromkeys(links))
+        rendered = text + (" · " + " ".join(refs) if refs else "")
+        actions.append((key, rendered))
+
+    # Iterate ledger registration order, not the table's last-activity order.
+    for name, entry in active.items():
+        if entry.get("author_action"):
+            links = [pr_action_link(n, prs[n][0], records.get(n) or {}) for n in agent_numbers(entry)]
+            add(markdown_text(entry["author_action"]) + author_action_reevaluation(entry, prs), name, links)
+        for n in agent_numbers(entry):
+            if (records.get(n) or {}).get("owner") != name:
+                continue
+            action = owner_gate(prs[n][0], records.get(n) or {}, cap)[1]
+            if action:
+                add(f"{pr_action_link(n, prs[n][0], records.get(n) or {})}: {action}", name, [])
+    for entry in state.get("author_actions") or []:
+        entry = {"text": entry} if isinstance(entry, str) else entry
+        add(markdown_text(entry["text"]), entry.get("agent"), [action_link(ref) for ref in entry.get("links") or []], entry.get("created_at"))
+    # Stable sort preserves listed-PR and decision order within one task.
+    return list(dict.fromkeys(text for _, text in sorted(actions, key=lambda item: item[0])))
 
 
 def require(condition, message: str) -> None:
@@ -327,6 +375,8 @@ def validate_agent(name: str, agent: dict) -> None:
     require(is_optional_text(agent.get("author_action")), f"agent {name}: author_action must be a string or null")
     validate_optional_timestamp(agent.get("author_action_at"), f"agent {name}: author_action_at")
     validate_optional_timestamp(agent.get("last_update"), f"agent {name}: last_update")
+    validate_optional_timestamp(agent.get("created_at"), f"agent {name}: created_at")
+    require(is_optional_text(agent.get("task")), f"agent {name}: task must be a string or null")
 
 
 def review_round_cap(state: dict) -> int:
@@ -346,7 +396,15 @@ def validate_ledger(state: dict) -> None:
         validate_pr_record(number, record)
     require(is_count(review_round_cap(state), 1), "parameters.agent_review_rounds must be a positive integer")
     actions = validate_list(state.get("author_actions"), "ledger author_actions")
-    require(all(isinstance(action, str) and action for action in actions), "ledger author_actions must be non-empty strings")
+    for action in actions:
+        if isinstance(action, str):
+            require(bool(action), "ledger author_actions must not contain empty strings")
+            continue
+        require(isinstance(action, dict) and isinstance(action.get("text"), str) and bool(action["text"]), "ledger author_actions need non-empty text")
+        validate_optional_timestamp(action.get("created_at"), "author_action.created_at")
+        require(action.get("agent") is None or (isinstance(action["agent"], str) and action["agent"] in (agents or {})), "author_action.agent must name a registered agent")
+        links = validate_list(action.get("links"), "author_action.links")
+        require(all(isinstance(link, str) and (Path(link).is_absolute() or re.fullmatch(r"https://[^\s<>#]+", link)) for link in links), "author_action.links must be absolute paths or fragment-free HTTPS URLs")
     for index, reply in enumerate(validate_list(state.get("reply_ids"), "ledger reply_ids")):
         valid = isinstance(reply, dict) and isinstance(reply.get("pr"), (int, str)) and isinstance(reply.get("by"), str) and isinstance(reply.get("ids"), list)
         require(valid and all(is_count(reply_id, 1) for reply_id in reply["ids"]), f"reply_ids[{index}] needs pr, ids (positive integers) and by")
@@ -394,7 +452,6 @@ def render_pew(state: dict, now: datetime, fetch_pr: PRFetcher) -> str:
                     prs[number] = (None, str(error))
 
     groups = agent_display_groups(active)
-    order = [member for lead, reviewers in groups for member in (lead, *reviewers)]
     records = {str(number): record for number, record in (state.get("prs") or {}).items()}
     cap = review_round_cap(state)
 
@@ -403,22 +460,17 @@ def render_pew(state: dict, now: datetime, fetch_pr: PRFetcher) -> str:
     rows = [render_agent_row(name, active[name], name in reviewers, prs, records, cap, now, zone) for lead, reviewers in groups for name in (lead, *reviewers)]
     lines += ["| " + " | ".join(row) + " |" for row in rows]
 
-    notes = [f"{AUTHOR_ICON} campaign: {cell_text(action)}" for action in state.get("author_actions") or []]
-    for name in order:
-        if active[name].get("author_action"):
-            reevaluate = author_action_reevaluation(active[name], prs)
-            notes.append(f"{AUTHOR_ICON} {cell_text(name)}: {cell_text(active[name]['author_action'])}{reevaluate}")
-    for number, (pr, _) in prs.items():
-        owner_action = owner_gate(pr, records.get(number) or {}, cap)[1]
-        if owner_action:
-            notes.append(f"{AUTHOR_ICON} #{number}: {owner_action}")
+    actions = user_action_items(state, active, prs, records, cap)
+    lines += ["", "## Waiting for you", ""]
+    lines += [f"{index}. {action}" for index, action in enumerate(actions, 1)] if actions else ["None."]
+    notes = []
     for number, (pr, error) in prs.items():
         notes += pr_footnotes(number, pr, error) + gate_footnotes(number, pr, records.get(number) or {})
     archived = len(agents) - len(active)
     if archived:
         notes.append(f"{archived} archived agent{'s' if archived != 1 else ''}")
     if notes:
-        lines += [""] + [f"- {note}" for note in notes]
+        lines += ["", "## Notes", ""] + [f"- {note}" for note in notes]
     return "\n".join(lines) + "\n"
 
 

@@ -25,6 +25,7 @@ def agent(**fields) -> dict:
         "role": "implementer",
         "model": "opus-5.5",
         "issue": "ISSUE-1",
+        "task": "Ship a change",
         "prs": [],
         "artifacts": {},
         "state": "idle",
@@ -94,10 +95,82 @@ def table_rows(output: str) -> list[list[str]]:
 
 
 def footnotes(output: str) -> list[str]:
-    return [line[2:] for line in output.splitlines() if line.startswith("- ")]
+    return [re.sub(r"^(?:- |[0-9]+\. )", "", line) for line in output.splitlines() if line.startswith("- ") or re.match(r"[0-9]+\. ", line)]
+
+
+def user_actions(output: str) -> list[str]:
+    section = output.split("## Waiting for you\n", 1)[1].split("## Notes", 1)[0]
+    return [re.sub(r"^[0-9]+\. ", "", line) for line in section.splitlines() if re.match(r"[0-9]+\. ", line)]
 
 
 class RenderPewTest(unittest.TestCase):
+    def test_status_and_brief_work_are_separate_from_identity(self):
+        agents = {
+            "inv-tango-02-implementer": agent(state="working", task="Fix stacked target detection", issue="INV-TANGO-02"),
+            "reviewer": agent(role="reviewer", task="Review target detection"),
+        }
+        output = render_pew(ledger(agents), NOW, fetcher({}))
+        rows = table_rows(output)
+        self.assertEqual(rows[0][:2], ["⚙️", "**inv-tango-02-implementer** (opus-5.5) — *Fix stacked target detection*"])
+        self.assertEqual(rows[1][:2], ["🦥", "**reviewer** (opus-5.5) — *Review target detection*"])
+        self.assertNotIn("INV-TANGO-02", output)
+        self.assertTrue(all(len(row) == 4 and row[0] in {"⚙️", "🦥"} for row in rows))
+
+    def test_created_tasks_order_actions_not_activity_or_pr_numbers(self):
+        agents = {
+            "new": agent(created_at="2026-11-25T18:00:00Z", last_update="2026-11-24T10:00:00Z", prs=["1"]),
+            "old": agent(created_at="2026-11-24T18:00:00Z", last_update="2026-11-25T20:00:00Z", prs=["999"]),
+        }
+        records = {n: {"owner": owner, "gate": "owner_review"} for n, owner in [("1", "new"), ("999", "old")]}
+        state = ledger(agents, prs=records, author_actions=[{
+            "text": "Choose a rollout",
+            "created_at": "2026-11-25T10:00:00Z",
+            "links": ["/tmp/plan #1.md"],
+        }])
+        original = copy.deepcopy(state)
+        output = render_pew(state, NOW, fetcher({"1": pull(draft=True), "999": pull(draft=True)}))
+        actions = user_actions(output)
+        self.assertIn("/pull/999>", actions[0])
+        self.assertEqual(actions[1], "Choose a rollout · <file:///tmp/plan%20%231.md>")
+        self.assertIn("/pull/1>", actions[2])
+        state["agents"]["new"]["last_update"] = "2026-11-25T20:49:00Z"
+        self.assertEqual(user_actions(render_pew(state, NOW, fetcher({"1": pull(draft=True), "999": pull(draft=True)}))), actions)
+        state["agents"]["new"]["last_update"] = original["agents"]["new"]["last_update"]
+        self.assertEqual(state, original, "rendering must never backfill or mutate the ledger")
+
+    def test_legacy_tasks_precede_new_tasks_and_linked_decisions_keep_task_order(self):
+        agents = {
+            "new": agent(created_at="2026-11-25T18:00:00Z", author_action="Newest question"),
+            "legacy-first": agent(last_update="2026-11-25T10:00:00Z", author_action="First question"),
+            "legacy-second": agent(last_update="2026-11-25T20:00:00Z", author_action="Second question"),
+        }
+        decision = {"text": "Choose policy", "agent": "legacy-first", "links": ["https://github.com/o/r/pull/8"]}
+        state = ledger(agents, author_actions=[decision, copy.deepcopy(decision)])
+        self.assertEqual(user_actions(render_pew(state, NOW, fetcher({}))), [
+            "First question",
+            "Choose policy · <https://github.com/o/r/pull/8>",
+            "Second question",
+            "Newest question",
+        ])
+
+    def test_other_human_review_is_a_note_not_an_operator_action(self):
+        output = render_pew(ledger({"a": agent(prs=["7"])}), NOW, fetcher({"7": pull(review="REVIEW_REQUIRED")}))
+        self.assertEqual(user_actions(output), [])
+        self.assertIn("## Waiting for you\n\nNone.", output)
+        self.assertIn("## Notes\n\n- #7: review required", output)
+
+    def test_names_descriptions_and_action_links_are_literal_markdown(self):
+        output = render_pew(ledger({
+            "a*[link]": agent(task="Review *markup* | <tag>\nnext", author_action="Choose [policy]"),
+        }, author_actions=[{"text": "Read the plan", "links": ["/tmp/my <plan>#1.md"]}]), NOW, fetcher({}))
+        self.assertIn(r"**a\*\[link\]** (opus-5.5) — *Review \*markup\* \| &lt;tag&gt; next*", output)
+        self.assertIn(r"Choose \[policy\]", output)
+        self.assertIn("<file:///tmp/my%20%3Cplan%3E%231.md>", output)
+        for invalid in ["relative.md", "http://example.com/x", "https://example.com/x#fragment", "https://example.com/a b"]:
+            with self.subTest(invalid):
+                with self.assertRaises(ValueError):
+                    render_pew(ledger({}, author_actions=[{"text": "Choose", "links": [invalid]}]), NOW, fetcher({}))
+
     def test_rows(self):
         cases = [
             {
@@ -109,7 +182,7 @@ class RenderPewTest(unittest.TestCase):
                 },
                 "pulls": {},
                 "check": lambda rows, notes: self.assertEqual(
-                    [row[0].split()[1] for row in rows], ["new", "old", "none"]
+                    [row[1].split()[0].strip("*") for row in rows], ["new", "old", "none"]
                 ),
             },
             {
@@ -119,7 +192,7 @@ class RenderPewTest(unittest.TestCase):
                 "check": lambda rows, notes: self.assertEqual(
                     rows[0],
                     [
-                        "🔨 a (opus-5.5) ⚙️ ISSUE-1",
+                        "⚙️", "**a** (opus-5.5) — *Ship a change*",
                         "<https://github.com/o/r/pull/7> 🟡 Draft · ⚪ skipped",
                         "await review · pushed 10:52",
                     ],
@@ -131,7 +204,7 @@ class RenderPewTest(unittest.TestCase):
                 "pulls": {"8": pull(state="MERGED", review="APPROVED", checks=(("license/cla", "pending"),))},
                 "check": lambda rows, notes: (
                     self.assertFalse(any("~" in cell for cell in rows[0])),
-                    self.assertEqual(rows[0][1], "<https://github.com/o/r/pull/8> 🟣 Merged"),
+                    self.assertEqual(rows[0][2], "<https://github.com/o/r/pull/8> 🟣 Merged"),
                     self.assertEqual(notes, []),
                 ),
             },
@@ -141,7 +214,7 @@ class RenderPewTest(unittest.TestCase):
                 "pulls": {"6": pull(state="CLOSED")},
                 "check": lambda rows, notes: (
                     self.assertFalse(any("~" in cell for cell in rows[0])),
-                    self.assertEqual(rows[0][1], "<https://github.com/o/r/pull/6> ⚫ Closed · 🟢 pass"),
+                    self.assertEqual(rows[0][2], "<https://github.com/o/r/pull/6> ⚫ Closed · 🟢 pass"),
                 ),
             },
             {
@@ -157,9 +230,9 @@ class RenderPewTest(unittest.TestCase):
                 },
                 "pulls": {},
                 "check": lambda rows, notes: (
-                    self.assertTrue(rows[0][0].startswith("🔎 inv ")),
+                    self.assertTrue(rows[0][1].startswith("**inv** ")),
                     self.assertEqual(
-                        rows[0][1],
+                        rows[0][2],
                         "<file:///tmp/campaign/X%20report.md>; <file:///tmp/campaign/X-spec.md>",
                     ),
                 ),
@@ -169,7 +242,7 @@ class RenderPewTest(unittest.TestCase):
                 "agents": {"a": agent(prs=["1", "2"])},
                 "pulls": {"1": pull(state="MERGED"), "2": pull(required=("pass", "pending"))},
                 "check": lambda rows, notes: (
-                    self.assertEqual(rows[0][1], "<https://github.com/o/r/pull/1> 🟣 Merged; <https://github.com/o/r/pull/2> 🟢 Ready · 🟡 pending"),
+                    self.assertEqual(rows[0][2], "<https://github.com/o/r/pull/1> 🟣 Merged; <https://github.com/o/r/pull/2> 🟢 Ready · 🟡 pending"),
                 ),
             },
             {
@@ -177,7 +250,7 @@ class RenderPewTest(unittest.TestCase):
                 "agents": {"live": agent(), "gone1": agent(role="reviewer", archived=True), "gone2": agent(archived=True)},
                 "pulls": {},
                 "check": lambda rows, notes: (
-                    self.assertEqual([row[0].split()[1] for row in rows], ["live"]),
+                    self.assertEqual([row[1].split()[0].strip("*") for row in rows], ["live"]),
                     self.assertEqual(notes, ["2 archived agents"]),
                 ),
             },
@@ -186,7 +259,7 @@ class RenderPewTest(unittest.TestCase):
                 "agents": {"a": agent(model=None, issue=None, next_step="", last_action=None, last_update=None, state=None, role=None)},
                 "pulls": {},
                 "check": lambda rows, notes: self.assertEqual(
-                    rows[0], ["unknown a (model?) state? unknown", "—", "unknown · unknown unknown"]
+                    rows[0], ["❔", "**a** (model?) — *Ship a change*", "—", "unknown · unknown unknown"]
                 ),
             },
             {
@@ -194,12 +267,12 @@ class RenderPewTest(unittest.TestCase):
                 "agents": {"a": agent(prs=["3", "4"], author_action="review the Draft")},
                 "pulls": {"3": pull(review="REVIEW_REQUIRED", checks=(("license/cla", "pending"), ("Lint", "skipping")))},
                 "check": lambda rows, notes: (
-                    self.assertTrue(rows[0][2].startswith("🙋 await review")),
-                    self.assertEqual(rows[0][1], "<https://github.com/o/r/pull/3> 🟢 Ready · 🟢 pass; #4 ⚪ Unknown · ⚪ unknown"),
+                    self.assertTrue(rows[0][3].startswith("🙋 await review")),
+                    self.assertEqual(rows[0][2], "<https://github.com/o/r/pull/3> 🟢 Ready · 🟢 pass; #4 ⚪ Unknown · ⚪ unknown"),
                     self.assertEqual(
                         notes,
                         [
-                            "🙋 a: review the Draft",
+                            "review the Draft · <https://github.com/o/r/pull/3> #4",
                             "#3: review required",
                             "#3: license/cla pending",
                             "#4: GitHub unavailable: not found",
@@ -213,7 +286,7 @@ class RenderPewTest(unittest.TestCase):
                 output = render_pew(ledger(case["agents"]), NOW, fetcher(case["pulls"]))
                 rows = table_rows(output)
                 for row in rows:
-                    self.assertEqual(len(row), 3)
+                    self.assertEqual(len(row), 4)
                     self.assertTrue(all(row), row)
                 case["check"](rows, footnotes(output))
 
@@ -227,9 +300,9 @@ class RenderPewTest(unittest.TestCase):
         rows = table_rows(output)
         self.assertEqual(len(rows), 3)
         for row in rows:
-            self.assertEqual(len(row), 3, row)
-            self.assertRegex(row[0], r"^(🔎|🔨|🧐) \S+ \(opus-5\.5\)( ⚙️)? ISSUE-1$")
-            self.assertRegex(row[2], r" · .+ \d\d:\d\d$")
+            self.assertEqual(len(row), 4, row)
+            self.assertRegex(row[1], r"^\*\*\S+\*\* \(opus-5\.5\) — \*Ship a change\*$")
+            self.assertRegex(row[3], r" · .+ \d\d:\d\d$")
         self.assertIn("fix \\| pipe newline", output)
 
     def test_bound_reviewers_follow_their_implementer(self):
@@ -238,33 +311,33 @@ class RenderPewTest(unittest.TestCase):
         verdict = lambda n: {"owner": "impl", "gate": "ready", "owner_approval": APPROVAL, "review_verdict": {**SATISFIED, "ref": f"{url(n)}#pullrequestreview-{n}"}}
         impl = lambda **f: agent(**{"prs": ["7"], "last_update": t(10), "next_step": "await CI", "last_action": "pushed", **f})
         rev = lambda **f: agent(**{"role": "reviewer", "reviews": "impl", "prs": ["7"], "last_update": t(9), "next_step": "next round", "last_action": "satisfied", **f})
-        impl_row = ["🔨 impl (opus-5.5) ISSUE-1", f"<{url(7)}> 🟢 Ready · 🟢 pass", "await CI · pushed 02:00"]
+        impl_row = ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"<{url(7)}> 🟢 Ready · 🟢 pass", "await CI · pushed 02:00"]
         cases = [
             (
                 "a bound reviewer row shows neither PR links nor PR state",
                 {"impl": impl(), "rev": rev()},
                 {"7": verdict("7")},
-                [impl_row, ["🧐 rev (opus-5.5) ISSUE-1", "", "next round · satisfied 01:00"]],
+                [impl_row, ["🦥", "**rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 01:00"]],
             ),
             (
                 "a bound reviewer row lists only its own artifacts",
                 {"impl": impl(), "rev": rev(state="working", artifacts={"review": {"path": "/a/ISSUE-1-review.md", "at": t(9)}})},
                 {"7": verdict("7")},
-                [impl_row, ["🧐 rev (opus-5.5) ⚙️ ISSUE-1", "<file:///a/ISSUE-1-review.md>", "next round · satisfied 01:00"]],
+                [impl_row, ["⚙️", "**rev** (opus-5.5) — *Ship a change*", "<file:///a/ISSUE-1-review.md>", "next round · satisfied 01:00"]],
             ),
             (
                 "several reviewers follow newest first",
                 {"impl": impl(), "old": rev(last_update=t(8)), "new": rev(last_update=t(9))},
                 {"7": verdict("7")},
-                [impl_row, ["🧐 new (opus-5.5) ISSUE-1", "", "next round · satisfied 01:00"], ["🧐 old (opus-5.5) ISSUE-1", "", "next round · satisfied 00:00"]],
+                [impl_row, ["🦥", "**new** (opus-5.5) — *Ship a change*", "", "next round · satisfied 01:00"], ["🦥", "**old** (opus-5.5) — *Ship a change*", "", "next round · satisfied 00:00"]],
             ),
             (
                 "author actions mark their own rows and an owner-gate wait marks the implementer",
                 {"impl": impl(), "rev": rev(author_action="pick a model", author_action_at=t(9))},
                 {"7": {"owner": "impl", "gate": "owner_review", "review_verdict": SATISFIED}},
                 [
-                    ["🔨 impl (opus-5.5) ISSUE-1", f"<{url(7)}> 🟢 Ready · 🟢 pass · 🙋 owner review", "🙋 await CI · pushed 02:00"],
-                    ["🧐 rev (opus-5.5) ISSUE-1", "", "🙋 next round · satisfied 01:00"],
+                    ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"<{url(7)}> 🟢 Ready · 🟢 pass · 🙋 owner review", "🙋 await CI · pushed 02:00"],
+                    ["🦥", "**rev** (opus-5.5) — *Ship a change*", "", "🙋 next round · satisfied 01:00"],
                 ],
             ),
             (
@@ -279,11 +352,11 @@ class RenderPewTest(unittest.TestCase):
                 },
                 {"7": verdict("7")},
                 [
-                    ["🔎 inv (opus-5.5) ISSUE-1", "—", "await review · pushed 06:00"],
-                    ["🧐 loose (opus-5.5) ISSUE-1", f"<{url(7)}> 🟢 Ready · 🟢 pass", "next round · satisfied 05:00"],
-                    ["🧐 orphan (opus-5.5) ISSUE-1", "—", "next round · satisfied 04:00"],
-                    ["🧐 of-inv (opus-5.5) ISSUE-1", "—", "next round · satisfied 03:00"],
-                    ["🧐 of-ghost (opus-5.5) ISSUE-1", "—", "next round · satisfied 02:00"],
+                    ["🦥", "**inv** (opus-5.5) — *Ship a change*", "—", "await review · pushed 06:00"],
+                    ["🦥", "**loose** (opus-5.5) — *Ship a change*", f"<{url(7)}> 🟢 Ready · 🟢 pass", "next round · satisfied 05:00"],
+                    ["🦥", "**orphan** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 04:00"],
+                    ["🦥", "**of-inv** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 03:00"],
+                    ["🦥", "**of-ghost** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 02:00"],
                 ],
             ),
             (
@@ -291,9 +364,9 @@ class RenderPewTest(unittest.TestCase):
                 {"impl": impl(last_update=t(8)), "rev": rev(last_update=t(12)), "other": agent(last_update=t(11))},
                 {"7": verdict("7")},
                 [
-                    ["🔨 impl (opus-5.5) ISSUE-1", f"<{url(7)}> 🟢 Ready · 🟢 pass", "await CI · pushed 00:00"],
-                    ["🧐 rev (opus-5.5) ISSUE-1", "", "next round · satisfied 04:00"],
-                    ["🔨 other (opus-5.5) ISSUE-1", "—", "await review · pushed 03:00"],
+                    ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"<{url(7)}> 🟢 Ready · 🟢 pass", "await CI · pushed 00:00"],
+                    ["🦥", "**rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 04:00"],
+                    ["🦥", "**other** (opus-5.5) — *Ship a change*", "—", "await review · pushed 03:00"],
                 ],
             ),
         ]
@@ -324,7 +397,7 @@ class RenderPewTest(unittest.TestCase):
             with self.subTest(name):
                 state = ledger({"a": entry})
                 state["prs"].update(records)
-                self.assertEqual(table_rows(render_pew(state, NOW, fetcher(pulls)))[0][1], cell)
+                self.assertEqual(table_rows(render_pew(state, NOW, fetcher(pulls)))[0][2], cell)
 
     def test_reviewer_stats(self):
         entry = lambda reviewer, comments, round_=1: {"round": round_, "head": HEAD, "verdict": "satisfied", "must_fix": 0, "reviewer": reviewer, "comments": comments}
@@ -340,8 +413,8 @@ class RenderPewTest(unittest.TestCase):
                 agents = {"impl": agent(prs=["1"], last_update="2026-11-25T19:00:00Z"), "rev": agent(role="reviewer", reviews="impl", prs=["1"])}
                 records = {n: {"owner": "impl", "gate": "ready", "owner_approval": APPROVAL, "review_history": history} for n, history in histories.items()}
                 rows = table_rows(render_pew(ledger(agents, prs=records), NOW, fetcher({"1": pull(), "2": pull()})))
-                self.assertEqual(rows[1][2], f"await review · pushed 10:52{suffix}")
-                self.assertNotIn("🧐", rows[0][2])
+                self.assertEqual(rows[1][3], f"await review · pushed 10:52{suffix}")
+                self.assertNotIn("🧐", rows[0][3])
 
     def test_links_are_bare_autolinks_without_fragments(self):
         url = "https://github.com/o/r/pull/7"
@@ -360,7 +433,7 @@ class RenderPewTest(unittest.TestCase):
                 state = ledger({"a": entry})
                 state["prs"].update(records)
                 output = render_pew(state, NOW, fetcher({"7": pull()}))
-                self.assertEqual(table_rows(output)[0][1], cell)
+                self.assertEqual(table_rows(output)[0][2], cell)
                 self.assertNotIn("](", output)
                 self.assertFalse(any("#" in link for link in re.findall(r"<([^<>]+)>", output)))
 
@@ -375,7 +448,7 @@ class RenderPewTest(unittest.TestCase):
         for name, pr, cell in cases:
             with self.subTest(name):
                 rows = table_rows(render_pew(ledger({"a": agent(prs=["1"])}), NOW, fetcher({"1": pr})))
-                self.assertEqual(rows[0][1], f"<https://github.com/o/r/pull/1> {cell}")
+                self.assertEqual(rows[0][2], f"<https://github.com/o/r/pull/1> {cell}")
 
     def test_author_action_is_flagged_when_a_pr_closes_after_it(self):
         since = " (PR merged or closed since: re-evaluate)"
@@ -402,16 +475,18 @@ class RenderPewTest(unittest.TestCase):
             with self.subTest(name):
                 state = ledger({"a": agent(prs=numbers, author_action="decide 26", author_action_at=action_at)})
                 output = render_pew(state, NOW, fetcher(pulls))
-                self.assertTrue(table_rows(output)[0][2].startswith("🙋 "))
-                self.assertIn(f"🙋 a: decide 26{suffix}", footnotes(output))
+                self.assertTrue(table_rows(output)[0][3].startswith("🙋 "))
+                refs = [f"<https://github.com/o/r/pull/{n}>" if n in pulls else f"#{n}" for n in numbers]
+                expected = f"decide 26{suffix}" + (" · " + " ".join(refs) if refs else "")
+                self.assertIn(expected, footnotes(output))
 
     def test_owner_review_gate(self):
         passed = {"head": HEAD, "result": "pass", "at": "2026-11-25T18:00:00Z"}
         cleared = {"local_validation": passed, "review_verdict": SATISFIED}
-        wait = "🙋 #7: waiting for your review at abcdef1; approve with a PR comment `owner-approved abcdef1` or in the prompt"
+        wait = "<https://github.com/o/r/pull/7>: waiting for your review at abcdef1; approve with a PR comment `owner-approved abcdef1` or in the prompt"
         unvalidated = "#7: no passing local validation recorded for abcdef1"
         unverified = "#7: no satisfied reviewer verdict recorded for abcdef1"
-        cap_note = "🙋 #7: agent review reached the round cap with the reviewer unsatisfied; decide how to proceed"
+        cap_note = "<https://github.com/o/r/pull/7>: agent review reached the round cap with the reviewer unsatisfied; decide how to proceed"
         draft = pull(draft=True, required=("skipping",))
         cases = [
             ("default cap", {"gate": "agent_review", "review_round": 2}, draft, None, "🟡 Draft · ⚪ skipped · 🧐 agent review 2/5", False, []),
@@ -433,7 +508,7 @@ class RenderPewTest(unittest.TestCase):
                 5,
                 "🟡 Draft · ⚪ skipped · 🙋 re-approval",
                 True,
-                ["🙋 #7: head moved to abcdef1 after your approval of 1111111; review again"],
+                ["<https://github.com/o/r/pull/7>: head moved to abcdef1 after your approval of 1111111; review again"],
             ),
             ("ready after approval", {"gate": "ready", "owner_approval": APPROVAL}, pull(required=("pending",)), 5, "🟢 Ready · 🟡 pending", False, []),
             ("gate ready on a Draft", {"gate": "ready", "owner_approval": APPROVAL}, draft, 5, "🟡 Draft · ⚪ skipped", False, ["#7: gate ready but GitHub shows Draft"]),
@@ -452,19 +527,19 @@ class RenderPewTest(unittest.TestCase):
                     state["parameters"]["agent_review_rounds"] = cap
                 output = render_pew(state, NOW, fetcher({"7": pr}))
                 rows = table_rows(output)
-                self.assertEqual([row[1] for row in rows], [f"<https://github.com/o/r/pull/7> {cell}", ""])
-                self.assertEqual(rows[0][2].startswith("🙋 "), owner_waits)
-                self.assertFalse(rows[1][2].startswith("🙋 "))
-                self.assertEqual([note for note in footnotes(output) if "#7" in note], notes)
+                self.assertEqual([row[2] for row in rows], [f"<https://github.com/o/r/pull/7> {cell}", ""])
+                self.assertEqual(rows[0][3].startswith("🙋 "), owner_waits)
+                self.assertFalse(rows[1][3].startswith("🙋 "))
+                self.assertEqual([note for note in footnotes(output) if "#7" in note or "/pull/7>" in note], notes)
 
     def test_documented_ledger_example_validates_and_renders(self):
         state = documented_ledger()
         head = state["prs"]["1234"]["head"]
         output = render_pew(state, NOW, fetcher({"1234": {**pull(), "headRefOid": head}}))
         rows = table_rows(output)
-        self.assertEqual([row[0].split()[1] for row in rows], ["issue-1-implementer", "issue-1-reviewer"])
-        self.assertEqual([rows[0][1], rows[1][1]], ["<https://github.com/o/r/pull/1234> 🟢 Ready · 🟢 pass", "<file:///repo/.sdlc/artifact/ISSUE-1-review.md>"])
-        self.assertTrue(rows[1][2].endswith(" · 🧐 2 passes, 3 comments"))
+        self.assertEqual([row[1].split()[0].strip("*") for row in rows], ["issue-1-implementer", "issue-1-reviewer"])
+        self.assertEqual([rows[0][2], rows[1][2]], ["<https://github.com/o/r/pull/1234> 🟢 Ready · 🟢 pass", "<file:///repo/.sdlc/artifact/ISSUE-1-review.md>"])
+        self.assertTrue(rows[1][3].endswith(" · 🧐 2 passes, 3 comments"))
         self.assertNotIn("pullrequestreview", output)
         self.assertNotIn("#1234: Ready without a recorded owner approval", footnotes(output))
 
@@ -505,6 +580,8 @@ class RenderPewTest(unittest.TestCase):
             ("agent author_action", at((*reviewer, "author_action")), [None], [5]),
             ("agent author_action_at", at((*reviewer, "author_action_at")), [None], ["yesterday", 5]),
             ("agent last_update", at((*reviewer, "last_update")), [None], ["yesterday"]),
+            ("agent created_at", at((*reviewer, "created_at")), [None, "2026-11-25T17:00:00Z"], ["yesterday", 5]),
+            ("agent task", at((*reviewer, "task")), [None, "Review retries"], [5]),
             ("author_actions", at(("author_actions",)), [None, []], ["decide", [""], {}]),
             ("reply_ids", at(("reply_ids",)), [None, []], [{"pr": 1}, [{"pr": 1, "ids": ["101"], "by": "a"}], [{"pr": 1, "ids": [101]}]]),
             ("parameters.agent_review_rounds", at(("parameters", "agent_review_rounds")), [None, 1], [0, True, "5"]),
@@ -530,18 +607,18 @@ class RenderPewTest(unittest.TestCase):
             "mid": agent(last_update=same),
         }
         rows = table_rows(render_pew(ledger(agents), NOW, fetcher({})))
-        self.assertEqual([row[0].split()[1] for row in rows], ["alpha", "alpha-rev", "mid", "zeta"])
+        self.assertEqual([row[1].split()[0].strip("*") for row in rows], ["alpha", "alpha-rev", "mid", "zeta"])
 
     def test_footnote_text_is_escaped(self):
         state = ledger({"a|b": agent(author_action="x|y\nz")}, author_actions=["a|b\nc"])
-        self.assertEqual(footnotes(render_pew(state, NOW, fetcher({}))), ["🙋 campaign: a\\|b c", "🙋 a\\|b: x\\|y z"])
+        self.assertEqual(footnotes(render_pew(state, NOW, fetcher({}))), ["x\\|y z", "a\\|b c"])
 
     def test_campaign_author_actions_are_footnotes(self):
         state = ledger({"a": agent(author_action="review the Draft")}, author_actions=["delete retired worktrees", "pick a merge window"])
         output = render_pew(state, NOW, fetcher({}))
         self.assertEqual(
             footnotes(output),
-            ["🙋 campaign: delete retired worktrees", "🙋 campaign: pick a merge window", "🙋 a: review the Draft"],
+            ["review the Draft", "delete retired worktrees", "pick a merge window"],
         )
 
     def test_header_timezone_and_watch(self):
@@ -563,7 +640,7 @@ class RenderPewTest(unittest.TestCase):
             "yesterday": agent(last_update="2026-11-25T07:59:00Z"),
         }
         rows = table_rows(render_pew(ledger(agents), NOW, fetcher({})))
-        self.assertEqual([row[2].rsplit(" ", 2)[-2:] for row in rows], [["pushed", "00:05"], ["11-24", "23:59"]])
+        self.assertEqual([row[3].rsplit(" ", 2)[-2:] for row in rows], [["pushed", "00:05"], ["11-24", "23:59"]])
 
     def test_invalid_ledger_fails(self):
         cases = [
@@ -709,7 +786,7 @@ class RenderPewTest(unittest.TestCase):
             with mock.patch.dict("os.environ", {"BUILD_WORKING_DIRECTORY": str(repo / "sub")}), mock.patch("sys.stdout", stdout):
                 code = main(["--now", "2026-11-25T20:50:00Z"], lambda cwd: fetcher({}))
             self.assertEqual(code, 0)
-            self.assertEqual([row[0] for row in table_rows(stdout.getvalue())], ["🔨 a (opus-5.5) ISSUE-1"])
+            self.assertEqual([row[1] for row in table_rows(stdout.getvalue())], ["**a** (opus-5.5) — *Ship a change*"])
 
 
 if __name__ == "__main__":
