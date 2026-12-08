@@ -97,8 +97,8 @@ export interface ObservedBuildAttemptModel {
   attempt: string | null;
   /** Earliest retained observation time, Unix epoch milliseconds. */
   observedAtMs: number;
-  /** Whether success was explicitly recorded for this attempt. */
-  passed: boolean;
+  /** Recorded terminal outcome, null when absent, or conflicting when retained outcomes disagree. */
+  outcome: "passed" | "failed" | "cancelled" | "conflicting" | null;
   /** Absolute HTTP(S) build link without embedded credentials, or null. */
   buildURL: string | null;
 }

@@ -45,8 +45,8 @@ describe("observed build attempts", () => {
       occurrence("building", { ...metadata, batch_id: "other-batch" }, 7),
     ]);
     expect(attempts).toHaveLength(3);
-    expect(attempts[0]).toMatchObject({ buildID: "build", observedAtMs: 3, passed: true, buildURL: "https://ci.example/build" });
-    expect(attempts.slice(1).map(item => item.passed)).toEqual([false, false]);
+    expect(attempts[0]).toMatchObject({ buildID: "build", observedAtMs: 3, outcome: "passed", buildURL: "https://ci.example/build" });
+    expect(attempts.slice(1).map(item => item.outcome)).toEqual([null, null]);
   });
 
   it("does not convert request failures or unrelated events into attempt outcomes", () => {
@@ -55,19 +55,47 @@ describe("observed build attempts", () => {
       { ...occurrence("", { build_id: "build" }), type: "status", status: "error", event: null },
       occurrence("waiting", { path_id: "path" }),
       occurrence("invalidated", { path_id: "path" }),
-      occurrence("build_failed", { build_id: "future-outcome" }),
-    ])).toMatchObject([{ buildID: "build", passed: false }]);
+      occurrence("future_build_outcome", { build_id: "future-outcome" }),
+    ])).toMatchObject([{ buildID: "build", outcome: null }]);
   });
 
-  it("retains success when events arrive out of order and does not mutate its inputs", () => {
+  it.each([
+    ["built", "passed"], ["build_failed", "failed"], ["build_cancelled", "cancelled"],
+  ])("retains the %s outcome when events arrive out of order without mutating its inputs", (event, outcome) => {
     const events = [
-      occurrence("built", { build_id: "build" }, 5),
+      occurrence(event, { build_id: "build" }, 5),
       occurrence("building", { build_id: "build" }, 2),
-      occurrence("building", { build_id: "build" }, 2),
+      occurrence(event, { build_id: "build" }, 5),
     ];
     const original = structuredClone(events);
-    expect(observedBuildAttempts(events)).toMatchObject([{ passed: true, observedAtMs: 2 }]);
+    expect(observedBuildAttempts(events)).toMatchObject([{ outcome, observedAtMs: 2 }]);
     expect(events).toEqual(original);
+  });
+
+  it("keeps outcomes separate for multiple attempts of the same path and accepts terminal-only observations", () => {
+    const metadata = { batch_id: "batch", path_id: "path" };
+    expect(observedBuildAttempts([
+      occurrence("built", { ...metadata, attempt: "1", build_id: "passed-build" }, 1),
+      occurrence("build_failed", { ...metadata, attempt: "2", build_id: "failed-build", build_url: "https://ci.example/failed" }, 2),
+      occurrence("build_cancelled", { ...metadata, attempt: "3", build_id: "cancelled-build" }, 3),
+      occurrence("building", { ...metadata, attempt: "4", build_id: "old-build" }, 4),
+    ])).toMatchObject([
+      { buildID: "passed-build", outcome: "passed" },
+      { buildID: "failed-build", outcome: "failed", buildURL: "https://ci.example/failed" },
+      { buildID: "cancelled-build", outcome: "cancelled", buildURL: null },
+      { buildID: "old-build", outcome: null },
+    ]);
+  });
+
+  it.each([
+    ["built", "build_failed"], ["build_failed", "built"], ["build_cancelled", "build_failed"],
+  ])("does not choose an outcome when %s and %s disagree", (first, second) => {
+    expect(observedBuildAttempts([
+      occurrence(first, { build_id: "build" }, 3),
+      occurrence(second, { build_id: "build" }, 2),
+      occurrence("building", { build_id: "build" }, 1),
+      occurrence(first, { build_id: "build" }, 3),
+    ])).toMatchObject([{ outcome: "conflicting" }]);
   });
 
   it("uses a complete path/attempt identity without a build ID, but never joins unidentified events", () => {
@@ -77,7 +105,7 @@ describe("observed build attempts", () => {
       occurrence("building", { path_id: "path" }),
       occurrence("built", { path_id: "path" }),
     ];
-    expect(observedBuildAttempts(events).map(item => item.passed)).toEqual([true, false, true]);
+    expect(observedBuildAttempts(events).map(item => item.outcome)).toEqual(["passed", null, "passed"]);
   });
 
   it.each(["javascript:alert(1)", "data:text/html,unsafe", "//ci.example/1", "/build/1", "https://user:secret@ci.example/1", "not a URL", ""])("rejects an unsafe or missing CI URL: %s", build_url => {

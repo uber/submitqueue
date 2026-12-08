@@ -311,6 +311,32 @@ describe("request components", () => {
     expect(screen.queryByText("Running", { exact: true })).toBeNull();
   });
 
+  it.each(["landed", "error"])("keeps recorded build outcomes independent of the request's %s status", status => {
+    const event = (name: string, buildID: string, attempt: string, buildURL?: string) => ({
+      type: "event" as const, status: null, event: name, timestampMs: 1, lastError: null,
+      metadata: { batch_id: "batch", path_id: "path", build_id: buildID, attempt, ...(buildURL ? { build_url: buildURL } : {}) },
+    });
+    render(<RequestDetail model={{
+      request: { ...request, status },
+      history: [
+        event("built", "passed", "1", "https://ci.example/passed"),
+        event("build_failed", "failed", "2", "https://ci.example/failed"),
+        event("build_cancelled", "cancelled", "3"),
+        event("building", "old", "4", "javascript:alert(1)"),
+      ],
+      historyError: null,
+    }} />);
+    const attempts = screen.getByRole("list", { name: "Build attempts" });
+    expect(within(attempts).getAllByRole("listitem")).toHaveLength(4);
+    for (const label of ["Passed", "Failed", "Cancelled", "Outcome not recorded"]) {
+      expect(within(attempts).getByText(new RegExp(`· ${label}$`, "u"))).toBeTruthy();
+    }
+    expect(within(attempts).getByRole("link", { name: "Open build failed (new tab)" }).getAttribute("href")).toBe("https://ci.example/failed");
+    expect(within(attempts).getAllByRole("link")).toHaveLength(2);
+    expect(screen.getByText(status === "landed" ? "Landed" : "Error", { exact: true })).toBeTruthy();
+    expect(screen.queryByText("The request was cancelled.")).toBeNull();
+  });
+
   it.each(["cancelling", "cancelled", "landed"])("keeps cancellation intent and its %s outcome separate", status => {
     render(<RequestDetail model={{
       request: { ...request, status },

@@ -39,13 +39,17 @@ function safeBuildURL(value: string | undefined): string | null {
 export function observedBuildAttempts(history: readonly HistoryEventModel[]): ObservedBuildAttemptModel[] {
   const attempts = new Map<string, ObservedBuildAttemptModel>();
   for (const [index, item] of history.entries()) {
-    if (item.type !== "event" || (item.event !== "building" && item.event !== "built")) {
+    if (item.type !== "event" || (item.event !== "building" && item.event !== "built" &&
+      item.event !== "build_failed" && item.event !== "build_cancelled")) {
       continue;
     }
     const { batch_id: batchID, build_id: buildID, path_id: pathID, attempt } = item.metadata;
     const key = buildID ? JSON.stringify([batchID ?? "", "build", buildID]) :
       pathID && attempt ? JSON.stringify([batchID ?? "", "path", pathID, attempt]) : `unidentified-${index}`;
     const previous = attempts.get(key);
+    const previousOutcome = previous?.outcome ?? null;
+    const recordedOutcome = item.event === "built" ? "passed" :
+      item.event === "build_failed" ? "failed" : item.event === "build_cancelled" ? "cancelled" : null;
     attempts.set(key, {
       key,
       batchID: batchID || previous?.batchID || null,
@@ -53,7 +57,7 @@ export function observedBuildAttempts(history: readonly HistoryEventModel[]): Ob
       buildID: buildID || previous?.buildID || null,
       attempt: attempt || previous?.attempt || null,
       observedAtMs: Math.min(item.timestampMs, previous?.observedAtMs ?? item.timestampMs),
-      passed: previous?.passed === true || item.event === "built",
+      outcome: previousOutcome && recordedOutcome && previousOutcome !== recordedOutcome ? "conflicting" : previousOutcome ?? recordedOutcome,
       buildURL: previous?.buildURL ?? safeBuildURL(item.metadata.build_url),
     });
   }
