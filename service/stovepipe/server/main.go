@@ -61,6 +61,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/process"
 	"github.com/uber/submitqueue/stovepipe/controller/projectanalysis"
+	"github.com/uber/submitqueue/stovepipe/controller/projecttrack"
 	"github.com/uber/submitqueue/stovepipe/controller/queuehealthmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/record"
 	"github.com/uber/submitqueue/stovepipe/controller/schedulingmetrics"
@@ -580,6 +581,12 @@ func registerPrimaryControllers(
 	}
 	count++
 
+	projectTrackController := projecttrack.NewController(logger, scope, store, stovepipemq.TopicKeyProjectTrack, "stovepipe-projecttrack")
+	if err := c.Register(projectTrackController); err != nil {
+		return count, fmt.Errorf("failed to register projecttrack controller: %w", err)
+	}
+	count++
+
 	recordController := record.NewController(logger, scope, store, materializer, sourceControl, registry, stovepipemq.TopicKeyRecord, "stovepipe-record")
 	if err := c.Register(recordController); err != nil {
 		return count, fmt.Errorf("failed to register record controller: %w", err)
@@ -652,6 +659,12 @@ func registerDLQControllers(
 	projectDLQController := projectanalysis.NewDLQController(logger, scope, store, materializer, dlq.TopicKey(stovepipemq.TopicKeyProjectAnalysis), "stovepipe-projectanalysis-dlq")
 	if err := c.Register(projectDLQController); err != nil {
 		return count, fmt.Errorf("failed to register projectanalysis dlq controller: %w", err)
+	}
+	count++
+
+	projectTrackDLQController := projecttrack.NewDLQController(logger, scope, store, dlq.TopicKey(stovepipemq.TopicKeyProjectTrack), "stovepipe-projecttrack-dlq")
+	if err := c.Register(projectTrackDLQController); err != nil {
+		return count, fmt.Errorf("failed to register projecttrack dlq controller: %w", err)
 	}
 	count++
 
@@ -737,6 +750,18 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 			Subscription: extqueue.ExtendedSubscriptionConfig(subscriberName, "stovepipe-projectanalysis")},
 		{Key: dlq.TopicKey(stovepipemq.TopicKeyProjectAnalysis), Name: "projectanalysis_dlq", Queue: q,
 			Subscription: extqueue.DLQSubscriptionConfig(subscriberName, "stovepipe-projectanalysis-dlq")},
+		{
+			Key:          stovepipemq.TopicKeyProjectTrack,
+			Name:         "projecttrack",
+			Queue:        q,
+			Subscription: extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-projecttrack"),
+		},
+		{
+			Key:          dlq.TopicKey(stovepipemq.TopicKeyProjectTrack),
+			Name:         "projecttrack_dlq",
+			Queue:        q,
+			Subscription: extqueue.DLQSubscriptionConfig(subscriberName, "stovepipe-projecttrack-dlq"),
+		},
 		{
 			Key:   stovepipemq.TopicKeyRecord,
 			Name:  "record",

@@ -38,6 +38,7 @@ go_library(
         "//stovepipe/controller/periodicmetrics:go_default_library",
         "//stovepipe/controller/process:go_default_library",
         "//stovepipe/controller/projectanalysis:go_default_library",
+        "//stovepipe/controller/projecttrack:go_default_library",
         "//stovepipe/controller/queuehealthmetrics:go_default_library",
         "//stovepipe/controller/record:go_default_library",
         "//stovepipe/controller/schedulingmetrics:go_default_library",
