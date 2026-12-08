@@ -718,6 +718,20 @@ func TestLogWins(t *testing.T) {
 			},
 		},
 		{
+			name:    "a failed build event does not fail the request",
+			current: entity.RequestSummary{Status: entity.RequestStatusSpeculating, StatusTimestampMs: 100},
+			incoming: entity.RequestLog{
+				Type: entity.RequestLogTypeEvent, Event: entity.RequestEventBuildFailed, TimestampMs: 200,
+			},
+		},
+		{
+			name:    "a cancelled build event does not override a landed request",
+			current: entity.RequestSummary{Status: entity.RequestStatusLanded, RequestVersion: 2, StatusTimestampMs: 100},
+			incoming: entity.RequestLog{
+				Type: entity.RequestLogTypeEvent, Event: entity.RequestEventBuildCancelled, TimestampMs: 200,
+			},
+		},
+		{
 			// The position after the events still moves normally, so the
 			// exclusion is of the events themselves, not of that whole window.
 			name:    "the position after the build still wins",

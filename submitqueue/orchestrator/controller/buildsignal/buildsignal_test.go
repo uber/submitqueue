@@ -16,20 +16,27 @@ package buildsignal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
+	platformbuildkite "github.com/uber/submitqueue/platform/buildkite"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
+	phttp "github.com/uber/submitqueue/platform/http"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
+	"github.com/uber/submitqueue/submitqueue/extension/buildrunner"
+	buildkitebuildrunner "github.com/uber/submitqueue/submitqueue/extension/buildrunner/buildkite"
 	buildrunnermock "github.com/uber/submitqueue/submitqueue/extension/buildrunner/mock"
 	storage "github.com/uber/submitqueue/submitqueue/extension/storage"
 	storagemock "github.com/uber/submitqueue/submitqueue/extension/storage/mock"
@@ -62,6 +69,8 @@ type testHarness struct {
 	// logs holds the request-log entries this poll reported to the members of
 	// the batch the build verifies.
 	logs []entity.RequestLog
+	// logMessageIDs name logical occurrences across failed writes and replay.
+	logMessageIDs []string
 }
 
 // testRequestID is the one member of the batch under test, so the request-log
@@ -89,6 +98,7 @@ func newTestHarness(t *testing.T, ctrl *gomock.Controller, batchState entity.Bat
 			entry, err := sqmq.UnmarshalRequestLog(msg.Payload)
 			require.NoError(t, err)
 			h.logs = append(h.logs, entry)
+			h.logMessageIDs = append(h.logMessageIDs, msg.ID)
 			return nil
 		},
 	).AnyTimes()
@@ -675,14 +685,14 @@ func TestProcess_ReportsBuildProgressToMembers(t *testing.T) {
 			wantEvents: []entity.RequestEvent{entity.RequestEventBuilding, entity.RequestEventBuilt},
 		},
 		{
-			name:       "failure reports no completion",
+			name:       "failure is an attempt outcome",
 			status:     entity.BuildStatusFailed,
-			wantEvents: []entity.RequestEvent{entity.RequestEventBuilding},
+			wantEvents: []entity.RequestEvent{entity.RequestEventBuilding, entity.RequestEventBuildFailed},
 		},
 		{
-			name:       "cancellation reports no completion",
+			name:       "cancellation is an attempt outcome",
 			status:     entity.BuildStatusCancelled,
-			wantEvents: []entity.RequestEvent{entity.RequestEventBuilding},
+			wantEvents: []entity.RequestEvent{entity.RequestEventBuilding, entity.RequestEventBuildCancelled},
 		},
 	}
 
@@ -713,14 +723,137 @@ func TestProcess_ReportsBuildProgressToMembers(t *testing.T) {
 				// nothing here it could sit on.
 				assert.Equal(t, entity.RequestStatusUnknown, h.logs[i].Status)
 				assert.Equal(t, testRequestID, h.logs[i].RequestID)
+				assert.Equal(t, testBatchID, h.logs[i].Metadata["batch_id"])
 				assert.Equal(t, testBuildID, h.logs[i].Metadata["build_id"])
 				assert.Equal(t, testPathID, h.logs[i].Metadata["path_id"])
+				assert.Equal(t, "2", h.logs[i].Metadata["attempt"])
 				assert.Equal(t, "https://ci.example.com/builds/7", h.logs[i].Metadata["build_url"])
 				// Zero version: an event is not a transition of the request's
 				// own state machine, and carrying a version would let the
 				// materializer mistake it for one.
 				assert.Zero(t, h.logs[i].RequestVersion)
 			}
+		})
+	}
+}
+
+func TestProcess_BuildkiteCancellationRemainsInFlightUntilConfirmed(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	h := newTestHarness(t, ctrl, entity.BatchStateSpeculating)
+	states := make(chan string, 4)
+	for _, state := range []string{"running", "canceling", "canceled", "canceled"} {
+		states <- state
+	}
+	close(states)
+	const buildURL = "https://buildkite.com/test-org/test-pipeline/builds/7"
+	var cancellationRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.Method == http.MethodGet && req.URL.Path == "/builds/7":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(platformbuildkite.BuildResponse{Number: 7, State: <-states, WebURL: buildURL})
+		case req.Method == http.MethodPut && req.URL.Path == "/builds/7/cancel":
+			cancellationRequests.Add(1)
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := phttp.NewClient(server.URL)
+	require.NoError(t, err)
+	runner := buildkitebuildrunner.NewBuildRunner(buildkitebuildrunner.Params{
+		Config: buildrunner.Config{QueueName: "test-queue"},
+		Client: platformbuildkite.NewClient(client),
+		Logger: zaptest.NewLogger(t).Sugar(),
+	})
+	runners := buildrunnermock.NewMockFactory(ctrl)
+	runners.EXPECT().For(buildrunner.Config{QueueName: "test-queue"}).Return(runner, nil).Times(4)
+	h.controller.buildRunners = runners
+	stored := testBuild(entity.BuildStatusAccepted)
+	stored.ID = platformbuildkite.EncodeBuildNumber(7)
+	h.builds.EXPECT().Get(gomock.Any(), stored.ID).DoAndReturn(func(context.Context, string) (entity.Build, error) {
+		return stored, nil
+	}).Times(4)
+	h.builds.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, build entity.Build) error {
+		stored = build
+		return nil
+	}).Times(2)
+	h.pathSets.EXPECT().Get(gomock.Any(), testBatchID).Return(entity.SpeculationPathSet{
+		Head: testBatchID,
+		Paths: []entity.SpeculationPathEntry{
+			{ID: testPathID, Status: entity.SpeculationPathStatusBuilding, Attempt: testAttempt + 1},
+		},
+	}, nil).Times(2)
+	h.speculatePub.EXPECT().Publish(gomock.Any(), "speculate", gomock.Any()).Return(nil).Times(4)
+	payload, err := sqmq.MarshalID(sqmq.TopicKeyBuildSignal, stored.ID, "test-queue")
+	require.NoError(t, err)
+	message := entityqueue.NewMessage(stored.ID, payload, stored.ID, nil)
+	message.Tenant = "test-queue"
+	delivery := consumermock.NewMockDelivery(ctrl)
+	delivery.EXPECT().Message().Return(message).AnyTimes()
+	delivery.EXPECT().Attempt().Return(1).AnyTimes()
+	delivery.EXPECT().Hold(PollDelayRunningMs).Times(2)
+
+	for _, checkpoint := range []struct {
+		status            entity.BuildStatus
+		cancelledOutcomes int
+	}{
+		{entity.BuildStatusRunning, 0},
+		{entity.BuildStatusRunning, 0},
+		{entity.BuildStatusCancelled, 1},
+		{entity.BuildStatusCancelled, 1},
+	} {
+		require.NoError(t, h.controller.Process(context.Background(), delivery))
+		assert.Equal(t, checkpoint.status, stored.Status)
+		var outcomes []entity.RequestLog
+		for _, log := range h.logs {
+			if log.Event == entity.RequestEventBuildCancelled {
+				outcomes = append(outcomes, log)
+			}
+		}
+		assert.Len(t, outcomes, checkpoint.cancelledOutcomes)
+	}
+	assert.Equal(t, int32(2), cancellationRequests.Load())
+	require.Len(t, h.logs, 3)
+	assert.Equal(t, h.logMessageIDs[0], h.logMessageIDs[1])
+	assert.Equal(t, entity.RequestEventBuildCancelled, h.logs[2].Event)
+	assert.Equal(t, map[string]string{
+		"batch_id": testBatchID, "build_id": stored.ID, "path_id": testPathID, "attempt": "2", "build_url": buildURL,
+	}, h.logs[2].Metadata)
+	assert.Empty(t, h.logs[2].Status)
+	assert.Zero(t, h.logs[2].RequestVersion)
+}
+
+func TestProcess_TerminalReportRetriesReuseOccurrences(t *testing.T) {
+	for _, status := range []entity.BuildStatus{entity.BuildStatusFailed, entity.BuildStatusCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			h := newTestHarness(t, ctrl, entity.BatchStateCancelled)
+			gomock.InOrder(
+				h.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(testBuild(entity.BuildStatusRunning), nil),
+				h.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(testBuild(entity.BuildStatusRunning), nil),
+				h.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(testBuild(status), nil),
+			)
+			h.br.EXPECT().Status(gomock.Any(), gomock.Any()).Return(status, nil, nil).Times(3)
+			writeErr := errors.New("status write failed")
+			gomock.InOrder(
+				h.builds.EXPECT().Update(gomock.Any(), testBuild(status)).DoAndReturn(func(context.Context, entity.Build) error {
+					assert.Len(t, h.logs, 2)
+					return writeErr
+				}),
+				h.builds.EXPECT().Update(gomock.Any(), testBuild(status)).Return(nil),
+			)
+			h.speculatePub.EXPECT().Publish(gomock.Any(), "speculate", gomock.Any()).Return(nil).Times(2)
+
+			require.ErrorIs(t, h.controller.Process(context.Background(), delivery(t, ctrl)), writeErr)
+			assert.NotContains(t, h.logs[1].Metadata, "build_url")
+			require.NoError(t, h.controller.Process(context.Background(), delivery(t, ctrl)))
+			require.Len(t, h.logMessageIDs, 4)
+			assert.Equal(t, h.logMessageIDs[:2], h.logMessageIDs[2:])
+			assert.NotEqual(t, h.logMessageIDs[0], h.logMessageIDs[1])
+			require.NoError(t, h.controller.Process(context.Background(), delivery(t, ctrl)))
+			assert.Len(t, h.logMessageIDs, 4)
 		})
 	}
 }
@@ -749,31 +882,27 @@ func TestProcess_UnchangedStatusReportsNothing(t *testing.T) {
 // be lost for good if it failed — the replay would read the updated record and
 // take neither branch.
 func TestProcess_ReportsBeforeRecordingStatus(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	h := newTestHarness(t, ctrl, entity.BatchStateSpeculating)
+	for _, status := range []entity.BuildStatus{entity.BuildStatusSucceeded, entity.BuildStatusFailed, entity.BuildStatusCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			h := newTestHarness(t, ctrl, entity.BatchStateSpeculating)
+			h.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(testBuild(entity.BuildStatusAccepted), nil)
+			h.br.EXPECT().Status(gomock.Any(), gomock.Any()).Return(status, nil, nil)
+			pub := queuemock.NewMockPublisher(ctrl)
+			publishErr := errors.New("outcome enqueue failed")
+			gomock.InOrder(
+				pub.EXPECT().Publish(gomock.Any(), "log", gomock.Any()).Return(nil),
+				pub.EXPECT().Publish(gomock.Any(), "log", gomock.Any()).Return(publishErr),
+			)
+			q := queuemock.NewMockQueue(ctrl)
+			q.EXPECT().Publisher().Return(pub).AnyTimes()
+			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
+				{Key: topickey.TopicKeyLog, Name: "log", Queue: q},
+			})
+			require.NoError(t, err)
+			h.controller.registry = registry
 
-	h.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(testBuild(entity.BuildStatusAccepted), nil)
-	h.br.EXPECT().Status(gomock.Any(), gomock.Any()).Return(entity.BuildStatusSucceeded, nil, nil)
-
-	// No Update and no speculate publish expectation: gomock fails the test if
-	// the run gets past the failed report.
-	h.controller.registry = failingLogRegistry(t, ctrl)
-
-	require.Error(t, h.controller.Process(context.Background(), delivery(t, ctrl)))
-}
-
-// failingLogRegistry answers every topic with a publisher that refuses.
-func failingLogRegistry(t *testing.T, ctrl *gomock.Controller) consumer.TopicRegistry {
-	t.Helper()
-	pub := queuemock.NewMockPublisher(ctrl)
-	pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).
-		Return(fmt.Errorf("enqueue failed")).AnyTimes()
-	q := queuemock.NewMockQueue(ctrl)
-	q.EXPECT().Publisher().Return(pub).AnyTimes()
-	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
-		{Key: topickey.TopicKeyLog, Name: "log", Queue: q},
-		{Key: topickey.TopicKeySpeculate, Name: "speculate", Queue: q},
-	})
-	require.NoError(t, err)
-	return registry
+			require.ErrorIs(t, h.controller.Process(context.Background(), delivery(t, ctrl)), publishErr)
+		})
+	}
 }

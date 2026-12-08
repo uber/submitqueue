@@ -214,7 +214,7 @@ func TestStatus_StateMapping(t *testing.T) {
 		{"failed", entity.BuildStatusFailed},
 		{"not_run", entity.BuildStatusFailed},
 		{"skipped", entity.BuildStatusFailed},
-		{"canceling", entity.BuildStatusCancelled},
+		{"canceling", entity.BuildStatusRunning},
 		{"canceled", entity.BuildStatusCancelled},
 		// Unrecognised states map to the non-terminal Unknown, not Failed, so a
 		// state this code doesn't know about doesn't terminally fail a batch.

@@ -112,8 +112,13 @@ const (
 	RequestEventBuilding RequestEvent = "building"
 
 	// RequestEventBuilt indicates that one build verifying one speculation path of the batch containing the request finished successfully.
-	// A build that fails or is cancelled records nothing.
 	RequestEventBuilt RequestEvent = "built"
+
+	// RequestEventBuildFailed indicates that one observed build attempt finished unsuccessfully, not that the request failed.
+	RequestEventBuildFailed RequestEvent = "build_failed"
+
+	// RequestEventBuildCancelled indicates that one observed build attempt was cancelled, not that the request was cancelled.
+	RequestEventBuildCancelled RequestEvent = "build_cancelled"
 
 	// RequestEventWaiting indicates that one speculation path of the batch containing the request passed,
 	// leaving the batch nothing of its own to run and waiting on its dependencies to settle.
