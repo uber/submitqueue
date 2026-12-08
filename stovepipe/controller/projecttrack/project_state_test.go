@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
@@ -55,7 +56,7 @@ func newProjectStateFixture(t *testing.T) *projectStateFixture {
 		projects: map[string]entity.ProjectSummary{},
 		index:    map[string]entity.BrokenProject{},
 	}
-	f.controller = &Controller{nowMs: func() int64 { return f.now }}
+	f.controller = &Controller{scope: tally.NoopScope, nowMs: func() int64 { return f.now }}
 	f.store = storagemock.NewMockStorage(f.mocks)
 	f.tracking = storagemock.NewMockProjectTrackingStore(f.mocks)
 	f.summaries = storagemock.NewMockProjectSummaryStore(f.mocks)

@@ -20,6 +20,7 @@ import (
 	"math"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,7 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
+	"github.com/uber/submitqueue/platform/metrics"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
@@ -42,6 +44,7 @@ type fixture struct {
 	*projectStateFixture
 	controller *Controller
 	getFact    *gomock.Call
+	scope      tally.TestScope
 	recovery   *DLQController
 	facts      map[string]map[string]entity.ValidationFact
 	requests   map[string]entity.Request
@@ -52,15 +55,16 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{
 		projectStateFixture: newProjectStateFixture(t),
+		scope:               tally.NewTestScope("", nil),
 		facts:               map[string]map[string]entity.ValidationFact{},
 		requests:            map[string]entity.Request{},
 		logs:                map[string]entity.RequestLog{},
 	}
 	factory := storagemock.NewMockFactory(f.mocks)
 	factory.EXPECT().For(storage.Config{QueueName: testQueue}).Return(f.store, nil).AnyTimes()
-	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, stovepipemq.TopicKeyProjectTrack, "projecttrack")
+	f.controller = NewController(zap.NewNop().Sugar(), f.scope, factory, stovepipemq.TopicKeyProjectTrack, "projecttrack")
 	f.controller.nowMs = func() int64 { return f.now }
-	f.recovery = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, factory, "projecttrack_dlq", "projecttrack_dlq")
+	f.recovery = NewDLQController(zap.NewNop().Sugar(), f.scope, factory, "projecttrack_dlq", "projecttrack_dlq")
 	f.recovery.nowMs = f.controller.nowMs
 	facts := storagemock.NewMockValidationFactStore(f.mocks)
 	requests := storagemock.NewMockRequestStore(f.mocks)
@@ -146,7 +150,8 @@ func (f *fixture) deliver(controller consumer.Controller, requestID string) (int
 	d.EXPECT().Message().Return(entityqueue.Message{ID: "job/" + requestID, Tenant: testQueue, PartitionKey: testQueue, Payload: payload})
 	held := int64(-1)
 	d.EXPECT().Hold(gomock.Any()).Do(func(delay int64) { held = delay }).MaxTimes(1)
-	err = controller.Process(context.Background(), d)
+	ctx := metrics.WithContextTags(context.Background(), metrics.NewTag("queue", testQueue))
+	err = controller.Process(ctx, d)
 	return held, err
 }
 
@@ -537,5 +542,187 @@ func TestCompletedAndOlderDeliveriesLeaveProjectStateUnchanged(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, int64(-1), held)
 		require.Equal(t, before, f.projects["p"])
+	}
+}
+
+func assertProjectLifecycleMetrics(t *testing.T, f *fixture, broken, recovered int64, recoveryBuckets map[time.Duration]int64) {
+	t.Helper()
+	const prefix = "projecttrack_controller.project_lifecycle."
+	snapshot := f.scope.Snapshot()
+	for name, want := range map[string]int64{"broke": broken, "recovered": recovered} {
+		key := prefix + name + "+queue=" + testQueue
+		if want == 0 {
+			assert.NotContains(t, snapshot.Counters(), key)
+			continue
+		}
+		require.Contains(t, snapshot.Counters(), key)
+		assert.Equal(t, want, snapshot.Counters()[key].Value())
+		assert.Equal(t, map[string]string{"queue": testQueue}, snapshot.Counters()[key].Tags())
+	}
+	key := prefix + "time_to_recovery+queue=" + testQueue
+	if len(recoveryBuckets) == 0 {
+		assert.NotContains(t, snapshot.Histograms(), key)
+		return
+	}
+	require.Contains(t, snapshot.Histograms(), key)
+	counts := snapshot.Histograms()[key].Durations()
+	for bucket, count := range counts {
+		assert.Equal(t, recoveryBuckets[bucket], count, "recovery bucket %s", bucket)
+	}
+	for bucket, want := range recoveryBuckets {
+		assert.Equal(t, want, counts[bucket], "recovery bucket %s", bucket)
+	}
+}
+
+func TestProjectLifecycleMetrics(t *testing.T) {
+	f := newFixture(t)
+	const startedAtMs int64 = 1_700_000_000_000
+	for _, step := range []struct {
+		requestID string
+		degree    float64
+		after     time.Duration
+	}{
+		{"10", 0, 0},
+		{"11", 0.5, time.Minute},
+		{"12", 0.75, 8 * time.Minute},
+		{"13", 0, 11 * time.Minute},
+		{"14", 1, 16 * time.Minute},
+		{"15", 0, 2*time.Hour + 16*time.Minute},
+	} {
+		f.now = startedAtMs + step.after.Milliseconds()
+		f.request(step.requestID, entity.RequestStateFailed)
+		f.fact(step.requestID, "p", step.degree)
+		f.complete(step.requestID)
+		f.complete(step.requestID)
+	}
+	for _, requestID := range []string{"10", "11", "12", "13", "14"} {
+		_, err := f.deliver(f.controller, requestID)
+		require.NoError(t, err)
+	}
+	assertProjectLifecycleMetrics(t, f, 2, 2, map[time.Duration]int64{10 * time.Minute: 1, 2 * time.Hour: 1})
+}
+
+func TestProjectRecoveryMetrics(t *testing.T) {
+	for _, recovery := range []string{"explicit green", "repository green", "omitted baseline result", "failed full build"} {
+		t.Run(recovery, func(t *testing.T) {
+			f := newFixture(t)
+			f.request("10", entity.RequestStateFailed)
+			f.fact("10", "p", 1)
+			f.complete("10")
+			f.now += (10 * time.Minute).Milliseconds()
+			request := f.request("11", entity.RequestStateFailed)
+			switch recovery {
+			case "explicit green":
+				f.fact("11", "p", 0)
+			case "repository green":
+				request.State = entity.RequestStateSucceeded
+				request.BuildStrategy, request.BaseURI = entity.BuildStrategyFull, ""
+				recorded := requestlog.NewRequestEventLog(request, entity.RequestEventProjectFactsRecorded, "all", nil)
+				delete(f.logs, request.ID+":"+recorded.ID)
+			case "failed full build":
+				request.BuildStrategy, request.BaseURI = entity.BuildStrategyFull, ""
+			}
+			f.requests[request.ID] = request
+			f.complete(request.ID)
+			if recovery == "failed full build" {
+				assertProjectLifecycleMetrics(t, f, 1, 0, nil)
+			} else {
+				assertProjectLifecycleMetrics(t, f, 1, 1, map[time.Duration]int64{10 * time.Minute: 1})
+			}
+		})
+	}
+}
+
+func TestProjectLifecycleMetricsWaitForAcceptedWrites(t *testing.T) {
+	for _, test := range []struct {
+		write         string
+		recovering    bool
+		writeAccepted bool
+		err           error
+	}{
+		{"summary create", false, false, assert.AnError},
+		{"summary update", true, false, assert.AnError},
+		{"index create", false, true, assert.AnError},
+		{"index delete", true, true, assert.AnError},
+		{"create conflict", false, false, storage.ErrAlreadyExists},
+		{"update conflict", true, false, storage.ErrVersionMismatch},
+	} {
+		t.Run(test.write, func(t *testing.T) {
+			f := newFixture(t)
+			if test.recovering {
+				f.request("9", entity.RequestStateFailed)
+				f.fact("9", "p", 1)
+				f.complete("9")
+			}
+			f.now += time.Minute.Milliseconds()
+			f.request("10", entity.RequestStateFailed)
+			degree := 1.0
+			if test.recovering {
+				degree = 0
+			}
+			f.fact("10", "p", degree)
+			switch test.write {
+			case "summary create", "create conflict":
+				f.createSummary.After(f.summaries.EXPECT().Create(gomock.Any(), gomock.Any()).Return(test.err))
+			case "summary update", "update conflict":
+				f.updateSummary.After(f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(test.err))
+			case "index create":
+				f.createIndex.After(f.broken.EXPECT().Create(gomock.Any(), gomock.Any()).Return(test.err))
+			case "index delete":
+				f.deleteIndex.After(f.broken.EXPECT().Delete(gomock.Any(), gomock.Any()).Return(false, test.err))
+			}
+			_, err := f.deliver(f.controller, "10")
+			if test.err == storage.ErrAlreadyExists {
+				require.ErrorIs(t, err, storage.ErrVersionMismatch)
+			} else {
+				require.ErrorIs(t, err, test.err)
+			}
+			var broken, recovered int64
+			var durations map[time.Duration]int64
+			if test.recovering {
+				broken = 1
+			}
+			if test.writeAccepted {
+				if test.recovering {
+					recovered, durations = 1, map[time.Duration]int64{time.Minute: 1}
+				} else {
+					broken = 1
+				}
+			}
+			assertProjectLifecycleMetrics(t, f, broken, recovered, durations)
+			if test.writeAccepted {
+				f.now += (5 * time.Minute).Milliseconds()
+			}
+			f.complete("10")
+			if test.recovering {
+				assertProjectLifecycleMetrics(t, f, 1, 1, map[time.Duration]int64{time.Minute: 1})
+			} else {
+				assertProjectLifecycleMetrics(t, f, 1, 0, nil)
+			}
+		})
+	}
+}
+
+func TestProjectRecoveryDurationBounds(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		duration time.Duration
+		bucket   time.Duration
+	}{
+		{"clock skew", -time.Minute, time.Minute},
+		{"overflow", 60 * 24 * time.Hour, time.Duration(math.MaxInt64)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.now = 1_700_000_000_000
+			f.request("10", entity.RequestStateFailed)
+			f.fact("10", "p", 1)
+			f.complete("10")
+			f.now += test.duration.Milliseconds()
+			f.request("11", entity.RequestStateFailed)
+			f.fact("11", "p", 0)
+			f.complete("11")
+			assertProjectLifecycleMetrics(t, f, 1, 1, map[time.Duration]int64{test.bucket: 1})
+		})
 	}
 }
