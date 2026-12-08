@@ -24,6 +24,7 @@ import (
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
 
@@ -52,26 +53,51 @@ var _brokenProjectAgeBuckets = [...]time.Duration{
 }
 
 type task struct {
-	scope  tally.Scope
-	stores storage.Factory
-	now    func() time.Time
+	scope   tally.Scope
+	stores  storage.Factory
+	configs queueconfig.Store
+	now     func() time.Time
 }
 
-func NewTask(scope tally.Scope, stores storage.Factory) periodicmetrics.Task {
-	return &task{scope: scope, stores: stores, now: time.Now}
+func NewTask(scope tally.Scope, stores storage.Factory, configs queueconfig.Store) periodicmetrics.Task {
+	return &task{scope: scope, stores: stores, configs: configs, now: time.Now}
 }
 
 func (c *task) Observe(ctx context.Context, queue string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if queue == "" {
 		return fmt.Errorf("cannot observe an unnamed queue")
 	}
 
-	stores, err := c.stores.For(storage.Config{QueueName: queue})
+	cfg, err := c.configs.Get(ctx, queue)
 	if err != nil {
-		metrics.NamedCounter(c.scope, _metricsName, "project_snapshot_storage_errors", 1, metrics.NewTag("queue", queue))
-		return fmt.Errorf("resolve project storage for queue %q: %w", queue, err)
+		return fmt.Errorf("load broken-project metrics configuration for queue %q: %w", queue, err)
 	}
-	return c.observeProjects(ctx, queue, stores)
+
+	queueTag := metrics.NewTag("queue", queue)
+	if cfg.Stages.ProjectAnalysis.Enabled {
+		stores, err := c.stores.For(storage.Config{QueueName: queue})
+		if err != nil {
+			metrics.NamedCounter(c.scope, _metricsName, "project_snapshot_storage_errors", 1, queueTag)
+			return fmt.Errorf("resolve project storage for queue %q: %w", queue, err)
+		}
+		if err := c.observeProjects(ctx, queue, stores); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	enabled := 0.0
+	if cfg.Stages.ProjectAnalysis.Enabled {
+		enabled = 1
+	}
+	metrics.NamedGauge(c.scope, _metricsName, "project_analysis_enabled", enabled, queueTag)
+	metrics.NamedGauge(c.scope, _metricsName, "project_snapshot_timestamp_seconds", float64(c.now().UnixMilli())/1000, queueTag)
+	return nil
 }
 
 type brokenProjectSnapshot struct {
@@ -154,7 +180,6 @@ func (c *task) observeProjects(ctx context.Context, queue string, stores storage
 	}
 
 	c.reportProjectAges(snapshot, queueTag)
-	metrics.NamedGauge(c.scope, _metricsName, "project_snapshot_timestamp_seconds", float64(c.now().UnixMilli())/1000, queueTag)
 	return nil
 }
 
