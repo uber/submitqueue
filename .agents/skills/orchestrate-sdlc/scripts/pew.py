@@ -227,7 +227,7 @@ def pr_entries(agent: dict, prs: dict, records: dict, cap: int) -> list[str]:
     entries = []
     for n in agent_numbers(agent):
         pr = prs[n][0]
-        link = f"<{pr['url']}>" if pr else f"#{n}"
+        link = pr["url"] if pr else f"#{n}"
         entries.append(f"{link} {pr_state_entry(pr, records.get(n) or {}, cap)}")
     return entries
 
@@ -264,7 +264,7 @@ def render_agent_row(name: str, agent: dict, bound_reviewer: bool, prs: dict, re
 
 
 def action_link(value: str) -> str:
-    return f"<{Path(value).as_uri()}>" if Path(value).is_absolute() else f"<{value}>"
+    return f"<{Path(value).as_uri()}>" if Path(value).is_absolute() else value
 
 
 def pr_action_link(number: str, pr: dict | None, record: dict) -> str:
@@ -306,7 +306,7 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
                 continue
             action = owner_gate(prs[n][0], records.get(n) or {}, cap)[1]
             if action:
-                add(f"{pr_action_link(n, prs[n][0], records.get(n) or {})}: {action}", name, [])
+                add(f"{pr_action_link(n, prs[n][0], records.get(n) or {})} — {action}", name, [])
     for entry in state.get("author_actions") or []:
         entry = {"text": entry} if isinstance(entry, str) else entry
         add(markdown_text(entry["text"]), entry.get("agent"), [action_link(ref) for ref in entry.get("links") or []], entry.get("created_at"), entry.get("issue"))

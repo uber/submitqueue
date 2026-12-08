@@ -130,9 +130,9 @@ class RenderPewTest(unittest.TestCase):
         original = copy.deepcopy(state)
         output = render_pew(state, NOW, fetcher({"1": pull(draft=True), "999": pull(draft=True)}))
         actions = user_actions(output)
-        self.assertIn("/pull/999>", actions[0])
+        self.assertIn("/pull/999", actions[0])
         self.assertEqual(actions[1], "Choose a rollout · <file:///tmp/plan%20%231.md>")
-        self.assertIn("/pull/1>", actions[2])
+        self.assertIn("/pull/1", actions[2])
         state["agents"]["new"]["last_update"] = "2026-11-25T20:49:00Z"
         self.assertEqual(user_actions(render_pew(state, NOW, fetcher({"1": pull(draft=True), "999": pull(draft=True)}))), actions)
         state["agents"]["new"]["last_update"] = original["agents"]["new"]["last_update"]
@@ -148,7 +148,7 @@ class RenderPewTest(unittest.TestCase):
         state = ledger(agents, author_actions=[decision, copy.deepcopy(decision)])
         self.assertEqual(user_actions(render_pew(state, NOW, fetcher({}))), [
             "First question",
-            "Choose policy · <https://github.com/o/r/pull/8>",
+            "Choose policy · https://github.com/o/r/pull/8",
             "Second question",
             "Newest question",
         ])
@@ -217,7 +217,7 @@ class RenderPewTest(unittest.TestCase):
         }])
         original = copy.deepcopy(state)
         self.assertEqual(user_actions(render_pew(state, NOW, fetcher({"7": pull()}))), [
-            "Choose policy · <https://github.com/o/r/pull/7> <file:///tmp/plan.md> <file:///tmp/report.md>",
+            "Choose policy · https://github.com/o/r/pull/7 <file:///tmp/plan.md> <file:///tmp/report.md>",
         ])
         self.assertEqual(state, original)
 
@@ -261,7 +261,7 @@ class RenderPewTest(unittest.TestCase):
                     rows[0],
                     [
                         "⚙️", "**a** (opus-5.5) — *Ship a change*",
-                        "<https://github.com/o/r/pull/7> 🟡 Draft · ⚪ skipped",
+                        "https://github.com/o/r/pull/7 🟡 Draft · ⚪ skipped",
                         "await review · pushed 10:52",
                     ],
                 ),
@@ -272,7 +272,7 @@ class RenderPewTest(unittest.TestCase):
                 "pulls": {"8": pull(state="MERGED", review="APPROVED", checks=(("license/cla", "pending"),))},
                 "check": lambda rows, notes: (
                     self.assertFalse(any("~" in cell for cell in rows[0])),
-                    self.assertEqual(rows[0][2], "<https://github.com/o/r/pull/8> 🟣 Merged"),
+                    self.assertEqual(rows[0][2], "https://github.com/o/r/pull/8 🟣 Merged"),
                     self.assertEqual(notes, []),
                 ),
             },
@@ -282,7 +282,7 @@ class RenderPewTest(unittest.TestCase):
                 "pulls": {"6": pull(state="CLOSED")},
                 "check": lambda rows, notes: (
                     self.assertFalse(any("~" in cell for cell in rows[0])),
-                    self.assertEqual(rows[0][2], "<https://github.com/o/r/pull/6> ⚫ Closed · 🟢 pass"),
+                    self.assertEqual(rows[0][2], "https://github.com/o/r/pull/6 ⚫ Closed · 🟢 pass"),
                 ),
             },
             {
@@ -310,7 +310,7 @@ class RenderPewTest(unittest.TestCase):
                 "agents": {"a": agent(prs=["1", "2"])},
                 "pulls": {"1": pull(state="MERGED"), "2": pull(required=("pass", "pending"))},
                 "check": lambda rows, notes: (
-                    self.assertEqual(rows[0][2], "<https://github.com/o/r/pull/1> 🟣 Merged; <https://github.com/o/r/pull/2> 🟢 Ready · 🟡 pending"),
+                    self.assertEqual(rows[0][2], "https://github.com/o/r/pull/1 🟣 Merged; https://github.com/o/r/pull/2 🟢 Ready · 🟡 pending"),
                 ),
             },
             {
@@ -336,11 +336,11 @@ class RenderPewTest(unittest.TestCase):
                 "pulls": {"3": pull(review="REVIEW_REQUIRED", checks=(("license/cla", "pending"), ("Lint", "skipping")))},
                 "check": lambda rows, notes: (
                     self.assertTrue(rows[0][3].startswith("🙋 await review")),
-                    self.assertEqual(rows[0][2], "<https://github.com/o/r/pull/3> 🟢 Ready · 🟢 pass; #4 ⚪ Unknown · ⚪ unknown"),
+                    self.assertEqual(rows[0][2], "https://github.com/o/r/pull/3 🟢 Ready · 🟢 pass; #4 ⚪ Unknown · ⚪ unknown"),
                     self.assertEqual(
                         notes,
                         [
-                            "review the Draft · <https://github.com/o/r/pull/3> #4",
+                            "review the Draft · https://github.com/o/r/pull/3 #4",
                             "#3: review required",
                             "#3: license/cla pending",
                             "#4: GitHub unavailable: not found",
@@ -379,7 +379,7 @@ class RenderPewTest(unittest.TestCase):
         verdict = lambda n: {"owner": "impl", "gate": "ready", "owner_approval": APPROVAL, "review_verdict": {**SATISFIED, "ref": f"{url(n)}#pullrequestreview-{n}"}}
         impl = lambda **f: agent(**{"prs": ["7"], "last_update": t(10), "next_step": "await CI", "last_action": "pushed", **f})
         rev = lambda **f: agent(**{"role": "reviewer", "reviews": "impl", "prs": ["7"], "last_update": t(9), "next_step": "next round", "last_action": "satisfied", **f})
-        impl_row = ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"<{url(7)}> 🟢 Ready · 🟢 pass", "await CI · pushed 02:00"]
+        impl_row = ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "await CI · pushed 02:00"]
         cases = [
             (
                 "a bound reviewer row shows neither PR links nor PR state",
@@ -404,7 +404,7 @@ class RenderPewTest(unittest.TestCase):
                 {"impl": impl(), "rev": rev(author_action="pick a model", author_action_at=t(9))},
                 {"7": {"owner": "impl", "gate": "owner_review", "review_verdict": SATISFIED}},
                 [
-                    ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"<{url(7)}> 🟢 Ready · 🟢 pass · 🙋 owner review", "🙋 await CI · pushed 02:00"],
+                    ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass · 🙋 owner review", "🙋 await CI · pushed 02:00"],
                     ["🦥", "**rev** (opus-5.5) — *Ship a change*", "", "🙋 next round · satisfied 01:00"],
                 ],
             ),
@@ -421,7 +421,7 @@ class RenderPewTest(unittest.TestCase):
                 {"7": verdict("7")},
                 [
                     ["🦥", "**inv** (opus-5.5) — *Ship a change*", "—", "await review · pushed 06:00"],
-                    ["🦥", "**loose** (opus-5.5) — *Ship a change*", f"<{url(7)}> 🟢 Ready · 🟢 pass", "next round · satisfied 05:00"],
+                    ["🦥", "**loose** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "next round · satisfied 05:00"],
                     ["🦥", "**orphan** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 04:00"],
                     ["🦥", "**of-inv** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 03:00"],
                     ["🦥", "**of-ghost** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 02:00"],
@@ -432,7 +432,7 @@ class RenderPewTest(unittest.TestCase):
                 {"impl": impl(last_update=t(8)), "rev": rev(last_update=t(12)), "other": agent(last_update=t(11))},
                 {"7": verdict("7")},
                 [
-                    ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"<{url(7)}> 🟢 Ready · 🟢 pass", "await CI · pushed 00:00"],
+                    ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "await CI · pushed 00:00"],
                     ["🦥", "**rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 04:00"],
                     ["🦥", "**other** (opus-5.5) — *Ship a change*", "—", "await review · pushed 03:00"],
                 ],
@@ -448,15 +448,15 @@ class RenderPewTest(unittest.TestCase):
         gated = {"owner": "a", "gate": "owner_review", "review_verdict": SATISFIED, "local_validation": {"head": HEAD, "result": "pass", "at": "2026-11-25T18:00:00Z"}}
         report = {"report": {"path": "/a/LOG-1-report.md", "at": None}}
         cases = [
-            ("open PR", agent(prs=["1"]), {"1": pull()}, {}, f"<{url(1)}> 🟢 Ready · 🟢 pass"),
-            ("merged PR shows no CI", agent(prs=["1"]), {"1": pull(state="MERGED")}, {}, f"<{url(1)}> 🟣 Merged"),
-            ("draft at the owner gate", agent(prs=["1"]), {"1": pull(draft=True, required=("skipping",))}, {"1": gated}, f"<{url(1)}> 🟡 Draft · ⚪ skipped · 🙋 owner review"),
+            ("open PR", agent(prs=["1"]), {"1": pull()}, {}, f"{url(1)} 🟢 Ready · 🟢 pass"),
+            ("merged PR shows no CI", agent(prs=["1"]), {"1": pull(state="MERGED")}, {}, f"{url(1)} 🟣 Merged"),
+            ("draft at the owner gate", agent(prs=["1"]), {"1": pull(draft=True, required=("skipping",))}, {"1": gated}, f"{url(1)} 🟡 Draft · ⚪ skipped · 🙋 owner review"),
             (
                 "several PRs, then artifacts",
                 agent(prs=["1", "2", "3"], artifacts=report),
                 {"1": pull(state="MERGED"), "2": pull(draft=True, required=("skipping",)), "3": pull(required=("pending",))},
                 {"2": gated},
-                f"<{url(1)}> 🟣 Merged; <{url(2)}> 🟡 Draft · ⚪ skipped · 🙋 owner review; <{url(3)}> 🟢 Ready · 🟡 pending; <file:///a/LOG-1-report.md>",
+                f"{url(1)} 🟣 Merged; {url(2)} 🟡 Draft · ⚪ skipped · 🙋 owner review; {url(3)} 🟢 Ready · 🟡 pending; <file:///a/LOG-1-report.md>",
             ),
             ("artifacts only", agent(role="investigator", artifacts=report), {}, {}, "<file:///a/LOG-1-report.md>"),
             ("nothing to show", agent(), {}, {}, "—"),
@@ -484,16 +484,16 @@ class RenderPewTest(unittest.TestCase):
                 self.assertEqual(rows[1][3], f"await review · pushed 10:52{suffix}")
                 self.assertNotIn("🧐", rows[0][3])
 
-    def test_links_are_bare_autolinks_without_fragments(self):
+    def test_web_urls_are_bare_and_file_links_are_escaped(self):
         url = "https://github.com/o/r/pull/7"
         verdict = {"7": {"owner": "x", "gate": "ready", "owner_approval": APPROVAL, "review_verdict": {**SATISFIED, "ref": f"{url}#pullrequestreview-9"}}}
         cases = [
-            ("PR link is the GitHub URL verbatim, followed by its state", agent(prs=["7"]), {}, f"<{url}> 🟢 Ready · 🟢 pass"),
+            ("PR link is the GitHub URL verbatim, followed by its state", agent(prs=["7"]), {}, f"{url} 🟢 Ready · 🟢 pass"),
             ("artifact is its file URI alone", agent(artifacts={"report": {"path": "/a/LOG-1-report.md", "at": None}}), {}, "<file:///a/LOG-1-report.md>"),
             ("artifact path with spaces is percent-encoded", agent(artifacts={"spec": {"path": "/a/my spec.md", "at": None}}), {}, "<file:///a/my%20spec.md>"),
             ("artifact path with angle brackets is percent-encoded", agent(artifacts={"spec": {"path": "/a/<draft>.md", "at": None}}), {}, "<file:///a/%3Cdraft%3E.md>"),
             ("artifact path with '#' never becomes a fragment", agent(artifacts={"spec": {"path": "/a/v#2.md", "at": None}}), {}, "<file:///a/v%232.md>"),
-            ("an unbound reviewer shows its PR but no review link", agent(role="reviewer", prs=["7"]), verdict, f"<{url}> 🟢 Ready · 🟢 pass"),
+            ("an unbound reviewer shows its PR but no review link", agent(role="reviewer", prs=["7"]), verdict, f"{url} 🟢 Ready · 🟢 pass"),
             ("a PR GitHub cannot return stays a plain number", agent(prs=["8"]), {}, "#8 ⚪ Unknown · ⚪ unknown"),
         ]
         for name, entry, records, cell in cases:
@@ -504,6 +504,19 @@ class RenderPewTest(unittest.TestCase):
                 self.assertEqual(table_rows(output)[0][2], cell)
                 self.assertNotIn("](", output)
                 self.assertFalse(any("#" in link for link in re.findall(r"<([^<>]+)>", output)))
+
+    def test_pr_urls_render_once_per_navigation_context_with_exact_targets(self):
+        url = "https://github.com/o/r/pull/7"
+        state = ledger({"a": agent(prs=["7"])}, prs={"7": {"owner": "a", "gate": "owner_review"}})
+        output = render_pew(state, NOW, fetcher({"7": pull(draft=True)}))
+        contexts = [table_rows(output)[0][2], user_actions(output)[0]]
+        for context in contexts:
+            self.assertEqual(context.count(url), 1)
+            self.assertEqual(re.findall(r"https://\S+", context), [url])
+            self.assertNotIn("<https://", context)
+            self.assertNotIn("](", context)
+        self.assertEqual(output.count(url), 2, "table and pending decision both retain navigation")
+        self.assertIn(url + " — waiting", contexts[1])
 
     def test_merged_pr_state_omits_ci(self):
         cases = [
@@ -516,7 +529,7 @@ class RenderPewTest(unittest.TestCase):
         for name, pr, cell in cases:
             with self.subTest(name):
                 rows = table_rows(render_pew(ledger({"a": agent(prs=["1"])}), NOW, fetcher({"1": pr})))
-                self.assertEqual(rows[0][2], f"<https://github.com/o/r/pull/1> {cell}")
+                self.assertEqual(rows[0][2], f"https://github.com/o/r/pull/1 {cell}")
 
     def test_author_action_is_flagged_when_a_pr_closes_after_it(self):
         since = " (PR merged or closed since: re-evaluate)"
@@ -544,17 +557,17 @@ class RenderPewTest(unittest.TestCase):
                 state = ledger({"a": agent(prs=numbers, author_action="decide 26", author_action_at=action_at)})
                 output = render_pew(state, NOW, fetcher(pulls))
                 self.assertTrue(table_rows(output)[0][3].startswith("🙋 "))
-                refs = [f"<https://github.com/o/r/pull/{n}>" if n in pulls else f"#{n}" for n in numbers]
+                refs = [f"https://github.com/o/r/pull/{n}" if n in pulls else f"#{n}" for n in numbers]
                 expected = f"decide 26{suffix}" + (" · " + " ".join(refs) if refs else "")
                 self.assertIn(expected, footnotes(output))
 
     def test_owner_review_gate(self):
         passed = {"head": HEAD, "result": "pass", "at": "2026-11-25T18:00:00Z"}
         cleared = {"local_validation": passed, "review_verdict": SATISFIED}
-        wait = "<https://github.com/o/r/pull/7>: waiting for your review at abcdef1; approve with a PR comment `owner-approved abcdef1` or in the prompt"
+        wait = "https://github.com/o/r/pull/7 — waiting for your review at abcdef1; approve with a PR comment `owner-approved abcdef1` or in the prompt"
         unvalidated = "#7: no passing local validation recorded for abcdef1"
         unverified = "#7: no satisfied reviewer verdict recorded for abcdef1"
-        cap_note = "<https://github.com/o/r/pull/7>: agent review reached the round cap with the reviewer unsatisfied; decide how to proceed"
+        cap_note = "https://github.com/o/r/pull/7 — agent review reached the round cap with the reviewer unsatisfied; decide how to proceed"
         draft = pull(draft=True, required=("skipping",))
         cases = [
             ("default cap", {"gate": "agent_review", "review_round": 2}, draft, None, "🟡 Draft · ⚪ skipped · 🧐 agent review 2/5", False, []),
@@ -576,7 +589,7 @@ class RenderPewTest(unittest.TestCase):
                 5,
                 "🟡 Draft · ⚪ skipped · 🙋 re-approval",
                 True,
-                ["<https://github.com/o/r/pull/7>: head moved to abcdef1 after your approval of 1111111; review again"],
+                ["https://github.com/o/r/pull/7 — head moved to abcdef1 after your approval of 1111111; review again"],
             ),
             ("ready after approval", {"gate": "ready", "owner_approval": APPROVAL}, pull(required=("pending",)), 5, "🟢 Ready · 🟡 pending", False, []),
             ("gate ready on a Draft", {"gate": "ready", "owner_approval": APPROVAL}, draft, 5, "🟡 Draft · ⚪ skipped", False, ["#7: gate ready but GitHub shows Draft"]),
@@ -595,10 +608,10 @@ class RenderPewTest(unittest.TestCase):
                     state["parameters"]["agent_review_rounds"] = cap
                 output = render_pew(state, NOW, fetcher({"7": pr}))
                 rows = table_rows(output)
-                self.assertEqual([row[2] for row in rows], [f"<https://github.com/o/r/pull/7> {cell}", ""])
+                self.assertEqual([row[2] for row in rows], [f"https://github.com/o/r/pull/7 {cell}", ""])
                 self.assertEqual(rows[0][3].startswith("🙋 "), owner_waits)
                 self.assertFalse(rows[1][3].startswith("🙋 "))
-                self.assertEqual([note for note in footnotes(output) if "#7" in note or "/pull/7>" in note], notes)
+                self.assertEqual([note for note in footnotes(output) if "#7" in note or "/pull/7" in note], notes)
 
     def test_documented_ledger_example_validates_and_renders(self):
         state = documented_ledger()
@@ -606,7 +619,7 @@ class RenderPewTest(unittest.TestCase):
         output = render_pew(state, NOW, fetcher({"1234": {**pull(), "headRefOid": head}}))
         rows = table_rows(output)
         self.assertEqual([row[1].split()[0].strip("*") for row in rows], ["issue-1-implementer", "issue-1-reviewer"])
-        self.assertEqual([rows[0][2], rows[1][2]], ["<https://github.com/o/r/pull/1234> 🟢 Ready · 🟢 pass", "<file:///repo/.sdlc/artifact/ISSUE-1-review.md>"])
+        self.assertEqual([rows[0][2], rows[1][2]], ["https://github.com/o/r/pull/1234 🟢 Ready · 🟢 pass", "<file:///repo/.sdlc/artifact/ISSUE-1-review.md>"])
         self.assertTrue(rows[1][3].endswith(" · 🧐 2 passes, 3 comments"))
         self.assertNotIn("pullrequestreview", output)
         self.assertNotIn("#1234: Ready without a recorded owner approval", footnotes(output))
