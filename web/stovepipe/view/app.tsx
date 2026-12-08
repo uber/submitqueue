@@ -14,6 +14,7 @@ import { RequestDetails, History } from "./pages.js";
 import { QueueRequests } from "./queue.js";
 import { OpenIssues, RequestIssues, IssueHistory } from "./issues.js";
 import { ProjectResults, RecordedResult } from "./projects.js";
+import { BrokenProjects } from "./broken-projects.js";
 import { ViewSection, viewSectionHref, useViewLinks, useViewSearch, useViewSection } from "./view-sections.js";
 import { StovepipeLogo } from "./stovepipe-logo.js";
 
@@ -42,6 +43,7 @@ const requestViewTabs = [
 const pageDescriptions = {
   queue: "Requests ordered by acceptance time, newest first.",
   issues: "Open issues grouped by task.",
+  "broken-projects": "Tracked broken projects across the queue.",
   "issue-history": "Retained events for one issue across requests.",
 };
 
@@ -70,27 +72,36 @@ function RequestIssuesView({ model, active }: { model: Extract<StovepipePageMode
   </ViewSection>;
 }
 
-function QueueViewContent({ model, issuesActive }: {
-  model: Extract<StovepipePageModel, { kind: "queue" | "issues" }>;
-  issuesActive: boolean;
+function QueueViewContent({ model, activeView }: {
+  model: Extract<StovepipePageModel, { kind: "queue" | "issues" | "broken-projects" }>;
+  activeView: "queue" | "issues" | "broken-projects";
 }) {
   const search = useViewSearch();
   const initialHref = viewSectionHref(model.queueHref, new URLSearchParams(model.key.split("?")[1]), ["page"]);
   const href = search ? viewSectionHref(model.queueHref, search, ["page"]) : initialHref;
   const requests = useViewSection("queue-requests", href,
-    model.kind === "queue" && href === initialHref ? model.requests : null, !issuesActive);
+    model.kind === "queue" && href === initialHref ? model.requests : null, activeView === "queue");
   const issues = useViewSection("open-issues", href,
-    model.kind === "issues" && href === initialHref ? model.issues : null, issuesActive);
+    model.kind === "issues" && href === initialHref ? model.issues : null, activeView === "issues");
+  const brokenProjects = useViewSection("broken-projects", href,
+    model.kind === "broken-projects" && href === initialHref ? model.brokenProjects : null, activeView === "broken-projects");
   return <>
-    <div hidden={issuesActive}>
-      {(requests.result || !issuesActive) && <ViewSection cacheKey={href} {...requests} loading="Loading requests…">
+    <div hidden={activeView !== "queue"}>
+      {(requests.result || activeView === "queue") && <ViewSection cacheKey={href} {...requests} loading="Loading requests…">
         {data => data && <QueueRequests initial={data} routeKey={href} />}
       </ViewSection>}
     </div>
-    <div hidden={!issuesActive}>
-      {(issues.result || issuesActive) && <Block marginTop="scale600">
+    <div hidden={activeView !== "issues"}>
+      {(issues.result || activeView === "issues") && <Block marginTop="scale600">
         <ViewSection cacheKey={model.queueHref} {...issues} loading="Loading open issues…">
           {data => data && <OpenIssues initial={data} />}
+        </ViewSection>
+      </Block>}
+    </div>
+    <div hidden={activeView !== "broken-projects"}>
+      {(brokenProjects.result || activeView === "broken-projects") && <Block marginTop="scale600">
+        <ViewSection cacheKey={href} {...brokenProjects} loading="Loading broken projects…">
+          {data => data && <BrokenProjects model={data} />}
         </ViewSection>
       </Block>}
     </div>
@@ -144,11 +155,13 @@ function RequestContent({ model }: { model: Extract<StovepipePageModel, { kind: 
 
 function Page({ model }: { model: StovepipePageModel }) {
   const search = useViewSearch();
-  const queueView = model.kind === "queue" || model.kind === "issues";
-  const queueIssues = queueView && (search ? search.get("view") === "issues" : model.kind === "issues");
+  const queueView = model.kind === "queue" || model.kind === "issues" || model.kind === "broken-projects";
+  const selectedView = search ? search.get("view") : model.kind;
+  const queueKind = selectedView === "issues" ? "issues" : selectedView === "broken-projects" ? "broken-projects" : "queue";
   const openIssuesHref = `${model.queueHref}?view=issues`;
+  const brokenProjectsHref = `${model.queueHref}?view=broken-projects`;
   const showLatestLink = queueView && (search ? Boolean(search.get("page")) : model.showLatestLink);
-  const latestHref = queueIssues ? openIssuesHref : model.queueHref;
+  const latestHref = queueKind === "issues" ? openIssuesHref : queueKind === "broken-projects" ? brokenProjectsHref : model.queueHref;
   const { inlineLink } = useViewLinks();
   return (
     <Block className={model.kind === "request" ? "sq-app sq-stovepipe-request" : "sq-app"} backgroundColor="backgroundPrimary" color="contentPrimary" font="ParagraphSmall"
@@ -158,7 +171,7 @@ function Page({ model }: { model: StovepipePageModel }) {
         <AppBrand href={model.queueHref} homeLabel="Stovepipe queue" mark={<StovepipeLogo />}>Stovepipe</AppBrand>
         <Block display="flex" alignItems="center" flexWrap gridGap="scale600">
           <AppearanceControl />
-          <RefreshControls {...(queueIssues && showLatestLink ? { href: latestHref } : {})} />
+          <RefreshControls {...(queueKind !== "queue" && showLatestLink ? { href: latestHref } : {})} />
         </Block>
       </AppHeader>
       <Block as="main" paddingTop="scale400" paddingBottom={model.kind === "request" ? "scale200" : "scale600"}>
@@ -166,7 +179,7 @@ function Page({ model }: { model: StovepipePageModel }) {
           {model.queues.map((queue) => (
             <Link
               key={queue.name}
-              href={queueView ? `${queue.href.split("?")[0]}${queueIssues ? "?view=issues" : ""}` : queue.href}
+              href={queueView ? `${queue.href.split("?")[0]}${queueKind === "queue" ? "" : `?view=${queueKind}`}` : queue.href}
               aria-current={queue.name === model.queue ? "page" : undefined}
             >
               {queue.name}
@@ -182,17 +195,18 @@ function Page({ model }: { model: StovepipePageModel }) {
             )}
             {model.kind !== "request" ? <>
               <HeadingLarge marginTop="0" marginBottom="scale300" as="h1">{model.queue}</HeadingLarge>
-              <ParagraphSmall marginTop="0">{pageDescriptions[model.kind === "issue-history" ? model.kind : queueIssues ? "issues" : "queue"]}</ParagraphSmall>
+              <ParagraphSmall marginTop="0">{pageDescriptions[model.kind === "issue-history" ? model.kind : queueKind]}</ParagraphSmall>
             </> : <HeadingMedium marginTop="0" marginBottom="0" as="h1">Request {model.requestId}</HeadingMedium>}
           </div>
         </Block>
         {queueView && <ViewNavigation aria-label="Queue views">
-          <ViewLink $active={!queueIssues} {...inlineLink(model.queueHref, ["view", "page"])} aria-current={!queueIssues ? "page" : undefined}>Requests</ViewLink>
-          <ViewLink $active={queueIssues} {...inlineLink(openIssuesHref, ["view", "page"])} aria-current={queueIssues ? "page" : undefined}>Open issues</ViewLink>
+          <ViewLink $active={queueKind === "queue"} {...inlineLink(model.queueHref, ["view", "page"])} aria-current={queueKind === "queue" ? "page" : undefined}>Requests</ViewLink>
+          <ViewLink $active={queueKind === "issues"} {...inlineLink(openIssuesHref, ["view", "page"])} aria-current={queueKind === "issues" ? "page" : undefined}>Open issues</ViewLink>
+          <ViewLink $active={queueKind === "broken-projects"} {...inlineLink(brokenProjectsHref, ["view", "page"])} aria-current={queueKind === "broken-projects" ? "page" : undefined}>Broken projects</ViewLink>
         </ViewNavigation>}
         {showLatestLink && (
           <ParagraphSmall>
-            <Link {...inlineLink(latestHref, ["page"])}>{queueIssues ? "First page" : "Latest page"}</Link>
+            <Link {...inlineLink(latestHref, ["page"])}>{queueKind === "queue" ? "Latest page" : "First page"}</Link>
           </ParagraphSmall>
         )}
         {model.kind === "request" ? <RequestContent model={model} /> : model.kind === "issue-history" ? (
@@ -201,7 +215,7 @@ function Page({ model }: { model: StovepipePageModel }) {
               {data => data && <IssueHistory model={data} />}
             </Section>
           </Block>
-        ) : <QueueViewContent model={model} issuesActive={queueIssues} />}
+        ) : <QueueViewContent model={model} activeView={queueKind} />}
       </Block>
       <Block as="footer" paddingTop={model.kind === "request" ? "0" : "scale300"} paddingBottom={model.kind === "request" ? "scale200" : "scale300"} font="ParagraphXSmall" color="contentSecondary">
         Loaded <Timestamp value={model.loadedAtMs} />

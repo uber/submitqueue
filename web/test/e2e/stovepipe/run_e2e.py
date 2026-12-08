@@ -173,6 +173,24 @@ def _pagination_fixture_sql() -> str:
         statements.append(
             f"INSERT INTO open_issue VALUES ('web/empty','{task}','{unit}','web/build/1');"
         )
+    for queue, count in (("web/pagination", 51), ("web/empty", 501)):
+        for i in range(count):
+            stale = queue == "web/empty" and i < 500
+            if queue == "web/empty":
+                project = f"stale-{i:03d}" if stale else "tracked-project"
+            else:
+                project = "//services/checkout:api?x=1&y=2#unit" if i == 0 else f"project-{i:02d}"
+            degree = 0 if stale else 1
+            opening = "" if stale else "1"
+            broken_since = 0 if stale else 1796688000000
+            statements.append(
+                "INSERT INTO project_summary "
+                "(queue,project,request_id,degree,changed_at_ms,first_broken_request_id,broken_since_ms,version) "
+                f"VALUES ('{queue}','{project}','51',{degree},1796774400000,'{opening}',{broken_since},1);"
+            )
+            statements.append(
+                f"INSERT INTO broken_project VALUES ('{queue}','{project}','1');"
+            )
     return "\n".join(statements)
 
 

@@ -9,6 +9,7 @@ import { loadQueueRequests } from "./controller/queue.js";
 import { loadOpenIssues, loadRequestIssues, loadIssueProjects, loadIssueHistory } from "./controller/issues.js";
 import { loadRequestHistory, type BuildUrlResolver } from "./controller/request.js";
 import { loadProjectStatus, loadProjectIssues } from "./controller/projects.js";
+import { loadBrokenProjects } from "./controller/broken-projects.js";
 
 export interface StovepipeWebRequest {
   /** Percent-encoded URL pathname, including the mount path. */
@@ -91,6 +92,7 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
         if (route.kind !== "route") return route;
         const { queue, requestId, service } = route;
         const issuesView = !requestId && request.search.get("view") === "issues";
+        const brokenProjectsView = !requestId && request.search.get("view") === "broken-projects";
         const issueHistoryView = !requestId && request.search.get("view") === "issue-history";
         const historyTask = request.search.get("task") ?? "";
         const historyUnit = request.search.get("unit") ?? "";
@@ -100,10 +102,10 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
           queue: queue.name,
           queues: options.queues.map((queue) => ({
             name: queue.name,
-            href: issuesView ? paths.openIssues(queue.name) : paths.queue(queue.name),
+            href: issuesView ? paths.openIssues(queue.name) : brokenProjectsView ? paths.brokenProjects(queue.name) : paths.queue(queue.name),
           })),
           queueHref: paths.queue(queue.name),
-          latestHref: issuesView ? paths.openIssues(queue.name) : paths.queue(queue.name),
+          latestHref: issuesView ? paths.openIssues(queue.name) : brokenProjectsView ? paths.brokenProjects(queue.name) : paths.queue(queue.name),
           showLatestLink: Boolean(!requestId && !issueHistoryView && request.search.get("page")),
           loadedAtMs: Date.now(),
         };
@@ -124,6 +126,14 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
           };
         }
 
+        if (brokenProjectsView) {
+          const brokenProjects = await readSection(
+            () => loadBrokenProjects(service, paths, queue.name, request.search.get("page") ?? "", request.signal),
+            onLog,
+            "broken projects",
+          );
+          return { kind: "render", model: { ...common, kind: "broken-projects", brokenProjects } };
+        }
         if (issuesView) {
           const issues = await readSection(
             () => loadOpenIssues(service, paths, queue.name, request.search.get("page") ?? "", request.signal),

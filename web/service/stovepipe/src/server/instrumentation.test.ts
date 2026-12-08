@@ -6,13 +6,14 @@ import { instrumentStovepipeWeb } from "./instrumentation";
 function createHostFixture() {
   const list = vi.fn().mockResolvedValue({ requests: [], nextPageToken: "" });
   const listOpenIssues = vi.fn().mockResolvedValue({ issues: [], nextPageToken: "" });
+  const listBrokenProjects = vi.fn().mockResolvedValue({ projects: [], nextPageToken: "" });
   const listIssueHistory = vi.fn().mockResolvedValue({ events: [], nextPageToken: "" });
   const getRequestHistoryByID = vi.fn().mockRejectedValue(new Error("private failure"));
   const getProjectStatusByID = vi.fn().mockRejectedValue(new Error("private failure"));
   const getIssuesByRequestID = vi.fn().mockRejectedValue(new Error("private failure"));
   const listRequestProjectsByIssue = vi.fn().mockRejectedValue(new Error("private failure"));
   const listRequestIssuesByProject = vi.fn().mockRejectedValue(new Error("private failure"));
-  const web = createStovepipeWeb({ queues: [{ name: "demo" }], service: { list, listOpenIssues, listIssueHistory, getRequestHistoryByID, getProjectStatusByID, getIssuesByRequestID, listRequestProjectsByIssue, listRequestIssuesByProject } });
+  const web = createStovepipeWeb({ queues: [{ name: "demo" }], service: { list, listOpenIssues, listBrokenProjects, listIssueHistory, getRequestHistoryByID, getProjectStatusByID, getIssuesByRequestID, listRequestProjectsByIssue, listRequestIssuesByProject } });
   const record = vi.fn();
   const add = vi.fn();
   const span = { setAttribute: vi.fn(), setStatus: vi.fn(), recordException: vi.fn(), end: vi.fn() };
@@ -21,10 +22,18 @@ function createHostFixture() {
   const host = instrumentStovepipeWeb(web,
     { createHistogram, createCounter } as unknown as Meter,
     { startSpan: () => span } as unknown as Tracer);
-  return { host, list, listOpenIssues, listIssueHistory, web, record, add, span, createHistogram, createCounter };
+  return { host, list, listOpenIssues, listBrokenProjects, listIssueHistory, web, record, add, span, createHistogram, createCounter };
 }
 
 describe("Stovepipe host instrumentation", () => {
+  it.each([false, true])("records the broken-project page outcome (failed=%s)", async failed => {
+    const fixture = createHostFixture();
+    if (failed) fixture.listBrokenProjects.mockRejectedValue(new Error("private storage details"));
+    const result = await fixture.host.handle({ path: "/demo", search: new URLSearchParams({ view: "broken-projects" }) });
+    expect(result).toMatchObject({ kind: "render", model: { kind: "broken-projects", brokenProjects: { ok: !failed } } });
+    expect(fixture.add).toHaveBeenCalledWith(1, { outcome: failed ? "error" : "render" });
+    expect(JSON.stringify(result)).not.toContain("private storage details");
+  });
   it("records a failed open-issues section as a failed page load", async () => {
     const fixture = createHostFixture();
     fixture.listOpenIssues.mockRejectedValue(new Error("private issue failure"));

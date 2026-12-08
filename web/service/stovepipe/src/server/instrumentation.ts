@@ -24,6 +24,9 @@ export function instrumentStovepipeWeb(
             case "issues":
               hasErrors = !result.model.issues.ok;
               break;
+            case "broken-projects":
+              hasErrors = !result.model.brokenProjects.ok;
+              break;
             case "issue-history":
               hasErrors = !result.model.issueHistory.ok;
               break;

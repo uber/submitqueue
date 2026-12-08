@@ -59,6 +59,13 @@ export interface OpenIssueSummary {
   changedAtMs: bigint;
 }
 
+export interface BrokenProjectSummary {
+  project: string;
+  requestId: string;
+  firstBrokenRequestId: string;
+  brokenSinceMs: bigint;
+}
+
 export interface RequestIssueSummary {
   taskId: string;
   unitId: string;
@@ -81,6 +88,10 @@ export interface ProjectIssuePage {
 
 /** Hosts supply a transport client; the library has no generated-binding dependency. */
 export interface StovepipeService {
+  listBrokenProjects(
+    request: { queue: string; pageSize: number; pageToken: string },
+    options?: { signal?: AbortSignal },
+  ): Promise<{ projects: BrokenProjectSummary[]; nextPageToken: string }>;
   listIssueHistory(
     request: { queue: string; taskId: string; unitId: string; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },

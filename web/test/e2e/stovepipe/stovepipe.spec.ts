@@ -125,6 +125,62 @@ test.describe("server-rendered styling", () => {
   });
 });
 
+test.describe("broken projects without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("paginates recorded breakage and links opening and latest requests", async ({ page }) => {
+    await page.goto("/web%2Fpagination");
+    await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Broken projects" }).click();
+    const table = page.getByRole("table", { name: "Broken projects", exact: true });
+    await expect(table.locator("tbody tr")).toHaveCount(50);
+    await expect(table).toContainText("//services/checkout:api?x=1&y=2#unit");
+    await page.getByRole("link", { name: "Next projects →" }).click();
+    await expect(table.locator("tbody tr")).toHaveCount(1);
+    await page.reload();
+    await expect(table).toContainText("project-50");
+    await page.getByRole("link", { name: "First projects", exact: true }).click();
+    const first = table.locator("tbody tr").first();
+    await first.getByRole("link", { name: "1", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Request 1", exact: true })).toBeVisible();
+    await page.goBack();
+    await first.getByRole("link", { name: "51", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Request 51", exact: true })).toBeVisible();
+  });
+});
+
+test("retries broken-project reads and continuations without showing the wrong page", async ({ page }) => {
+  let fail = true;
+  await page.route("**/api/broken-projects?**", route => fail ? route.fulfill({ status: 503 }) : route.continue());
+  await page.goto("/web%2Fpagination");
+  await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Broken projects" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Could not load these results." })).toBeVisible();
+  fail = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  const table = page.getByRole("table", { name: "Broken projects", exact: true });
+  await expect(table.locator("tbody tr")).toHaveCount(50);
+  fail = true;
+  await page.getByRole("link", { name: "Next projects →" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Could not load these results." })).toBeVisible();
+  await expect(table).toHaveCount(0);
+  fail = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await expect(table).toContainText("project-50");
+  await page.reload();
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await page.getByRole("link", { name: "First projects", exact: true }).click();
+  await expect(table.locator("tbody tr")).toHaveCount(50);
+  const accessibility = await new AxeBuilder({ page }).analyze();
+  expect(accessibility.violations).toEqual([]);
+});
+
+test("continues past an empty broken-project page without claiming the queue is healthy", async ({ page }) => {
+  await page.goto("/web%2Fempty?view=broken-projects");
+  await expect(page.getByText("No matching projects in this batch. More results are available.")).toBeVisible();
+  await page.getByRole("link", { name: "Next projects →" }).click();
+  await expect(page.getByRole("table", { name: "Broken projects", exact: true })).toContainText("tracked-project");
+  await expect(page.getByRole("link", { name: "Next projects →" })).toHaveCount(0);
+});
+
 test("toggles and remembers appearance directly from the Stovepipe header", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/web%2Fpagination");
