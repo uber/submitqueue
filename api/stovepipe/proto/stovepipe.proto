@@ -608,6 +608,24 @@ message ProjectSummary {
     int64 broken_since_ms = 6;
 }
 
+// ListProjectsRequest selects tracked projects, including green projects, within one queue.
+message ListProjectsRequest {
+    // Required configured queue.
+    string queue = 1;
+    // Maximum projects to return. Zero selects 50; otherwise 1 through 200.
+    int32 page_size = 2;
+    // Opaque continuation bound to the queue and bytewise project ordering.
+    string page_token = 3;
+}
+
+// ListProjectsResponse is a live listing of latest recorded states, not a repository inventory.
+message ListProjectsResponse {
+    // Tracked summaries in ascending bytewise project order, including initially green projects.
+    repeated ProjectSummary projects = 1;
+    // Continues after the last returned project; empty when no further summary was observed.
+    string next_page_token = 2;
+}
+
 // ListBrokenProjectsRequest selects current broken projects within one queue.
 message ListBrokenProjectsRequest {
     // Required configured queue.
@@ -716,6 +734,8 @@ service Stovepipe {
     rpc ListRequestProjectsByIssue(ListRequestProjectsByIssueRequest) returns (ListRequestProjectIssuesResponse) {}
     // ListRequestIssuesByProject returns the issues affecting one request's project.
     rpc ListRequestIssuesByProject(ListRequestIssuesByProjectRequest) returns (ListRequestProjectIssuesResponse) {}
+    // ListProjects returns the latest recorded state of every tracked project in the queue.
+    rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse) {}
     // ListBrokenProjects returns current broken projects validated against their summaries.
     rpc ListBrokenProjects(ListBrokenProjectsRequest) returns (ListBrokenProjectsResponse) {}
     // ListProjectHistory returns retained observations across accepted requests, optionally filtered to one project.

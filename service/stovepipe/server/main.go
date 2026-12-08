@@ -324,6 +324,7 @@ func run(configPath string) error {
 	listController := controller.NewListController(logger.Sugar(), scope, storageFty, tenants)
 	queueStatusController := controller.NewGetQueueStatusController(scope, storageFty, sourceControl)
 	openIssuesController := controller.NewListOpenIssuesController(logger.Sugar(), scope, storageFty, tenants)
+	projectsController := controller.NewListProjectsController(logger.Sugar(), scope, storageFty, tenants)
 	brokenProjectsController := controller.NewListBrokenProjectsController(logger.Sugar(), scope, storageFty, tenants)
 	projectHistoryController := controller.NewListProjectHistoryController(logger.Sugar(), scope, storageFty, tenants)
 	requestIssuesController := controller.NewGetIssuesByRequestIDController(logger.Sugar(), scope, storageFty, tenants)
@@ -333,7 +334,7 @@ func run(configPath string) error {
 	srv := handler.NewStovepipeServer(
 		pingController, ingestController, requestHistoryController, projectStatusController,
 		listController, queueStatusController, openIssuesController,
-		requestIssuesController, projectIssuesController, issueHistoryController, fixReportController, brokenProjectsController, projectHistoryController,
+		requestIssuesController, projectIssuesController, issueHistoryController, fixReportController, projectsController, brokenProjectsController, projectHistoryController,
 	)
 	pb.RegisterStovepipeServer(grpcServer, srv)
 

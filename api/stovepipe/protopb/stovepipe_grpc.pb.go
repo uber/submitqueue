@@ -48,6 +48,7 @@ const (
 	Stovepipe_GetIssuesByRequestID_FullMethodName       = "/uber.submitqueue.stovepipe.Stovepipe/GetIssuesByRequestID"
 	Stovepipe_ListRequestProjectsByIssue_FullMethodName = "/uber.submitqueue.stovepipe.Stovepipe/ListRequestProjectsByIssue"
 	Stovepipe_ListRequestIssuesByProject_FullMethodName = "/uber.submitqueue.stovepipe.Stovepipe/ListRequestIssuesByProject"
+	Stovepipe_ListProjects_FullMethodName               = "/uber.submitqueue.stovepipe.Stovepipe/ListProjects"
 	Stovepipe_ListBrokenProjects_FullMethodName         = "/uber.submitqueue.stovepipe.Stovepipe/ListBrokenProjects"
 	Stovepipe_ListProjectHistory_FullMethodName         = "/uber.submitqueue.stovepipe.Stovepipe/ListProjectHistory"
 )
@@ -89,6 +90,8 @@ type StovepipeClient interface {
 	ListRequestProjectsByIssue(ctx context.Context, in *ListRequestProjectsByIssueRequest, opts ...grpc.CallOption) (*ListRequestProjectIssuesResponse, error)
 	// ListRequestIssuesByProject returns the issues affecting one request's project.
 	ListRequestIssuesByProject(ctx context.Context, in *ListRequestIssuesByProjectRequest, opts ...grpc.CallOption) (*ListRequestProjectIssuesResponse, error)
+	// ListProjects returns the latest recorded state of every tracked project in the queue.
+	ListProjects(ctx context.Context, in *ListProjectsRequest, opts ...grpc.CallOption) (*ListProjectsResponse, error)
 	// ListBrokenProjects returns current broken projects validated against their summaries.
 	ListBrokenProjects(ctx context.Context, in *ListBrokenProjectsRequest, opts ...grpc.CallOption) (*ListBrokenProjectsResponse, error)
 	// ListProjectHistory returns retained observations across accepted requests, optionally filtered to one project.
@@ -243,6 +246,16 @@ func (c *stovepipeClient) ListRequestIssuesByProject(ctx context.Context, in *Li
 	return out, nil
 }
 
+func (c *stovepipeClient) ListProjects(ctx context.Context, in *ListProjectsRequest, opts ...grpc.CallOption) (*ListProjectsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListProjectsResponse)
+	err := c.cc.Invoke(ctx, Stovepipe_ListProjects_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *stovepipeClient) ListBrokenProjects(ctx context.Context, in *ListBrokenProjectsRequest, opts ...grpc.CallOption) (*ListBrokenProjectsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListBrokenProjectsResponse)
@@ -300,6 +313,8 @@ type StovepipeServer interface {
 	ListRequestProjectsByIssue(context.Context, *ListRequestProjectsByIssueRequest) (*ListRequestProjectIssuesResponse, error)
 	// ListRequestIssuesByProject returns the issues affecting one request's project.
 	ListRequestIssuesByProject(context.Context, *ListRequestIssuesByProjectRequest) (*ListRequestProjectIssuesResponse, error)
+	// ListProjects returns the latest recorded state of every tracked project in the queue.
+	ListProjects(context.Context, *ListProjectsRequest) (*ListProjectsResponse, error)
 	// ListBrokenProjects returns current broken projects validated against their summaries.
 	ListBrokenProjects(context.Context, *ListBrokenProjectsRequest) (*ListBrokenProjectsResponse, error)
 	// ListProjectHistory returns retained observations across accepted requests, optionally filtered to one project.
@@ -355,6 +370,9 @@ func (UnimplementedStovepipeServer) ListRequestProjectsByIssue(context.Context, 
 }
 func (UnimplementedStovepipeServer) ListRequestIssuesByProject(context.Context, *ListRequestIssuesByProjectRequest) (*ListRequestProjectIssuesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListRequestIssuesByProject not implemented")
+}
+func (UnimplementedStovepipeServer) ListProjects(context.Context, *ListProjectsRequest) (*ListProjectsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListProjects not implemented")
 }
 func (UnimplementedStovepipeServer) ListBrokenProjects(context.Context, *ListBrokenProjectsRequest) (*ListBrokenProjectsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListBrokenProjects not implemented")
@@ -635,6 +653,24 @@ func _Stovepipe_ListRequestIssuesByProject_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Stovepipe_ListProjects_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListProjectsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StovepipeServer).ListProjects(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Stovepipe_ListProjects_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StovepipeServer).ListProjects(ctx, req.(*ListProjectsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Stovepipe_ListBrokenProjects_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListBrokenProjectsRequest)
 	if err := dec(in); err != nil {
@@ -733,6 +769,10 @@ var Stovepipe_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListRequestIssuesByProject",
 			Handler:    _Stovepipe_ListRequestIssuesByProject_Handler,
+		},
+		{
+			MethodName: "ListProjects",
+			Handler:    _Stovepipe_ListProjects_Handler,
 		},
 		{
 			MethodName: "ListBrokenProjects",

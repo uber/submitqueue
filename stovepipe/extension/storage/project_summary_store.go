@@ -22,6 +22,14 @@ import (
 	"github.com/uber/submitqueue/stovepipe/entity"
 )
 
+// ProjectSummaryRange bounds a primary-key scan within the store's queue.
+type ProjectSummaryRange struct {
+	// AfterProject excludes this project and earlier keys in bytewise order; empty starts the range.
+	AfterProject string
+	// Limit is the positive maximum number of summaries to return.
+	Limit int
+}
+
 // ProjectSummaryStore retains queue-scoped project state, including initially green results.
 // Callers enforce source-request ordering; versions only guard concurrent replacements.
 type ProjectSummaryStore interface {
@@ -34,4 +42,8 @@ type ProjectSummaryStore interface {
 	// Update replaces the summary at oldVersion with newVersion, without computing versions.
 	// A missing key or stale guard returns ErrVersionMismatch.
 	Update(ctx context.Context, summary entity.ProjectSummary, oldVersion, newVersion int32) error
+
+	// List returns at most Limit summaries in bytewise project order, including green projects.
+	// Membership and state may change between reads; a cursor need not still exist.
+	List(ctx context.Context, bounds ProjectSummaryRange) ([]entity.ProjectSummary, error)
 }

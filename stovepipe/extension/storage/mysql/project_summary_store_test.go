@@ -168,3 +168,43 @@ func TestProjectSummaryStoreRejectsInvalidKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectSummaryStoreList(t *testing.T) {
+	for _, after := range []string{"", "a"} {
+		t.Run("after="+after, func(t *testing.T) {
+			mock, store := newProjectSummaryTestStore(t)
+			query := `SELECT project, degree, request_id, changed_at_ms, first_broken_request_id, broken_since_ms, version FROM project_summary WHERE queue = ? ORDER BY project ASC LIMIT ?`
+			rows := sqlmock.NewRows([]string{"project", "degree", "request_id", "changed_at_ms", "first_broken_request_id", "broken_since_ms", "version"}).AddRow("b", 0, "2", 1000, "", 0, 1).AddRow("c", 1, "2", 1000, "1", 500, 1)
+			if after == "" {
+				mock.ExpectQuery(query).WithArgs("queue/main", 3).WillReturnRows(rows)
+			} else {
+				query = `SELECT project, degree, request_id, changed_at_ms, first_broken_request_id, broken_since_ms, version FROM project_summary WHERE queue = ? AND project > ? ORDER BY project ASC LIMIT ?`
+				mock.ExpectQuery(query).WithArgs("queue/main", after, 3).WillReturnRows(rows)
+			}
+			got, err := store.List(context.Background(), storage.ProjectSummaryRange{AfterProject: after, Limit: 3})
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			require.Zero(t, got[0].Degree)
+			require.Equal(t, "c", got[1].Project)
+		})
+	}
+	for _, test := range []string{"query", "scan", "iteration"} {
+		t.Run(test, func(t *testing.T) {
+			mock, store := newProjectSummaryTestStore(t)
+			expected := mock.ExpectQuery(`SELECT project, degree, request_id, changed_at_ms, first_broken_request_id, broken_since_ms, version FROM project_summary WHERE queue = ? ORDER BY project ASC LIMIT ?`).WithArgs("queue/main", 1)
+			if test == "query" {
+				expected.WillReturnError(assert.AnError)
+			} else if test == "scan" {
+				expected.WillReturnRows(sqlmock.NewRows([]string{"wrong"}).AddRow(1))
+			} else {
+				expected.WillReturnRows(sqlmock.NewRows([]string{"project", "degree", "request_id", "changed_at_ms", "first_broken_request_id", "broken_since_ms", "version"}).AddRow("p", 0, "2", 1000, "", 0, 1).RowError(0, assert.AnError))
+			}
+			got, err := store.List(context.Background(), storage.ProjectSummaryRange{Limit: 1})
+			require.Error(t, err)
+			require.Empty(t, got)
+		})
+	}
+	_, store := newProjectSummaryTestStore(t)
+	_, err := store.List(context.Background(), storage.ProjectSummaryRange{})
+	require.Error(t, err)
+}

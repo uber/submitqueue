@@ -121,6 +121,39 @@ func (s *projectSummaryStore) Update(ctx context.Context, summary entity.Project
 	return nil
 }
 
+func (s *projectSummaryStore) List(ctx context.Context, bounds storage.ProjectSummaryRange) (summaries []entity.ProjectSummary, retErr error) {
+	op := metrics.Begin(s.scope, "list", metrics.StorageLatencyBuckets)
+	defer func() { op.Complete(retErr) }()
+	if err := validateProjectKey(s.queue, bounds.AfterProject); err != nil {
+		return nil, err
+	}
+	if bounds.Limit <= 0 {
+		return nil, fmt.Errorf("project summary range requires a positive limit")
+	}
+	query := `SELECT project, degree, request_id, changed_at_ms, first_broken_request_id, broken_since_ms, version FROM project_summary WHERE queue = ? ORDER BY project ASC LIMIT ?`
+	args := []any{s.queue, bounds.Limit}
+	if bounds.AfterProject != "" {
+		query = `SELECT project, degree, request_id, changed_at_ms, first_broken_request_id, broken_since_ms, version FROM project_summary WHERE queue = ? AND project > ? ORDER BY project ASC LIMIT ?`
+		args = []any{s.queue, bounds.AfterProject, bounds.Limit}
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list project summaries: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var summary entity.ProjectSummary
+		if err := rows.Scan(&summary.Project, &summary.Degree, &summary.RequestID, &summary.ChangedAtMs, &summary.FirstBrokenRequestID, &summary.BrokenSinceMs, &summary.Version); err != nil {
+			return nil, fmt.Errorf("scan project summary: %w", err)
+		}
+		summaries = append(summaries, summary)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read project summaries: %w", err)
+	}
+	return summaries, nil
+}
+
 func validateProjectKey(queue, project string) error {
 	if queue == "" || len(queue) > 255 {
 		return fmt.Errorf("project storage requires a queue of at most 255 bytes")
