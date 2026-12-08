@@ -133,6 +133,9 @@ type Storage interface {
 
 	GetRequestIssuesByProjectStore() RequestIssuesByProjectStore
 
+	// GetProjectLogStore returns immutable project breakage history.
+	GetProjectLogStore() ProjectLogStore
+
 	GetProjectSummaryStore() ProjectSummaryStore
 
 	GetBrokenProjectStore() BrokenProjectStore
