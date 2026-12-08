@@ -500,7 +500,7 @@ func registerPrimaryControllers(
 	count++
 
 	brokenProjectController := periodicmetrics.NewController(
-		logger, brokenprojectmetrics.NewTask(scope, store),
+		logger, brokenprojectmetrics.NewTask(scope, store, configs),
 		configs,
 		func(stages queueconfig.Stages) queueconfig.MetricsConfig { return stages.BrokenProjectMetrics },
 		stovepipemq.TopicKeyBrokenProjectMetrics, "stovepipe-brokenprojectmetrics",

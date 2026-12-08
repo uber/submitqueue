@@ -23,7 +23,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/entity"
+	configmock "github.com/uber/submitqueue/stovepipe/extension/queueconfig/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
 	"go.uber.org/mock/gomock"
@@ -36,11 +38,13 @@ const (
 )
 
 type fixture struct {
-	task      *task
-	scope     tally.TestScope
-	resolve   *gomock.Call
-	broken    *storagemock.MockBrokenProjectStore
-	summaries *storagemock.MockProjectSummaryStore
+	task       *task
+	scope      tally.TestScope
+	config     queueconfig.QueueConfig
+	readConfig *gomock.Call
+	resolve    *gomock.Call
+	broken     *storagemock.MockBrokenProjectStore
+	summaries  *storagemock.MockProjectSummaryStore
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -48,12 +52,16 @@ func newFixture(t *testing.T) *fixture {
 	ctrl := gomock.NewController(t)
 	factory := storagemock.NewMockFactory(ctrl)
 	store := storagemock.NewMockStorage(ctrl)
+	configs := configmock.NewMockStore(ctrl)
 	f := &fixture{
 		scope:     tally.NewTestScope("stovepipe", nil),
 		broken:    storagemock.NewMockBrokenProjectStore(ctrl),
 		summaries: storagemock.NewMockProjectSummaryStore(ctrl),
 	}
-	f.task = NewTask(f.scope, factory).(*task)
+	f.config = queueconfig.QueueConfig{Stages: queueconfig.DefaultStages()}
+	f.config.Stages.ProjectAnalysis.Enabled = true
+	f.readConfig = configs.EXPECT().Get(gomock.Any(), _testQueue).Return(f.config, nil).AnyTimes()
+	f.task = NewTask(f.scope, factory, configs).(*task)
 	f.task.now = func() time.Time { return time.UnixMilli(_testNowMs) }
 	f.resolve = factory.EXPECT().For(storage.Config{QueueName: _testQueue}).Return(store, nil).AnyTimes()
 	store.EXPECT().GetBrokenProjectStore().Return(f.broken).AnyTimes()
@@ -108,7 +116,8 @@ func TestBrokenProjectAgeDistribution(t *testing.T) {
 	expectProjectPage(f, "", summaries)
 	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
 	snapshot := f.scope.Snapshot()
-	require.Len(t, snapshot.Gauges(), len(_brokenProjectAgeBuckets)+4)
+	require.Len(t, snapshot.Gauges(), len(_brokenProjectAgeBuckets)+5)
+	assertGauge(t, snapshot, "project_analysis_enabled", 1, "")
 	assertGauge(t, snapshot, "broken_projects", float64(len(ages)), "")
 	assertGauge(t, snapshot, "oldest_broken_project_timestamp_seconds", float64(_testNowMs-(60*24*time.Hour).Milliseconds())/1000, "")
 	assertGauge(t, snapshot, "project_snapshot_timestamp_seconds", float64(_testNowMs)/1000, "")
@@ -161,10 +170,69 @@ func TestEmptySnapshotClearsPreviousGauges(t *testing.T) {
 	f.task.now = func() time.Time { return time.UnixMilli(_testNowMs).Add(time.Minute) }
 	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
 	for _, gauge := range f.scope.Snapshot().Gauges() {
-		if gauge.Name() != _metricPrefix+"project_snapshot_timestamp_seconds" {
+		if gauge.Name() != _metricPrefix+"project_snapshot_timestamp_seconds" &&
+			gauge.Name() != _metricPrefix+"project_analysis_enabled" {
 			assert.Zero(t, gauge.Value(), gauge.Name())
 		}
 	}
+	assertGauge(t, f.scope.Snapshot(), "project_analysis_enabled", 1, "")
+	assertGauge(t, f.scope.Snapshot(), "project_snapshot_timestamp_seconds", float64(_testNowMs)/1000+60, "")
+}
+
+func TestDisabledAnalysisSkipsProjectCollection(t *testing.T) {
+	for _, previousSnapshot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("previous snapshot=%t", previousSnapshot), func(t *testing.T) {
+			f := newFixture(t)
+			if previousSnapshot {
+				expectProjectPage(f, "", []entity.ProjectSummary{brokenSummary("p", time.Hour)})
+				require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+				f.resolve.Times(1)
+			} else {
+				f.resolve.Times(0)
+			}
+			before := f.scope.Snapshot().Gauges()
+
+			f.config.Stages.ProjectAnalysis.Enabled = false
+			f.readConfig.Return(f.config, nil)
+			f.task.now = func() time.Time { return time.UnixMilli(_testNowMs).Add(time.Minute) }
+			require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+
+			after := f.scope.Snapshot()
+			assertGauge(t, after, "project_analysis_enabled", 0, "")
+			assertGauge(t, after, "project_snapshot_timestamp_seconds", float64(_testNowMs)/1000+60, "")
+			if !previousSnapshot {
+				require.Len(t, after.Gauges(), 2)
+			}
+			for key, gauge := range before {
+				if gauge.Name() != _metricPrefix+"project_snapshot_timestamp_seconds" &&
+					gauge.Name() != _metricPrefix+"project_analysis_enabled" {
+					assert.Equal(t, gauge.Value(), after.Gauges()[key].Value(), key)
+				}
+			}
+		})
+	}
+}
+
+func TestCollectionResumesWhenAnalysisIsEnabled(t *testing.T) {
+	f := newFixture(t)
+	f.config.Stages.ProjectAnalysis.Enabled = false
+	f.readConfig.Return(f.config, nil)
+	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+
+	f.config.Stages.ProjectAnalysis.Enabled = true
+	f.readConfig.Return(f.config, nil)
+	f.task.now = func() time.Time { return time.UnixMilli(_testNowMs).Add(time.Minute) }
+	f.broken.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, assert.AnError)
+	require.Error(t, f.task.Observe(context.Background(), _testQueue))
+	require.Len(t, f.scope.Snapshot().Gauges(), 2)
+	assertGauge(t, f.scope.Snapshot(), "project_analysis_enabled", 0, "")
+	assertGauge(t, f.scope.Snapshot(), "project_snapshot_timestamp_seconds", float64(_testNowMs)/1000, "")
+
+	expectProjectPage(f, "", []entity.ProjectSummary{brokenSummary("p", time.Hour)})
+	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+
+	assertGauge(t, f.scope.Snapshot(), "project_analysis_enabled", 1, "")
+	assertGauge(t, f.scope.Snapshot(), "broken_projects", 1, "")
 	assertGauge(t, f.scope.Snapshot(), "project_snapshot_timestamp_seconds", float64(_testNowMs)/1000+60, "")
 }
 
@@ -181,7 +249,7 @@ func TestFutureBreakageTimestampIsPreserved(t *testing.T) {
 }
 
 func TestUnsuccessfulScanKeepsPreviousSnapshot(t *testing.T) {
-	for _, scenario := range []string{"storage unavailable", "list fails", "later page fails", "summary fails", "summary missing", "wrong project", "missing broken timestamp", "canceled before scan", "canceled after final page"} {
+	for _, scenario := range []string{"configuration unavailable", "storage unavailable", "list fails", "later page fails", "summary fails", "summary missing", "wrong project", "missing broken timestamp", "canceled before scan", "canceled after configuration", "canceled after final page"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newFixture(t)
 			expectProjectPage(f, "", []entity.ProjectSummary{brokenSummary("p", time.Hour)})
@@ -191,6 +259,8 @@ func TestUnsuccessfulScanKeepsPreviousSnapshot(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			switch scenario {
+			case "configuration unavailable":
+				f.readConfig.Return(queueconfig.QueueConfig{}, assert.AnError)
 			case "storage unavailable":
 				f.resolve.Return(nil, assert.AnError)
 			case "list fails":
@@ -219,6 +289,12 @@ func TestUnsuccessfulScanKeepsPreviousSnapshot(t *testing.T) {
 				f.summaries.EXPECT().Get(gomock.Any(), "p").Return(summary, err)
 			case "canceled before scan":
 				cancel()
+			case "canceled after configuration":
+				f.config.Stages.ProjectAnalysis.Enabled = false
+				f.readConfig.DoAndReturn(func(context.Context, string) (queueconfig.QueueConfig, error) {
+					cancel()
+					return f.config, nil
+				})
 			case "canceled after final page":
 				f.broken.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, storage.BrokenProjectRange) ([]entity.BrokenProject, error) {
 					cancel()
@@ -231,6 +307,22 @@ func TestUnsuccessfulScanKeepsPreviousSnapshot(t *testing.T) {
 			for key, gauge := range before {
 				assert.Equal(t, gauge.Value(), after[key].Value(), key)
 			}
+		})
+	}
+}
+
+func TestFailedInitialObservationDoesNotReportSuccess(t *testing.T) {
+	for _, configurationFails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("configuration fails=%t", configurationFails), func(t *testing.T) {
+			f := newFixture(t)
+			if configurationFails {
+				f.readConfig.Return(queueconfig.QueueConfig{}, assert.AnError)
+				f.resolve.Times(0)
+			} else {
+				f.resolve.Return(nil, assert.AnError)
+			}
+			require.Error(t, f.task.Observe(context.Background(), _testQueue))
+			require.Empty(t, f.scope.Snapshot().Gauges())
 		})
 	}
 }
