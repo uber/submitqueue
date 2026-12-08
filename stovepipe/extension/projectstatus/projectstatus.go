@@ -41,7 +41,9 @@ type Result struct {
 }
 
 // Resolver resolves named project status results from one terminal validation.
-// Returning no results is valid.
+// For incremental-since-green validations, results cover every project changed
+// from the request's green baseline. Omitted projects are baseline-green;
+// an empty result set is valid.
 type Resolver interface {
 	Resolve(ctx context.Context, request entity.Request) ([]Result, error)
 }

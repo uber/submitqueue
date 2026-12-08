@@ -35,6 +35,7 @@ type projectStateFixture struct {
 	replaceIndex   *gomock.Call
 	updateTracking *gomock.Call
 
+	controller *Controller
 	t          *testing.T
 	mocks      *gomock.Controller
 	store      *storagemock.MockStorage
@@ -54,6 +55,7 @@ func newProjectStateFixture(t *testing.T) *projectStateFixture {
 		projects: map[string]entity.ProjectSummary{},
 		index:    map[string]entity.BrokenProject{},
 	}
+	f.controller = &Controller{nowMs: func() int64 { return f.now }}
 	f.store = storagemock.NewMockStorage(f.mocks)
 	f.tracking = storagemock.NewMockProjectTrackingStore(f.mocks)
 	f.summaries = storagemock.NewMockProjectSummaryStore(f.mocks)
@@ -161,7 +163,8 @@ func TestProjectStateTransitions(t *testing.T) {
 	} {
 		t.Run(result.name, func(t *testing.T) {
 			f.checkpoint.RequestID = result.requestID
-			_, err := updateProjectState(context.Background(), f.store, f.checkpoint, "p", result.degree, int64(i+1)*1000)
+			f.now = int64(i+1) * 1000
+			_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", result.degree)
 			require.NoError(t, err)
 			expected := entity.ProjectSummary{
 				Project: "p", Degree: result.degree, RequestID: result.requestID,
@@ -175,7 +178,8 @@ func TestProjectStateTransitions(t *testing.T) {
 				require.Equal(t, entity.BrokenProject{Project: "p", FirstBrokenRequestID: result.firstBroken}, f.index["p"])
 			}
 
-			_, err = updateProjectState(context.Background(), f.store, f.checkpoint, "p", result.degree, 10000)
+			f.now = 10000
+			_, err = f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", result.degree)
 			require.NoError(t, err)
 			require.Equal(t, expected, f.projects["p"])
 		})
@@ -207,12 +211,14 @@ func TestProjectStateRetriesRepairIndex(t *testing.T) {
 				f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: "1"}
 				f.replaceIndex.After(f.broken.EXPECT().Replace(gomock.Any(), gomock.Any(), "1").Return(false, assert.AnError))
 			}
-			_, err := updateProjectState(context.Background(), f.store, f.checkpoint, "p", degree, 1000)
+			f.now = 1000
+			_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", degree)
 			require.ErrorIs(t, err, assert.AnError)
 			require.Equal(t, "p", f.checkpoint.CursorProject)
 			before := f.projects["p"]
 
-			_, err = updateProjectState(context.Background(), f.store, f.checkpoint, "p", degree, 2000)
+			f.now = 2000
+			_, err = f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", degree)
 			require.NoError(t, err)
 			if before.Version != 0 {
 				require.Equal(t, before, f.projects["p"])
@@ -242,7 +248,8 @@ func TestProjectStateRejectsStaleWrites(t *testing.T) {
 				f.updateTracking.After(f.tracking.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(storage.ErrVersionMismatch))
 			}
 			before := f.projects["p"]
-			_, err := updateProjectState(context.Background(), f.store, f.checkpoint, "p", 1, 1000)
+			f.now = 1000
+			_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", 1)
 			require.Error(t, err)
 			require.Equal(t, before, f.projects["p"])
 			require.Empty(t, f.index)
@@ -254,7 +261,8 @@ func TestFinalizationRemovesOrphanWithoutCreatingSummary(t *testing.T) {
 	f := newProjectStateFixture(t)
 	f.checkpoint = entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseFinalizing, Version: 1}
 	f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: "9"}
-	_, err := updateProjectState(context.Background(), f.store, f.checkpoint, "p", 0, 1000)
+	f.now = 1000
+	_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", 0)
 	require.NoError(t, err)
 	require.Empty(t, f.projects)
 	require.Empty(t, f.index)

@@ -8,6 +8,7 @@ exports_files(
         "periodicmetrics.proto",
         "process.proto",
         "projectanalysis.proto",
+        "projecttrack.proto",
         "record.proto",
     ],
     visibility = ["//tool/proto:__pkg__"],
