@@ -36,6 +36,8 @@ const testStages = `stages:
     runningPollDelay: 345ms
   buildAnalysis:
     pollDelay: 456ms
+  projectAnalysis:
+    enabled: false
   issueTrack:
     recheckDelay: 567ms
     recoveryWaitDelay: 678ms
@@ -74,6 +76,8 @@ func TestStageAndQueueOverrides(t *testing.T) {
         maxConcurrent: 4
       buildAnalysis:
         pollDelay: 2s
+      projectAnalysis:
+        enabled: true
       fixTrack:
         manualWake: false
         initialPollDelay: 29ms
@@ -130,6 +134,8 @@ func TestStageAndQueueOverrides(t *testing.T) {
 	assert.Equal(t, int32(4), special.Stages.Process.MaxConcurrent)
 	assert.Equal(t, ordinary.Stages.Process.GateWaitDelayMs, special.Stages.Process.GateWaitDelayMs)
 	assert.Equal(t, int64(2000), special.Stages.BuildAnalysis.PollDelayMs)
+	assert.False(t, ordinary.Stages.ProjectAnalysis.Enabled)
+	assert.True(t, special.Stages.ProjectAnalysis.Enabled)
 	assert.Equal(t, ordinary.Stages.BuildSignal, special.Stages.BuildSignal)
 	assert.Equal(t, ordinary.Stages.IssueTrack, special.Stages.IssueTrack)
 }

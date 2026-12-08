@@ -1,4 +1,6 @@
 stages:
+  projectAnalysis:
+    enabled: true
   process:
     gateWaitDelay: 250ms
   buildSignal:
@@ -12,3 +14,8 @@ stages:
   fixTrack:
     initialPollDelay: 250ms
     maxPollDelay: 1s
+queues:
+  - name: e2e-stovepipe/project-analysis-disabled
+    stages:
+      projectAnalysis:
+        enabled: false

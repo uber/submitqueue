@@ -66,6 +66,7 @@ type analysisMocks struct {
 	detectorFactory *buildissuemock.MockDetectorFactory
 	detector        *buildissuemock.MockDetector
 	scope           tally.TestScope
+	publisher       *queuemock.MockPublisher
 	registry        consumer.TopicRegistry
 	published       *[]entityqueue.Message
 	publishFailure  *error
@@ -90,6 +91,7 @@ func newTestController(t *testing.T) (*Controller, analysisMocks) {
 	}
 
 	publisher := queuemock.NewMockPublisher(ctrl)
+	m.publisher = publisher
 	m.published = new([]entityqueue.Message)
 	m.publishFailure = new(error)
 	m.onPublish = new(func(entityqueue.Message))
@@ -103,7 +105,10 @@ func newTestController(t *testing.T) (*Controller, analysisMocks) {
 	queue := queuemock.NewMockQueue(ctrl)
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	var err error
-	m.registry, err = consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: stovepipemq.TopicKeyProjectAnalysis, Name: "projectanalysis", Queue: queue}})
+	m.registry, err = consumer.NewTopicRegistry([]consumer.TopicConfig{
+		{Key: stovepipemq.TopicKeyProjectAnalysis, Name: "projectanalysis", Queue: queue},
+		{Key: stovepipemq.TopicKeyRecord, Name: "record", Queue: queue},
+	})
 	require.NoError(t, err)
 	m.store.EXPECT().GetBuildStore().Return(m.builds).AnyTimes()
 	m.store.EXPECT().GetRequestStore().Return(m.requests).AnyTimes()
@@ -138,8 +143,9 @@ func newTestController(t *testing.T) (*Controller, analysisMocks) {
 
 	configs := queueconfigmock.NewMockStore(ctrl)
 
-	cfg := queueconfig.QueueConfig{Name: testQueue}
+	cfg := queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
 	cfg.Stages.BuildAnalysis.PollDelayMs = testPollDelayMs
+	cfg.Stages.ProjectAnalysis.Enabled = true
 
 	configs.EXPECT().Get(gomock.Any(), testQueue).Return(cfg, nil).AnyTimes()
 
@@ -679,6 +685,52 @@ func TestProjectAnalysisPublicationRetries(t *testing.T) {
 	require.Len(t, *m.published, 2)
 	require.Equal(t, (*m.published)[0].ID, (*m.published)[1].ID)
 	require.Equal(t, (*m.published)[0].Payload, (*m.published)[1].Payload)
+}
+
+func TestProjectAnalysisDisabledByDefaultRecordsRepositoryOutcome(t *testing.T) {
+	for _, status := range []entity.BuildStatus{entity.BuildStatusSucceeded, entity.BuildStatusFailed} {
+		for _, failFirstPublish := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/retry=%t", status, failFirstPublish), func(t *testing.T) {
+				c, m := newTestController(t)
+				configs := queueconfigmock.NewMockStore(m.ctrl)
+				cfg := queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
+				configs.EXPECT().Get(gomock.Any(), testQueue).Return(cfg, nil).AnyTimes()
+				c.queueConfigs = configs
+
+				var published []entityqueue.Message
+				m.publisher.EXPECT().Publish(gomock.Any(), "record", gomock.Any()).
+					DoAndReturn(func(_ context.Context, _ string, message entityqueue.Message) error {
+						completion := requestlog.NewRequestEventLog(*m.request, entity.RequestEventBuildAnalysisCompleted, testBuildID, nil)
+						require.Contains(t, m.history, completion.ID)
+						record := &stovepipemq.Record{}
+						require.NoError(t, stovepipemq.Unmarshal(message.Payload, record))
+						require.Equal(t, m.request.ID, record.Id)
+						require.Equal(t, testQueue, record.QueueName)
+						require.Equal(t, testQueue, message.Tenant)
+						require.Equal(t, m.request.ID, message.PartitionKey)
+						published = append(published, message)
+						if failFirstPublish && len(published) == 1 {
+							return assert.AnError
+						}
+						return nil
+					}).AnyTimes()
+
+				m.expectPass(status, nil, nil)
+				if failFirstPublish {
+					require.ErrorIs(t, c.Process(context.Background(), m.delivery(t)), assert.AnError)
+					m.expectPass(status, nil, nil)
+				}
+				require.NoError(t, c.Process(context.Background(), m.delivery(t)))
+				require.Empty(t, *m.published)
+				require.NotEmpty(t, published)
+				if failFirstPublish {
+					require.Len(t, published, 2)
+					require.Equal(t, published[0].ID, published[1].ID)
+					require.Equal(t, published[0].Payload, published[1].Payload)
+				}
+			})
+		}
+	}
 }
 
 func TestAbandonedAnalysisDoesNotResumeAfterOutcome(t *testing.T) {

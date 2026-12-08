@@ -27,6 +27,9 @@ type Stages struct {
 	// BuildAnalysis contains configuration for the build-analysis stage.
 	BuildAnalysis BuildAnalysis `json:"build_analysis" yaml:"build_analysis"`
 
+	// ProjectAnalysis contains configuration for project analysis and tracking.
+	ProjectAnalysis ProjectAnalysis `json:"project_analysis" yaml:"project_analysis"`
+
 	// IssueTrack contains configuration for the issue-tracking stage.
 	IssueTrack IssueTrack `json:"issue_track" yaml:"issue_track"`
 

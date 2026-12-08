@@ -240,8 +240,10 @@ func (c *Controller) admitRequest(ctx context.Context, store storage.Storage, de
 	if err := c.publishIssueTracking(ctx, request); err != nil {
 		return err
 	}
-	if err := c.publishProjectTracking(ctx, request); err != nil {
-		return err
+	if cfg.Stages.ProjectAnalysis.Enabled {
+		if err := c.publishProjectTracking(ctx, request); err != nil {
+			return err
+		}
 	}
 	// A delayed registration must not admit an older request behind a newer job.
 	if queueRow.Version == math.MaxInt32 {
