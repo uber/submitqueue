@@ -4,13 +4,14 @@ import { createContext, useContext, useEffect, useState, type MouseEvent, type R
 import { Button } from "baseui/button";
 import { ParagraphSmall } from "baseui/typography";
 import type { RequestSections } from "../core/request-sections.js";
-import type { BrokenProjectsModel, OpenIssuesModel, QueueRequestsModel, ReadResult } from "../entity/index.js";
+import type { BrokenProjectsModel, ProjectHistoryModel, OpenIssuesModel, QueueRequestsModel, ReadResult } from "../entity/index.js";
 import { Section } from "./components.js";
 
 interface ViewSections extends RequestSections {
   "queue-requests": QueueRequestsModel;
   "open-issues": OpenIssuesModel;
   "broken-projects": BrokenProjectsModel;
+  "project-history": ProjectHistoryModel;
 }
 
 export type ViewSectionLoader = <K extends keyof ViewSections>(section: K, href: string, signal: AbortSignal) => Promise<ViewSections[K]>;

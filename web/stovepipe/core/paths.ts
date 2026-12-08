@@ -25,8 +25,9 @@ export class StovepipePaths {
     if (page) search.set("page", page);
     return `${this.queue(queue)}?${search}`;
   }
-  projectHistory(queue: string, project: string, page = ""): string {
-    const search = new URLSearchParams({ view: "project-history", project });
+  projectHistory(queue: string, project = "", page = ""): string {
+    const search = new URLSearchParams({ view: "project-history" });
+    if (project) search.set("project", project);
     if (page) search.set("page", page);
     return `${this.queue(queue)}?${search}`;
   }

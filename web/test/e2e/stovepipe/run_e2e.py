@@ -171,6 +171,10 @@ def _pagination_fixture_sql() -> str:
     statements.append(
         "INSERT INTO project_log VALUES ('web/pagination','//services/checkout:api?x=1&y=2#unit','51',1,1796774400000,'project_fact','1',1796688000000);"
     )
+    statements.extend([
+        "INSERT INTO project_log VALUES ('web/pagination','project-02','51',0,1796774400000,'project_fact','',0);",
+        "INSERT INTO project_log VALUES ('web/pagination','project-50','51',1,1796774400000,'project_fact','1',1796688000000);",
+    ])
     closed_issue_count = 500
     for i in range(closed_issue_count + 1):
         closed = i < closed_issue_count
