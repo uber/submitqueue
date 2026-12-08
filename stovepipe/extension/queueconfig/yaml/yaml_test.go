@@ -38,6 +38,8 @@ const testStages = `stages:
     pollDelay: 456ms
   projectAnalysis:
     enabled: false
+  projectTrack:
+    recheckDelay: 765ms
   issueTrack:
     recheckDelay: 567ms
     recoveryWaitDelay: 678ms
@@ -78,6 +80,8 @@ func TestStageAndQueueOverrides(t *testing.T) {
         pollDelay: 2s
       projectAnalysis:
         enabled: true
+      projectTrack:
+        recheckDelay: 2s
       fixTrack:
         manualWake: false
         initialPollDelay: 29ms
@@ -128,6 +132,7 @@ func TestStageAndQueueOverrides(t *testing.T) {
 	assert.Equal(t, int64(234), ordinary.Stages.BuildSignal.AcceptedPollDelayMs)
 	assert.Equal(t, int64(345), ordinary.Stages.BuildSignal.RunningPollDelayMs)
 	assert.Equal(t, int64(456), ordinary.Stages.BuildAnalysis.PollDelayMs)
+	assert.Equal(t, int64(765), ordinary.Stages.ProjectTrack.RecheckDelayMs)
 	assert.Equal(t, int64(567), ordinary.Stages.IssueTrack.RecheckDelayMs)
 	assert.Equal(t, int64(678), ordinary.Stages.IssueTrack.RecoveryWaitDelayMs)
 
@@ -136,6 +141,7 @@ func TestStageAndQueueOverrides(t *testing.T) {
 	assert.Equal(t, int64(2000), special.Stages.BuildAnalysis.PollDelayMs)
 	assert.False(t, ordinary.Stages.ProjectAnalysis.Enabled)
 	assert.True(t, special.Stages.ProjectAnalysis.Enabled)
+	assert.Equal(t, int64(2000), special.Stages.ProjectTrack.RecheckDelayMs)
 	assert.Equal(t, ordinary.Stages.BuildSignal, special.Stages.BuildSignal)
 	assert.Equal(t, ordinary.Stages.IssueTrack, special.Stages.IssueTrack)
 }
@@ -224,6 +230,9 @@ func TestRejectsInvalidConfiguration(t *testing.T) {
 		{"metrics timeout below millisecond", strings.Replace(valid, "timeout: 789ms", "timeout: 1us", 1)},
 		{"zero wait", strings.Replace(valid, "pollDelay: 456ms", "pollDelay: 0s", 1)},
 		{"negative wait", strings.Replace(valid, "recheckDelay: 567ms", "recheckDelay: -1s", 1)},
+		{"zero project tracking wait", strings.Replace(valid, "recheckDelay: 765ms", "recheckDelay: 0s", 1)},
+		{"negative project tracking wait", strings.Replace(valid, "recheckDelay: 765ms", "recheckDelay: -1s", 1)},
+		{"project tracking wait below millisecond", strings.Replace(valid, "recheckDelay: 765ms", "recheckDelay: 1us", 1)},
 		{"invalid duration", strings.Replace(valid, "gateWaitDelay: 123ms", "gateWaitDelay: soon", 1)},
 		{"submillisecond", strings.Replace(valid, "acceptedPollDelay: 234ms", "acceptedPollDelay: 1us", 1)},
 		{"invalid queue override", valid + "    stages: {process: {gateWaitDelay: 0s}}"},

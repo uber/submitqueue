@@ -29,6 +29,9 @@ type StageOverrides struct {
 	// ProjectAnalysis contains optional project-analysis settings.
 	ProjectAnalysis ProjectAnalysisOverrides `yaml:"projectAnalysis"`
 
+	// ProjectTrack contains optional project-tracking settings.
+	ProjectTrack ProjectTrackOverrides `yaml:"projectTrack"`
+
 	// IssueTrack contains optional configuration for the issue-tracking stage.
 	IssueTrack IssueTrackOverrides `yaml:"issueTrack"`
 
@@ -55,6 +58,7 @@ func (o StageOverrides) Apply(base Stages) Stages {
 		BuildSignal:          o.BuildSignal.Apply(base.BuildSignal),
 		BuildAnalysis:        o.BuildAnalysis.Apply(base.BuildAnalysis),
 		ProjectAnalysis:      o.ProjectAnalysis.Apply(base.ProjectAnalysis),
+		ProjectTrack:         o.ProjectTrack.Apply(base.ProjectTrack),
 		IssueTrack:           o.IssueTrack.Apply(base.IssueTrack),
 		FixTrack:             o.FixTrack.Apply(base.FixTrack),
 		QueueHealthMetrics:   o.QueueHealthMetrics.Apply(base.QueueHealthMetrics),
@@ -72,6 +76,7 @@ func DefaultStages() Stages {
 		BuildSignal:          defaultBuildSignal(),
 		BuildAnalysis:        defaultBuildAnalysis(),
 		ProjectAnalysis:      defaultProjectAnalysis(),
+		ProjectTrack:         defaultProjectTrack(),
 		IssueTrack:           defaultIssueTrack(),
 		FixTrack:             defaultFixTrack(),
 		QueueHealthMetrics:   defaultMetricsConfig(),

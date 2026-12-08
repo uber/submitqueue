@@ -27,11 +27,13 @@ func TestStageOverridesComposeAllStages(t *testing.T) {
 	projectAnalysisEnabled := false
 	admission, accepted, running := 11*time.Millisecond, 12*time.Millisecond, 13*time.Millisecond
 	analysis, recheck, recovery := 14*time.Millisecond, 15*time.Millisecond, 16*time.Millisecond
+	projectRecheck := 17 * time.Millisecond
 	overrides := StageOverrides{
 		Process:         ProcessOverrides{MaxConcurrent: &concurrency, GateWaitDelay: &admission},
 		BuildSignal:     BuildSignalOverrides{AcceptedPollDelay: &accepted, RunningPollDelay: &running},
 		BuildAnalysis:   BuildAnalysisOverrides{PollDelay: &analysis},
 		ProjectAnalysis: ProjectAnalysisOverrides{Enabled: &projectAnalysisEnabled},
+		ProjectTrack:    ProjectTrackOverrides{RecheckDelay: &projectRecheck},
 		IssueTrack:      IssueTrackOverrides{RecheckDelay: &recheck, RecoveryWaitDelay: &recovery},
 	}
 	base := DefaultStages()
@@ -47,6 +49,7 @@ func TestStageOverridesComposeAllStages(t *testing.T) {
 	assert.Equal(t, running.Milliseconds(), got.BuildSignal.RunningPollDelayMs)
 	assert.Equal(t, analysis.Milliseconds(), got.BuildAnalysis.PollDelayMs)
 	assert.False(t, got.ProjectAnalysis.Enabled)
+	assert.Equal(t, projectRecheck.Milliseconds(), got.ProjectTrack.RecheckDelayMs)
 	assert.Equal(t, recheck.Milliseconds(), got.IssueTrack.RecheckDelayMs)
 	assert.Equal(t, recovery.Milliseconds(), got.IssueTrack.RecoveryWaitDelayMs)
 

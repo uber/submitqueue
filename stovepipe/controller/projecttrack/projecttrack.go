@@ -30,20 +30,19 @@ import (
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	"go.uber.org/zap"
 )
 
-const (
-	_projectBatchSize          = 200
-	_trackingWaitDelayMs int64 = 30000
-)
+const _projectBatchSize = 200
 
 // Controller applies project results and checkpoints each bounded batch.
 type Controller struct {
 	logger        *zap.SugaredLogger
 	scope         tally.Scope
 	stores        storage.Factory
+	queueConfigs  queueconfig.Store
 	topicKey      consumer.TopicKey
 	consumerGroup string
 	nowMs         func() int64
@@ -53,6 +52,7 @@ func NewController(
 	logger *zap.SugaredLogger,
 	scope tally.Scope,
 	stores storage.Factory,
+	queueConfigs queueconfig.Store,
 	topicKey consumer.TopicKey,
 	consumerGroup string,
 ) *Controller {
@@ -60,6 +60,7 @@ func NewController(
 		logger:        logger.Named("projecttrack_controller"),
 		scope:         scope.SubScope("projecttrack_controller"),
 		stores:        stores,
+		queueConfigs:  queueConfigs,
 		topicKey:      topicKey,
 		consumerGroup: consumerGroup,
 		nowMs:         func() int64 { return time.Now().UnixMilli() },
@@ -85,6 +86,11 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 	}
 	if message.PartitionKey != queue {
 		return fmt.Errorf("project tracking must be partitioned by queue")
+	}
+
+	cfg, err := c.queueConfigs.Get(ctx, queue)
+	if err != nil {
+		return fmt.Errorf("load project tracking configuration: %w", err)
 	}
 
 	store, err := c.stores.For(storage.Config{QueueName: queue})
@@ -123,12 +129,12 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 			return nil
 		}
 		if checkpoint.Phase == entity.ProjectTrackingPhaseAbandoning || (order > 0 && !checkpointFinished) {
-			delivery.Hold(_trackingWaitDelayMs)
+			delivery.Hold(cfg.Stages.ProjectTrack.RecheckDelayMs)
 			return nil
 		}
 	}
 	if !request.State.IsTerminal() {
-		delivery.Hold(_trackingWaitDelayMs)
+		delivery.Hold(cfg.Stages.ProjectTrack.RecheckDelayMs)
 		return nil
 	}
 
@@ -151,7 +157,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 				return fmt.Errorf("read project analysis abandonment: %w", err)
 			}
 
-			delivery.Hold(_trackingWaitDelayMs)
+			delivery.Hold(cfg.Stages.ProjectTrack.RecheckDelayMs)
 			return nil
 		}
 		analysisCompletedAtMs = analysis.TimestampMs

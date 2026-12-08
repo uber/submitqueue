@@ -596,7 +596,7 @@ func registerPrimaryControllers(
 	}
 	count++
 
-	projectTrackController := projecttrack.NewController(logger, scope, store, stovepipemq.TopicKeyProjectTrack, "stovepipe-projecttrack")
+	projectTrackController := projecttrack.NewController(logger, scope, store, configs, stovepipemq.TopicKeyProjectTrack, "stovepipe-projecttrack")
 	if err := c.Register(projectTrackController); err != nil {
 		return count, fmt.Errorf("failed to register projecttrack controller: %w", err)
 	}
