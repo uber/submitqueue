@@ -3,8 +3,10 @@ import { expect, it, vi } from "vitest";
 import { WebNavigationProvider } from "@submitqueue/web-platform";
 import { RequestCancellationControl, RequestCancellationProvider } from "./cancellation.js";
 import { WebApp } from "./web-app.js";
+import { RequestDetailView } from "./components.js";
 import type { RequestCancellation, RequestCancellationResult } from "../entity/cancellation.js";
-import type { RequestSummaryModel } from "../entity/request.js";
+import type { RequestDetailModel, RequestSummaryModel } from "../entity/request.js";
+import type { LoadResult } from "../entity/result.js";
 
 const request: RequestSummaryModel = {
   queue: "demo-queue", sqid: "opaque/%/..", status: "speculating", changeUris: [],
@@ -70,6 +72,47 @@ it("guards duplicate clicks while pending and never changes the recorded status 
 it("does not offer a write on a retained stale snapshot", () => {
   render(control(vi.fn(), request.status, false));
   expect(screen.getByRole("button", { name: "Request cancellation" })).toBeDisabled();
+});
+
+it("disables cancellation on the request view's retained snapshot and restores it after a successful read", () => {
+  const cancel = vi.fn();
+  const detail: RequestDetailModel = { request, history: [], historyError: null };
+  const requestView = (result: LoadResult<RequestDetailModel>) =>
+    <RequestCancellationProvider requestCancellation={cancel}>
+      <RequestDetailView result={result} readAtMs={1} />
+    </RequestCancellationProvider>;
+  const { rerender } = render(requestView({ ok: true, data: detail }));
+  expect(screen.getByRole("button", { name: "Request cancellation" })).toBeEnabled();
+  rerender(requestView({ ok: false, error: {
+    kind: "transient", title: "Unavailable", message: "Try again", retryable: true,
+  } }));
+  expect(screen.getByRole("button", { name: "Request cancellation" })).toBeDisabled();
+  rerender(requestView({ ok: true, data: detail }));
+  expect(screen.getByRole("button", { name: "Request cancellation" })).toBeEnabled();
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["cancelled", "Cancellation is confirmed"],
+  ["landed", "The request landed"],
+  ["error", "The request ended in error"],
+])("uses a fresh %s summary instead of retained acceptance feedback", async (status, message) => {
+  const cancel = vi.fn().mockResolvedValue({ kind: "requested" });
+  const { rerender } = render(control(cancel));
+  fireEvent.click(screen.getByRole("button", { name: "Request cancellation" }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation request" })); });
+  rerender(control(cancel, status!));
+  expect(screen.getByRole("status").textContent).toContain(message);
+  expect(screen.getByRole("status").textContent).not.toContain("not confirmed");
+});
+
+it("does not clear delivery uncertainty using a retained stale terminal snapshot", async () => {
+  const cancel = vi.fn().mockResolvedValue({ kind: "unconfirmed" });
+  const { rerender } = render(control(cancel));
+  fireEvent.click(screen.getByRole("button", { name: "Request cancellation" }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation request" })); });
+  rerender(control(cancel, "cancelled", false));
+  expect(screen.getByRole("status").textContent).toContain("Intent may already be recorded");
 });
 
 it("fences a confirmation if a refresh changes the current request to landing", () => {

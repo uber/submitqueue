@@ -703,6 +703,8 @@ test("confirms a local cancellation, distinguishes acceptance and outcome, and h
       (await gateway.getRequestSummaryByID({ queue, sqid })).request?.status, { timeout: 0 }).toBe("cancelled");
     await section.getByRole("button", { name: "Check status" }).click();
     await expect(page.getByText("The request was cancelled.", { exact: true })).toBeVisible();
+    await expect(section.getByRole("status")).toContainText("Cancellation is confirmed");
+    await expect(section.getByRole("status")).not.toContainText("not confirmed");
     await expect(automatic).toHaveAttribute("aria-pressed", "false");
     expect(writes).toBe(1);
     const history = await gateway.getRequestHistoryByID({ queue, sqid });

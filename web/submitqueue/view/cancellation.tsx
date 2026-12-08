@@ -28,6 +28,12 @@ const resultMessages: Record<RequestCancellationResult["kind"], string> = {
   unavailable: "The request could not be checked. No cancellation was sent. Reload this page before trying again.",
 };
 
+const terminalMessages: Readonly<Record<string, string>> = {
+  cancelled: "Cancellation is confirmed by the recorded request status.",
+  landed: "The request landed. The cancellation request did not stop it.",
+  error: "The request ended in error, not cancellation.",
+};
+
 /** Confirmation and feedback stay separate from the authoritative request status. */
 export function RequestCancellationControl({ request, current }: { request: RequestSummaryModel; current: boolean }) {
   const cancel = useContext(CancellationContext);
@@ -73,7 +79,7 @@ export function RequestCancellationControl({ request, current }: { request: Requ
     <HeadingXSmall as="h2" marginTop="0">Request cancellation</HeadingXSmall>
     {request.status === "cancelling" && !result ? <ParagraphSmall>Cancellation intent is already recorded, but the outcome is not confirmed. If delivery failed, you can explicitly request it again.</ParagraphSmall> : null}
     {result ? <>
-      <ParagraphSmall role="status">{resultMessages[result.kind]} The status shown above remains the recorded outcome.</ParagraphSmall>
+      <ParagraphSmall role="status">{(current && terminalMessages[request.status]) || resultMessages[result.kind]} The status shown above is the recorded request status.</ParagraphSmall>
       {app ? <Button kind={KIND.secondary} size={SIZE.compact} isLoading={checking} onClick={() => void refreshRequestStatus()}>Check status</Button> : null}
       {checkFailed ? <ParagraphSmall role="alert">Status could not be refreshed. The last shown status may be out of date.</ParagraphSmall> : null}
     </> : pending ? <ParagraphSmall role="status">Sending cancellation request… The outcome is not yet known.</ParagraphSmall> :
