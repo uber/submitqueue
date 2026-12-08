@@ -604,13 +604,15 @@ test("keeps the timestamp popover themed and aligned while toggling appearance",
   }
 });
 
-test("explains failures and retained build evidence without inventing attempt outcomes", async ({ page }) => {
+test("explains failures and recorded attempt outcomes without inferring older results", async ({ page }) => {
   await page.goto(`/queue/${queue}/request/90001`);
   await expect(page.getByRole("heading", { name: "Build verification failed" })).toBeVisible();
   const attempts = page.getByRole("list", { name: "Build attempts" });
   await expect(attempts.getByRole("listitem")).toHaveCount(4);
   await expect(attempts.getByText("Passed", { exact: false })).toHaveCount(1);
-  await expect(attempts.getByText("Outcome not recorded", { exact: false })).toHaveCount(3);
+  await expect(attempts.getByText("Failed", { exact: false })).toHaveCount(1);
+  await expect(attempts.getByText("Cancelled", { exact: false })).toHaveCount(1);
+  await expect(attempts.getByText("Outcome not recorded", { exact: false })).toHaveCount(1);
   await expect(attempts.getByRole("link")).toHaveCount(2);
   await expect(attempts.getByRole("link", { name: "Open build build-2 (new tab)" })).toHaveAttribute("href", "https://ci.example/build/2");
   await expect(page.getByText(/was observed waiting for dependencies/)).toBeVisible();
@@ -620,7 +622,7 @@ test("explains failures and retained build evidence without inventing attempt ou
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole("link", { name: /^History/ }).click();
-  await expect(page.getByRole("list", { name: "Request history", exact: true }).getByRole("listitem")).toHaveCount(8);
+  await expect(page.getByRole("list", { name: "Request history", exact: true }).getByRole("listitem")).toHaveCount(10);
 
   for (const [sqid, heading] of [["90002", "Duplicate request"], ["90003", "Merge conflict"], ["90004", "Validation rejected"], ["90005", "Unclassified error"]]) {
     await page.goto(`/queue/${queue}/request/${sqid}`);

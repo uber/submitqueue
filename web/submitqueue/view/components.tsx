@@ -399,6 +399,10 @@ function RequestDiagnosis({ model, paths }: { model: RequestDetailModel; paths: 
   </Block>;
 }
 
+const buildOutcomeLabels = {
+  passed: "Passed", failed: "Failed", cancelled: "Cancelled", conflicting: "Conflicting outcomes recorded",
+};
+
 function ObservedBuilds({ model }: { model: RequestDetailModel }) {
   const attempts = observedBuildAttempts(model.history);
   const pathEvents = model.history.filter(item => item.type === "event" && (item.event === "waiting" || item.event === "invalidated"));
@@ -408,7 +412,7 @@ function ObservedBuilds({ model }: { model: RequestDetailModel }) {
     {attempts.length ? <Block as="ol" display="grid" gridTemplateColumns={["minmax(0, 1fr)", "minmax(0, 1fr)", "repeat(2, minmax(0, 1fr))"]} gridGap="scale500" padding="0"
       overrides={{ Block: { style: { listStyleType: "none" } } }} role="list" aria-label="Build attempts">{attempts.map((attempt, index) =>
       <Block as="li" key={attempt.key} padding="scale500" backgroundColor="backgroundSecondary">
-        <ParagraphSmall marginBottom="scale200"><strong>{attempt.attempt ? `Attempt ${attempt.attempt}` : `Observed build ${index + 1}`}</strong> · {attempt.passed ? "Passed" : "Outcome not recorded"}</ParagraphSmall>
+        <ParagraphSmall marginBottom="scale200"><strong>{attempt.attempt ? `Attempt ${attempt.attempt}` : `Observed build ${index + 1}`}</strong> · {attempt.outcome === null ? "Outcome not recorded" : buildOutcomeLabels[attempt.outcome]}</ParagraphSmall>
         <ParagraphXSmall color="contentSecondary" marginTop="0">Observed <Timestamp value={attempt.observedAtMs} /></ParagraphXSmall>
         {attempt.buildURL ? <AccentLink href={attempt.buildURL} target="_blank" rel="noopener noreferrer" aria-label={`Open build ${attempt.buildID ?? index + 1} (new tab)`}>Open build (new tab)</AccentLink> :
           <ParagraphXSmall color="contentSecondary">No usable build link was recorded.</ParagraphXSmall>}
