@@ -14,6 +14,7 @@ import { RequestDetails, History } from "./pages.js";
 import { QueueRequests } from "./queue.js";
 import { OpenIssues, RequestIssues, IssueHistory } from "./issues.js";
 import { ProjectResults, RecordedResult } from "./projects.js";
+import { ProjectHistory } from "./project-history.js";
 import { BrokenProjects } from "./broken-projects.js";
 import { ViewSection, viewSectionHref, useViewLinks, useViewSearch, useViewSection } from "./view-sections.js";
 import { StovepipeLogo } from "./stovepipe-logo.js";
@@ -44,6 +45,7 @@ const pageDescriptions = {
   queue: "Requests ordered by acceptance time, newest first.",
   issues: "Open issues grouped by task.",
   "broken-projects": "Tracked broken projects across the queue.",
+  "project-history": "Retained observations for one project across requests.",
   "issue-history": "Retained events for one issue across requests.",
 };
 
@@ -195,7 +197,7 @@ function Page({ model }: { model: StovepipePageModel }) {
             )}
             {model.kind !== "request" ? <>
               <HeadingLarge marginTop="0" marginBottom="scale300" as="h1">{model.queue}</HeadingLarge>
-              <ParagraphSmall marginTop="0">{pageDescriptions[model.kind === "issue-history" ? model.kind : queueKind]}</ParagraphSmall>
+              <ParagraphSmall marginTop="0">{pageDescriptions[model.kind === "issue-history" || model.kind === "project-history" ? model.kind : queueKind]}</ParagraphSmall>
             </> : <HeadingMedium marginTop="0" marginBottom="0" as="h1">Request {model.requestId}</HeadingMedium>}
           </div>
         </Block>
@@ -215,6 +217,12 @@ function Page({ model }: { model: StovepipePageModel }) {
               {data => data && <IssueHistory model={data} />}
             </Section>
           </Block>
+        ) : model.kind === "project-history" ? (
+          <Block marginTop="scale600">
+            <Section cacheKey={model.key} result={model.projectHistory}>
+              {data => data && <ProjectHistory model={data} />}
+            </Section>
+          </Block>
         ) : <QueueViewContent model={model} activeView={queueKind} />}
       </Block>
       <Block as="footer" paddingTop={model.kind === "request" ? "0" : "scale300"} paddingBottom={model.kind === "request" ? "scale200" : "scale300"} font="ParagraphXSmall" color="contentSecondary">
@@ -224,6 +232,6 @@ function Page({ model }: { model: StovepipePageModel }) {
   );
 }
 export function StovepipeApp({ model }: { model: StovepipePageModel }) {
-  const pageKey = model.kind === "issue-history" ? model.key : model.key.split("?")[0];
+  const pageKey = model.kind === "issue-history" || model.kind === "project-history" ? model.key : model.key.split("?")[0];
   return <TimeZoneProvider><Page key={pageKey} model={model} /></TimeZoneProvider>;
 }

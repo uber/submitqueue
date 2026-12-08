@@ -23,6 +23,7 @@ const summary: RequestSummary = {
 function createPageTestContext(options: Pick<StovepipeWebOptions, "resolveBuildUrl"> = {}) {
   const service: StovepipeService = {
     listBrokenProjects: vi.fn().mockResolvedValue({ projects: [], nextPageToken: "" }),
+    listProjectHistory: vi.fn().mockResolvedValue({ entries: [], nextPageToken: "" }),
     listIssueHistory: vi.fn().mockResolvedValue({ events: [], nextPageToken: "" }),
     listRequestIssuesByProject: vi.fn().mockResolvedValue({ attributions: [], attributionComplete: true, nextPageToken: "" }),
     listRequestProjectsByIssue: vi.fn().mockResolvedValue({ attributions: [], attributionComplete: true, nextPageToken: "" }),
@@ -91,7 +92,7 @@ describe("Stovepipe page loading", () => {
         kind: "broken-projects", latestHref: paths.brokenProjects("repo/main"), showLatestLink: true,
         brokenProjects: { ok: true, data: {
           projects: [{
-            project, brokenSinceMs: "9007199254740993",
+            project, historyHref: paths.projectHistory("repo/main", project), brokenSinceMs: "9007199254740993",
             firstBrokenRequestId: "7", firstBrokenRequestHref: paths.request("repo/main", "7"),
             requestId: summary.requestId, requestHref: paths.request("repo/main", summary.requestId),
           }],
@@ -552,10 +553,10 @@ describe("Stovepipe page loading", () => {
         repositoryBreakageDegree: 0,
         complete: false,
         projects: [
-          { project: "green", projectType: "service", breakageDegree: 0, issuesHref: null },
-          { project: "broken", projectType: "future-type", breakageDegree: 0.25,
+          { project: "green", historyHref: paths.projectHistory("repo/main", "green"), projectType: "service", breakageDegree: 0, issuesHref: null },
+          { project: "broken", historyHref: paths.projectHistory("repo/main", "broken"), projectType: "future-type", breakageDegree: 0.25,
             issuesHref: paths.projectIssues(summary.queue, summary.requestId, "broken", "opaque+/=", 50) },
-          { project: "unknown", projectType: "", breakageDegree: null, issuesHref: null },
+          { project: "unknown", historyHref: paths.projectHistory("repo/main", "unknown"), projectType: "", breakageDegree: null, issuesHref: null },
         ],
         firstHref: paths.request(summary.queue, summary.requestId),
         nextHref: paths.request(summary.queue, summary.requestId, "next+/="),
@@ -829,4 +830,57 @@ it("authorizes standalone section reads and rejects an incomplete selection", as
   await expect(app.readRequestSection(request, "project-issues")).resolves.toEqual({ kind: "invalid" });
   expect(service.getIssuesByRequestID).not.toHaveBeenCalled();
   expect(service.listRequestIssuesByProject).not.toHaveBeenCalled();
+});
+
+it("loads project observations in backend order with exact identities and opaque continuation", async () => {
+  const { app, service, paths } = createPageTestContext();
+  const project = "//services/checkout:api?x=1&y=2#unit+%";
+  vi.mocked(service.listProjectHistory).mockResolvedValue({ entries: [
+    { project, requestId: "8", degree: 0, timestampMs: 1000n, stateSource: "baseline_unchanged" },
+    { project, requestId: "7", degree: 1, timestampMs: 9007199254740993n, stateSource: "project_fact" },
+  ], nextPageToken: "next+/=" });
+  const url = new URL(paths.projectHistory("repo/main", project, "opaque+/="), "https://example.test");
+  const signal = new AbortController().signal;
+  const result = await app.handle({ path: url.pathname, search: url.searchParams, signal });
+  expect(service.listProjectHistory).toHaveBeenCalledWith(
+    { queue: "repo/main", project, pageSize: 50, pageToken: "opaque+/=" }, { signal },
+  );
+  expect(service.list).not.toHaveBeenCalled();
+  expect(service.listBrokenProjects).not.toHaveBeenCalled();
+  expect(service.getRequestHistoryByID).not.toHaveBeenCalled();
+  expect(service.getProjectStatusByID).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ kind: "render", model: { kind: "project-history", showLatestLink: false, projectHistory: { ok: true, data: {
+    project, firstHref: paths.projectHistory("repo/main", project),
+    nextHref: paths.projectHistory("repo/main", project, "next+/="), entries: [
+      { requestId: "8", degree: 0, timestampMs: "1000", stateSource: "baseline_unchanged", requestHref: paths.request("repo/main", "8") },
+      { requestId: "7", degree: 1, timestampMs: "9007199254740993", stateSource: "project_fact", requestHref: paths.request("repo/main", "7") },
+    ],
+  } } } });
+  expect(() => JSON.stringify(result)).not.toThrow();
+});
+
+it("preserves project-history continuation when no observations match a batch", async () => {
+  const { app, service, paths } = createPageTestContext();
+  vi.mocked(service.listProjectHistory).mockResolvedValue({ entries: [], nextPageToken: "more" });
+  const url = new URL(paths.projectHistory("repo/main", "p"), "https://example.test");
+  expect(await app.handle({ path: url.pathname, search: url.searchParams })).toMatchObject({ kind: "render", model: {
+    projectHistory: { ok: true, data: { entries: [], firstHref: null, nextHref: paths.projectHistory("repo/main", "p", "more") } },
+  } });
+});
+
+it("requires a project and authorizes its queue before reading history", async () => {
+  const { app, service, paths } = createPageTestContext();
+  expect(await app.handle({ path: paths.queue("repo/main"), search: new URLSearchParams({ view: "project-history" }) })).toEqual({ kind: "not-found" });
+  const denied = createStovepipeWeb({ service, paths, queues: [{ name: "repo/main" }], authorize: () => false });
+  expect(await denied.handle({ path: paths.queue("repo/main"), search: new URLSearchParams({ view: "project-history", project: "p" }) })).toEqual({ kind: "forbidden" });
+  expect(service.listProjectHistory).not.toHaveBeenCalled();
+});
+
+it("sanitizes project-history failures", async () => {
+  const { app, service, paths } = createPageTestContext();
+  vi.mocked(service.listProjectHistory).mockRejectedValue(new Error("private history failure"));
+  const url = new URL(paths.projectHistory("repo/main", "p"), "https://example.test");
+  const result = await app.handle({ path: url.pathname, search: url.searchParams });
+  expect(result).toMatchObject({ kind: "render", model: { kind: "project-history", projectHistory: { ok: false, error: expect.stringContaining("Unable to load project history") } } });
+  expect(JSON.stringify(result)).not.toContain("private history failure");
 });

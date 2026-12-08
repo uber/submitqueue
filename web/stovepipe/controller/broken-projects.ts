@@ -16,6 +16,7 @@ export async function loadBrokenProjects(
   return {
     projects: result.projects.map(project => ({
       project: project.project,
+      historyHref: paths.projectHistory(queue, project.project),
       brokenSinceMs: project.brokenSinceMs.toString(),
       firstBrokenRequestId: project.firstBrokenRequestId,
       firstBrokenRequestHref: paths.request(queue, project.firstBrokenRequestId),

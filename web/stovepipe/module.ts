@@ -9,6 +9,7 @@ import { loadQueueRequests } from "./controller/queue.js";
 import { loadOpenIssues, loadRequestIssues, loadIssueProjects, loadIssueHistory } from "./controller/issues.js";
 import { loadRequestHistory, type BuildUrlResolver } from "./controller/request.js";
 import { loadProjectStatus, loadProjectIssues } from "./controller/projects.js";
+import { loadProjectHistory } from "./controller/project-history.js";
 import { loadBrokenProjects } from "./controller/broken-projects.js";
 
 export interface StovepipeWebRequest {
@@ -93,6 +94,9 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
         const { queue, requestId, service } = route;
         const issuesView = !requestId && request.search.get("view") === "issues";
         const brokenProjectsView = !requestId && request.search.get("view") === "broken-projects";
+        const projectHistoryView = !requestId && request.search.get("view") === "project-history";
+        const historyProject = request.search.get("project") ?? "";
+        if (projectHistoryView && !historyProject) return { kind: "not-found" };
         const issueHistoryView = !requestId && request.search.get("view") === "issue-history";
         const historyTask = request.search.get("task") ?? "";
         const historyUnit = request.search.get("unit") ?? "";
@@ -106,9 +110,18 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
           })),
           queueHref: paths.queue(queue.name),
           latestHref: issuesView ? paths.openIssues(queue.name) : brokenProjectsView ? paths.brokenProjects(queue.name) : paths.queue(queue.name),
-          showLatestLink: Boolean(!requestId && !issueHistoryView && request.search.get("page")),
+          showLatestLink: Boolean(!requestId && !issueHistoryView && !projectHistoryView && request.search.get("page")),
           loadedAtMs: Date.now(),
         };
+
+        if (projectHistoryView) {
+          const projectHistory = await readSection(
+            () => loadProjectHistory(service, paths, queue.name, historyProject, request.search.get("page") ?? "", request.signal),
+            onLog,
+            "project history",
+          );
+          return { kind: "render", model: { ...common, kind: "project-history", projectHistory } };
+        }
 
         if (issueHistoryView) {
           const issueHistory = await readSection(

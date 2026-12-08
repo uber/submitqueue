@@ -92,6 +92,19 @@ export interface StovepipeService {
     request: { queue: string; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },
   ): Promise<{ projects: BrokenProjectSummary[]; nextPageToken: string }>;
+  listProjectHistory(
+    request: { queue: string; project: string; pageSize: number; pageToken: string },
+    options?: { signal?: AbortSignal },
+  ): Promise<{
+    entries: {
+      project: string;
+      requestId: string;
+      degree: number;
+      timestampMs: bigint;
+      stateSource: string;
+    }[];
+    nextPageToken: string;
+  }>;
   listIssueHistory(
     request: { queue: string; taskId: string; unitId: string; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },

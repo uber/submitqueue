@@ -38,6 +38,7 @@ export async function loadProjectStatus(
         ? breakageDegree(entry.result.value) : null;
       return {
         project: entry.project,
+        historyHref: paths.projectHistory(queue, entry.project),
         projectType: entry.projectType,
         issuesHref: degree !== null && degree > 0
           ? paths.projectIssues(queue, requestId, entry.project, pageToken, pageSize) : null,

@@ -53,7 +53,7 @@ it.each([
 
 it.each([false, true])("does not confuse missing attribution with a completed empty issue list (%s)", complete => {
   render(<ProjectResults pageKey="request/7" model={{ ...model, projects: [
-    { project: "p", projectType: "service", breakageDegree: 1, issuesHref: "/issues" },
+    { project: "p", historyHref: "/project-history", projectType: "service", breakageDegree: 1, issuesHref: "/issues" },
   ] }} issues={{ project: "p", key: "p", closeHref: "/projects", result: { ok: true, data: {
     complete, issues: [], firstHref: null, nextHref: null,
   } } }} />);
@@ -64,10 +64,10 @@ it.each([false, true])("does not confuse missing attribution with a completed em
 
 it.each([false, true])("only offers issue drill-downs for recorded breakage (recording complete: %s)", complete => {
   render(<ProjectResults pageKey="request/7" model={{ ...model, complete, projects: [
-    { project: "green", projectType: "service", breakageDegree: 0, issuesHref: null },
-    { project: "unknown", projectType: "", breakageDegree: null, issuesHref: null },
-    { project: "partial", projectType: "service", breakageDegree: 0.25, issuesHref: "/partial-issues" },
-    { project: "broken", projectType: "service", breakageDegree: 1, issuesHref: "/broken-issues" },
+    { project: "green", historyHref: "/project-history", projectType: "service", breakageDegree: 0, issuesHref: null },
+    { project: "unknown", historyHref: "/project-history", projectType: "", breakageDegree: null, issuesHref: null },
+    { project: "partial", historyHref: "/project-history", projectType: "service", breakageDegree: 0.25, issuesHref: "/partial-issues" },
+    { project: "broken", historyHref: "/project-history", projectType: "service", breakageDegree: 1, issuesHref: "/broken-issues" },
   ] }} />);
   expect(screen.getByRole("row", { name: "green service Green No issues" })).toBeVisible();
   expect(screen.getByRole("row", { name: "unknown Unknown No result recorded Not available" })).toBeVisible();
@@ -76,7 +76,7 @@ it.each([false, true])("only offers issue drill-downs for recorded breakage (rec
 });
 
 it.each([0, null])("removes stale issue expansion when the project no longer has a drill-down (%s)", breakageDegree => {
-  const project = { project: "p", projectType: "service", breakageDegree: 1, issuesHref: "/issues" };
+  const project = { project: "p", historyHref: "/project-history", projectType: "service", breakageDegree: 1, issuesHref: "/issues" };
   const selection = { project: "p", key: "p", closeHref: "/projects", result: { ok: true as const, data: {
     complete: true, issues: [{ taskId: "test", unitId: "//pkg:failed" }], firstHref: null, nextHref: null,
   } } };
@@ -91,7 +91,7 @@ it.each([0, null])("removes stale issue expansion when the project no longer has
 });
 
 it("shows associated task/unit identities and keeps recorded results when a page fails", () => {
-  const projectModel = { ...model, projects: [{ project: "p", projectType: "", breakageDegree: 0.25, issuesHref: "/issues" }] };
+  const projectModel = { ...model, projects: [{ project: "p", historyHref: "/project-history", projectType: "", breakageDegree: 0.25, issuesHref: "/issues" }] };
   const selection = { project: "p", key: "p/first", closeHref: "/projects" };
   const { rerender } = render(<ProjectResults model={projectModel} pageKey="request/7" issues={{ ...selection, result: { ok: true, data: {
     complete: true, issues: [{ taskId: "test", unitId: "//pkg:failed" }], firstHref: null, nextHref: "/next",
