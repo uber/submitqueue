@@ -53,6 +53,21 @@ export interface OpenIssuesModel {
   /** Opaque continuation URL; null when no further row was observed. */
   nextHref: string | null;
 }
+export interface BrokenProjectsModel {
+  /** Recorded broken projects in backend project order. */
+  projects: {
+    project: string;
+    brokenSinceMs: string;
+    firstBrokenRequestId: string;
+    firstBrokenRequestHref: string;
+    requestId: string;
+    requestHref: string;
+  }[];
+  /** First project page; null when already on it. */
+  firstHref: string | null;
+  /** Opaque continuation URL, including for an empty page; null when exhausted. */
+  nextHref: string | null;
+}
 export interface IssueHistoryModel {
   /** Exact validation task selected for this history. */
   taskId: string;
@@ -197,6 +212,10 @@ export type StovepipePageModel = PageBase &
     | {
         kind: "issues";
         issues: ReadResult<OpenIssuesModel>;
+      }
+    | {
+        kind: "broken-projects";
+        brokenProjects: ReadResult<BrokenProjectsModel>;
       }
     | {
         kind: "issue-history";

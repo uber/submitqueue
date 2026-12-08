@@ -22,6 +22,7 @@ const summary: RequestSummary = {
 };
 function createPageTestContext(options: Pick<StovepipeWebOptions, "resolveBuildUrl"> = {}) {
   const service: StovepipeService = {
+    listBrokenProjects: vi.fn().mockResolvedValue({ projects: [], nextPageToken: "" }),
     listIssueHistory: vi.fn().mockResolvedValue({ events: [], nextPageToken: "" }),
     listRequestIssuesByProject: vi.fn().mockResolvedValue({ attributions: [], attributionComplete: true, nextPageToken: "" }),
     listRequestProjectsByIssue: vi.fn().mockResolvedValue({ attributions: [], attributionComplete: true, nextPageToken: "" }),
@@ -66,6 +67,67 @@ function createPageTestContext(options: Pick<StovepipeWebOptions, "resolveBuildU
   return { service, paths, app };
 }
 describe("Stovepipe page loading", () => {
+  it("loads only broken projects and preserves exact identities, timestamps and continuation URLs", async () => {
+    const { app, service, paths } = createPageTestContext();
+    const project = "//services/checkout:api?x=1&y=2#unit";
+    vi.mocked(service.listBrokenProjects).mockResolvedValue({
+      projects: [{ project, requestId: summary.requestId, firstBrokenRequestId: "7", brokenSinceMs: 9007199254740993n }],
+      nextPageToken: "next+/=",
+    });
+    const controller = new AbortController();
+    const result = await app.handle({
+      path: paths.queue("repo/main"),
+      search: new URLSearchParams({ view: "broken-projects", page: "opaque+/=" }),
+      signal: controller.signal,
+    });
+    expect(service.listBrokenProjects).toHaveBeenCalledWith(
+      { queue: "repo/main", pageSize: 50, pageToken: "opaque+/=" }, { signal: controller.signal },
+    );
+    expect(service.list).not.toHaveBeenCalled();
+    expect(service.listOpenIssues).not.toHaveBeenCalled();
+    expect(service.getRequestHistoryByID).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      kind: "render", model: {
+        kind: "broken-projects", latestHref: paths.brokenProjects("repo/main"), showLatestLink: true,
+        brokenProjects: { ok: true, data: {
+          projects: [{
+            project, brokenSinceMs: "9007199254740993",
+            firstBrokenRequestId: "7", firstBrokenRequestHref: paths.request("repo/main", "7"),
+            requestId: summary.requestId, requestHref: paths.request("repo/main", summary.requestId),
+          }],
+          firstHref: paths.brokenProjects("repo/main"), nextHref: paths.brokenProjects("repo/main", "next+/="),
+        } },
+      },
+    });
+  });
+
+  it.each(["", "more+/="])("keeps empty broken-project pages and their continuation (%s)", async nextPageToken => {
+    const { app, service, paths } = createPageTestContext();
+    vi.mocked(service.listBrokenProjects).mockResolvedValue({ projects: [], nextPageToken });
+    const result = await app.handle({
+      path: paths.queue("repo/main"), search: new URLSearchParams({ view: "broken-projects" }),
+    });
+    expect(result).toMatchObject({ kind: "render", model: { brokenProjects: { ok: true, data: {
+      projects: [], firstHref: null, nextHref: nextPageToken ? paths.brokenProjects("repo/main", nextPageToken) : null,
+    } } } });
+  });
+
+  it("does not read broken projects for unknown queues or denied access", async () => {
+    const { app, service, paths } = createPageTestContext();
+    expect(await app.handle({ path: paths.queue("unknown"), search: new URLSearchParams({ view: "broken-projects" }) })).toEqual({ kind: "not-found" });
+    const denied = createStovepipeWeb({ service, paths, queues: [{ name: "repo/main" }], authorize: () => false });
+    expect(await denied.handle({ path: paths.queue("repo/main"), search: new URLSearchParams({ view: "broken-projects" }) })).toEqual({ kind: "forbidden" });
+    expect(service.listBrokenProjects).not.toHaveBeenCalled();
+  });
+
+  it("contains broken-project service failures without exposing backend diagnostics", async () => {
+    const { app, service, paths } = createPageTestContext();
+    vi.mocked(service.listBrokenProjects).mockRejectedValue(new Error("private storage details"));
+    const result = await app.handle({ path: paths.queue("repo/main"), search: new URLSearchParams({ view: "broken-projects" }) });
+    expect(result).toMatchObject({ kind: "render", model: { kind: "broken-projects", brokenProjects: { ok: false } } });
+    expect(JSON.stringify(result)).not.toContain("private storage details");
+  });
+
   it("loads only open issues for the queue tab and preserves identities and opaque cursors", async () => {
     const { app, service, paths } = createPageTestContext();
     vi.mocked(service.listOpenIssues).mockResolvedValue({
