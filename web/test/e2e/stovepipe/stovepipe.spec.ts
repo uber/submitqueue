@@ -1091,7 +1091,7 @@ test.describe("tracked projects without JavaScript", () => {
   test("lists initially green and broken projects, paginates, and links either to its history", async ({ page }) => {
     await page.goto("/web%2Fpagination");
     const nav = page.getByRole("navigation", { name: "Queue views" });
-    await expect(nav.getByRole("link")).toHaveText(["Requests", "Open issues", "Broken projects", "All projects", "Project history"]);
+    await expect(nav.getByRole("link")).toHaveText(["Requests", "Open issues", "Broken projects", "All projects", "Project history", "Issue history"]);
     await nav.getByRole("link", { name: "All projects", exact: true }).click();
     const table = page.getByRole("table", { name: "All projects", exact: true });
     await expect(table.locator("tbody tr")).toHaveCount(50);
@@ -1128,4 +1128,69 @@ test("retries tracked-project reads and keeps the selected tab when changing que
   await page.getByRole("navigation", { name: "Queues" }).getByRole("link", { name: "web/empty", exact: true }).click();
   await expect(page).toHaveURL(/web%2Fempty\?view=projects$/);
   await expect(page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "All projects", exact: true })).toHaveAttribute("aria-current", "page");
+});
+
+test.describe("queue-wide issue history without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("paginates all retained issue events and links task-wide and unit histories", async ({ page }) => {
+    await page.goto("/web%2Fpagination");
+    await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Issue history", exact: true }).click();
+    const table = page.getByRole("table", { name: "Issue history events" });
+    await expect(table.locator("tbody tr")).toHaveCount(50);
+    await expect(table.getByRole("columnheader", { name: "Task", exact: true })).toBeVisible();
+    await expect(table).toContainText("Opened");
+    await expect(table).toContainText("Reported");
+    await expect(table).toContainText("Closed");
+    await page.getByRole("link", { name: "Next events →" }).click();
+    await expect(table.locator("tbody tr")).toHaveCount(5);
+    await page.reload();
+    await expect(table.locator("tbody tr")).toHaveCount(5);
+    await expect(page.getByRole("link", { name: "Next events →" })).toHaveCount(0);
+    await page.getByRole("link", { name: "First events", exact: true }).click();
+    await table.getByRole("link", { name: "Task-wide failure", exact: true }).first().click();
+    await expect(page).toHaveURL(url => url.searchParams.get("task") === "buildtest" && url.searchParams.get("unit") === "");
+    await expect(table.getByRole("columnheader", { name: "Task", exact: true })).toHaveCount(0);
+    await page.goBack();
+    await table.getByRole("link", { name: "//packages/test-01:go_default_test", exact: true }).first().click();
+    await expect(table.locator("tbody tr")).toHaveCount(4);
+    await page.reload();
+    await expect(table).toContainText("Closed");
+  });
+});
+
+test("retries queue history reads, switches tabs in place, and preserves history when changing queues", async ({ page }) => {
+  let fail = true;
+  await page.route("**/api/issue-history?**", route => fail ? route.fulfill({ status: 503 }) : route.continue());
+  await page.goto("/web%2Fpagination");
+  const documentLoads: string[] = [];
+  page.on("request", request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentLoads.push(request.url()); });
+  const navigation = page.getByRole("navigation", { name: "Queue views" });
+  await navigation.getByRole("link", { name: "Issue history", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Could not load these results." })).toBeVisible();
+  fail = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  const table = page.getByRole("table", { name: "Issue history events" });
+  await expect(table.locator("tbody tr")).toHaveCount(50);
+  await page.getByRole("link", { name: "Next events →" }).click();
+  await expect(table.locator("tbody tr")).toHaveCount(5);
+  await page.goBack();
+  await expect(table.locator("tbody tr")).toHaveCount(50);
+  await navigation.getByRole("link", { name: "Requests", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Requests", exact: true })).toBeVisible();
+  await navigation.getByRole("link", { name: "Issue history", exact: true }).click();
+  await expect(table).toBeVisible();
+  expect(documentLoads).toEqual([]);
+  const cells = table.locator("tbody tr").first().locator("td");
+  const timestampRight = await cells.nth(2).locator("time").evaluate(element => element.getBoundingClientRect().right);
+  const eventLeft = await cells.nth(3).evaluate(element => element.getBoundingClientRect().left);
+  expect(timestampRight).toBeLessThanOrEqual(eventLeft);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.reload();
+  await expect(table.locator("tbody tr")).toHaveCount(50);
+  await page.getByRole("navigation", { name: "Queues" }).getByRole("link", { name: "web/empty", exact: true }).click();
+  await expect(page).toHaveURL(/web%2Fempty\?view=issue-history$/);
+  await expect(navigation.getByRole("link", { name: "Issue history", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText(/No retained issue events/)).toBeVisible();
 });

@@ -112,3 +112,27 @@
 .sq-stovepipe-issue-history td {
   overflow-wrap: anywhere;
 }
+
+.sq-stovepipe-queue-issue-history table {
+  min-width: 80rem;
+}
+
+.sq-stovepipe-queue-issue-history th:first-child {
+  width: 6rem;
+}
+
+.sq-stovepipe-queue-issue-history th:nth-child(2) {
+  width: 18rem;
+}
+
+.sq-stovepipe-queue-issue-history th:nth-child(3) {
+  width: 17rem;
+}
+
+.sq-stovepipe-queue-issue-history th:nth-child(4) {
+  width: 7rem;
+}
+
+.sq-stovepipe-queue-issue-history th:last-child {
+  width: 5rem;
+}

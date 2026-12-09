@@ -161,10 +161,12 @@ export function RequestIssues({ model, projects, routeKey = "", active = true }:
 }
 
 export function IssueHistory({ model }: { model: IssueHistoryModel }) {
+  const { inlineLink } = useViewLinks();
+  const pageLink = (href: string) => model.taskId ? { href } : inlineLink(href, ["page"]);
   return (
-    <section aria-label="Issue history" className="sq-stovepipe-issue-history">
+    <section aria-label="Issue history" className={`sq-stovepipe-issue-history${model.taskId ? "" : " sq-stovepipe-queue-issue-history"}`}>
       <HeadingSmall as="h2" marginTop="0">Issue history</HeadingSmall>
-      <Block as="dl" margin="0" display="grid" gridTemplateColumns="auto minmax(0, 1fr)" gridGap="scale300">
+      {model.taskId && <Block as="dl" margin="0" display="grid" gridTemplateColumns="auto minmax(0, 1fr)" gridGap="scale300">
         <dt>Task</dt>
         <Block as="dd" margin="0" $style={{ overflowWrap: "anywhere" }}>{model.taskId}</Block>
         <dt>Unit</dt>
@@ -173,7 +175,7 @@ export function IssueHistory({ model }: { model: IssueHistoryModel }) {
             ? <code>{model.unitId}</code>
             : <Tag closeable={false} kind="neutral" size="small">Task-wide failure</Tag>}
         </Block>
-      </Block>
+      </Block>}
 
       <ParagraphSmall color="contentSecondary">
         Retained events ordered by request acceptance, newest first. Event timestamps are preserved, not used for ordering.
@@ -183,9 +185,13 @@ export function IssueHistory({ model }: { model: IssueHistoryModel }) {
       </ParagraphSmall>
 
       {model.events.length ? (
-        <Table label="Issue history events" headers={["Time", "Event", "Build", "Opening build", "Request"]}>
+        <Table label="Issue history events" headers={[...(!model.taskId ? ["Task", "Unit"] : []), "Time", "Event", "Build", "Opening build", "Request"]}>
           {model.events.map(event => (
-            <StyledTableBodyRow key={JSON.stringify([event.requestId, event.buildId, event.event])}>
+            <StyledTableBodyRow key={JSON.stringify([event.requestId, event.taskId, event.unitId, event.buildId, event.event])}>
+              {!model.taskId && <>
+                <StyledTableBodyCell><Block $style={{ overflowWrap: "anywhere" }}>{event.taskId}</Block></StyledTableBodyCell>
+                <StyledTableBodyCell><Block $style={{ overflowWrap: "anywhere" }}><Link href={event.historyHref}>{event.unitId ? <code>{event.unitId}</code> : "Task-wide failure"}</Link></Block></StyledTableBodyCell>
+              </>}
               <StyledTableBodyCell><Timestamp value={event.timestampMs} /></StyledTableBodyCell>
               <StyledTableBodyCell>{issueEventLabels.get(event.event) ?? event.event}</StyledTableBodyCell>
               <StyledTableBodyCell>{event.buildId}</StyledTableBodyCell>
@@ -200,13 +206,15 @@ export function IssueHistory({ model }: { model: IssueHistoryModel }) {
         </Table>
       ) : (
         <ParagraphSmall>
-          No retained issue events on this page. This does not establish that the issue never existed.
+          No retained issue events on this page. {model.taskId
+            ? "This does not establish that the issue never existed."
+            : "This does not establish that no issues occurred."}
         </ParagraphSmall>
       )}
 
       <Block as="nav" aria-label="Issue history pages" display="flex" flexWrap gridGap="scale500" paddingTop="scale400">
-        {model.firstHref && <Link href={model.firstHref}>First events</Link>}
-        {model.nextHref && <Link href={model.nextHref}>Next events →</Link>}
+        {model.firstHref && <Link {...pageLink(model.firstHref)}>First events</Link>}
+        {model.nextHref && <Link {...pageLink(model.nextHref)}>Next events →</Link>}
       </Block>
     </section>
   );

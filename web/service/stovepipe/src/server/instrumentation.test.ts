@@ -86,11 +86,11 @@ describe("Stovepipe host instrumentation", () => {
   });
 });
 
-it("records a failed issue-history section as a failed page load", async () => {
+it.each(["", "test"])("records a failed issue-history section as a failed page load (%s)", async task => {
   const fixture = createHostFixture();
   fixture.listIssueHistory.mockRejectedValue(new Error("private history failure"));
-  const result = await fixture.host.handle({ path: "/demo", search: new URLSearchParams({ view: "issue-history", task: "test", unit: "" }) });
-  expect(result).toMatchObject({ kind: "render", model: { kind: "issue-history", issueHistory: { ok: false } } });
+  const result = await fixture.host.handle({ path: "/demo", search: new URLSearchParams({ view: "issue-history", task, unit: "" }) });
+  expect(result).toMatchObject({ kind: "render", model: { kind: task ? "issue-history" : "queue-issue-history", issueHistory: { ok: false } } });
   expect(fixture.add).toHaveBeenCalledWith(1, { outcome: "error" });
   expect(fixture.span.setStatus).toHaveBeenCalledWith({ code: SpanStatusCode.ERROR });
   expect(JSON.stringify(result)).not.toContain("private history failure");

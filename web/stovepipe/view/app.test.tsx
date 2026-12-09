@@ -372,7 +372,7 @@ it("shows retained issue history independently and retains only the same page on
   const historyModel: StovepipePageModel = {
     ...model, kind: "issue-history", key: "/repo%2Fmain?view=issue-history&task=test&unit=u",
     issueHistory: { ok: true, data: { taskId: "test", unitId: "u", firstHref: null, nextHref: "/next", events: [
-      { event: "reported", buildId: "build/7", timestampMs: "1000", firstSeenBuildId: "build/1", requestId: "7", requestHref: "/request/7?view=issues" },
+      { taskId: "test", unitId: "u", historyHref: "/history", event: "reported", buildId: "build/7", timestampMs: "1000", firstSeenBuildId: "build/1", requestId: "7", requestHref: "/request/7?view=issues" },
     ] } },
   };
   const { rerender } = render(<StovepipeApp model={historyModel} />);

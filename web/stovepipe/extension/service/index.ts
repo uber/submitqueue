@@ -114,6 +114,8 @@ export interface StovepipeService {
     options?: { signal?: AbortSignal },
   ): Promise<{
     events: {
+      taskId: string;
+      unitId: string;
       event: string;
       buildId: string;
       timestampMs: bigint;

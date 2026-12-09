@@ -245,7 +245,7 @@ it("shows paginated affected projects and keeps the collapse action on failure",
 it("shows openings, repeat reports, closures and future events with provenance", () => {
   render(<IssueHistory model={{ taskId: "test", unitId: "//pkg:unit", firstHref: "/first", nextHref: "/next", events:
     ["open", "reported", "closed", "open", "future"].map((event, index) => ({
-      event, buildId: `build/${index}`, timestampMs: "1000", firstSeenBuildId: index ? "build/0" : "",
+      taskId: "test", unitId: "//pkg:unit", historyHref: "/history", event, buildId: `build/${index}`, timestampMs: "1000", firstSeenBuildId: index ? "build/0" : "",
       requestId: index ? "7" : "", requestHref: index ? "/request/7?view=issues" : null,
     })),
   }} />);

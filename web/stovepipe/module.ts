@@ -101,12 +101,13 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
         const issueHistoryView = !requestId && request.search.get("view") === "issue-history";
         const historyTask = request.search.get("task") ?? "";
         const historyUnit = request.search.get("unit") ?? "";
-        if (issueHistoryView && !historyTask) return { kind: "not-found" };
+        if (issueHistoryView && !historyTask && historyUnit) return { kind: "not-found" };
         function queueViewHref(name: string) {
           if (projectsView) return paths.projects(name);
           if (issuesView) return paths.openIssues(name);
           if (brokenProjectsView) return paths.brokenProjects(name);
           if (projectHistoryView && !historyProject) return paths.projectHistory(name);
+          if (issueHistoryView && !historyTask) return paths.issueHistory(name);
           return paths.queue(name);
         }
         const common = {
@@ -118,7 +119,7 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
           })),
           queueHref: paths.queue(queue.name),
           latestHref: queueViewHref(queue.name),
-          showLatestLink: Boolean(!requestId && !issueHistoryView && (!projectHistoryView || !historyProject) && request.search.get("page")),
+          showLatestLink: Boolean(!requestId && (!issueHistoryView || !historyTask) && (!projectHistoryView || !historyProject) && request.search.get("page")),
           loadedAtMs: Date.now(),
         };
 
@@ -151,7 +152,7 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
 
           return {
             kind: "render",
-            model: { ...common, kind: "issue-history", issueHistory },
+            model: { ...common, kind: historyTask ? "issue-history" : "queue-issue-history", issueHistory },
           };
         }
 
