@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
@@ -41,6 +42,9 @@ type taskMocks struct {
 	store      *storagemock.MockStorage
 	openIssues *storagemock.MockOpenIssueStore
 	summaries  *storagemock.MockIssueSummaryStore
+	requests   *storagemock.MockRequestStore
+	logs       *storagemock.MockRequestLogStore
+	listActive *gomock.Call
 }
 
 func newTestTask(t *testing.T, ctrl *gomock.Controller) (*task, taskMocks, tally.TestScope) {
@@ -52,6 +56,16 @@ func newTestTask(t *testing.T, ctrl *gomock.Controller) (*task, taskMocks, tally
 		openIssues: storagemock.NewMockOpenIssueStore(ctrl),
 		summaries:  storagemock.NewMockIssueSummaryStore(ctrl),
 	}
+	active := storagemock.NewMockActiveRequestStore(ctrl)
+	m.requests = storagemock.NewMockRequestStore(ctrl)
+	m.logs = storagemock.NewMockRequestLogStore(ctrl)
+	checkpoint := storagemock.NewMockIssueTrackingStore(ctrl)
+	m.store.EXPECT().GetActiveRequestStore().Return(active).AnyTimes()
+	m.store.EXPECT().GetRequestStore().Return(m.requests).AnyTimes()
+	m.store.EXPECT().GetRequestLogStore().Return(m.logs).AnyTimes()
+	m.store.EXPECT().GetIssueTrackingStore().Return(checkpoint).AnyTimes()
+	checkpoint.EXPECT().Get(gomock.Any()).Return(entity.IssueTrackingState{}, storage.ErrNotFound).AnyTimes()
+	m.listActive = active.EXPECT().List(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	scope := tally.NewTestScope("stovepipe", nil)
 	c := NewTask(scope, m.stores).(*task)
 	c.now = func() time.Time { return time.UnixMilli(_testNowMs) }
@@ -150,7 +164,7 @@ func TestObserveIssues_AgeDistribution(t *testing.T) {
 	require.NoError(t, c.observeIssues(context.Background(), _testQueue, m.store))
 
 	snapshot := scope.Snapshot()
-	require.Len(t, snapshot.Gauges(), len(_issueAgeBuckets)+4)
+	require.Len(t, snapshot.Gauges(), len(_issueAgeBuckets)+5)
 	assertIssueGauge(t, snapshot, "open_issues", float64(len(summaries)), nil)
 	assertIssueGauge(t, snapshot, "oldest_open_issue_timestamp_seconds", float64(_testNowMs-(60*24*time.Hour).Milliseconds())/1000, nil)
 	assertIssueGauge(t, snapshot, "issue_snapshot_timestamp_seconds", float64(_testNowMs)/1000, nil)
@@ -396,13 +410,40 @@ func TestObserveIssues_AlreadyCanceled(t *testing.T) {
 
 	ctrl := gomock.NewController(t)
 	c, m, scope := newTestTask(t, ctrl)
-	m.store.EXPECT().GetOpenIssueStore().Return(m.openIssues)
-	m.store.EXPECT().GetIssueSummaryStore().Return(m.summaries)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	assert.ErrorIs(t, c.observeIssues(ctx, _testQueue, m.store), context.Canceled)
 	assert.Empty(t, scope.Snapshot().Gauges())
+}
+
+func TestIssueTrackingBacklog(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	c, m, scope := newTestTask(t, ctrl)
+	m.store.EXPECT().GetOpenIssueStore().Return(m.openIssues).AnyTimes()
+	m.store.EXPECT().GetIssueSummaryStore().Return(m.summaries).AnyTimes()
+	request := entity.Request{ID: "10", Queue: _testQueue, State: entity.RequestStateFailed, TerminalBuildID: "b"}
+	completion := requestlog.NewRequestEventLog(request, entity.RequestEventBuildAnalysisCompleted, "b", nil)
+	completion.TimestampMs = _testNowMs - time.Hour.Milliseconds()
+	m.listActive.Return([]string{"10"}, nil)
+	m.requests.EXPECT().Get(gomock.Any(), "10").Return(request, nil)
+	m.logs.EXPECT().Get(gomock.Any(), "10", completion.ID).Return(completion, nil)
+	expectIssuePage(m, storage.OpenIssueRange{Limit: _issuePageSize}, nil)
+	require.NoError(t, c.observeIssues(context.Background(), _testQueue, m.store))
+	assertIssueGauge(t, scope.Snapshot(), "oldest_pending_tracking_timestamp_seconds", float64(completion.TimestampMs)/1000, nil)
+
+	m.listActive.Return(nil, nil)
+	expectIssuePage(m, storage.OpenIssueRange{Limit: _issuePageSize}, nil)
+	require.NoError(t, c.observeIssues(context.Background(), _testQueue, m.store))
+	assertIssueGauge(t, scope.Snapshot(), "oldest_pending_tracking_timestamp_seconds", 0, nil)
+
+	before := scope.Snapshot().Gauges()
+	m.listActive.Return(nil, assert.AnError)
+	c.now = func() time.Time { return time.UnixMilli(_testNowMs).Add(time.Hour) }
+	require.ErrorIs(t, c.observeIssues(context.Background(), _testQueue, m.store), assert.AnError)
+	for key, gauge := range before {
+		assert.Equal(t, gauge.Value(), scope.Snapshot().Gauges()[key].Value(), key)
+	}
 }
 
 func assertCounter(t *testing.T, snapshot tally.Snapshot, name string) {
