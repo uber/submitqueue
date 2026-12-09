@@ -71,6 +71,10 @@ func TestMaterializer_PersistLog(t *testing.T) {
 }
 
 func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
+	withURIs := func(summary entity.RequestSummary, uris ...string) entity.RequestSummary {
+		summary.ChangeURIs = uris
+		return summary
+	}
 	started := testRequestSummary()
 	started.Status, started.RequestVersion, started.StatusTimestampMs = entity.RequestStatusStarted, 1, 15
 	landed := started
@@ -80,6 +84,14 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 	statusLog := func(status entity.RequestStatus, version int32, timestampMs int64) entity.RequestLog {
 		return entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: status, RequestVersion: version, TimestampMs: timestampMs}
 	}
+	errorLog := func(metadata map[string]string) entity.RequestLog {
+		log := statusLog(entity.RequestStatusError, 2, 20)
+		log.Metadata = metadata
+		return log
+	}
+
+	cancelledLog := statusLog(entity.RequestStatusCancelled, 2, 20)
+	cancelledLog.Metadata = map[string]string{entity.RequestLogMetadataKeyFailureCategory: string(entity.FailureCategoryDuplicate)}
 
 	tests := []struct {
 		name           string
@@ -90,33 +102,99 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 		wantHistograms []string
 	}{
 		{
-			name:         "accepted log moves the request out of accepting",
-			before:       testRequestSummary(),
-			log:          statusLog(entity.RequestStatusAccepted, 0, 20),
-			wantUpdate:   true,
-			wantCounters: map[string]int64{"request_lifecycle.accepted+queue=q": 1},
+			name:       "accepting a single change counts one change",
+			before:     withURIs(testRequestSummary(), "uri/1"),
+			log:        statusLog(entity.RequestStatusAccepted, 0, 20),
+			wantUpdate: true,
+			wantCounters: map[string]int64{
+				"request_lifecycle.accepted+queue=q":         1,
+				"request_lifecycle.accepted_changes+queue=q": 1,
+			},
 		},
 		{
-			name:         "a later status overtaking the accepted log still counts acceptance once",
-			before:       testRequestSummary(),
-			log:          statusLog(entity.RequestStatusStarted, 1, 20),
-			wantUpdate:   true,
-			wantCounters: map[string]int64{"request_lifecycle.accepted+queue=q": 1},
+			name:       "accepting a stack of three counts three changes",
+			before:     withURIs(testRequestSummary(), "uri/1", "uri/2", "uri/3"),
+			log:        statusLog(entity.RequestStatusAccepted, 0, 20),
+			wantUpdate: true,
+			wantCounters: map[string]int64{
+				"request_lifecycle.accepted+queue=q":         1,
+				"request_lifecycle.accepted_changes+queue=q": 3,
+			},
 		},
 		{
-			name:           "terminal log finishes the request and records its land time",
-			before:         started,
-			log:            statusLog(entity.RequestStatusLanded, 2, 20),
-			wantUpdate:     true,
-			wantCounters:   map[string]int64{"request_lifecycle.terminated+from_status=started,queue=q,status=landed": 1},
+			name:       "a request without change URIs counts acceptance but no changes",
+			before:     withURIs(testRequestSummary()),
+			log:        statusLog(entity.RequestStatusAccepted, 0, 20),
+			wantUpdate: true,
+			wantCounters: map[string]int64{
+				"request_lifecycle.accepted+queue=q": 1,
+			},
+		},
+		{
+			name:       "a later status overtaking the accepted log still counts acceptance once",
+			before:     withURIs(testRequestSummary(), "uri/1", "uri/2", "uri/3"),
+			log:        statusLog(entity.RequestStatusStarted, 1, 20),
+			wantUpdate: true,
+			wantCounters: map[string]int64{
+				"request_lifecycle.accepted+queue=q":         1,
+				"request_lifecycle.accepted_changes+queue=q": 3,
+			},
+		},
+		{
+			name:       "a terminal status arriving while accepting counts acceptance and finish once",
+			before:     testRequestSummary(),
+			log:        statusLog(entity.RequestStatusLanded, 2, 20),
+			wantUpdate: true,
+			wantCounters: map[string]int64{
+				"request_lifecycle.accepted+queue=q":                                               1,
+				"request_lifecycle.accepted_changes+queue=q":                                       2,
+				"request_lifecycle.terminated+from_status=accepting,queue=q,status=landed":         1,
+				"request_lifecycle.terminated_changes+from_status=accepting,queue=q,status=landed": 2,
+			},
 			wantHistograms: []string{"request_lifecycle.end_to_end_latency+queue=q,status=landed"},
 		},
 		{
-			name:         "missing receipt time counts the finish without a land time",
-			before:       unreceived,
-			log:          statusLog(entity.RequestStatusError, 2, 20),
-			wantUpdate:   true,
-			wantCounters: map[string]int64{"request_lifecycle.terminated+from_status=started,queue=q,status=error": 1},
+			name:       "terminal log finishes the request and records its land time",
+			before:     started,
+			log:        statusLog(entity.RequestStatusLanded, 2, 20),
+			wantUpdate: true,
+			wantCounters: map[string]int64{
+				"request_lifecycle.terminated+from_status=started,queue=q,status=landed":         1,
+				"request_lifecycle.terminated_changes+from_status=started,queue=q,status=landed": 2,
+			},
+			wantHistograms: []string{"request_lifecycle.end_to_end_latency+queue=q,status=landed"},
+		},
+		{
+			name:       "missing receipt time counts the finish and its changes without a land time",
+			before:     unreceived,
+			log:        errorLog(map[string]string{entity.RequestLogMetadataKeyFailureCategory: string(entity.FailureCategoryBuildFailed)}),
+			wantUpdate: true,
+			wantCounters: map[string]int64{
+				"request_lifecycle.terminated+from_status=started,queue=q,status=error":                                       1,
+				"request_lifecycle.terminated_changes+failure_category=build_failed,from_status=started,queue=q,status=error": 2,
+			},
+		},
+		{
+			name:       "error without a category omits the category tag",
+			before:     withURIs(started, "uri/1"),
+			log:        errorLog(nil),
+			wantUpdate: true,
+			wantCounters: map[string]int64{
+				"request_lifecycle.terminated+from_status=started,queue=q,status=error":         1,
+				"request_lifecycle.terminated_changes+from_status=started,queue=q,status=error": 1,
+			},
+			wantHistograms: []string{"request_lifecycle.end_to_end_latency+queue=q,status=error"},
+		},
+		{
+			name:       "cancelled has no failure category even when the log carries one",
+			before:     withURIs(started, "uri/1", "uri/2", "uri/3"),
+			log:        cancelledLog,
+			wantUpdate: true,
+			wantCounters: map[string]int64{
+				"request_lifecycle.terminated+from_status=started,queue=q,status=cancelled":         1,
+				"request_lifecycle.terminated_changes+from_status=started,queue=q,status=cancelled": 3,
+			},
+			wantHistograms: []string{"request_lifecycle.end_to_end_latency+queue=q,status=cancelled"},
 		},
 		{
 			name:       "re-published terminal log with a newer timestamp rewrites the summary without counting again",
@@ -165,6 +243,34 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 			assert.ElementsMatch(t, tt.wantHistograms, histograms)
 		})
 	}
+}
+
+func TestMaterializer_VersionMismatchRetryCountsLifecycleOnce(t *testing.T) {
+	started := testRequestSummary()
+	started.Status, started.RequestVersion, started.StatusTimestampMs = entity.RequestStatusStarted, 1, 15
+	log := entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusLanded, RequestVersion: 2, TimestampMs: 20}
+
+	f := newMaterializerReceiptFixture(gomock.NewController(t))
+	f.logs.EXPECT().Insert(gomock.Any(), log).Return(nil)
+	gomock.InOrder(
+		f.summaries.EXPECT().Get(gomock.Any(), started.RequestID).Return(started, nil),
+		f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), started.Version, started.Version+1).Return(storage.ErrVersionMismatch),
+		f.summaries.EXPECT().Get(gomock.Any(), started.RequestID).Return(started, nil),
+		f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), started.Version, started.Version+1).Return(nil),
+	)
+	f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+	require.NoError(t, f.materializer.PersistLog(context.Background(), log))
+
+	counters := map[string]int64{}
+	for key, counter := range f.metrics.Snapshot().Counters() {
+		counters[key] = counter.Value()
+	}
+	assert.Equal(t, map[string]int64{
+		"request_lifecycle.terminated+from_status=started,queue=q,status=landed":         1,
+		"request_lifecycle.terminated_changes+from_status=started,queue=q,status=landed": 2,
+	}, counters)
 }
 
 func TestMaterializer_KeepsFinishedDetails(t *testing.T) {
