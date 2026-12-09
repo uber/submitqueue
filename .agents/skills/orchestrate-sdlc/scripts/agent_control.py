@@ -97,6 +97,16 @@ def mark_done(agent: dict, now: datetime, command: str, ref: str, reason: str) -
     agent["state"] = "done"
 
 
+def record_override(completion: dict, mode: str | None, ref: str, now: datetime) -> None:
+    if completion.get("override") == mode and completion.get("override_ref") == ref:
+        return
+    if completion.get("override_ref"):
+        completion.setdefault("override_history", []).append({
+            "override": completion.get("override"), "ref": completion["override_ref"], "at": completion["override_at"],
+        })
+    completion.update(override=mode, override_ref=ref, override_at=format_timestamp(now))
+
+
 def archive_blocker(state: dict, name: str, facts: dict | None, now: datetime) -> str | None:
     agent = state["agents"][name]
     if agent.get("state") != "done" or not (agent.get("completion") or {}).get("cycle"):
@@ -140,15 +150,11 @@ def control_agent(state: dict, name: str, command: str, now: datetime, ref: str,
     agent = result["agents"][name]
     completion = agent.setdefault("completion", {})
     if command == "DONE":
-        if completion.get("override") != "done":
-            completion.update(override_ref=ref, override_at=format_timestamp(now))
-        completion["override"] = "done"
+        record_override(completion, "done", ref, now)
         mark_done(agent, now, command, ref, "operator marked done")
         reason = "manual done; PRs and worker execution unchanged"
     elif command == "UNDONE":
-        if completion.get("override") != "undone":
-            completion.update(override_ref=ref, override_at=format_timestamp(now))
-        completion["override"] = "undone"
+        record_override(completion, "undone", ref, now)
         end_done_cycle(agent, now, command, ref)
         reason = "manual dormant; automatic completion held until AUTO"
     elif command in ("AUTO", "RECONCILE"):
@@ -156,8 +162,7 @@ def control_agent(state: dict, name: str, command: str, now: datetime, ref: str,
         if command == "AUTO":
             if completion.get("override"):
                 end_done_cycle(agent, now, command, ref)
-                completion.update(override_ref=ref, override_at=format_timestamp(now))
-            completion["override"] = None
+            record_override(completion, None, ref, now)
         if completion.get("override"):
             return result, "manual override retained"
         verdict, reason = completion_verdict(result, name, facts)

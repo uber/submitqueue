@@ -153,6 +153,20 @@ class AgentControlTest(unittest.TestCase):
         result = control(result, "ARCHIVE", now=later, facts=facts(later), cycle_id=cycle["id"])
         self.assertEqual(control(result, "ARCHIVE", now=later, cycle_id=cycle["id"]), result)
 
+    def test_distinct_repeat_override_references_are_preserved_without_restarting_cycle(self):
+        for command in ("DONE", "UNDONE"):
+            with self.subTest(command=command):
+                first, _ = control_agent(ledger(), "worker", command, NOW, "instruction A")
+                cycle = copy.deepcopy(first["agents"]["worker"]["completion"].get("cycle"))
+                second, _ = control_agent(first, "worker", command, NOW + timedelta(hours=1), "instruction B")
+                completion = second["agents"]["worker"]["completion"]
+                self.assertEqual(completion.get("cycle"), cycle)
+                self.assertEqual(completion["override_ref"], "instruction B")
+                self.assertEqual(completion["override_at"], format_timestamp(NOW + timedelta(hours=1)))
+                self.assertEqual(completion["override_history"][0]["ref"], "instruction A")
+                repeated, _ = control_agent(second, "worker", command, NOW + timedelta(hours=2), "instruction B")
+                self.assertEqual(repeated, second)
+
     def test_automatic_archive_rechecks_all_ownership_and_completion_facts(self):
         done = control(ledger(), "RECONCILE", facts=facts())
         cycle = done["agents"]["worker"]["completion"]["cycle"]["id"]
