@@ -80,6 +80,20 @@ func (m *MockStorage) EXPECT() *MockStorageMockRecorder {
 	return m.recorder
 }
 
+// GetBatchDependencyProjectionStore mocks base method.
+func (m *MockStorage) GetBatchDependencyProjectionStore() storage.BatchDependencyProjectionStore {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetBatchDependencyProjectionStore")
+	ret0, _ := ret[0].(storage.BatchDependencyProjectionStore)
+	return ret0
+}
+
+// GetBatchDependencyProjectionStore indicates an expected call of GetBatchDependencyProjectionStore.
+func (mr *MockStorageMockRecorder) GetBatchDependencyProjectionStore() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetBatchDependencyProjectionStore", reflect.TypeOf((*MockStorage)(nil).GetBatchDependencyProjectionStore))
+}
+
 // GetRequestLogStore mocks base method.
 func (m *MockStorage) GetRequestLogStore() storage.RequestLogStore {
 	m.ctrl.T.Helper()

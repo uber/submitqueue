@@ -20,7 +20,7 @@ Each topic key has its own message, even when the first version is only an id an
 - **buildsignal** (`TopicKeyBuildSignal`, `BuildSignal` in `submitqueuebuildsignal.proto`) — build publishes a **build** id; buildsignal polls and may hold the delivery. Same filename-registry reason as build.
 - **submitqueue-land** (`TopicKeyLand`, `Merge` in `submitqueuemerge.proto`) — speculate publishes a batch id; land reloads the `Batch` before handing work to Runway. The proto filename is not `merge.proto`/`land.proto` so it does not collide with Runway's `api/runway/messagequeue/proto/merge.proto` in the protobuf filename registry.
 - **conclude** (`TopicKeyConclude`, `Conclude`) — speculate/landsignal publish a batch id. A failed batch's reason travels in message metadata (`MetadataKeyFailureReason`), not the payload.
-- **log** (`TopicKeyLog`, `Log`) — orchestrator publishes a full request-log entry; the gateway materializes it. `type`, `status`, and `event` are open strings matching the domain vocabularies.
+- **log** (`TopicKeyLog`, `Log`) — orchestrator publishes full request logs or a private typed batch-dependency observation. Independent gateway groups materialize public status/history and the private causal read model. The observation-only safe envelope is not public History. `type`, `status`, and `event` are open strings matching the domain vocabularies.
 
 In-boundary stages (validate through conclude, except start/cancel/log) put only an id on the queue because producer and consumer share storage.
 

@@ -116,6 +116,42 @@ message GetRequestSummaryByIDRequest {
     string queue = 2;
 }
 
+// GetRequestDependenciesRequest selects optional dependency-wait evidence for one request.
+message GetRequestDependenciesRequest {
+    // Request identifier within queue.
+    string sqid = 1;
+    // Queue containing the request.
+    string queue = 2;
+}
+
+// RequestDependency is a public same-queue member of an unresolved dependency batch.
+message RequestDependency {
+    // Request identifier within the response's queue.
+    string sqid = 1;
+    // Batch containing the request.
+    string batch_id = 2;
+    // Observed batch lifecycle state, not a request status.
+    string batch_state = 3;
+}
+
+// GetRequestDependenciesResponse is optional observational evidence, not an atomic live view.
+message GetRequestDependenciesResponse {
+    // Queue scopes all identifiers.
+    string queue = 1;
+    // Request described by the observation.
+    string sqid = 2;
+    // Observed batch associated with the request.
+    string batch_id = 3;
+    // "waiting", "not_reported", or "unavailable"; not_reported is not a promise of no other delay.
+    string state = 4;
+    // Observation start time in Unix epoch milliseconds, or zero when unverified.
+    int64 observed_at_ms = 5;
+    // Passed path when state is waiting.
+    string path_id = 6;
+    // At most twenty same-queue public references, absent unless state is waiting.
+    repeated RequestDependency dependencies = 7;
+}
+
 // GetRequestSummaryByIDResponse contains the current materialized request view.
 message GetRequestSummaryByIDResponse {
     // Matching request.
@@ -326,6 +362,11 @@ service SubmitQueueGateway {
 
     // GetRequestSummaryByID returns the current materialized status of one request.
     rpc GetRequestSummaryByID(GetRequestSummaryByIDRequest) returns (GetRequestSummaryByIDResponse) {}
+
+    // GetRequestDependencies reads bounded wait evidence without affecting primary request reads.
+    // Hosts must enforce per-request visibility before exposing prerequisite identifiers.
+    // Unavailable evidence is distinct from no reported wait.
+    rpc GetRequestDependencies(GetRequestDependenciesRequest) returns (GetRequestDependenciesResponse) {}
 
     // GetRequestSummaryByChangeURI returns current materialized statuses for an exact pinned change URI.
     rpc GetRequestSummaryByChangeURI(GetRequestSummaryByChangeURIRequest) returns (GetRequestSummaryByChangeURIResponse) {}

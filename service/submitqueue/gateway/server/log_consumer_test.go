@@ -186,3 +186,57 @@ func TestServeGateway_ConsumerCleanup(t *testing.T) {
 		})
 	}
 }
+
+func TestDependencyObservationConsumerRetainsPoisonInOwnGroup(t *testing.T) {
+	for _, scenario := range []string{"malformed payload", "invalid causal stamp", "storage unavailable", "invalid tenant rejected before controller"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			deliveries := make(chan extqueue.Delivery, 1)
+			subscriber := queuemock.NewMockSubscriber(ctrl)
+			subscriber.EXPECT().Subscribe(gomock.Any(), "log", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, config extqueue.SubscriptionConfig) (<-chan extqueue.Delivery, error) {
+				assert.Equal(t, "gateway-dependency-observation", config.ConsumerGroup)
+				assert.False(t, config.DLQ.Enabled)
+				assert.Zero(t, config.Retry.MaxAttempts)
+				assert.Equal(t, int64(1000), config.Retry.InitialBackoffMs)
+				assert.Equal(t, int64(30000), config.Retry.MaxBackoffMs)
+				return deliveries, nil
+			})
+			queue := queuemock.NewMockQueue(ctrl)
+			queue.EXPECT().Subscriber().Return(subscriber)
+			factory := gwstoragemock.NewMockFactory(ctrl)
+			if scenario == "storage unavailable" {
+				factory.EXPECT().For(gwstorage.Config{QueueName: "queue-a"}).Return(nil, errors.New("projection store unavailable"))
+			}
+			component, err := newDependencyObservationConsumers(zap.NewNop().Sugar(), tally.NoopScope, queue, "worker", factory, consumergatenoop.New())
+			require.NoError(t, err)
+			require.NoError(t, component.Start(context.Background()))
+			t.Cleanup(func() { require.NoError(t, component.Stop(context.Background())) })
+			observation := entity.BatchDependencies{Queue: "queue-a", BatchID: "100", HeadState: entity.BatchStateSpeculating, HeadVersion: 4, PathSetVersion: 7, State: entity.DependencyObservationNotReported, ObservedAtMs: 1}
+			if scenario == "invalid causal stamp" {
+				observation.HeadVersion = 0
+			}
+			payload, err := sqmq.Marshal(&sqmq.Log{Queue: "queue-a", RequestId: "1", Type: "event", Event: sqmq.DependencyObservationEvent, DependencyObservation: sqmq.BatchDependenciesToProto(observation)})
+			require.NoError(t, err)
+			if scenario == "malformed payload" {
+				payload = []byte("{")
+			}
+			msg := entityqueue.NewMessage("observation", payload, "queue-a", nil)
+			msg.Tenant = "queue-a"
+			if scenario == "invalid tenant rejected before controller" {
+				msg.Tenant = ""
+			}
+			delivery := queuemock.NewMockDelivery(ctrl)
+			delivery.EXPECT().Message().Return(msg).AnyTimes()
+			delivery.EXPECT().Attempt().Return(100).AnyTimes()
+			delivery.EXPECT().Metadata().Return(nil).AnyTimes()
+			settled := make(chan struct{})
+			if scenario == "invalid tenant rejected before controller" {
+				delivery.EXPECT().Reject(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, failure.Failure) error { close(settled); return nil })
+			} else {
+				delivery.EXPECT().Nack(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, failure.Failure) error { close(settled); return nil })
+			}
+			deliveries <- delivery
+			<-settled
+		})
+	}
+}

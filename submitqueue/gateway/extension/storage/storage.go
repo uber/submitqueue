@@ -44,6 +44,9 @@ type Factory interface {
 // is bound to that queue: entity arguments whose Queue field disagrees with
 // the binding are rejected, and reads never surface another queue's records.
 type Storage interface {
+	// GetBatchDependencyProjectionStore returns the retained dependency read model.
+	GetBatchDependencyProjectionStore() basestorage.BatchDependencyProjectionStore
+
 	// GetRequestLogStore returns the RequestLogStore instance.
 	GetRequestLogStore() basestorage.RequestLogStore
 

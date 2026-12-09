@@ -54,14 +54,15 @@ import (
 // GatewayServer wraps the controller and implements the gRPC service interface
 type GatewayServer struct {
 	pb.UnimplementedSubmitQueueGatewayServer
-	pingController           controller.PingController
-	landController           controller.LandController
-	cancelController         controller.CancelController
-	requestSummaryController controller.RequestSummaryController
-	listController           controller.ListController
-	listQueuesController     controller.ListQueuesController
-	queueStatusController    controller.QueueStatusController
-	requestHistoryController controller.RequestHistoryController
+	pingController                controller.PingController
+	landController                controller.LandController
+	cancelController              controller.CancelController
+	requestSummaryController      controller.RequestSummaryController
+	listController                controller.ListController
+	listQueuesController          controller.ListQueuesController
+	queueStatusController         controller.QueueStatusController
+	requestHistoryController      controller.RequestHistoryController
+	requestDependenciesController *controller.RequestDependenciesController
 }
 
 // Ping delegates to the controller
@@ -347,15 +348,17 @@ func run() error {
 	listQueuesController := controller.NewListQueuesController(logger.Sugar(), scope, queueConfigs)
 	queueStatusController := controller.NewQueueStatusController(logger.Sugar(), scope, queueConfigs, queuePauses)
 	requestHistoryController := controller.NewRequestHistoryController(logger.Sugar(), scope, storageFty)
+	requestDependenciesController := controller.NewRequestDependenciesController(requestSummaryController, storageFty, scope)
 	gatewayServer := &GatewayServer{
-		pingController:           pingController,
-		landController:           landController,
-		cancelController:         cancelController,
-		requestSummaryController: requestSummaryController,
-		listController:           listController,
-		listQueuesController:     listQueuesController,
-		queueStatusController:    queueStatusController,
-		requestHistoryController: requestHistoryController,
+		pingController:                pingController,
+		landController:                landController,
+		cancelController:              cancelController,
+		requestSummaryController:      requestSummaryController,
+		listController:                listController,
+		listQueuesController:          listQueuesController,
+		queueStatusController:         queueStatusController,
+		requestHistoryController:      requestHistoryController,
+		requestDependenciesController: requestDependenciesController,
 	}
 
 	pb.RegisterSubmitQueueGatewayServer(grpcServer, gatewayServer)
@@ -367,7 +370,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	return serveGateway(ctx, cancel, grpcServer, logConsumers)
+	dependencyConsumers, err := newDependencyObservationConsumers(logger.Sugar(), scope, mysqlQueue, subscriberName, storageFty, newConsumerGate(logger))
+	if err != nil {
+		return err
+	}
+	return serveGateway(ctx, cancel, grpcServer, lifecycle.NewGroup(logConsumers, dependencyConsumers))
 }
 
 func serveGateway(ctx context.Context, cancel context.CancelFunc, grpcServer *grpc.Server, logConsumers lifecycle.Component) (runErr error) {

@@ -28,7 +28,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file api/submitqueue/gateway/proto/gateway.proto.
  */
 export const file_api_submitqueue_gateway_proto_gateway: GenFile = /*@__PURE__*/
-  fileDesc("CithcGkvc3VibWl0cXVldWUvZ2F0ZXdheS9wcm90by9nYXRld2F5LnByb3RvEhh1YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkiHgoLUGluZ1JlcXVlc3QSDwoHbWVzc2FnZRgBIAEoCSJaCgxQaW5nUmVzcG9uc2USDwoHbWVzc2FnZRgBIAEoCRIUCgxzZXJ2aWNlX25hbWUYAiABKAkSEQoJdGltZXN0YW1wGAMgASgDEhAKCGhvc3RuYW1lGAQgASgJInsKC0xhbmRSZXF1ZXN0Eg0KBXF1ZXVlGAEgASgJEigKBmNoYW5nZRgCIAEoCzIYLnViZXIuYmFzZS5jaGFuZ2UuQ2hhbmdlEjMKCHN0cmF0ZWd5GAQgASgOMiEudWJlci5iYXNlLm1lcmdlc3RyYXRlZ3kuU3RyYXRlZ3kiHAoMTGFuZFJlc3BvbnNlEgwKBHNxaWQYASABKAkiPAoNQ2FuY2VsUmVxdWVzdBIMCgRzcWlkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRINCgVxdWV1ZRgDIAEoCSIQCg5DYW5jZWxSZXNwb25zZSKQAgoOUmVxdWVzdFN1bW1hcnkSDAoEc3FpZBgBIAEoCRINCgVxdWV1ZRgCIAEoCRITCgtjaGFuZ2VfdXJpcxgDIAMoCRIWCg5yZWNlaXZlZF9hdF9tcxgEIAEoAxIOCgZzdGF0dXMYBSABKAkSEgoKbGFzdF9lcnJvchgGIAEoCRJICghtZXRhZGF0YRgHIAMoCzI2LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5SZXF1ZXN0U3VtbWFyeS5NZXRhZGF0YUVudHJ5EhUKDXVwZGF0ZWRfYXRfbXMYCCABKAMaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIjsKHEdldFJlcXVlc3RTdW1tYXJ5QnlJRFJlcXVlc3QSDAoEc3FpZBgBIAEoCRINCgVxdWV1ZRgCIAEoCSJaCh1HZXRSZXF1ZXN0U3VtbWFyeUJ5SURSZXNwb25zZRI5CgdyZXF1ZXN0GAEgASgLMigudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LlJlcXVlc3RTdW1tYXJ5IkgKI0dldFJlcXVlc3RTdW1tYXJ5QnlDaGFuZ2VVUklSZXF1ZXN0EhIKCmNoYW5nZV91cmkYASABKAkSDQoFcXVldWUYAiABKAkiYgokR2V0UmVxdWVzdFN1bW1hcnlCeUNoYW5nZVVSSVJlc3BvbnNlEjoKCHJlcXVlc3RzGAEgAygLMigudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LlJlcXVlc3RTdW1tYXJ5IsYBCgtMaXN0UmVxdWVzdBINCgVxdWV1ZRgBIAEoCRIhChdyZWNlaXZlZF9hdF9vcl9hZnRlcl9tcxgCIAEoA0gAEhwKEnJlY2VpdmVkX2JlZm9yZV9tcxgDIAEoA0gBEhEKCXBhZ2Vfc2l6ZRgEIAEoBRISCgpwYWdlX3Rva2VuGAUgASgJEhAKCHN0YXR1c2VzGAYgAygJQhYKFHJlY2VpdmVkX2xvd2VyX2JvdW5kQhYKFHJlY2VpdmVkX3VwcGVyX2JvdW5kIqABCgxMaXN0UmVzcG9uc2USOgoIcmVxdWVzdHMYASADKAsyKC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUmVxdWVzdFN1bW1hcnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEh8KF3JlY2VpdmVkX2F0X29yX2FmdGVyX21zGAMgASgDEhoKEnJlY2VpdmVkX2JlZm9yZV9tcxgEIAEoAyIVCgVRdWV1ZRIMCgRuYW1lGAEgASgJIhMKEUxpc3RRdWV1ZXNSZXF1ZXN0IkUKEkxpc3RRdWV1ZXNSZXNwb25zZRIvCgZxdWV1ZXMYASADKAsyHy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUXVldWUiJgoVR2V0UXVldWVTdGF0dXNSZXF1ZXN0Eg0KBXF1ZXVlGAEgASgJIoABChZHZXRRdWV1ZVN0YXR1c1Jlc3BvbnNlEg0KBXF1ZXVlGAEgASgJEhQKDHJlamVjdF9sYW5kcxgCIAEoCBIZChFmcmVlemVfcHJvY2Vzc2luZxgDIAEoCBIWCg5vYnNlcnZlZF9hdF9tcxgEIAEoAxIOCgZyZWFzb24YBSABKAkiOwocR2V0UmVxdWVzdEhpc3RvcnlCeUlEUmVxdWVzdBIMCgRzcWlkGAEgASgJEg0KBXF1ZXVlGAIgASgJIt4BCgxIaXN0b3J5RXZlbnQSFAoMdGltZXN0YW1wX21zGAEgASgDEg4KBnN0YXR1cxgCIAEoCRISCgpsYXN0X2Vycm9yGAMgASgJEkYKCG1ldGFkYXRhGAQgAygLMjQudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkhpc3RvcnlFdmVudC5NZXRhZGF0YUVudHJ5EgwKBHR5cGUYBSABKAkSDQoFZXZlbnQYBiABKAkaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIlcKHUdldFJlcXVlc3RIaXN0b3J5QnlJRFJlc3BvbnNlEjYKBmV2ZW50cxgBIAMoCzImLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5IaXN0b3J5RXZlbnQiSAojR2V0UmVxdWVzdEhpc3RvcnlCeUNoYW5nZVVSSVJlcXVlc3QSEgoKY2hhbmdlX3VyaRgBIAEoCRINCgVxdWV1ZRgCIAEoCSJWCg5SZXF1ZXN0SGlzdG9yeRIMCgRzcWlkGAEgASgJEjYKBmV2ZW50cxgCIAMoCzImLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5IaXN0b3J5RXZlbnQiYwokR2V0UmVxdWVzdEhpc3RvcnlCeUNoYW5nZVVSSVJlc3BvbnNlEjsKCWhpc3RvcmllcxgBIAMoCzIoLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5SZXF1ZXN0SGlzdG9yeSIYCgVFcnJvchIPCgdtZXNzYWdlGAEgASgJIlcKFlVucmVjb2duaXplZFF1ZXVlRXJyb3ISLgoFZXJyb3IYASABKAsyHy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuRXJyb3ISDQoFcXVldWUYAiABKAkiaAoUUmVxdWVzdE5vdEZvdW5kRXJyb3ISLgoFZXJyb3IYASABKAsyHy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuRXJyb3ISDAoEc3FpZBgCIAEoCRISCgpjaGFuZ2VfdXJpGAMgASgJMr4JChJTdWJtaXRRdWV1ZUdhdGV3YXkSVwoEUGluZxIlLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5QaW5nUmVxdWVzdBomLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5QaW5nUmVzcG9uc2UiABJpCgpMaXN0UXVldWVzEisudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkxpc3RRdWV1ZXNSZXF1ZXN0GiwudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkxpc3RRdWV1ZXNSZXNwb25zZSIAEnUKDkdldFF1ZXVlU3RhdHVzEi8udWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFF1ZXVlU3RhdHVzUmVxdWVzdBowLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRRdWV1ZVN0YXR1c1Jlc3BvbnNlIgASVwoETGFuZBIlLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5MYW5kUmVxdWVzdBomLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5MYW5kUmVzcG9uc2UiABJdCgZDYW5jZWwSJy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuQ2FuY2VsUmVxdWVzdBooLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5DYW5jZWxSZXNwb25zZSIAEooBChVHZXRSZXF1ZXN0U3VtbWFyeUJ5SUQSNi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdFN1bW1hcnlCeUlEUmVxdWVzdBo3LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0U3VtbWFyeUJ5SURSZXNwb25zZSIAEp8BChxHZXRSZXF1ZXN0U3VtbWFyeUJ5Q2hhbmdlVVJJEj0udWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RTdW1tYXJ5QnlDaGFuZ2VVUklSZXF1ZXN0Gj4udWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RTdW1tYXJ5QnlDaGFuZ2VVUklSZXNwb25zZSIAElcKBExpc3QSJS51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuTGlzdFJlcXVlc3QaJi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuTGlzdFJlc3BvbnNlIgASigEKFUdldFJlcXVlc3RIaXN0b3J5QnlJRBI2LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0SGlzdG9yeUJ5SURSZXF1ZXN0GjcudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RIaXN0b3J5QnlJRFJlc3BvbnNlIgASnwEKHEdldFJlcXVlc3RIaXN0b3J5QnlDaGFuZ2VVUkkSPS51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdEhpc3RvcnlCeUNoYW5nZVVSSVJlcXVlc3QaPi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdEhpc3RvcnlCeUNoYW5nZVVSSVJlc3BvbnNlIgBCawocY29tLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheUIMR2F0ZXdheVByb3RvUAFaO2dpdGh1Yi5jb20vdWJlci9zdWJtaXRxdWV1ZS9hcGkvc3VibWl0cXVldWUvZ2F0ZXdheS9wcm90b3BiYgZwcm90bzM", [file_api_base_change_proto_change, file_api_base_mergestrategy_proto_mergestrategy]);
+  fileDesc("CithcGkvc3VibWl0cXVldWUvZ2F0ZXdheS9wcm90by9nYXRld2F5LnByb3RvEhh1YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkiHgoLUGluZ1JlcXVlc3QSDwoHbWVzc2FnZRgBIAEoCSJaCgxQaW5nUmVzcG9uc2USDwoHbWVzc2FnZRgBIAEoCRIUCgxzZXJ2aWNlX25hbWUYAiABKAkSEQoJdGltZXN0YW1wGAMgASgDEhAKCGhvc3RuYW1lGAQgASgJInsKC0xhbmRSZXF1ZXN0Eg0KBXF1ZXVlGAEgASgJEigKBmNoYW5nZRgCIAEoCzIYLnViZXIuYmFzZS5jaGFuZ2UuQ2hhbmdlEjMKCHN0cmF0ZWd5GAQgASgOMiEudWJlci5iYXNlLm1lcmdlc3RyYXRlZ3kuU3RyYXRlZ3kiHAoMTGFuZFJlc3BvbnNlEgwKBHNxaWQYASABKAkiPAoNQ2FuY2VsUmVxdWVzdBIMCgRzcWlkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRINCgVxdWV1ZRgDIAEoCSIQCg5DYW5jZWxSZXNwb25zZSKQAgoOUmVxdWVzdFN1bW1hcnkSDAoEc3FpZBgBIAEoCRINCgVxdWV1ZRgCIAEoCRITCgtjaGFuZ2VfdXJpcxgDIAMoCRIWCg5yZWNlaXZlZF9hdF9tcxgEIAEoAxIOCgZzdGF0dXMYBSABKAkSEgoKbGFzdF9lcnJvchgGIAEoCRJICghtZXRhZGF0YRgHIAMoCzI2LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5SZXF1ZXN0U3VtbWFyeS5NZXRhZGF0YUVudHJ5EhUKDXVwZGF0ZWRfYXRfbXMYCCABKAMaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIjsKHEdldFJlcXVlc3RTdW1tYXJ5QnlJRFJlcXVlc3QSDAoEc3FpZBgBIAEoCRINCgVxdWV1ZRgCIAEoCSI8Ch1HZXRSZXF1ZXN0RGVwZW5kZW5jaWVzUmVxdWVzdBIMCgRzcWlkGAEgASgJEg0KBXF1ZXVlGAIgASgJIkgKEVJlcXVlc3REZXBlbmRlbmN5EgwKBHNxaWQYASABKAkSEAoIYmF0Y2hfaWQYAiABKAkSEwoLYmF0Y2hfc3RhdGUYAyABKAkiygEKHkdldFJlcXVlc3REZXBlbmRlbmNpZXNSZXNwb25zZRINCgVxdWV1ZRgBIAEoCRIMCgRzcWlkGAIgASgJEhAKCGJhdGNoX2lkGAMgASgJEg0KBXN0YXRlGAQgASgJEhYKDm9ic2VydmVkX2F0X21zGAUgASgDEg8KB3BhdGhfaWQYBiABKAkSQQoMZGVwZW5kZW5jaWVzGAcgAygLMisudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LlJlcXVlc3REZXBlbmRlbmN5IloKHUdldFJlcXVlc3RTdW1tYXJ5QnlJRFJlc3BvbnNlEjkKB3JlcXVlc3QYASABKAsyKC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUmVxdWVzdFN1bW1hcnkiSAojR2V0UmVxdWVzdFN1bW1hcnlCeUNoYW5nZVVSSVJlcXVlc3QSEgoKY2hhbmdlX3VyaRgBIAEoCRINCgVxdWV1ZRgCIAEoCSJiCiRHZXRSZXF1ZXN0U3VtbWFyeUJ5Q2hhbmdlVVJJUmVzcG9uc2USOgoIcmVxdWVzdHMYASADKAsyKC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuUmVxdWVzdFN1bW1hcnkixgEKC0xpc3RSZXF1ZXN0Eg0KBXF1ZXVlGAEgASgJEiEKF3JlY2VpdmVkX2F0X29yX2FmdGVyX21zGAIgASgDSAASHAoScmVjZWl2ZWRfYmVmb3JlX21zGAMgASgDSAESEQoJcGFnZV9zaXplGAQgASgFEhIKCnBhZ2VfdG9rZW4YBSABKAkSEAoIc3RhdHVzZXMYBiADKAlCFgoUcmVjZWl2ZWRfbG93ZXJfYm91bmRCFgoUcmVjZWl2ZWRfdXBwZXJfYm91bmQioAEKDExpc3RSZXNwb25zZRI6CghyZXF1ZXN0cxgBIAMoCzIoLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5SZXF1ZXN0U3VtbWFyeRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSHwoXcmVjZWl2ZWRfYXRfb3JfYWZ0ZXJfbXMYAyABKAMSGgoScmVjZWl2ZWRfYmVmb3JlX21zGAQgASgDIhUKBVF1ZXVlEgwKBG5hbWUYASABKAkiEwoRTGlzdFF1ZXVlc1JlcXVlc3QiRQoSTGlzdFF1ZXVlc1Jlc3BvbnNlEi8KBnF1ZXVlcxgBIAMoCzIfLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5RdWV1ZSImChVHZXRRdWV1ZVN0YXR1c1JlcXVlc3QSDQoFcXVldWUYASABKAkigAEKFkdldFF1ZXVlU3RhdHVzUmVzcG9uc2USDQoFcXVldWUYASABKAkSFAoMcmVqZWN0X2xhbmRzGAIgASgIEhkKEWZyZWV6ZV9wcm9jZXNzaW5nGAMgASgIEhYKDm9ic2VydmVkX2F0X21zGAQgASgDEg4KBnJlYXNvbhgFIAEoCSI7ChxHZXRSZXF1ZXN0SGlzdG9yeUJ5SURSZXF1ZXN0EgwKBHNxaWQYASABKAkSDQoFcXVldWUYAiABKAki3gEKDEhpc3RvcnlFdmVudBIUCgx0aW1lc3RhbXBfbXMYASABKAMSDgoGc3RhdHVzGAIgASgJEhIKCmxhc3RfZXJyb3IYAyABKAkSRgoIbWV0YWRhdGEYBCADKAsyNC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuSGlzdG9yeUV2ZW50Lk1ldGFkYXRhRW50cnkSDAoEdHlwZRgFIAEoCRINCgVldmVudBgGIAEoCRovCg1NZXRhZGF0YUVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiVwodR2V0UmVxdWVzdEhpc3RvcnlCeUlEUmVzcG9uc2USNgoGZXZlbnRzGAEgAygLMiYudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkhpc3RvcnlFdmVudCJICiNHZXRSZXF1ZXN0SGlzdG9yeUJ5Q2hhbmdlVVJJUmVxdWVzdBISCgpjaGFuZ2VfdXJpGAEgASgJEg0KBXF1ZXVlGAIgASgJIlYKDlJlcXVlc3RIaXN0b3J5EgwKBHNxaWQYASABKAkSNgoGZXZlbnRzGAIgAygLMiYudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5Lkhpc3RvcnlFdmVudCJjCiRHZXRSZXF1ZXN0SGlzdG9yeUJ5Q2hhbmdlVVJJUmVzcG9uc2USOwoJaGlzdG9yaWVzGAEgAygLMigudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LlJlcXVlc3RIaXN0b3J5IhgKBUVycm9yEg8KB21lc3NhZ2UYASABKAkiVwoWVW5yZWNvZ25pemVkUXVldWVFcnJvchIuCgVlcnJvchgBIAEoCzIfLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5FcnJvchINCgVxdWV1ZRgCIAEoCSJoChRSZXF1ZXN0Tm90Rm91bmRFcnJvchIuCgVlcnJvchgBIAEoCzIfLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5FcnJvchIMCgRzcWlkGAIgASgJEhIKCmNoYW5nZV91cmkYAyABKAkyzgoKElN1Ym1pdFF1ZXVlR2F0ZXdheRJXCgRQaW5nEiUudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LlBpbmdSZXF1ZXN0GiYudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LlBpbmdSZXNwb25zZSIAEmkKCkxpc3RRdWV1ZXMSKy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuTGlzdFF1ZXVlc1JlcXVlc3QaLC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuTGlzdFF1ZXVlc1Jlc3BvbnNlIgASdQoOR2V0UXVldWVTdGF0dXMSLy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UXVldWVTdGF0dXNSZXF1ZXN0GjAudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFF1ZXVlU3RhdHVzUmVzcG9uc2UiABJXCgRMYW5kEiUudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkxhbmRSZXF1ZXN0GiYudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkxhbmRSZXNwb25zZSIAEl0KBkNhbmNlbBInLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5DYW5jZWxSZXF1ZXN0GigudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkNhbmNlbFJlc3BvbnNlIgASigEKFUdldFJlcXVlc3RTdW1tYXJ5QnlJRBI2LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0U3VtbWFyeUJ5SURSZXF1ZXN0GjcudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RTdW1tYXJ5QnlJRFJlc3BvbnNlIgASjQEKFkdldFJlcXVlc3REZXBlbmRlbmNpZXMSNy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdERlcGVuZGVuY2llc1JlcXVlc3QaOC51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdERlcGVuZGVuY2llc1Jlc3BvbnNlIgASnwEKHEdldFJlcXVlc3RTdW1tYXJ5QnlDaGFuZ2VVUkkSPS51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdFN1bW1hcnlCeUNoYW5nZVVSSVJlcXVlc3QaPi51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdFN1bW1hcnlCeUNoYW5nZVVSSVJlc3BvbnNlIgASVwoETGlzdBIlLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5MaXN0UmVxdWVzdBomLnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5MaXN0UmVzcG9uc2UiABKKAQoVR2V0UmVxdWVzdEhpc3RvcnlCeUlEEjYudWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5LkdldFJlcXVlc3RIaXN0b3J5QnlJRFJlcXVlc3QaNy51YmVyLnN1Ym1pdHF1ZXVlLmdhdGV3YXkuR2V0UmVxdWVzdEhpc3RvcnlCeUlEUmVzcG9uc2UiABKfAQocR2V0UmVxdWVzdEhpc3RvcnlCeUNoYW5nZVVSSRI9LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0SGlzdG9yeUJ5Q2hhbmdlVVJJUmVxdWVzdBo+LnViZXIuc3VibWl0cXVldWUuZ2F0ZXdheS5HZXRSZXF1ZXN0SGlzdG9yeUJ5Q2hhbmdlVVJJUmVzcG9uc2UiAEJrChxjb20udWJlci5zdWJtaXRxdWV1ZS5nYXRld2F5QgxHYXRld2F5UHJvdG9QAVo7Z2l0aHViLmNvbS91YmVyL3N1Ym1pdHF1ZXVlL2FwaS9zdWJtaXRxdWV1ZS9nYXRld2F5L3Byb3RvcGJiBnByb3RvMw", [file_api_base_change_proto_change, file_api_base_mergestrategy_proto_mergestrategy]);
 
 /**
  * PingRequest is the request for the Ping method
@@ -310,6 +310,132 @@ export const GetRequestSummaryByIDRequestSchema: GenMessage<GetRequestSummaryByI
   messageDesc(file_api_submitqueue_gateway_proto_gateway, 7);
 
 /**
+ * GetRequestDependenciesRequest selects optional dependency-wait evidence for one request.
+ *
+ * @generated from message uber.submitqueue.gateway.GetRequestDependenciesRequest
+ */
+export type GetRequestDependenciesRequest = Message<"uber.submitqueue.gateway.GetRequestDependenciesRequest"> & {
+  /**
+   * Request identifier within queue.
+   *
+   * @generated from field: string sqid = 1;
+   */
+  sqid: string;
+
+  /**
+   * Queue containing the request.
+   *
+   * @generated from field: string queue = 2;
+   */
+  queue: string;
+};
+
+/**
+ * Describes the message uber.submitqueue.gateway.GetRequestDependenciesRequest.
+ * Use `create(GetRequestDependenciesRequestSchema)` to create a new message.
+ */
+export const GetRequestDependenciesRequestSchema: GenMessage<GetRequestDependenciesRequest> = /*@__PURE__*/
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 8);
+
+/**
+ * RequestDependency is a public same-queue member of an unresolved dependency batch.
+ *
+ * @generated from message uber.submitqueue.gateway.RequestDependency
+ */
+export type RequestDependency = Message<"uber.submitqueue.gateway.RequestDependency"> & {
+  /**
+   * Request identifier within the response's queue.
+   *
+   * @generated from field: string sqid = 1;
+   */
+  sqid: string;
+
+  /**
+   * Batch containing the request.
+   *
+   * @generated from field: string batch_id = 2;
+   */
+  batchId: string;
+
+  /**
+   * Observed batch lifecycle state, not a request status.
+   *
+   * @generated from field: string batch_state = 3;
+   */
+  batchState: string;
+};
+
+/**
+ * Describes the message uber.submitqueue.gateway.RequestDependency.
+ * Use `create(RequestDependencySchema)` to create a new message.
+ */
+export const RequestDependencySchema: GenMessage<RequestDependency> = /*@__PURE__*/
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 9);
+
+/**
+ * GetRequestDependenciesResponse is optional observational evidence, not an atomic live view.
+ *
+ * @generated from message uber.submitqueue.gateway.GetRequestDependenciesResponse
+ */
+export type GetRequestDependenciesResponse = Message<"uber.submitqueue.gateway.GetRequestDependenciesResponse"> & {
+  /**
+   * Queue scopes all identifiers.
+   *
+   * @generated from field: string queue = 1;
+   */
+  queue: string;
+
+  /**
+   * Request described by the observation.
+   *
+   * @generated from field: string sqid = 2;
+   */
+  sqid: string;
+
+  /**
+   * Observed batch associated with the request.
+   *
+   * @generated from field: string batch_id = 3;
+   */
+  batchId: string;
+
+  /**
+   * "waiting", "not_reported", or "unavailable"; not_reported is not a promise of no other delay.
+   *
+   * @generated from field: string state = 4;
+   */
+  state: string;
+
+  /**
+   * Observation start time in Unix epoch milliseconds, or zero when unverified.
+   *
+   * @generated from field: int64 observed_at_ms = 5;
+   */
+  observedAtMs: bigint;
+
+  /**
+   * Passed path when state is waiting.
+   *
+   * @generated from field: string path_id = 6;
+   */
+  pathId: string;
+
+  /**
+   * At most twenty same-queue public references, absent unless state is waiting.
+   *
+   * @generated from field: repeated uber.submitqueue.gateway.RequestDependency dependencies = 7;
+   */
+  dependencies: RequestDependency[];
+};
+
+/**
+ * Describes the message uber.submitqueue.gateway.GetRequestDependenciesResponse.
+ * Use `create(GetRequestDependenciesResponseSchema)` to create a new message.
+ */
+export const GetRequestDependenciesResponseSchema: GenMessage<GetRequestDependenciesResponse> = /*@__PURE__*/
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 10);
+
+/**
  * GetRequestSummaryByIDResponse contains the current materialized request view.
  *
  * @generated from message uber.submitqueue.gateway.GetRequestSummaryByIDResponse
@@ -328,7 +454,7 @@ export type GetRequestSummaryByIDResponse = Message<"uber.submitqueue.gateway.Ge
  * Use `create(GetRequestSummaryByIDResponseSchema)` to create a new message.
  */
 export const GetRequestSummaryByIDResponseSchema: GenMessage<GetRequestSummaryByIDResponse> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 8);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 11);
 
 /**
  * GetRequestSummaryByChangeURIRequest selects requests by an exact pinned change URI.
@@ -357,7 +483,7 @@ export type GetRequestSummaryByChangeURIRequest = Message<"uber.submitqueue.gate
  * Use `create(GetRequestSummaryByChangeURIRequestSchema)` to create a new message.
  */
 export const GetRequestSummaryByChangeURIRequestSchema: GenMessage<GetRequestSummaryByChangeURIRequest> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 9);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 12);
 
 /**
  * GetRequestSummaryByChangeURIResponse contains matching requests newest first.
@@ -378,7 +504,7 @@ export type GetRequestSummaryByChangeURIResponse = Message<"uber.submitqueue.gat
  * Use `create(GetRequestSummaryByChangeURIResponseSchema)` to create a new message.
  */
 export const GetRequestSummaryByChangeURIResponseSchema: GenMessage<GetRequestSummaryByChangeURIResponse> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 10);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 13);
 
 /**
  * ListRequest defines one bounded queue receipt-history query.
@@ -447,7 +573,7 @@ export type ListRequest = Message<"uber.submitqueue.gateway.ListRequest"> & {
  * Use `create(ListRequestSchema)` to create a new message.
  */
 export const ListRequestSchema: GenMessage<ListRequest> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 11);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 14);
 
 /**
  * ListResponse defines one page of queue receipt history.
@@ -489,7 +615,7 @@ export type ListResponse = Message<"uber.submitqueue.gateway.ListResponse"> & {
  * Use `create(ListResponseSchema)` to create a new message.
  */
 export const ListResponseSchema: GenMessage<ListResponse> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 12);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 15);
 
 /**
  * Queue identifies a configured submit queue.
@@ -510,7 +636,7 @@ export type Queue = Message<"uber.submitqueue.gateway.Queue"> & {
  * Use `create(QueueSchema)` to create a new message.
  */
 export const QueueSchema: GenMessage<Queue> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 13);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 16);
 
 /**
  * ListQueuesRequest selects all configured submit queues.
@@ -525,7 +651,7 @@ export type ListQueuesRequest = Message<"uber.submitqueue.gateway.ListQueuesRequ
  * Use `create(ListQueuesRequestSchema)` to create a new message.
  */
 export const ListQueuesRequestSchema: GenMessage<ListQueuesRequest> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 14);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 17);
 
 /**
  * ListQueuesResponse contains all configured queues, including queues with no requests.
@@ -546,7 +672,7 @@ export type ListQueuesResponse = Message<"uber.submitqueue.gateway.ListQueuesRes
  * Use `create(ListQueuesResponseSchema)` to create a new message.
  */
 export const ListQueuesResponseSchema: GenMessage<ListQueuesResponse> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 15);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 18);
 
 /**
  * GetQueueStatusRequest selects the pause switches of one configured queue.
@@ -567,7 +693,7 @@ export type GetQueueStatusRequest = Message<"uber.submitqueue.gateway.GetQueueSt
  * Use `create(GetQueueStatusRequestSchema)` to create a new message.
  */
 export const GetQueueStatusRequestSchema: GenMessage<GetQueueStatusRequest> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 16);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 19);
 
 /**
  * GetQueueStatusResponse is a successful observation, not a promise about in-flight work.
@@ -617,7 +743,7 @@ export type GetQueueStatusResponse = Message<"uber.submitqueue.gateway.GetQueueS
  * Use `create(GetQueueStatusResponseSchema)` to create a new message.
  */
 export const GetQueueStatusResponseSchema: GenMessage<GetQueueStatusResponse> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 17);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 20);
 
 /**
  * GetRequestHistoryByIDRequest selects one retained request history by sqid.
@@ -646,7 +772,7 @@ export type GetRequestHistoryByIDRequest = Message<"uber.submitqueue.gateway.Get
  * Use `create(GetRequestHistoryByIDRequestSchema)` to create a new message.
  */
 export const GetRequestHistoryByIDRequestSchema: GenMessage<GetRequestHistoryByIDRequest> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 18);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 21);
 
 /**
  * HistoryEvent is one retained append-only request-log event.
@@ -704,7 +830,7 @@ export type HistoryEvent = Message<"uber.submitqueue.gateway.HistoryEvent"> & {
  * Use `create(HistoryEventSchema)` to create a new message.
  */
 export const HistoryEventSchema: GenMessage<HistoryEvent> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 19);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 22);
 
 /**
  * GetRequestHistoryByIDResponse contains all retained events for one request.
@@ -725,7 +851,7 @@ export type GetRequestHistoryByIDResponse = Message<"uber.submitqueue.gateway.Ge
  * Use `create(GetRequestHistoryByIDResponseSchema)` to create a new message.
  */
 export const GetRequestHistoryByIDResponseSchema: GenMessage<GetRequestHistoryByIDResponse> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 20);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 23);
 
 /**
  * GetRequestHistoryByChangeURIRequest selects retained histories by an exact pinned change URI.
@@ -754,7 +880,7 @@ export type GetRequestHistoryByChangeURIRequest = Message<"uber.submitqueue.gate
  * Use `create(GetRequestHistoryByChangeURIRequestSchema)` to create a new message.
  */
 export const GetRequestHistoryByChangeURIRequestSchema: GenMessage<GetRequestHistoryByChangeURIRequest> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 21);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 24);
 
 /**
  * RequestHistory groups retained events for one request.
@@ -782,7 +908,7 @@ export type RequestHistory = Message<"uber.submitqueue.gateway.RequestHistory"> 
  * Use `create(RequestHistorySchema)` to create a new message.
  */
 export const RequestHistorySchema: GenMessage<RequestHistory> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 22);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 25);
 
 /**
  * GetRequestHistoryByChangeURIResponse contains retained histories ordered by numeric sqid counter ascending.
@@ -803,7 +929,7 @@ export type GetRequestHistoryByChangeURIResponse = Message<"uber.submitqueue.gat
  * Use `create(GetRequestHistoryByChangeURIResponseSchema)` to create a new message.
  */
 export const GetRequestHistoryByChangeURIResponseSchema: GenMessage<GetRequestHistoryByChangeURIResponse> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 23);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 26);
 
 /**
  * Generic error with metadata. Each custom error type should extend this message.
@@ -824,7 +950,7 @@ export type Error = Message<"uber.submitqueue.gateway.Error"> & {
  * Use `create(ErrorSchema)` to create a new message.
  */
 export const ErrorSchema: GenMessage<Error> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 24);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 27);
 
 /**
  * UnrecognizedQueueError is returned when a queue name is not recognized. Typically this indicates a typo in the queue name or server misconfiguration.
@@ -852,7 +978,7 @@ export type UnrecognizedQueueError = Message<"uber.submitqueue.gateway.Unrecogni
  * Use `create(UnrecognizedQueueErrorSchema)` to create a new message.
  */
 export const UnrecognizedQueueErrorSchema: GenMessage<UnrecognizedQueueError> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 25);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 28);
 
 /**
  * RequestNotFoundError is returned when no request is found for the given sqid. Typically this indicates a typo in the sqid or that the request has not been accepted yet.
@@ -887,7 +1013,7 @@ export type RequestNotFoundError = Message<"uber.submitqueue.gateway.RequestNotF
  * Use `create(RequestNotFoundErrorSchema)` to create a new message.
  */
 export const RequestNotFoundErrorSchema: GenMessage<RequestNotFoundError> = /*@__PURE__*/
-  messageDesc(file_api_submitqueue_gateway_proto_gateway, 26);
+  messageDesc(file_api_submitqueue_gateway_proto_gateway, 29);
 
 /**
  * SubmitQueueGateway provides the gateway API
@@ -966,6 +1092,18 @@ export const SubmitQueueGateway: GenService<{
     methodKind: "unary";
     input: typeof GetRequestSummaryByIDRequestSchema;
     output: typeof GetRequestSummaryByIDResponseSchema;
+  },
+  /**
+   * GetRequestDependencies reads bounded wait evidence without affecting primary request reads.
+   * Hosts must enforce per-request visibility before exposing prerequisite identifiers.
+   * Unavailable evidence is distinct from no reported wait.
+   *
+   * @generated from rpc uber.submitqueue.gateway.SubmitQueueGateway.GetRequestDependencies
+   */
+  getRequestDependencies: {
+    methodKind: "unary";
+    input: typeof GetRequestDependenciesRequestSchema;
+    output: typeof GetRequestDependenciesResponseSchema;
   },
   /**
    * GetRequestSummaryByChangeURI returns current materialized statuses for an exact pinned change URI.

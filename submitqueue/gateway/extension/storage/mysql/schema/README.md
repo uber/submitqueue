@@ -1,6 +1,6 @@
 # MySQL Schema
 
-The gateway's read model consists of an append-only request log, one authoritative summary, and two immutable lookup tables behind request-summary retrieval and `List`. The orchestrator's pipeline working state is a separate schema — see [../../../../../orchestrator/extension/storage/mysql/schema/README.md](../../../../../orchestrator/extension/storage/mysql/schema/README.md).
+The gateway's read model consists of an append-only request log, one authoritative summary, two immutable lookup tables, and a retained batch-dependency projection behind request-summary retrieval and `List`. The orchestrator's pipeline working state is a separate schema — see [../../../../../orchestrator/extension/storage/mysql/schema/README.md](../../../../../orchestrator/extension/storage/mysql/schema/README.md).
 
 ## Queue-leading primary keys
 
@@ -39,3 +39,7 @@ Retire unused tables separately from application cleanup:
 3. Delete the table through an explicit, reviewed migration using the deployment's schema tooling, then remove its SQL definition. Removing a schema file alone is not a deletion migration.
 
 `request_summary_by_queue` is unused by the gateway and retained pending retirement through this process.
+
+### `batch_dependency_projection`
+
+The `(queue, batch_id)` key identifies one batch-shared causal floor and optional bounded evidence. A JSON snapshot holds the fixed vector, coherence/quarantine flags and source as-of payload; the separate version column is the conditional-write guard. No secondary index, cross-entity transaction or freshness TTL is needed. Display expiry must not delete the row: an old queued wait must not become a new first observation after a newer clear expires.

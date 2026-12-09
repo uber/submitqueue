@@ -29,8 +29,10 @@ import (
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	"github.com/uber/submitqueue/platform/lifecycle"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
+	dependencyctrl "github.com/uber/submitqueue/submitqueue/gateway/controller/dependencyobservation"
 	logctrl "github.com/uber/submitqueue/submitqueue/gateway/controller/log"
 	requestcore "github.com/uber/submitqueue/submitqueue/gateway/core/request"
+	gwstorage "github.com/uber/submitqueue/submitqueue/gateway/extension/storage"
 	"go.uber.org/zap"
 )
 
@@ -91,4 +93,17 @@ func (c logConsumerLifecycle) Stop(ctx context.Context) error {
 		timeout = min(timeout, max(time.Until(deadline), 0))
 	}
 	return c.Consumer.Stop(timeout.Milliseconds())
+}
+
+func newDependencyObservationConsumers(logger *zap.SugaredLogger, scope tally.Scope, queue extqueue.Queue, subscriberName string, stores gwstorage.Factory, gate consumergate.Gate) (lifecycle.Component, error) {
+	// A separate one-entry registry gives the same physical log its own offset/retry lane.
+	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: topickey.TopicKeyLog, Name: "log", Queue: queue, Subscription: extqueue.DLQSubscriptionConfig(subscriberName, dependencyctrl.ConsumerGroup)}})
+	if err != nil {
+		return nil, err
+	}
+	c := consumer.New(logger, scope.SubScope("consumer"), registry, errs.AlwaysRetryableProcessor, gate)
+	if err := c.Register(dependencyctrl.NewController(logger, scope, stores)); err != nil {
+		return nil, fmt.Errorf("register dependency observation consumer: %w", err)
+	}
+	return logConsumerLifecycle{Consumer: c}, nil
 }

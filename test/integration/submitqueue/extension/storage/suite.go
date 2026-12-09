@@ -1026,3 +1026,37 @@ func (s *StorageContractSuite) TestStorage_SpeculationPathSetQueueIsolation() {
 	assert.Error(t, storeA.Create(ctx, setB))
 	assert.Error(t, storeA.Update(ctx, setB, 1, 2))
 }
+
+func (s *StorageContractSuite) TestBatchDependencyProjectionStore_KeyedReplacement() {
+	t := s.T()
+	store := s.forGatewayQueue("dependency-projection-q").GetBatchDependencyProjectionStore()
+	_, err := store.Get(s.ctx, "100")
+	require.ErrorIs(t, err, storage.ErrNotFound)
+	original := entity.BatchDependencyProjection{Observation: entity.BatchDependencies{Queue: "dependency-projection-q", BatchID: "100", HeadState: entity.BatchStateSpeculating, HeadVersion: 4, PathSetVersion: 7, DependencyVersions: []entity.BatchDependencyVersion{{BatchID: "99", Version: 2}}, State: entity.DependencyObservationWaiting, ObservedAtMs: 1000, PathID: "passed", Dependencies: []entity.RequestDependency{{RequestID: "9000", BatchID: "99", BatchState: entity.BatchStateLanding}}}, Coherent: true, Version: 1}
+	require.NoError(t, store.Create(s.ctx, original))
+	require.ErrorIs(t, store.Create(s.ctx, original), storage.ErrAlreadyExists)
+	got, err := store.Get(s.ctx, "100")
+	require.NoError(t, err)
+	assert.Equal(t, original, got)
+	next := original
+	next.Coherent = false
+	next.Conflicted = true
+	next.Observation.Dependencies = nil
+	next.Observation.PathID = ""
+	next.Observation.State = entity.DependencyObservationUnavailable
+	require.NoError(t, store.Update(s.ctx, next, 1, 9))
+	assert.Equal(t, int32(1), next.Version)
+	got, err = store.Get(s.ctx, "100")
+	require.NoError(t, err)
+	next.Version = 9
+	assert.Equal(t, next, got)
+	require.ErrorIs(t, store.Update(s.ctx, original, 1, 10), storage.ErrVersionMismatch)
+	retained, err := store.Get(s.ctx, "100")
+	require.NoError(t, err)
+	assert.Equal(t, got, retained)
+	other := s.forGatewayQueue("dependency-projection-other-q").GetBatchDependencyProjectionStore()
+	_, err = other.Get(s.ctx, "100")
+	require.ErrorIs(t, err, storage.ErrNotFound)
+	require.Error(t, other.Create(s.ctx, original))
+	require.Error(t, other.Update(s.ctx, original, 9, 10))
+}

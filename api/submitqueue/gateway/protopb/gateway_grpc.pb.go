@@ -40,6 +40,7 @@ const (
 	SubmitQueueGateway_Land_FullMethodName                         = "/uber.submitqueue.gateway.SubmitQueueGateway/Land"
 	SubmitQueueGateway_Cancel_FullMethodName                       = "/uber.submitqueue.gateway.SubmitQueueGateway/Cancel"
 	SubmitQueueGateway_GetRequestSummaryByID_FullMethodName        = "/uber.submitqueue.gateway.SubmitQueueGateway/GetRequestSummaryByID"
+	SubmitQueueGateway_GetRequestDependencies_FullMethodName       = "/uber.submitqueue.gateway.SubmitQueueGateway/GetRequestDependencies"
 	SubmitQueueGateway_GetRequestSummaryByChangeURI_FullMethodName = "/uber.submitqueue.gateway.SubmitQueueGateway/GetRequestSummaryByChangeURI"
 	SubmitQueueGateway_List_FullMethodName                         = "/uber.submitqueue.gateway.SubmitQueueGateway/List"
 	SubmitQueueGateway_GetRequestHistoryByID_FullMethodName        = "/uber.submitqueue.gateway.SubmitQueueGateway/GetRequestHistoryByID"
@@ -76,6 +77,10 @@ type SubmitQueueGatewayClient interface {
 	Cancel(ctx context.Context, in *CancelRequest, opts ...grpc.CallOption) (*CancelResponse, error)
 	// GetRequestSummaryByID returns the current materialized status of one request.
 	GetRequestSummaryByID(ctx context.Context, in *GetRequestSummaryByIDRequest, opts ...grpc.CallOption) (*GetRequestSummaryByIDResponse, error)
+	// GetRequestDependencies reads bounded wait evidence without affecting primary request reads.
+	// Hosts must enforce per-request visibility before exposing prerequisite identifiers.
+	// Unavailable evidence is distinct from no reported wait.
+	GetRequestDependencies(ctx context.Context, in *GetRequestDependenciesRequest, opts ...grpc.CallOption) (*GetRequestDependenciesResponse, error)
 	// GetRequestSummaryByChangeURI returns current materialized statuses for an exact pinned change URI.
 	GetRequestSummaryByChangeURI(ctx context.Context, in *GetRequestSummaryByChangeURIRequest, opts ...grpc.CallOption) (*GetRequestSummaryByChangeURIResponse, error)
 	// List returns requests received for one queue during a bounded receipt-time range.
@@ -154,6 +159,16 @@ func (c *submitQueueGatewayClient) GetRequestSummaryByID(ctx context.Context, in
 	return out, nil
 }
 
+func (c *submitQueueGatewayClient) GetRequestDependencies(ctx context.Context, in *GetRequestDependenciesRequest, opts ...grpc.CallOption) (*GetRequestDependenciesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRequestDependenciesResponse)
+	err := c.cc.Invoke(ctx, SubmitQueueGateway_GetRequestDependencies_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *submitQueueGatewayClient) GetRequestSummaryByChangeURI(ctx context.Context, in *GetRequestSummaryByChangeURIRequest, opts ...grpc.CallOption) (*GetRequestSummaryByChangeURIResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetRequestSummaryByChangeURIResponse)
@@ -224,6 +239,10 @@ type SubmitQueueGatewayServer interface {
 	Cancel(context.Context, *CancelRequest) (*CancelResponse, error)
 	// GetRequestSummaryByID returns the current materialized status of one request.
 	GetRequestSummaryByID(context.Context, *GetRequestSummaryByIDRequest) (*GetRequestSummaryByIDResponse, error)
+	// GetRequestDependencies reads bounded wait evidence without affecting primary request reads.
+	// Hosts must enforce per-request visibility before exposing prerequisite identifiers.
+	// Unavailable evidence is distinct from no reported wait.
+	GetRequestDependencies(context.Context, *GetRequestDependenciesRequest) (*GetRequestDependenciesResponse, error)
 	// GetRequestSummaryByChangeURI returns current materialized statuses for an exact pinned change URI.
 	GetRequestSummaryByChangeURI(context.Context, *GetRequestSummaryByChangeURIRequest) (*GetRequestSummaryByChangeURIResponse, error)
 	// List returns requests received for one queue during a bounded receipt-time range.
@@ -259,6 +278,9 @@ func (UnimplementedSubmitQueueGatewayServer) Cancel(context.Context, *CancelRequ
 }
 func (UnimplementedSubmitQueueGatewayServer) GetRequestSummaryByID(context.Context, *GetRequestSummaryByIDRequest) (*GetRequestSummaryByIDResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetRequestSummaryByID not implemented")
+}
+func (UnimplementedSubmitQueueGatewayServer) GetRequestDependencies(context.Context, *GetRequestDependenciesRequest) (*GetRequestDependenciesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetRequestDependencies not implemented")
 }
 func (UnimplementedSubmitQueueGatewayServer) GetRequestSummaryByChangeURI(context.Context, *GetRequestSummaryByChangeURIRequest) (*GetRequestSummaryByChangeURIResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetRequestSummaryByChangeURI not implemented")
@@ -401,6 +423,24 @@ func _SubmitQueueGateway_GetRequestSummaryByID_Handler(srv interface{}, ctx cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SubmitQueueGateway_GetRequestDependencies_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRequestDependenciesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SubmitQueueGatewayServer).GetRequestDependencies(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SubmitQueueGateway_GetRequestDependencies_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SubmitQueueGatewayServer).GetRequestDependencies(ctx, req.(*GetRequestDependenciesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SubmitQueueGateway_GetRequestSummaryByChangeURI_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetRequestSummaryByChangeURIRequest)
 	if err := dec(in); err != nil {
@@ -503,6 +543,10 @@ var SubmitQueueGateway_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetRequestSummaryByID",
 			Handler:    _SubmitQueueGateway_GetRequestSummaryByID_Handler,
+		},
+		{
+			MethodName: "GetRequestDependencies",
+			Handler:    _SubmitQueueGateway_GetRequestDependencies_Handler,
 		},
 		{
 			MethodName: "GetRequestSummaryByChangeURI",

@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
+        "batch_dependency_projection_store.go",
         "batch_dependent_store.go",
         "batch_store.go",
         "build_store.go",

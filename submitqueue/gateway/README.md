@@ -1,6 +1,6 @@
 # SubmitQueue Gateway
 
-The gateway is the RPC entry point to SubmitQueue. It accepts `Land`, `Cancel`, `GetRequestSummaryByID`, `GetRequestSummaryByChangeURI`, `List`, `GetRequestHistoryByID`, `GetRequestHistoryByChangeURI`, and `Ping` calls. It validates edge-owned input and hands asynchronous work to the orchestrator through the message queue.
+The gateway is the RPC entry point to SubmitQueue. It accepts `Land`, `Cancel`, `GetRequestSummaryByID`, `GetRequestSummaryByChangeURI`, `GetRequestDependencies`, `List`, `GetRequestHistoryByID`, `GetRequestHistoryByChangeURI`, and `Ping` calls. It validates edge-owned input and hands asynchronous work to the orchestrator through the message queue.
 
 ## Request receipts and current summaries
 
@@ -38,3 +38,17 @@ The primary `gateway-log` consumer sends failed deliveries to `log_dlq` after a 
 With valid envelope metadata, malformed payloads and payload-queue identity conflicts stay in `log_dlq`, with topic/group-tagged diagnostics and deserialize or identity-error counters. Retrying unchanged bad data does not repair it. This is retention, not isolated quarantine: poison records can occupy the fetch window and delay later recovery. Operators must durably export a bad record and record its disposition before deleting it; corrected payloads must be replayed through gateway materialization. No export/replay CLI is provided. Rolling back the gateway stops automatic recovery but must leave the backlog intact.
 
 Invalid envelope metadata is logged and rejected before the controller runs. If no further DLQ exists, rejection may acknowledge and discard the delivery without retry; operators investigate the logged failure if needed.
+
+## Dependency-wait evidence
+
+`GetRequestDependencies(queue, sqid)` reads only gateway-owned data. The speculation worker publishes one bounded private observation per selected batch over the existing `log` topic. The gateway projects it under `(queue, batch_id)`; every correctly admitted parent in that batch shares the row. The private payload is never public History or free-form summary metadata, and the gateway has no orchestrator business client or source-store accessor.
+
+The projection retains the componentwise maximum of complete head/path-set/dependency versions, including resolved dependencies. Dominated events cannot restore links. Incomparable vectors join their floors and hide evidence until a complete event reaches that floor; equal-vector conflicting payloads remain quarantined until a strict advance. A changed immutable dependency-key list permanently quarantines the key. Storage versions guard replacement writes only; clocks and delivery order never choose causal winners. Freshness expiry never deletes the watermark.
+
+A positive read requires a Speculating public parent with the exact admission `(batch_id, batch_version)` and a coherent Speculating source snapshot at that version. It verifies every prerequisite through the host's visibility-filtered public-summary interface, then rereads the unchanged parent. One hidden, terminal, missing or mismatched member hides the whole group. At most20 links and22 public-summary lookups are allowed. The30-second source-age limit and future-clock rejection are display rules; they do not discard newer causal clears. Nonterminal public statuses are timestamp-ordered: cancellation intent can be temporarily overtaken by a newer admission log, so this is not an atomic live graph or monotonic cancellation guarantee.
+
+The independent `gateway-dependency-observation` group uses a separate one-entry registry on the same physical `log` topic. It reuses `DLQSubscriptionConfig` values with `AlwaysRetryableProcessor`: unlimited attempts, no downstream DLQ,1-second initial backoff doubled to a30-second cap. This is read-model delivery, not a business DLQ or a workflow restart. Controller-level poison and projection-store failures retry independently of primary status/history. Invalid envelope metadata can still be rejected and dropped by the existing framework before this policy runs. Lag can pin shared log retention and still costs shared queue/database resources; isolation is not zero resource cost.
+
+Source updates are opportunistic bounded tails of normal processing, not a heartbeat or fair scheduler. A quiet wait can expire; a failed passive update may not be selected again, and retired heads do not have guaranteed clear delivery. Missing, unstamped, stale or unverified evidence is unavailable, never proof that no other delay exists. Complete source publication errors consume the existing primary retry budget; projection-store errors do not return to source processing.
+
+Apply the gateway schema and deploy its consumer before enabling stamped source publication. Older gateways ignore the additive private field and at most retain a harmless envelope name; older producers and unstamped admissions leave this read unavailable. Do not backfill from source stores, add a query connection or prune watermark rows without a separately specified source/message retention boundary.

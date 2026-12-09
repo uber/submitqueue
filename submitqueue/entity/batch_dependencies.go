@@ -55,6 +55,8 @@ type BatchDependencyProjection struct {
 	Coherent bool
 	// Conflicted means different semantic payloads claimed this exact watermark.
 	Conflicted bool
+	// CoordinatesConflicted means the immutable dependency coordinate names changed.
+	CoordinatesConflicted bool
 	// Version is the positive optimistic storage version.
 	Version int32
 }

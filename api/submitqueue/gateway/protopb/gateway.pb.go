@@ -544,6 +544,225 @@ func (x *GetRequestSummaryByIDRequest) GetQueue() string {
 	return ""
 }
 
+// GetRequestDependenciesRequest selects optional dependency-wait evidence for one request.
+type GetRequestDependenciesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Request identifier within queue.
+	Sqid string `protobuf:"bytes,1,opt,name=sqid,proto3" json:"sqid,omitempty"`
+	// Queue containing the request.
+	Queue         string `protobuf:"bytes,2,opt,name=queue,proto3" json:"queue,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetRequestDependenciesRequest) Reset() {
+	*x = GetRequestDependenciesRequest{}
+	mi := &file_gateway_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetRequestDependenciesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetRequestDependenciesRequest) ProtoMessage() {}
+
+func (x *GetRequestDependenciesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetRequestDependenciesRequest.ProtoReflect.Descriptor instead.
+func (*GetRequestDependenciesRequest) Descriptor() ([]byte, []int) {
+	return file_gateway_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *GetRequestDependenciesRequest) GetSqid() string {
+	if x != nil {
+		return x.Sqid
+	}
+	return ""
+}
+
+func (x *GetRequestDependenciesRequest) GetQueue() string {
+	if x != nil {
+		return x.Queue
+	}
+	return ""
+}
+
+// RequestDependency is a public same-queue member of an unresolved dependency batch.
+type RequestDependency struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Request identifier within the response's queue.
+	Sqid string `protobuf:"bytes,1,opt,name=sqid,proto3" json:"sqid,omitempty"`
+	// Batch containing the request.
+	BatchId string `protobuf:"bytes,2,opt,name=batch_id,json=batchId,proto3" json:"batch_id,omitempty"`
+	// Observed batch lifecycle state, not a request status.
+	BatchState    string `protobuf:"bytes,3,opt,name=batch_state,json=batchState,proto3" json:"batch_state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RequestDependency) Reset() {
+	*x = RequestDependency{}
+	mi := &file_gateway_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RequestDependency) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RequestDependency) ProtoMessage() {}
+
+func (x *RequestDependency) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RequestDependency.ProtoReflect.Descriptor instead.
+func (*RequestDependency) Descriptor() ([]byte, []int) {
+	return file_gateway_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *RequestDependency) GetSqid() string {
+	if x != nil {
+		return x.Sqid
+	}
+	return ""
+}
+
+func (x *RequestDependency) GetBatchId() string {
+	if x != nil {
+		return x.BatchId
+	}
+	return ""
+}
+
+func (x *RequestDependency) GetBatchState() string {
+	if x != nil {
+		return x.BatchState
+	}
+	return ""
+}
+
+// GetRequestDependenciesResponse is optional observational evidence, not an atomic live view.
+type GetRequestDependenciesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Queue scopes all identifiers.
+	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
+	// Request described by the observation.
+	Sqid string `protobuf:"bytes,2,opt,name=sqid,proto3" json:"sqid,omitempty"`
+	// Observed batch associated with the request.
+	BatchId string `protobuf:"bytes,3,opt,name=batch_id,json=batchId,proto3" json:"batch_id,omitempty"`
+	// "waiting", "not_reported", or "unavailable"; not_reported is not a promise of no other delay.
+	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	// Observation start time in Unix epoch milliseconds, or zero when unverified.
+	ObservedAtMs int64 `protobuf:"varint,5,opt,name=observed_at_ms,json=observedAtMs,proto3" json:"observed_at_ms,omitempty"`
+	// Passed path when state is waiting.
+	PathId string `protobuf:"bytes,6,opt,name=path_id,json=pathId,proto3" json:"path_id,omitempty"`
+	// At most twenty same-queue public references, absent unless state is waiting.
+	Dependencies  []*RequestDependency `protobuf:"bytes,7,rep,name=dependencies,proto3" json:"dependencies,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetRequestDependenciesResponse) Reset() {
+	*x = GetRequestDependenciesResponse{}
+	mi := &file_gateway_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetRequestDependenciesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetRequestDependenciesResponse) ProtoMessage() {}
+
+func (x *GetRequestDependenciesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetRequestDependenciesResponse.ProtoReflect.Descriptor instead.
+func (*GetRequestDependenciesResponse) Descriptor() ([]byte, []int) {
+	return file_gateway_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *GetRequestDependenciesResponse) GetQueue() string {
+	if x != nil {
+		return x.Queue
+	}
+	return ""
+}
+
+func (x *GetRequestDependenciesResponse) GetSqid() string {
+	if x != nil {
+		return x.Sqid
+	}
+	return ""
+}
+
+func (x *GetRequestDependenciesResponse) GetBatchId() string {
+	if x != nil {
+		return x.BatchId
+	}
+	return ""
+}
+
+func (x *GetRequestDependenciesResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *GetRequestDependenciesResponse) GetObservedAtMs() int64 {
+	if x != nil {
+		return x.ObservedAtMs
+	}
+	return 0
+}
+
+func (x *GetRequestDependenciesResponse) GetPathId() string {
+	if x != nil {
+		return x.PathId
+	}
+	return ""
+}
+
+func (x *GetRequestDependenciesResponse) GetDependencies() []*RequestDependency {
+	if x != nil {
+		return x.Dependencies
+	}
+	return nil
+}
+
 // GetRequestSummaryByIDResponse contains the current materialized request view.
 type GetRequestSummaryByIDResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -555,7 +774,7 @@ type GetRequestSummaryByIDResponse struct {
 
 func (x *GetRequestSummaryByIDResponse) Reset() {
 	*x = GetRequestSummaryByIDResponse{}
-	mi := &file_gateway_proto_msgTypes[8]
+	mi := &file_gateway_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -567,7 +786,7 @@ func (x *GetRequestSummaryByIDResponse) String() string {
 func (*GetRequestSummaryByIDResponse) ProtoMessage() {}
 
 func (x *GetRequestSummaryByIDResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[8]
+	mi := &file_gateway_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -580,7 +799,7 @@ func (x *GetRequestSummaryByIDResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequestSummaryByIDResponse.ProtoReflect.Descriptor instead.
 func (*GetRequestSummaryByIDResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{8}
+	return file_gateway_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetRequestSummaryByIDResponse) GetRequest() *RequestSummary {
@@ -604,7 +823,7 @@ type GetRequestSummaryByChangeURIRequest struct {
 
 func (x *GetRequestSummaryByChangeURIRequest) Reset() {
 	*x = GetRequestSummaryByChangeURIRequest{}
-	mi := &file_gateway_proto_msgTypes[9]
+	mi := &file_gateway_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -616,7 +835,7 @@ func (x *GetRequestSummaryByChangeURIRequest) String() string {
 func (*GetRequestSummaryByChangeURIRequest) ProtoMessage() {}
 
 func (x *GetRequestSummaryByChangeURIRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[9]
+	mi := &file_gateway_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -629,7 +848,7 @@ func (x *GetRequestSummaryByChangeURIRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use GetRequestSummaryByChangeURIRequest.ProtoReflect.Descriptor instead.
 func (*GetRequestSummaryByChangeURIRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{9}
+	return file_gateway_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetRequestSummaryByChangeURIRequest) GetChangeUri() string {
@@ -657,7 +876,7 @@ type GetRequestSummaryByChangeURIResponse struct {
 
 func (x *GetRequestSummaryByChangeURIResponse) Reset() {
 	*x = GetRequestSummaryByChangeURIResponse{}
-	mi := &file_gateway_proto_msgTypes[10]
+	mi := &file_gateway_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -669,7 +888,7 @@ func (x *GetRequestSummaryByChangeURIResponse) String() string {
 func (*GetRequestSummaryByChangeURIResponse) ProtoMessage() {}
 
 func (x *GetRequestSummaryByChangeURIResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[10]
+	mi := &file_gateway_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -682,7 +901,7 @@ func (x *GetRequestSummaryByChangeURIResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use GetRequestSummaryByChangeURIResponse.ProtoReflect.Descriptor instead.
 func (*GetRequestSummaryByChangeURIResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{10}
+	return file_gateway_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetRequestSummaryByChangeURIResponse) GetRequests() []*RequestSummary {
@@ -718,7 +937,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_gateway_proto_msgTypes[11]
+	mi := &file_gateway_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -730,7 +949,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[11]
+	mi := &file_gateway_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -743,7 +962,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{11}
+	return file_gateway_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ListRequest) GetQueue() string {
@@ -845,7 +1064,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_gateway_proto_msgTypes[12]
+	mi := &file_gateway_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -857,7 +1076,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[12]
+	mi := &file_gateway_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -870,7 +1089,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{12}
+	return file_gateway_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ListResponse) GetRequests() []*RequestSummary {
@@ -912,7 +1131,7 @@ type Queue struct {
 
 func (x *Queue) Reset() {
 	*x = Queue{}
-	mi := &file_gateway_proto_msgTypes[13]
+	mi := &file_gateway_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -924,7 +1143,7 @@ func (x *Queue) String() string {
 func (*Queue) ProtoMessage() {}
 
 func (x *Queue) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[13]
+	mi := &file_gateway_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -937,7 +1156,7 @@ func (x *Queue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Queue.ProtoReflect.Descriptor instead.
 func (*Queue) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{13}
+	return file_gateway_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Queue) GetName() string {
@@ -956,7 +1175,7 @@ type ListQueuesRequest struct {
 
 func (x *ListQueuesRequest) Reset() {
 	*x = ListQueuesRequest{}
-	mi := &file_gateway_proto_msgTypes[14]
+	mi := &file_gateway_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -968,7 +1187,7 @@ func (x *ListQueuesRequest) String() string {
 func (*ListQueuesRequest) ProtoMessage() {}
 
 func (x *ListQueuesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[14]
+	mi := &file_gateway_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -981,7 +1200,7 @@ func (x *ListQueuesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListQueuesRequest.ProtoReflect.Descriptor instead.
 func (*ListQueuesRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{14}
+	return file_gateway_proto_rawDescGZIP(), []int{17}
 }
 
 // ListQueuesResponse contains all configured queues, including queues with no requests.
@@ -995,7 +1214,7 @@ type ListQueuesResponse struct {
 
 func (x *ListQueuesResponse) Reset() {
 	*x = ListQueuesResponse{}
-	mi := &file_gateway_proto_msgTypes[15]
+	mi := &file_gateway_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1007,7 +1226,7 @@ func (x *ListQueuesResponse) String() string {
 func (*ListQueuesResponse) ProtoMessage() {}
 
 func (x *ListQueuesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[15]
+	mi := &file_gateway_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1020,7 +1239,7 @@ func (x *ListQueuesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListQueuesResponse.ProtoReflect.Descriptor instead.
 func (*ListQueuesResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{15}
+	return file_gateway_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ListQueuesResponse) GetQueues() []*Queue {
@@ -1041,7 +1260,7 @@ type GetQueueStatusRequest struct {
 
 func (x *GetQueueStatusRequest) Reset() {
 	*x = GetQueueStatusRequest{}
-	mi := &file_gateway_proto_msgTypes[16]
+	mi := &file_gateway_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1053,7 +1272,7 @@ func (x *GetQueueStatusRequest) String() string {
 func (*GetQueueStatusRequest) ProtoMessage() {}
 
 func (x *GetQueueStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[16]
+	mi := &file_gateway_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1066,7 +1285,7 @@ func (x *GetQueueStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetQueueStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetQueueStatusRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{16}
+	return file_gateway_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetQueueStatusRequest) GetQueue() string {
@@ -1096,7 +1315,7 @@ type GetQueueStatusResponse struct {
 
 func (x *GetQueueStatusResponse) Reset() {
 	*x = GetQueueStatusResponse{}
-	mi := &file_gateway_proto_msgTypes[17]
+	mi := &file_gateway_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1108,7 +1327,7 @@ func (x *GetQueueStatusResponse) String() string {
 func (*GetQueueStatusResponse) ProtoMessage() {}
 
 func (x *GetQueueStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[17]
+	mi := &file_gateway_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1121,7 +1340,7 @@ func (x *GetQueueStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetQueueStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetQueueStatusResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{17}
+	return file_gateway_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetQueueStatusResponse) GetQueue() string {
@@ -1173,7 +1392,7 @@ type GetRequestHistoryByIDRequest struct {
 
 func (x *GetRequestHistoryByIDRequest) Reset() {
 	*x = GetRequestHistoryByIDRequest{}
-	mi := &file_gateway_proto_msgTypes[18]
+	mi := &file_gateway_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1185,7 +1404,7 @@ func (x *GetRequestHistoryByIDRequest) String() string {
 func (*GetRequestHistoryByIDRequest) ProtoMessage() {}
 
 func (x *GetRequestHistoryByIDRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[18]
+	mi := &file_gateway_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1198,7 +1417,7 @@ func (x *GetRequestHistoryByIDRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequestHistoryByIDRequest.ProtoReflect.Descriptor instead.
 func (*GetRequestHistoryByIDRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{18}
+	return file_gateway_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetRequestHistoryByIDRequest) GetSqid() string {
@@ -1238,7 +1457,7 @@ type HistoryEvent struct {
 
 func (x *HistoryEvent) Reset() {
 	*x = HistoryEvent{}
-	mi := &file_gateway_proto_msgTypes[19]
+	mi := &file_gateway_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1250,7 +1469,7 @@ func (x *HistoryEvent) String() string {
 func (*HistoryEvent) ProtoMessage() {}
 
 func (x *HistoryEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[19]
+	mi := &file_gateway_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1263,7 +1482,7 @@ func (x *HistoryEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryEvent.ProtoReflect.Descriptor instead.
 func (*HistoryEvent) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{19}
+	return file_gateway_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *HistoryEvent) GetTimestampMs() int64 {
@@ -1319,7 +1538,7 @@ type GetRequestHistoryByIDResponse struct {
 
 func (x *GetRequestHistoryByIDResponse) Reset() {
 	*x = GetRequestHistoryByIDResponse{}
-	mi := &file_gateway_proto_msgTypes[20]
+	mi := &file_gateway_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1331,7 +1550,7 @@ func (x *GetRequestHistoryByIDResponse) String() string {
 func (*GetRequestHistoryByIDResponse) ProtoMessage() {}
 
 func (x *GetRequestHistoryByIDResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[20]
+	mi := &file_gateway_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1344,7 +1563,7 @@ func (x *GetRequestHistoryByIDResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequestHistoryByIDResponse.ProtoReflect.Descriptor instead.
 func (*GetRequestHistoryByIDResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{20}
+	return file_gateway_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetRequestHistoryByIDResponse) GetEvents() []*HistoryEvent {
@@ -1368,7 +1587,7 @@ type GetRequestHistoryByChangeURIRequest struct {
 
 func (x *GetRequestHistoryByChangeURIRequest) Reset() {
 	*x = GetRequestHistoryByChangeURIRequest{}
-	mi := &file_gateway_proto_msgTypes[21]
+	mi := &file_gateway_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1380,7 +1599,7 @@ func (x *GetRequestHistoryByChangeURIRequest) String() string {
 func (*GetRequestHistoryByChangeURIRequest) ProtoMessage() {}
 
 func (x *GetRequestHistoryByChangeURIRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[21]
+	mi := &file_gateway_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1393,7 +1612,7 @@ func (x *GetRequestHistoryByChangeURIRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use GetRequestHistoryByChangeURIRequest.ProtoReflect.Descriptor instead.
 func (*GetRequestHistoryByChangeURIRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{21}
+	return file_gateway_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetRequestHistoryByChangeURIRequest) GetChangeUri() string {
@@ -1423,7 +1642,7 @@ type RequestHistory struct {
 
 func (x *RequestHistory) Reset() {
 	*x = RequestHistory{}
-	mi := &file_gateway_proto_msgTypes[22]
+	mi := &file_gateway_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1435,7 +1654,7 @@ func (x *RequestHistory) String() string {
 func (*RequestHistory) ProtoMessage() {}
 
 func (x *RequestHistory) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[22]
+	mi := &file_gateway_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1448,7 +1667,7 @@ func (x *RequestHistory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestHistory.ProtoReflect.Descriptor instead.
 func (*RequestHistory) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{22}
+	return file_gateway_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *RequestHistory) GetSqid() string {
@@ -1476,7 +1695,7 @@ type GetRequestHistoryByChangeURIResponse struct {
 
 func (x *GetRequestHistoryByChangeURIResponse) Reset() {
 	*x = GetRequestHistoryByChangeURIResponse{}
-	mi := &file_gateway_proto_msgTypes[23]
+	mi := &file_gateway_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1488,7 +1707,7 @@ func (x *GetRequestHistoryByChangeURIResponse) String() string {
 func (*GetRequestHistoryByChangeURIResponse) ProtoMessage() {}
 
 func (x *GetRequestHistoryByChangeURIResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[23]
+	mi := &file_gateway_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1501,7 +1720,7 @@ func (x *GetRequestHistoryByChangeURIResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use GetRequestHistoryByChangeURIResponse.ProtoReflect.Descriptor instead.
 func (*GetRequestHistoryByChangeURIResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{23}
+	return file_gateway_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GetRequestHistoryByChangeURIResponse) GetHistories() []*RequestHistory {
@@ -1522,7 +1741,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_gateway_proto_msgTypes[24]
+	mi := &file_gateway_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1534,7 +1753,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[24]
+	mi := &file_gateway_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1547,7 +1766,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{24}
+	return file_gateway_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Error) GetMessage() string {
@@ -1570,7 +1789,7 @@ type UnrecognizedQueueError struct {
 
 func (x *UnrecognizedQueueError) Reset() {
 	*x = UnrecognizedQueueError{}
-	mi := &file_gateway_proto_msgTypes[25]
+	mi := &file_gateway_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1582,7 +1801,7 @@ func (x *UnrecognizedQueueError) String() string {
 func (*UnrecognizedQueueError) ProtoMessage() {}
 
 func (x *UnrecognizedQueueError) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[25]
+	mi := &file_gateway_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1595,7 +1814,7 @@ func (x *UnrecognizedQueueError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnrecognizedQueueError.ProtoReflect.Descriptor instead.
 func (*UnrecognizedQueueError) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{25}
+	return file_gateway_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *UnrecognizedQueueError) GetError() *Error {
@@ -1627,7 +1846,7 @@ type RequestNotFoundError struct {
 
 func (x *RequestNotFoundError) Reset() {
 	*x = RequestNotFoundError{}
-	mi := &file_gateway_proto_msgTypes[26]
+	mi := &file_gateway_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1639,7 +1858,7 @@ func (x *RequestNotFoundError) String() string {
 func (*RequestNotFoundError) ProtoMessage() {}
 
 func (x *RequestNotFoundError) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_proto_msgTypes[26]
+	mi := &file_gateway_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1652,7 +1871,7 @@ func (x *RequestNotFoundError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestNotFoundError.ProtoReflect.Descriptor instead.
 func (*RequestNotFoundError) Descriptor() ([]byte, []int) {
-	return file_gateway_proto_rawDescGZIP(), []int{26}
+	return file_gateway_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RequestNotFoundError) GetError() *Error {
@@ -1715,7 +1934,23 @@ const file_gateway_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"H\n" +
 	"\x1cGetRequestSummaryByIDRequest\x12\x12\n" +
 	"\x04sqid\x18\x01 \x01(\tR\x04sqid\x12\x14\n" +
+	"\x05queue\x18\x02 \x01(\tR\x05queue\"I\n" +
+	"\x1dGetRequestDependenciesRequest\x12\x12\n" +
+	"\x04sqid\x18\x01 \x01(\tR\x04sqid\x12\x14\n" +
 	"\x05queue\x18\x02 \x01(\tR\x05queue\"c\n" +
+	"\x11RequestDependency\x12\x12\n" +
+	"\x04sqid\x18\x01 \x01(\tR\x04sqid\x12\x19\n" +
+	"\bbatch_id\x18\x02 \x01(\tR\abatchId\x12\x1f\n" +
+	"\vbatch_state\x18\x03 \x01(\tR\n" +
+	"batchState\"\x8b\x02\n" +
+	"\x1eGetRequestDependenciesResponse\x12\x14\n" +
+	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x12\n" +
+	"\x04sqid\x18\x02 \x01(\tR\x04sqid\x12\x19\n" +
+	"\bbatch_id\x18\x03 \x01(\tR\abatchId\x12\x14\n" +
+	"\x05state\x18\x04 \x01(\tR\x05state\x12$\n" +
+	"\x0eobserved_at_ms\x18\x05 \x01(\x03R\fobservedAtMs\x12\x17\n" +
+	"\apath_id\x18\x06 \x01(\tR\x06pathId\x12O\n" +
+	"\fdependencies\x18\a \x03(\v2+.uber.submitqueue.gateway.RequestDependencyR\fdependencies\"c\n" +
 	"\x1dGetRequestSummaryByIDResponse\x12B\n" +
 	"\arequest\x18\x01 \x01(\v2(.uber.submitqueue.gateway.RequestSummaryR\arequest\"Z\n" +
 	"#GetRequestSummaryByChangeURIRequest\x12\x1d\n" +
@@ -1786,7 +2021,8 @@ const file_gateway_proto_rawDesc = "" +
 	"\x05error\x18\x01 \x01(\v2\x1f.uber.submitqueue.gateway.ErrorR\x05error\x12\x12\n" +
 	"\x04sqid\x18\x02 \x01(\tR\x04sqid\x12\x1d\n" +
 	"\n" +
-	"change_uri\x18\x03 \x01(\tR\tchangeUri2\xbe\t\n" +
+	"change_uri\x18\x03 \x01(\tR\tchangeUri2\xce\n" +
+	"\n" +
 	"\x12SubmitQueueGateway\x12W\n" +
 	"\x04Ping\x12%.uber.submitqueue.gateway.PingRequest\x1a&.uber.submitqueue.gateway.PingResponse\"\x00\x12i\n" +
 	"\n" +
@@ -1794,7 +2030,8 @@ const file_gateway_proto_rawDesc = "" +
 	"\x0eGetQueueStatus\x12/.uber.submitqueue.gateway.GetQueueStatusRequest\x1a0.uber.submitqueue.gateway.GetQueueStatusResponse\"\x00\x12W\n" +
 	"\x04Land\x12%.uber.submitqueue.gateway.LandRequest\x1a&.uber.submitqueue.gateway.LandResponse\"\x00\x12]\n" +
 	"\x06Cancel\x12'.uber.submitqueue.gateway.CancelRequest\x1a(.uber.submitqueue.gateway.CancelResponse\"\x00\x12\x8a\x01\n" +
-	"\x15GetRequestSummaryByID\x126.uber.submitqueue.gateway.GetRequestSummaryByIDRequest\x1a7.uber.submitqueue.gateway.GetRequestSummaryByIDResponse\"\x00\x12\x9f\x01\n" +
+	"\x15GetRequestSummaryByID\x126.uber.submitqueue.gateway.GetRequestSummaryByIDRequest\x1a7.uber.submitqueue.gateway.GetRequestSummaryByIDResponse\"\x00\x12\x8d\x01\n" +
+	"\x16GetRequestDependencies\x127.uber.submitqueue.gateway.GetRequestDependenciesRequest\x1a8.uber.submitqueue.gateway.GetRequestDependenciesResponse\"\x00\x12\x9f\x01\n" +
 	"\x1cGetRequestSummaryByChangeURI\x12=.uber.submitqueue.gateway.GetRequestSummaryByChangeURIRequest\x1a>.uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse\"\x00\x12W\n" +
 	"\x04List\x12%.uber.submitqueue.gateway.ListRequest\x1a&.uber.submitqueue.gateway.ListResponse\"\x00\x12\x8a\x01\n" +
 	"\x15GetRequestHistoryByID\x126.uber.submitqueue.gateway.GetRequestHistoryByIDRequest\x1a7.uber.submitqueue.gateway.GetRequestHistoryByIDResponse\"\x00\x12\x9f\x01\n" +
@@ -1813,7 +2050,7 @@ func file_gateway_proto_rawDescGZIP() []byte {
 	return file_gateway_proto_rawDescData
 }
 
-var file_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_gateway_proto_goTypes = []any{
 	(*PingRequest)(nil),                          // 0: uber.submitqueue.gateway.PingRequest
 	(*PingResponse)(nil),                         // 1: uber.submitqueue.gateway.PingResponse
@@ -1823,69 +2060,75 @@ var file_gateway_proto_goTypes = []any{
 	(*CancelResponse)(nil),                       // 5: uber.submitqueue.gateway.CancelResponse
 	(*RequestSummary)(nil),                       // 6: uber.submitqueue.gateway.RequestSummary
 	(*GetRequestSummaryByIDRequest)(nil),         // 7: uber.submitqueue.gateway.GetRequestSummaryByIDRequest
-	(*GetRequestSummaryByIDResponse)(nil),        // 8: uber.submitqueue.gateway.GetRequestSummaryByIDResponse
-	(*GetRequestSummaryByChangeURIRequest)(nil),  // 9: uber.submitqueue.gateway.GetRequestSummaryByChangeURIRequest
-	(*GetRequestSummaryByChangeURIResponse)(nil), // 10: uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse
-	(*ListRequest)(nil),                          // 11: uber.submitqueue.gateway.ListRequest
-	(*ListResponse)(nil),                         // 12: uber.submitqueue.gateway.ListResponse
-	(*Queue)(nil),                                // 13: uber.submitqueue.gateway.Queue
-	(*ListQueuesRequest)(nil),                    // 14: uber.submitqueue.gateway.ListQueuesRequest
-	(*ListQueuesResponse)(nil),                   // 15: uber.submitqueue.gateway.ListQueuesResponse
-	(*GetQueueStatusRequest)(nil),                // 16: uber.submitqueue.gateway.GetQueueStatusRequest
-	(*GetQueueStatusResponse)(nil),               // 17: uber.submitqueue.gateway.GetQueueStatusResponse
-	(*GetRequestHistoryByIDRequest)(nil),         // 18: uber.submitqueue.gateway.GetRequestHistoryByIDRequest
-	(*HistoryEvent)(nil),                         // 19: uber.submitqueue.gateway.HistoryEvent
-	(*GetRequestHistoryByIDResponse)(nil),        // 20: uber.submitqueue.gateway.GetRequestHistoryByIDResponse
-	(*GetRequestHistoryByChangeURIRequest)(nil),  // 21: uber.submitqueue.gateway.GetRequestHistoryByChangeURIRequest
-	(*RequestHistory)(nil),                       // 22: uber.submitqueue.gateway.RequestHistory
-	(*GetRequestHistoryByChangeURIResponse)(nil), // 23: uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse
-	(*Error)(nil),                                // 24: uber.submitqueue.gateway.Error
-	(*UnrecognizedQueueError)(nil),               // 25: uber.submitqueue.gateway.UnrecognizedQueueError
-	(*RequestNotFoundError)(nil),                 // 26: uber.submitqueue.gateway.RequestNotFoundError
-	nil,                                          // 27: uber.submitqueue.gateway.RequestSummary.MetadataEntry
-	nil,                                          // 28: uber.submitqueue.gateway.HistoryEvent.MetadataEntry
-	(*protopb.Change)(nil),                       // 29: uber.base.change.Change
-	(protopb1.Strategy)(0),                       // 30: uber.base.mergestrategy.Strategy
+	(*GetRequestDependenciesRequest)(nil),        // 8: uber.submitqueue.gateway.GetRequestDependenciesRequest
+	(*RequestDependency)(nil),                    // 9: uber.submitqueue.gateway.RequestDependency
+	(*GetRequestDependenciesResponse)(nil),       // 10: uber.submitqueue.gateway.GetRequestDependenciesResponse
+	(*GetRequestSummaryByIDResponse)(nil),        // 11: uber.submitqueue.gateway.GetRequestSummaryByIDResponse
+	(*GetRequestSummaryByChangeURIRequest)(nil),  // 12: uber.submitqueue.gateway.GetRequestSummaryByChangeURIRequest
+	(*GetRequestSummaryByChangeURIResponse)(nil), // 13: uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse
+	(*ListRequest)(nil),                          // 14: uber.submitqueue.gateway.ListRequest
+	(*ListResponse)(nil),                         // 15: uber.submitqueue.gateway.ListResponse
+	(*Queue)(nil),                                // 16: uber.submitqueue.gateway.Queue
+	(*ListQueuesRequest)(nil),                    // 17: uber.submitqueue.gateway.ListQueuesRequest
+	(*ListQueuesResponse)(nil),                   // 18: uber.submitqueue.gateway.ListQueuesResponse
+	(*GetQueueStatusRequest)(nil),                // 19: uber.submitqueue.gateway.GetQueueStatusRequest
+	(*GetQueueStatusResponse)(nil),               // 20: uber.submitqueue.gateway.GetQueueStatusResponse
+	(*GetRequestHistoryByIDRequest)(nil),         // 21: uber.submitqueue.gateway.GetRequestHistoryByIDRequest
+	(*HistoryEvent)(nil),                         // 22: uber.submitqueue.gateway.HistoryEvent
+	(*GetRequestHistoryByIDResponse)(nil),        // 23: uber.submitqueue.gateway.GetRequestHistoryByIDResponse
+	(*GetRequestHistoryByChangeURIRequest)(nil),  // 24: uber.submitqueue.gateway.GetRequestHistoryByChangeURIRequest
+	(*RequestHistory)(nil),                       // 25: uber.submitqueue.gateway.RequestHistory
+	(*GetRequestHistoryByChangeURIResponse)(nil), // 26: uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse
+	(*Error)(nil),                                // 27: uber.submitqueue.gateway.Error
+	(*UnrecognizedQueueError)(nil),               // 28: uber.submitqueue.gateway.UnrecognizedQueueError
+	(*RequestNotFoundError)(nil),                 // 29: uber.submitqueue.gateway.RequestNotFoundError
+	nil,                                          // 30: uber.submitqueue.gateway.RequestSummary.MetadataEntry
+	nil,                                          // 31: uber.submitqueue.gateway.HistoryEvent.MetadataEntry
+	(*protopb.Change)(nil),                       // 32: uber.base.change.Change
+	(protopb1.Strategy)(0),                       // 33: uber.base.mergestrategy.Strategy
 }
 var file_gateway_proto_depIdxs = []int32{
-	29, // 0: uber.submitqueue.gateway.LandRequest.change:type_name -> uber.base.change.Change
-	30, // 1: uber.submitqueue.gateway.LandRequest.strategy:type_name -> uber.base.mergestrategy.Strategy
-	27, // 2: uber.submitqueue.gateway.RequestSummary.metadata:type_name -> uber.submitqueue.gateway.RequestSummary.MetadataEntry
-	6,  // 3: uber.submitqueue.gateway.GetRequestSummaryByIDResponse.request:type_name -> uber.submitqueue.gateway.RequestSummary
-	6,  // 4: uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse.requests:type_name -> uber.submitqueue.gateway.RequestSummary
-	6,  // 5: uber.submitqueue.gateway.ListResponse.requests:type_name -> uber.submitqueue.gateway.RequestSummary
-	13, // 6: uber.submitqueue.gateway.ListQueuesResponse.queues:type_name -> uber.submitqueue.gateway.Queue
-	28, // 7: uber.submitqueue.gateway.HistoryEvent.metadata:type_name -> uber.submitqueue.gateway.HistoryEvent.MetadataEntry
-	19, // 8: uber.submitqueue.gateway.GetRequestHistoryByIDResponse.events:type_name -> uber.submitqueue.gateway.HistoryEvent
-	19, // 9: uber.submitqueue.gateway.RequestHistory.events:type_name -> uber.submitqueue.gateway.HistoryEvent
-	22, // 10: uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse.histories:type_name -> uber.submitqueue.gateway.RequestHistory
-	24, // 11: uber.submitqueue.gateway.UnrecognizedQueueError.error:type_name -> uber.submitqueue.gateway.Error
-	24, // 12: uber.submitqueue.gateway.RequestNotFoundError.error:type_name -> uber.submitqueue.gateway.Error
-	0,  // 13: uber.submitqueue.gateway.SubmitQueueGateway.Ping:input_type -> uber.submitqueue.gateway.PingRequest
-	14, // 14: uber.submitqueue.gateway.SubmitQueueGateway.ListQueues:input_type -> uber.submitqueue.gateway.ListQueuesRequest
-	16, // 15: uber.submitqueue.gateway.SubmitQueueGateway.GetQueueStatus:input_type -> uber.submitqueue.gateway.GetQueueStatusRequest
-	2,  // 16: uber.submitqueue.gateway.SubmitQueueGateway.Land:input_type -> uber.submitqueue.gateway.LandRequest
-	4,  // 17: uber.submitqueue.gateway.SubmitQueueGateway.Cancel:input_type -> uber.submitqueue.gateway.CancelRequest
-	7,  // 18: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByID:input_type -> uber.submitqueue.gateway.GetRequestSummaryByIDRequest
-	9,  // 19: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByChangeURI:input_type -> uber.submitqueue.gateway.GetRequestSummaryByChangeURIRequest
-	11, // 20: uber.submitqueue.gateway.SubmitQueueGateway.List:input_type -> uber.submitqueue.gateway.ListRequest
-	18, // 21: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByID:input_type -> uber.submitqueue.gateway.GetRequestHistoryByIDRequest
-	21, // 22: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByChangeURI:input_type -> uber.submitqueue.gateway.GetRequestHistoryByChangeURIRequest
-	1,  // 23: uber.submitqueue.gateway.SubmitQueueGateway.Ping:output_type -> uber.submitqueue.gateway.PingResponse
-	15, // 24: uber.submitqueue.gateway.SubmitQueueGateway.ListQueues:output_type -> uber.submitqueue.gateway.ListQueuesResponse
-	17, // 25: uber.submitqueue.gateway.SubmitQueueGateway.GetQueueStatus:output_type -> uber.submitqueue.gateway.GetQueueStatusResponse
-	3,  // 26: uber.submitqueue.gateway.SubmitQueueGateway.Land:output_type -> uber.submitqueue.gateway.LandResponse
-	5,  // 27: uber.submitqueue.gateway.SubmitQueueGateway.Cancel:output_type -> uber.submitqueue.gateway.CancelResponse
-	8,  // 28: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByID:output_type -> uber.submitqueue.gateway.GetRequestSummaryByIDResponse
-	10, // 29: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByChangeURI:output_type -> uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse
-	12, // 30: uber.submitqueue.gateway.SubmitQueueGateway.List:output_type -> uber.submitqueue.gateway.ListResponse
-	20, // 31: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByID:output_type -> uber.submitqueue.gateway.GetRequestHistoryByIDResponse
-	23, // 32: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByChangeURI:output_type -> uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse
-	23, // [23:33] is the sub-list for method output_type
-	13, // [13:23] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	32, // 0: uber.submitqueue.gateway.LandRequest.change:type_name -> uber.base.change.Change
+	33, // 1: uber.submitqueue.gateway.LandRequest.strategy:type_name -> uber.base.mergestrategy.Strategy
+	30, // 2: uber.submitqueue.gateway.RequestSummary.metadata:type_name -> uber.submitqueue.gateway.RequestSummary.MetadataEntry
+	9,  // 3: uber.submitqueue.gateway.GetRequestDependenciesResponse.dependencies:type_name -> uber.submitqueue.gateway.RequestDependency
+	6,  // 4: uber.submitqueue.gateway.GetRequestSummaryByIDResponse.request:type_name -> uber.submitqueue.gateway.RequestSummary
+	6,  // 5: uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse.requests:type_name -> uber.submitqueue.gateway.RequestSummary
+	6,  // 6: uber.submitqueue.gateway.ListResponse.requests:type_name -> uber.submitqueue.gateway.RequestSummary
+	16, // 7: uber.submitqueue.gateway.ListQueuesResponse.queues:type_name -> uber.submitqueue.gateway.Queue
+	31, // 8: uber.submitqueue.gateway.HistoryEvent.metadata:type_name -> uber.submitqueue.gateway.HistoryEvent.MetadataEntry
+	22, // 9: uber.submitqueue.gateway.GetRequestHistoryByIDResponse.events:type_name -> uber.submitqueue.gateway.HistoryEvent
+	22, // 10: uber.submitqueue.gateway.RequestHistory.events:type_name -> uber.submitqueue.gateway.HistoryEvent
+	25, // 11: uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse.histories:type_name -> uber.submitqueue.gateway.RequestHistory
+	27, // 12: uber.submitqueue.gateway.UnrecognizedQueueError.error:type_name -> uber.submitqueue.gateway.Error
+	27, // 13: uber.submitqueue.gateway.RequestNotFoundError.error:type_name -> uber.submitqueue.gateway.Error
+	0,  // 14: uber.submitqueue.gateway.SubmitQueueGateway.Ping:input_type -> uber.submitqueue.gateway.PingRequest
+	17, // 15: uber.submitqueue.gateway.SubmitQueueGateway.ListQueues:input_type -> uber.submitqueue.gateway.ListQueuesRequest
+	19, // 16: uber.submitqueue.gateway.SubmitQueueGateway.GetQueueStatus:input_type -> uber.submitqueue.gateway.GetQueueStatusRequest
+	2,  // 17: uber.submitqueue.gateway.SubmitQueueGateway.Land:input_type -> uber.submitqueue.gateway.LandRequest
+	4,  // 18: uber.submitqueue.gateway.SubmitQueueGateway.Cancel:input_type -> uber.submitqueue.gateway.CancelRequest
+	7,  // 19: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByID:input_type -> uber.submitqueue.gateway.GetRequestSummaryByIDRequest
+	8,  // 20: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestDependencies:input_type -> uber.submitqueue.gateway.GetRequestDependenciesRequest
+	12, // 21: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByChangeURI:input_type -> uber.submitqueue.gateway.GetRequestSummaryByChangeURIRequest
+	14, // 22: uber.submitqueue.gateway.SubmitQueueGateway.List:input_type -> uber.submitqueue.gateway.ListRequest
+	21, // 23: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByID:input_type -> uber.submitqueue.gateway.GetRequestHistoryByIDRequest
+	24, // 24: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByChangeURI:input_type -> uber.submitqueue.gateway.GetRequestHistoryByChangeURIRequest
+	1,  // 25: uber.submitqueue.gateway.SubmitQueueGateway.Ping:output_type -> uber.submitqueue.gateway.PingResponse
+	18, // 26: uber.submitqueue.gateway.SubmitQueueGateway.ListQueues:output_type -> uber.submitqueue.gateway.ListQueuesResponse
+	20, // 27: uber.submitqueue.gateway.SubmitQueueGateway.GetQueueStatus:output_type -> uber.submitqueue.gateway.GetQueueStatusResponse
+	3,  // 28: uber.submitqueue.gateway.SubmitQueueGateway.Land:output_type -> uber.submitqueue.gateway.LandResponse
+	5,  // 29: uber.submitqueue.gateway.SubmitQueueGateway.Cancel:output_type -> uber.submitqueue.gateway.CancelResponse
+	11, // 30: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByID:output_type -> uber.submitqueue.gateway.GetRequestSummaryByIDResponse
+	10, // 31: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestDependencies:output_type -> uber.submitqueue.gateway.GetRequestDependenciesResponse
+	13, // 32: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByChangeURI:output_type -> uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse
+	15, // 33: uber.submitqueue.gateway.SubmitQueueGateway.List:output_type -> uber.submitqueue.gateway.ListResponse
+	23, // 34: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByID:output_type -> uber.submitqueue.gateway.GetRequestHistoryByIDResponse
+	26, // 35: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByChangeURI:output_type -> uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse
+	25, // [25:36] is the sub-list for method output_type
+	14, // [14:25] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_gateway_proto_init() }
@@ -1893,7 +2136,7 @@ func file_gateway_proto_init() {
 	if File_gateway_proto != nil {
 		return
 	}
-	file_gateway_proto_msgTypes[11].OneofWrappers = []any{
+	file_gateway_proto_msgTypes[14].OneofWrappers = []any{
 		(*ListRequest_ReceivedAtOrAfterMs)(nil),
 		(*ListRequest_ReceivedBeforeMs)(nil),
 	}
@@ -1903,7 +2146,7 @@ func file_gateway_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gateway_proto_rawDesc), len(file_gateway_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   29,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

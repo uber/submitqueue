@@ -669,6 +669,7 @@ GO_GENERATE_PACKAGES := \
 	./submitqueue/extension/speculation/... \
 	./submitqueue/extension/storage/... \
 	./submitqueue/extension/validator/... \
+	./submitqueue/gateway/controller/... \
 	./submitqueue/gateway/extension/storage/... \
 	./submitqueue/orchestrator/extension/storage/...
 

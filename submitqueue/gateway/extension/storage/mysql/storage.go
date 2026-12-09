@@ -51,10 +51,11 @@ func (s *Storage) For(queueName string) (storage.Storage, error) {
 		return nil, fmt.Errorf("queue name must not be empty")
 	}
 	return &boundStorage{
-		requestReceiptStore: NewRequestReceiptStore(s.db, s.scope.SubScope("request_receipt_store"), queueName),
-		requestSummaryStore: NewRequestSummaryStore(s.db, s.scope.SubScope("request_summary_store"), queueName),
-		requestLogStore:     NewRequestLogStore(s.db, s.scope.SubScope("request_log_store"), queueName),
-		requestURIStore:     NewRequestURIStore(s.db, s.scope.SubScope("request_uri_store"), queueName),
+		batchDependencyProjectionStore: NewBatchDependencyProjectionStore(s.db, s.scope.SubScope("batch_dependency_projection_store"), queueName),
+		requestReceiptStore:            NewRequestReceiptStore(s.db, s.scope.SubScope("request_receipt_store"), queueName),
+		requestSummaryStore:            NewRequestSummaryStore(s.db, s.scope.SubScope("request_summary_store"), queueName),
+		requestLogStore:                NewRequestLogStore(s.db, s.scope.SubScope("request_log_store"), queueName),
+		requestURIStore:                NewRequestURIStore(s.db, s.scope.SubScope("request_uri_store"), queueName),
 	}, nil
 }
 
@@ -65,10 +66,11 @@ func (s *Storage) Close() error {
 
 // boundStorage is the queue-scoped store aggregate returned by For.
 type boundStorage struct {
-	requestReceiptStore basestorage.RequestReceiptStore
-	requestSummaryStore basestorage.RequestSummaryStore
-	requestLogStore     basestorage.RequestLogStore
-	requestURIStore     basestorage.RequestURIStore
+	batchDependencyProjectionStore basestorage.BatchDependencyProjectionStore
+	requestReceiptStore            basestorage.RequestReceiptStore
+	requestSummaryStore            basestorage.RequestSummaryStore
+	requestLogStore                basestorage.RequestLogStore
+	requestURIStore                basestorage.RequestURIStore
 }
 
 // Verify boundStorage implements the queue-scoped aggregate at compile time.
@@ -92,4 +94,9 @@ func (f *boundStorage) GetRequestLogStore() basestorage.RequestLogStore {
 // GetRequestURIStore returns the bound MySQL-backed RequestURIStore.
 func (f *boundStorage) GetRequestURIStore() basestorage.RequestURIStore {
 	return f.requestURIStore
+}
+
+// GetBatchDependencyProjectionStore returns the queue-bound dependency read model.
+func (f *boundStorage) GetBatchDependencyProjectionStore() basestorage.BatchDependencyProjectionStore {
+	return f.batchDependencyProjectionStore
 }
