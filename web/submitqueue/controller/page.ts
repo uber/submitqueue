@@ -20,6 +20,8 @@ export interface PageDependencies {
   catalog: LoadResult<QueueModel[]>;
   /** Completion time of the catalog read, preserved when the host caches it. */
   catalogReadAtMs: number;
+  /** Explicit current-request policy for each prerequisite before any identifiers are exposed. */
+  canReadRequest(queue: string, sqid: string): boolean | Promise<boolean>;
 }
 
 export function refreshModel<T>(result: LoadResult<T>, refreshHref: string | null = null): WebRefreshModel {

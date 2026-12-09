@@ -34,6 +34,30 @@ export interface GatewayHistoryEvent {
   event: string;
 }
 
+export interface GatewayRequestDependencies {
+  /** Queue scoping every identifier. */
+  readonly queue: string;
+  /** Request described by the observation. */
+  readonly sqid: string;
+  /** Request's observed batch, or empty when unverified. */
+  readonly batchId: string;
+  /** waiting, not_reported or unavailable; unknown values are unverified. */
+  readonly state: string;
+  /** Observation start, Unix epoch milliseconds, or zero when unverified. */
+  readonly observedAtMs: Int64Value;
+  /** Opaque tested-path identity, present only for waiting evidence. */
+  readonly pathId: string;
+  /** At most twenty same-queue references, absent when no wait is verified. */
+  readonly dependencies: readonly {
+    /** Request identifier, not an outbound URL. */
+    readonly sqid: string;
+    /** Batch containing the request. */
+    readonly batchId: string;
+    /** Recorded batch lifecycle state, not request status. */
+    readonly batchState: string;
+  }[];
+}
+
 export interface GatewayReader {
   /** Bounds are sent on a first page only; a `pageToken` carries its own window and statuses. */
   list(
@@ -65,6 +89,11 @@ export interface GatewayReader {
   ): Promise<{
     events: readonly GatewayHistoryEvent[];
   }>;
+  /** Optional on older gateways; callers must verify each reference's visibility. */
+  getRequestDependencies?(
+    input: { sqid: string; queue: string },
+    options?: GatewayCallOptions,
+  ): Promise<GatewayRequestDependencies>;
 }
 
 export interface GatewayQueueReader {

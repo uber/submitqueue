@@ -6,6 +6,7 @@ import { requestChangeLabels, requestChangeLinks } from "../core/change.js";
 import { isTerminalStatus } from "../core/status.js";
 import { INTERNAL_ERROR, INVALID_INPUT } from "./error.js";
 import { callGateway, type GatewayLoadOptions } from "./gateway-call.js";
+import { loadRequestDependencies } from "./dependencies.js";
 import { mapHistoryEvent, mapRequestSummary } from "./mapping.js";
 import { loadQueueStatus } from "./queue-status.js";
 import { notFound, redirect, refreshModel, render, type PageDependencies, type SubmitQueueWebResult } from "./page.js";
@@ -89,13 +90,16 @@ export async function loadRequestPage(
   if (search.from !== undefined || search.to !== undefined || search.page !== undefined) {
     return redirect(deps.paths.request(queue, sqid, { view }));
   }
-  const result = deps.catalog.ok ? await loadRequestDetail(deps.gateway, { queue, sqid }, deps.gatewayOptions) : deps.catalog;
+  let result = deps.catalog.ok ? await loadRequestDetail(deps.gateway, { queue, sqid }, deps.gatewayOptions) : deps.catalog;
   if (!result.ok && result.error.kind === "not-found") {
     return notFound;
   }
   const queueStatus = result.ok && !isTerminalStatus(result.data.request.status)
     ? await loadQueueStatus(deps.gateway, queue, deps.gatewayOptions)
     : null;
+  if (result.ok && view === "summary" && result.data.request.status === "speculating") {
+    result = { ...result, data: { ...result.data, dependencyObservation: await loadRequestDependencies(deps, result.data.request) } };
+  }
   return render({
     kind: "request", key: `${queue}:${sqid}`, title: view === "history" ? `${sqid} · History` : sqid,
     basePath: deps.paths.basePath, view, result, queueStatus,

@@ -69,6 +69,8 @@ export interface RequestDetailModel {
   history: HistoryEventModel[];
   /** Why history could not be loaded, or `null` when it loaded. */
   historyError: WebError | null;
+  /** Optional verified dependency evidence; absence is unavailable, never an empty wait. */
+  readonly dependencyObservation?: RequestDependenciesModel;
 }
 
 /** Structured explanation of a request's current failure. */
@@ -102,3 +104,36 @@ export interface ObservedBuildAttemptModel {
   /** Absolute HTTP(S) build link without embedded credentials, or null. */
   buildURL: string | null;
 }
+
+/** One authorized, same-queue reference from an observed dependency batch. */
+export interface RequestDependencyModel {
+  /** Request identifier, displayed verbatim. */
+  readonly sqid: string;
+  /** Batch containing this request. */
+  readonly batchId: string;
+  /** Recorded batch lifecycle state, not the request's own status. */
+  readonly batchState: "created" | "speculating" | "landing" | "cancelling";
+}
+
+/** Evidence with no identifiers when current freshness or visibility is unverified. */
+export type RequestDependenciesModel =
+  | {
+    /** No current verified evidence or visible references. */
+    readonly state: "unavailable" | "stale";
+  }
+  | {
+    /** A completed observation that reports no dependency wait, not no other delay. */
+    readonly state: "not_reported";
+    /** Observation start, Unix epoch milliseconds. */
+    readonly observedAtMs: number;
+  }
+  | {
+    /** A passed path with verified unresolved dependencies. */
+    readonly state: "waiting";
+    /** Observation start, Unix epoch milliseconds. */
+    readonly observedAtMs: number;
+    /** Opaque identity of the tested path. */
+    readonly pathId: string;
+    /** Same-queue references visible to this viewer. */
+    readonly dependencies: readonly RequestDependencyModel[];
+  };

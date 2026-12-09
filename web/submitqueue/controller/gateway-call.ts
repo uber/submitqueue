@@ -4,7 +4,7 @@ import type { GatewayErrorClassifier, GatewayErrorCode } from "../extension/gate
 import { grpcStatusErrorCode } from "../extension/gateway/grpcstatus/index.js";
 import { webErrorForGatewayCode } from "./error.js";
 
-export type GatewayOperation = "list" | "summary" | "history" | "change" | "queues" | "cancel" | "queue-status";
+export type GatewayOperation = "list" | "summary" | "history" | "change" | "queues" | "cancel" | "queue-status" | "dependencies";
 
 export interface GatewayLoadOptions {
   /** Maps transport errors to codes; defaults to {@link grpcStatusErrorCode}. */

@@ -475,3 +475,105 @@ describe("request components", () => {
     expect(screen.getByText("New Pipeline Step").closest("[data-tone]")?.getAttribute("data-tone")).toBe("neutral");
   });
 });
+
+describe("request dependency snapshots", () => {
+  function waitingModel(): RequestDetailModel {
+    return {
+      request, history: [], historyError: null,
+      dependencyObservation: {
+        state: "waiting", observedAtMs: Date.now(), pathId: "tested-path",
+        dependencies: [
+          { sqid: "raw/id%", batchId: "batch-a", batchState: "landing" },
+          { sqid: ".", batchId: "batch-b", batchState: "cancelling" },
+        ],
+      },
+    };
+  }
+
+  it("keeps observed builds separate from raw, queue-scoped dependency evidence and batch states", () => {
+    const model = waitingModel();
+    render(<RequestDetail model={{ ...model, history: [
+      { type: "event", status: null, event: "built", timestampMs: Date.now(), lastError: null, metadata: { batch_id: "batch-head", path_id: "tested-path", build_id: "recorded-build", attempt: "1" } },
+      { type: "event", status: null, event: "waiting", timestampMs: Date.now(), lastError: null, metadata: { path_id: "historical-path" } },
+    ] }} basePath="/sq" />);
+    const section = screen.getByRole("region", { name: "What this request is waiting for" });
+    const builds = screen.getByRole("region", { name: "Observed builds" });
+    expect(builds.textContent).toContain("Passed");
+    expect(builds.textContent).toContain("historical-path");
+    expect(section.textContent).not.toContain("historical-path");
+    expect(within(section).getByRole("link", { name: "raw/id%" }).getAttribute("href"))
+      .toBe("/sq/queue/demo-queue/request/raw/id%25");
+    expect(within(section).getByRole("link", { name: "." }).getAttribute("href"))
+      .toBe("/sq/queue/demo-queue/request/~.");
+    expect(section.textContent).toContain("Batch batch-a: Landing");
+    expect(section.textContent).toContain("Batch batch-b: Cancelling");
+    expect(section.textContent).toContain("Snapshot as of");
+    expect(section.textContent).toContain("not a landing estimate");
+  });
+
+  it("expires old evidence without starting a new data scheduler and preserves keyboard focus", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(request.receivedAtMs);
+    const view = render(<RequestDetail model={waitingModel()} />);
+    try {
+      const link = screen.getByRole("link", { name: "raw/id%" });
+      act(() => link.focus());
+      expect(document.activeElement).toBe(link);
+      act(() => vi.advanceTimersByTime(31_000));
+      const section = screen.getByRole("region", { name: "What this request is waiting for" });
+      expect(section.textContent).toContain("snapshot is stale");
+      expect(screen.queryByRole("link", { name: "raw/id%" })).toBeNull();
+      expect(document.activeElement).toBe(section);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not replay retained dependency identifiers when the current primary read fails", () => {
+    const model = waitingModel();
+    const view = render(<RequestDetailView result={{ ok: true, data: model }} />);
+    view.rerender(<RequestDetailView result={{
+      ok: false, error: { kind: "transient", title: "Unavailable", message: "Try again", retryable: true },
+    }} />);
+    expect(screen.getByRole("article", { name: `Request ${request.sqid}` })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "What this request is waiting for" }).textContent).toContain("snapshot is stale");
+    expect(screen.queryByRole("link", { name: "raw/id%" })).toBeNull();
+    expect(screen.queryByText("tested-path")).toBeNull();
+  });
+
+  it("hides dependency information after speculation and returns focus only if its focused link disappeared", () => {
+    const model = waitingModel();
+    const view = render(<RequestDetail model={model} />);
+    act(() => screen.getByRole("link", { name: "raw/id%" }).focus());
+    view.rerender(<RequestDetail model={{ ...model, request: { ...request, status: "landing" } }} />);
+    expect(screen.queryByRole("region", { name: "What this request is waiting for" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("article", { name: `Request ${request.sqid}` }));
+  });
+
+  it("keeps unavailable distinct from a verified observation with no dependency wait", () => {
+    const model = waitingModel();
+    const view = render(<RequestDetail model={{ ...model, dependencyObservation: { state: "unavailable" } }} />);
+    expect(screen.getByRole("region", { name: "What this request is waiting for" }).textContent).toContain("information is unavailable");
+    expect(screen.queryByText(/No dependency wait was reported/)).toBeNull();
+    view.rerender(<RequestDetail model={{ ...model, dependencyObservation: { state: "not_reported", observedAtMs: Date.now() } }} />);
+    expect(screen.getByText(/No dependency wait was reported/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "raw/id%" })).toBeNull();
+  });
+
+  it("does not treat a fresh response between shared-clock ticks as future evidence", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(request.receivedAtMs);
+    const model = waitingModel();
+    const view = render(<RequestDetail model={model} />);
+    try {
+      act(() => vi.advanceTimersByTime(250));
+      view.rerender(<RequestDetail model={{ ...model, dependencyObservation: { state: "not_reported", observedAtMs: Date.now() } }} />);
+      expect(screen.getByText(/No dependency wait was reported/)).toBeTruthy();
+      expect(screen.queryByText(/snapshot is stale/)).toBeNull();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+});

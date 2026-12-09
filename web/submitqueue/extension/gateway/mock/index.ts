@@ -1,3 +1,3 @@
 export {
-  createFakeGatewayReader, gatewayHistoryFixture, gatewayRequestFixture, type FakeGatewayReaderOptions,
+  createFakeGatewayReader, gatewayDependenciesFixture, gatewayHistoryFixture, gatewayRequestFixture, type FakeGatewayReaderOptions,
 } from "./fake.js";

@@ -16,6 +16,8 @@ export function resolveReferenceWeb(): SubmitQueueWeb {
   web ??= instrumentSubmitQueueWeb(createSubmitQueueWeb({
     gateway: resolveReferenceGateway,
     githubReviewHosts: ["github.com"],
+    // The host's Basic challenge grants every request page to authenticated holders.
+    authorize: () => true,
   }), resolveReferenceMeter(), referenceTracer);
   return web;
 }

@@ -12,7 +12,7 @@ package(
 
 filegroup(
     name = "srcs",
-    srcs = ["submitqueue.spec.ts"],
+    srcs = ["dependencies.spec.ts", "submitqueue.spec.ts"],
 )
 
 npm_link_all_packages(name = "node_modules")
@@ -175,6 +175,7 @@ py_test(
         "//web/service/submitqueue:image_load",
         ":docker-compose.e2e.yml",
         "fixture/request-diagnosis.sql",
+        "fixture/dependency-observation.sql",
         ":gateway_image_load",
         "//web/test/e2e:mysql_image_load",
         ":orchestrator_image_load",
@@ -197,6 +198,7 @@ ts_config(
 ts_project(
     name = "typecheck",
     srcs = [
+        "dependencies.spec.ts",
         "playwright.config.ts",
         "submitqueue.spec.ts",
     ],

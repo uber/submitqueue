@@ -1,7 +1,7 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, it, vi } from "vitest";
 import { createSubmitQueueWeb, type SubmitQueueWebOptions, type SubmitQueueWebRequest } from "./module.js";
-import { createFakeGatewayReader, gatewayHistoryFixture, gatewayRequestFixture } from "./extension/gateway/mock/index.js";
+import { createFakeGatewayReader, gatewayDependenciesFixture, gatewayHistoryFixture, gatewayRequestFixture } from "./extension/gateway/mock/index.js";
 import type { SubmitQueueGateway } from "./extension/gateway/index.js";
 import { WebPaths } from "./core/paths.js";
 import { REQUEST_WINDOW_MS } from "./core/window.js";
@@ -299,5 +299,119 @@ describe("createSubmitQueueWeb", () => {
     await get("/sq");
     await get("/sq");
     expect(listQueues).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("request dependency evidence", () => {
+  const parent = gatewayRequestFixture({ metadata: { batch_id: "head" } });
+  const parentPath = paths.request(parent.queue, parent.sqid);
+
+  it("checks each opaque prerequisite with the current viewer's route policy", async () => {
+    const evidence = gatewayDependenciesFixture({
+      dependencies: [
+        { sqid: "other/2", batchId: "dependency-a", batchState: "landing" },
+        { sqid: ".", batchId: "dependency-b", batchState: "cancelling" },
+      ],
+    });
+    const authorize = vi.fn<NonNullable<SubmitQueueWebOptions["authorize"]>>(() => true);
+    const gateway = createFakeGatewayReader({ summary: parent, dependencies: evidence });
+    const read = vi.spyOn(gateway, "getRequestDependencies");
+    const principal = { id: "viewer-a", displayName: "Same name" };
+    const result = await newWeb({ gateway, authorize, now: () => now })(parentPath, {}, { principal });
+    expect(result).toMatchObject({
+      kind: "render", model: { kind: "request", result: { ok: true, data: { dependencyObservation: {
+        state: "waiting", observedAtMs: now, pathId: "tested-path", dependencies: evidence.dependencies,
+      } } } },
+    });
+    expect(read).toHaveBeenCalledWith({ queue: parent.queue, sqid: parent.sqid });
+    expect(authorize.mock.calls.map(([viewer, route]) => [viewer, route.kind === "request" ? route.sqid : null]))
+      .toEqual([[principal, parent.sqid], [principal, "other/2"], [principal, "."]]);
+  });
+
+  it.each(["missing policy", "denied member", "throwing policy"] as const)("withholds the complete group for %s", async mode => {
+    const evidence = gatewayDependenciesFixture({
+      pathId: "private-tested-path",
+      dependencies: [
+        { sqid: "public-member", batchId: "public-batch", batchState: "speculating" },
+        { sqid: "private-member", batchId: "private-batch", batchState: "landing" },
+      ],
+    });
+    const gateway = createFakeGatewayReader({ summary: parent, dependencies: evidence });
+    const result = await newWeb({
+      gateway, now: () => now,
+      ...(mode === "missing policy" ? {} : {
+        authorize: (_viewer, route) => {
+          if (route.kind === "request" && route.sqid === "private-member") {
+            if (mode === "throwing policy") throw new Error("private policy failure");
+            return false;
+          }
+          return true;
+        },
+      }),
+    })(parentPath);
+    expect(result).toMatchObject({
+      kind: "render", model: { result: { ok: true, data: { request: { sqid: parent.sqid }, dependencyObservation: { state: "unavailable" } } } },
+    });
+    for (const value of ["public-member", "private-member", "private-batch", "private-tested-path", "private policy failure"]) {
+      expect(JSON.stringify(result)).not.toContain(value);
+    }
+  });
+
+  it("never shares a previous viewer's verified references", async () => {
+    const gateway = createFakeGatewayReader({ summary: parent, dependencies: gatewayDependenciesFixture() });
+    const get = newWeb({
+      gateway, now: () => now,
+      authorize: (principal, route) => route.kind !== "request" || route.sqid === parent.sqid || (principal as { id: string }).id === "viewer-a",
+    });
+    const first = await get(parentPath, {}, { principal: { id: "viewer-a", displayName: "Same name" } });
+    const second = await get(parentPath, {}, { principal: { id: "viewer-b", displayName: "Same name" } });
+    expect(first).toMatchObject({ kind: "render", model: { result: { ok: true, data: { dependencyObservation: { state: "waiting" } } } } });
+    expect(second).toMatchObject({ kind: "render", model: { result: { ok: true, data: { dependencyObservation: { state: "unavailable" } } } } });
+    expect(JSON.stringify(second)).not.toContain("demo-queue/2");
+    expect(JSON.stringify(second)).not.toContain("tested-path");
+  });
+
+  it.each([
+    { name: "stale time", change: { observedAtMs: now - 60_000 } },
+    { name: "future time", change: { observedAtMs: now + 60_000 } },
+    { name: "foreign queue", change: { queue: "other" } },
+    { name: "wrong parent", change: { sqid: "other-parent" } },
+    { name: "replanned batch", change: { batchId: "other-batch" } },
+    { name: "unknown state", change: { state: "future-state" } },
+    { name: "empty alleged wait", change: { dependencies: [] } },
+    { name: "oversized wait", change: { dependencies: Array.from({ length: 21 }, (_, index) => ({ sqid: String(index), batchId: "other-batch", batchState: "landing" })) } },
+    { name: "settled alleged dependency", change: { dependencies: [{ sqid: "other", batchId: "other-batch", batchState: "succeeded" }] } },
+  ])("keeps the primary page usable for $name", async ({ change }) => {
+    const gateway = createFakeGatewayReader({ summary: parent, dependencies: gatewayDependenciesFixture(change) });
+    const result = await newWeb({ gateway, authorize: () => true, now: () => now })(parentPath);
+    expect(result).toMatchObject({
+      kind: "render", model: { result: { ok: true, data: { request: { sqid: parent.sqid }, dependencyObservation: { state: "unavailable" } } } },
+    });
+    expect(JSON.stringify(result)).not.toContain("tested-path");
+  });
+
+  it.each([Code.Unimplemented, Code.Unavailable])("does not turn an optional RPC failure (%s) into a page failure", async code => {
+    const gateway = createFakeGatewayReader({ summary: parent, dependenciesError: new ConnectError("private source detail", code) });
+    const result = await newWeb({ gateway, authorize: () => true, now: () => now })(parentPath);
+    expect(result).toMatchObject({
+      kind: "render", model: { result: { ok: true, data: { request: { sqid: parent.sqid }, dependencyObservation: { state: "unavailable" } } } },
+    });
+    expect(JSON.stringify(result)).not.toContain("private source detail");
+  });
+
+  it("does not infer a blocker from history and skips the optional read on history or terminal pages", async () => {
+    const gateway = createFakeGatewayReader({ summary: parent, dependencies: gatewayDependenciesFixture() });
+    const read = vi.spyOn(gateway, "getRequestDependencies");
+    await newWeb({ gateway, authorize: () => true, now: () => now })(parentPath, { view: "history" });
+    const terminalGateway = createFakeGatewayReader({
+      summary: gatewayRequestFixture({ status: "landed" }), dependencies: gatewayDependenciesFixture(),
+      history: [gatewayHistoryFixture({ type: "event", status: "", event: "waiting", metadata: { batch_id: "head" } })],
+    });
+    const terminalRead = vi.spyOn(terminalGateway, "getRequestDependencies");
+    const result = await newWeb({ gateway: terminalGateway, authorize: () => true, now: () => now })(parentPath);
+    expect(read).not.toHaveBeenCalled();
+    expect(terminalRead).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ kind: "render", model: { result: { ok: true, data: { request: { status: "landed" } } } } });
+    expect(JSON.stringify(result)).not.toContain("tested-path");
   });
 });

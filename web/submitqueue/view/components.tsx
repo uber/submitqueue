@@ -14,10 +14,10 @@ import { Tag } from "baseui/tag";
 import { StyledTableBodyCell, StyledTableBodyRow } from "baseui/table-semantic";
 import { HeadingMedium, HeadingXSmall, LabelXSmall, ParagraphSmall, ParagraphXSmall } from "baseui/typography";
 import { AccentLink, useWebApp, WebLink } from "./web-app.js";
-import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import type {
-  ChangeDetailModel, HistoryEventModel, LoadResult, QueueModel, QueueRequestsModel, QueueStatusModel, RequestDetailModel, RequestSummaryModel,
+  ChangeDetailModel, HistoryEventModel, LoadResult, QueueModel, QueueRequestsModel, QueueStatusModel, RequestDependenciesModel, RequestDetailModel, RequestSummaryModel,
 } from "../entity/index.js";
 import { parseChangeUri, requestChangeLabels, requestChangeLinks, sourceReviewHref } from "../core/change.js";
 import { rememberQueueReturn, RequestLink, useRequestReturn } from "./request-navigation.js";
@@ -482,15 +482,99 @@ function ObservedBuilds({ model }: { model: RequestDetailModel }) {
   </Block>;
 }
 
+function DependencyEvidenceMessage({ stale = false }: { stale?: boolean }) {
+  return <ParagraphSmall color="contentSecondary" role="status">{stale
+    ? "The dependency snapshot is stale. Refresh the page to check again."
+    : "Dependency information is unavailable. Other request details are still available."}</ParagraphSmall>;
+}
+
+function VerifiedDependencyEvidence({ observation, queue, paths, restoreFocus }: {
+  observation: Extract<RequestDependenciesModel, { state: "waiting" | "not_reported" }>;
+  queue: string;
+  paths: WebPaths;
+  restoreFocus(): void;
+}) {
+  const observedAtMs = observation.observedAtMs;
+  // A fresh response can be newer than the shared clock's last one-second tick.
+  const selectFreshness = useCallback((nowMs: number) => {
+    if (Date.now() < observedAtMs) return "unavailable";
+    return nowMs - observedAtMs >= 30_000 ? "stale" : "fresh";
+  }, [observedAtMs]);
+  const freshness = useNow(selectFreshness);
+  useEffect(restoreFocus, [freshness, restoreFocus]);
+  if (freshness === "stale" || freshness === "unavailable") {
+    return <DependencyEvidenceMessage stale={freshness === "stale"} />;
+  }
+  if (observation.state === "not_reported") {
+    return <>
+      <ParagraphSmall>No dependency wait was reported in this snapshot. Other work may still be in progress.</ParagraphSmall>
+      <ParagraphXSmall color="contentSecondary">Snapshot as of <Timestamp value={observation.observedAtMs} /></ParagraphXSmall>
+    </>;
+  }
+  const batchLabels = { created: "Created", speculating: "Speculating", landing: "Landing", cancelling: "Cancelling" } as const;
+  return <>
+    <ParagraphSmall>One tested path is waiting for these batches to finish.</ParagraphSmall>
+    <Block as="ul" paddingLeft="scale700" aria-label="Waiting requests">
+      {observation.dependencies.map(dependency =>
+        <Block as="li" key={dependency.sqid} marginBottom="scale400" overrides={{ Block: { style: { overflowWrap: "anywhere" } } }}>
+          <WebLink href={paths.request(queue, dependency.sqid)}>{dependency.sqid}</WebLink>
+          <Secondary> · Batch {dependency.batchId}: {batchLabels[dependency.batchState]}</Secondary>
+        </Block>)}
+    </Block>
+    <ParagraphXSmall color="contentSecondary">Snapshot as of <Timestamp value={observation.observedAtMs} />. This is not a landing estimate.</ParagraphXSmall>
+    <details><summary>Observation details</summary><Block as="p" font="ParagraphXSmall" overrides={{ Block: { style: { overflowWrap: "anywhere" } } }}>Tested path: <code>{observation.pathId}</code></Block></details>
+  </>;
+}
+
+function RequestDependencies({ observation, status, queue, paths, focusRequest }: {
+  observation: RequestDependenciesModel | undefined;
+  status: string;
+  queue: string;
+  paths: WebPaths;
+  focusRequest(): void;
+}) {
+  const region = useRef<HTMLElement | null>(null);
+  const focused = useRef<HTMLElement | null>(null);
+  const restoreFocus = useCallback(() => {
+    if (focused.current && !focused.current.isConnected && document.activeElement === document.body) {
+      focused.current = null;
+      if (region.current) {
+        region.current.focus({ preventScroll: true });
+      } else {
+        focusRequest();
+      }
+    }
+  }, [focusRequest]);
+  useEffect(restoreFocus, [observation, status, restoreFocus]);
+  if (status !== "speculating") {
+    return null;
+  }
+  return <Block as="section" className="sq-request-dependencies" tabIndex={-1}
+    aria-label="What this request is waiting for" ref={node => { region.current = node; }}
+    onFocusCapture={event => { if (event.target instanceof HTMLElement) focused.current = event.target; }}
+    onBlurCapture={event => {
+      focused.current = event.relatedTarget instanceof HTMLElement && region.current?.contains(event.relatedTarget) ? event.relatedTarget : null;
+    }}
+    padding="scale600" backgroundColor="backgroundSecondary" marginBottom="scale600">
+    <HeadingXSmall as="h2" marginTop="0">What it&apos;s waiting for</HeadingXSmall>
+    {observation?.state === "waiting" || observation?.state === "not_reported"
+      ? <VerifiedDependencyEvidence observation={observation} queue={queue} paths={paths} restoreFocus={restoreFocus} />
+      : <DependencyEvidenceMessage stale={observation?.state === "stale"} />}
+  </Block>;
+}
+
 export function RequestDetail({ model, view = "summary", basePath, backHref, summaryHref, historyHref, changeLinks, changeLabels, controls, readAtMs = null, current = true, queueStatus = null }: RequestDetailProps) {
   const { request } = model;
+  const article = useRef<HTMLElement | null>(null);
+  const focusRequest = useCallback(() => article.current?.focus({ preventScroll: true }), []);
   const paths = new WebPaths(basePath === undefined ? {} : { basePath });
   const returnNavigation = useRequestReturn(request.queue, request.sqid, paths, backHref ?? paths.requests(request.queue), view);
   const historyResult = useMemo<LoadResult<HistoryEventModel[]>>(() => model.historyError
     ? { ok: false, error: model.historyError } : { ok: true, data: model.history }, [model.history, model.historyError]);
   const history = useLastSuccessfulData(historyResult, readAtMs);
   const latest = history.data?.at(-1);
-  return <Block as="article" className="sq-request-detail">
+  return <Block as="article" className="sq-request-detail" tabIndex={-1} aria-label={`Request ${request.sqid}`}
+    ref={node => { article.current = node; }}>
     <QueueBreadcrumb queue={request.queue} page="Request" {...(basePath === undefined ? {} : { basePath })} queueHref={returnNavigation.href} />
     <Block as="header" display="flex" justifyContent="space-between" alignItems="flex-start" flexWrap gridGap="scale600" marginBottom="scale600"><div><HeadingMedium as="h1" marginTop="0" marginBottom="scale300">{request.sqid}</HeadingMedium><RequestStatus status={request.status} /></div><Block display="flex" alignItems="flex-start" flexWrap gridGap="scale500"><CopyControls id={request.sqid} />{controls}</Block></Block>
     <QueuePauseNotice status={queueStatus} />
@@ -516,7 +600,8 @@ export function RequestDetail({ model, view = "summary", basePath, backHref, sum
         <Fact label="Duration"><RequestDuration request={request} /></Fact>
         <Fact label="Last recorded event">{model.historyError ? "History unavailable" : latest ? <><HistoryValue item={latest} /> <Timestamp value={latest.timestampMs} /></> : "No retained events"}</Fact>
         <Fact label="Last error">{request.lastError ?? "None reported"}</Fact>
-      </Block><div><Block as="section" padding="scale600" backgroundColor="backgroundSecondary" marginBottom="scale600"><HeadingXSmall as="h2" marginTop="0">Changes</HeadingXSmall><RequestChanges request={request} {...(changeLinks ? { links: changeLinks } : {})} {...(changeLabels ? { labels: changeLabels } : {})} /></Block>
+      </Block><div><RequestDependencies observation={model.dependencyObservation} status={request.status} queue={request.queue} paths={paths} focusRequest={focusRequest} />
+        <Block as="section" padding="scale600" backgroundColor="backgroundSecondary" marginBottom="scale600"><HeadingXSmall as="h2" marginTop="0">Changes</HeadingXSmall><RequestChanges request={request} {...(changeLinks ? { links: changeLinks } : {})} {...(changeLabels ? { labels: changeLabels } : {})} /></Block>
         <Block as="details" padding="scale600" backgroundColor="backgroundSecondary"><summary>Request metadata</summary>{Object.keys(request.metadata).length ? <Metadata values={request.metadata} /> : <ParagraphXSmall color="contentSecondary">No additional metadata.</ParagraphXSmall>}</Block>
       </div></Block></>}
     {view === "summary" && model.historyError === null ?
@@ -535,7 +620,7 @@ export function RequestDetailView({ result, ...props }: Omit<RequestDetailProps,
   result: LoadResult<RequestDetailModel>;
 }) {
   return <LastSuccessfulData result={result} readAtMs={props.readAtMs ?? null} label="Request summary" fallback={props.controls}>
-    {(data, readAtMs) => <RequestDetail model={data} {...props} readAtMs={readAtMs} current={result.ok} />}
+    {(data, readAtMs) => <RequestDetail model={result.ok ? data : { ...data, dependencyObservation: { state: "stale" } }} {...props} readAtMs={readAtMs} current={result.ok} />}
   </LastSuccessfulData>;
 }
 

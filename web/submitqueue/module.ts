@@ -50,7 +50,7 @@ export interface SubmitQueueWebOptions {
   paths?: WebPaths;
   /** Trusted GitHub authorities whose source reviews may be linked; absent disables outbound review links. */
   githubReviewHosts?: readonly string[];
-  /** Decides whether the principal may see a route; `false` is reported as `forbidden`. */
+  /** Decides route visibility; dependency references require an explicit grant for each request. */
   authorize?(principal: unknown, route: SubmitQueueWebRoute): boolean | Promise<boolean>;
   /** Maps transport errors to codes; defaults to gRPC status codes (Connect, grpc-js). */
   classifyError?: GatewayErrorClassifier;
@@ -141,7 +141,10 @@ export function createSubmitQueueWeb(options: SubmitQueueWebOptions): SubmitQueu
       ...(context.onLog ? { onLog: context.onLog } : {}),
     };
     const { catalog, readAtMs: catalogReadAtMs } = await loadQueues(gateway, context);
-    const deps: PageDependencies = { gateway, paths, now, gatewayOptions, catalog, catalogReadAtMs };
+    const deps: PageDependencies = {
+      gateway, paths, now, gatewayOptions, catalog, catalogReadAtMs,
+      canReadRequest: (queue, sqid) => options.authorize?.(context.principal, { kind: "request", queue, sqid, search: {} }) ?? false,
+    };
     if (route.kind === "queues") {
       return loadDirectoryPage(deps);
     }

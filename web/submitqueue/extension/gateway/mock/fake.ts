@@ -1,4 +1,4 @@
-import type { GatewayHistoryEvent, GatewayQueueStatusReader, GatewayRequestSummary, SubmitQueueGateway } from "../gateway.js";
+import type { GatewayHistoryEvent, GatewayQueueStatusReader, GatewayRequestDependencies, GatewayRequestSummary, SubmitQueueGateway } from "../gateway.js";
 
 const DEFAULT_TIMESTAMP = 1_700_000_000_000n;
 const DEFAULT_WINDOW_MS = 86_400_000n;
@@ -33,6 +33,15 @@ export function gatewayHistoryFixture(
   };
 }
 
+export function gatewayDependenciesFixture(overrides: Partial<GatewayRequestDependencies> = {}): GatewayRequestDependencies {
+  return {
+    queue: "demo-queue", sqid: "demo-queue/1", batchId: "head", state: "waiting",
+    observedAtMs: DEFAULT_TIMESTAMP, pathId: "tested-path",
+    dependencies: [{ sqid: "demo-queue/2", batchId: "dependency", batchState: "landing" }],
+    ...overrides,
+  };
+}
+
 export interface FakeGatewayReaderOptions {
   queues?: readonly { name: string }[];
   queuesError?: unknown;
@@ -49,6 +58,8 @@ export interface FakeGatewayReaderOptions {
   changeError?: unknown;
   queueStatus?: Awaited<ReturnType<NonNullable<GatewayQueueStatusReader["getQueueStatus"]>>>;
   queueStatusError?: unknown;
+  dependencies?: GatewayRequestDependencies;
+  dependenciesError?: unknown;
 }
 
 export function createFakeGatewayReader(options: FakeGatewayReaderOptions = {}): SubmitQueueGateway {
@@ -64,6 +75,13 @@ export function createFakeGatewayReader(options: FakeGatewayReaderOptions = {}):
         };
       },
     }),
+    ...(options.dependencies !== undefined || options.dependenciesError !== undefined ? {
+      async getRequestDependencies() {
+        if (options.dependenciesError !== undefined) throw options.dependenciesError;
+        if (options.dependencies === undefined) throw new Error("Dependency fixture is not configured");
+        return options.dependencies;
+      },
+    } : {}),
     async listQueues() {
       if (options.queuesError !== undefined) {
         throw options.queuesError;

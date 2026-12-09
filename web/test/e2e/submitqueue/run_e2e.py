@@ -68,6 +68,7 @@ def _stage_playwright(workspace: Path, context: Path) -> Path:
     _copy(workspace / "web/test/e2e/submitqueue/package.json", playwright_root / "package.json")
     _copy(workspace / "web/test/e2e/submitqueue/playwright.config.ts", playwright_root / "playwright.config.ts")
     _copy(workspace / "web/test/e2e/submitqueue/submitqueue.spec.ts", playwright_root / "submitqueue.spec.ts")
+    _copy(workspace / "web/test/e2e/submitqueue/dependencies.spec.ts", playwright_root / "dependencies.spec.ts")
 
     links = {
         "web/node_modules/@axe-core/playwright": "node_modules/@axe-core/playwright",
@@ -225,6 +226,8 @@ def main() -> int:
                 "SUBMITQUEUE_E2E_GATEWAY_URL": f"http://127.0.0.1:{gateway_port}",
                 "SUBMITQUEUE_E2E_WEB_URL": f"http://127.0.0.1:{web_port}",
                 "SUBMITQUEUE_E2E_QUEUE_PAUSE_PATH": str(pause_file),
+                "SUBMITQUEUE_E2E_APP_CONTAINER": f"{_PROJECT}-mysql-app-1",
+                "SUBMITQUEUE_E2E_QUEUE_CONTAINER": f"{_PROJECT}-mysql-queue-1",
                 "PLAYWRIGHT_OUTPUT_DIR": str(Path(env.get("TEST_UNDECLARED_OUTPUTS_DIR", context)) / "playwright"),
                 "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH": str(_chromium_executable(chromium)),
                 "JS_BINARY__PATCH_NODE_FS": "0",

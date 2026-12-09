@@ -57,6 +57,7 @@ describe("server presentation mapping", () => {
       gateway, paths, now: () => 1_700_000_000_000, gatewayOptions: {},
       catalog: { ok: true, data: [{ name: "demo-queue", description: "" }] },
       catalogReadAtMs: 1_699_999_000_000,
+      canReadRequest: () => false,
     }, "demo-queue", { status: [...statuses] });
     expect(result).toMatchObject({
       kind: "render", model: {

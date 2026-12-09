@@ -1,4 +1,4 @@
 export type {
   GatewayCallOptions, GatewayCanceller, GatewayChangeReader, GatewayErrorClassifier, GatewayErrorCode, GatewayHistoryEvent,
-  GatewayQueueReader, GatewayQueueStatusReader, GatewayReader, GatewayRequestSummary, SubmitQueueGateway,
+  GatewayQueueReader, GatewayQueueStatusReader, GatewayReader, GatewayRequestDependencies, GatewayRequestSummary, SubmitQueueGateway,
 } from "./gateway.js";
