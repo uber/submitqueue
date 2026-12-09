@@ -109,6 +109,8 @@ Wire contracts for a service live separately under `api/{domain}/{service}/` (se
 
 Two types, both containing transport-agnostic business logic. Controllers depend on behavioral interfaces for storage, queues, providers, and other infrastructure; service wiring supplies concrete implementations.
 
+**The gateway is the only business RPC facade.** The orchestrator is a queue-driven worker, not a synchronous source for API/UI queries, even through an authenticated internal RPC. Its health check is not a precedent for a business read. Publish complete bounded observations over the service-owned queue contract and materialize them in a gateway-owned read model; never give a gateway request path access to orchestration stores or an orchestrator business client.
+
 **RPC Controllers** — in `{service}/controller/`, normally accept and return domain entities after the service wiring maps the wire request. Legacy health-check controllers may still accept protobuf types directly:
 ```go
 func (c *LandController) Land(ctx context.Context, req entity.LandRequest) (entity.LandResult, error)

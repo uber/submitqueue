@@ -39,6 +39,26 @@ func newUnusedMaterializer(ctrl *gomock.Controller) *requestcore.Materializer {
 	return requestcore.NewMaterializer(gwstoragemock.NewMockFactory(ctrl))
 }
 
+func TestPrivateObservationDoesNotTouchPublicHistoryOrSummary(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	controller := NewController(zaptest.NewLogger(t).Sugar(), tally.NoopScope, newUnusedMaterializer(ctrl), topickey.TopicKeyLog, "gateway-log")
+	payload, err := sqmq.Marshal(&sqmq.Log{
+		RequestId: "9001", Queue: "q", Type: "event", Event: sqmq.DependencyObservationEvent,
+		DependencyObservation: &sqmq.BatchDependencyObservation{
+			Queue: "q", BatchId: "100", PathId: "private-path",
+			Dependencies: []*sqmq.BatchDependencyMember{{RequestId: "9000", BatchId: "99"}},
+		},
+	})
+	require.NoError(t, err)
+	message := entityqueue.NewMessage("observation", payload, "9001", nil)
+	message.Tenant = "q"
+	delivery := consumermock.NewMockDelivery(ctrl)
+	delivery.EXPECT().Message().Return(message).AnyTimes()
+	require.NoError(t, controller.Process(context.Background(), delivery))
+	// No materializer/store expectations: even malformed private evidence is
+	// isolated to its own consumer, never persisted or retried by this lane.
+}
+
 func TestController_Process(t *testing.T) {
 	tests := []struct {
 		name       string

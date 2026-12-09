@@ -107,7 +107,8 @@ func (h *runHarness) speculatedOver() []string {
 // is only matters for recovery: a retry of that message revisits that batch and
 // no other, so it is the one batch that needs no recovery signal of its own.
 func (h *runHarness) run(triggerID string) error {
-	return h.controller.run(context.Background(), h.store, entity.Batch{ID: triggerID, Queue: "q"})
+	_, err := h.controller.run(context.Background(), h.store, entity.Batch{ID: triggerID, Queue: "q"})
+	return err
 }
 
 // newRunHarness wires a controller whose queue read returns inFlight.

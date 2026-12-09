@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
+        "dependency_observation.go",
         "id.go",
         "map.go",
         "messagequeue.go",
@@ -30,7 +31,10 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["messagequeue_test.go"],
+    srcs = [
+        "dependency_observation_test.go",
+        "messagequeue_test.go",
+    ],
     embed = [":go_default_library"],
     deps = [
         "//platform/base/change:go_default_library",
@@ -38,6 +42,10 @@ go_test(
         "//submitqueue/entity:go_default_library",
         "@com_github_stretchr_testify//assert:go_default_library",
         "@com_github_stretchr_testify//require:go_default_library",
+        "@org_golang_google_protobuf//encoding/protojson:go_default_library",
         "@org_golang_google_protobuf//proto:go_default_library",
+        "@org_golang_google_protobuf//reflect/protodesc:go_default_library",
+        "@org_golang_google_protobuf//reflect/protoregistry:go_default_library",
+        "@org_golang_google_protobuf//types/dynamicpb:go_default_library",
     ],
 )

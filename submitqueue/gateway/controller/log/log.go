@@ -73,6 +73,11 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		metrics.NamedCounter(c.metricsScope, opName, "identity_errors", 1)
 		return fmt.Errorf("invalid message identity: %w", err)
 	}
+	if logEntry.Type == "event" && string(logEntry.Event) == sqmq.DependencyObservationEvent {
+		// Private observations have their own read-model consumer. Neither their
+		// payload nor their safe legacy envelope belongs in public History.
+		return nil
+	}
 
 	c.logger.Debugw("received request log entry",
 		"request_id", logEntry.RequestID,

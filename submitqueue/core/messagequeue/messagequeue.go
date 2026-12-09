@@ -41,17 +41,20 @@ import (
 // Wire payload types. These alias the generated protobuf bindings so callers
 // reference the contract through this curated package rather than protopb.
 type (
-	Start              = protopb.Start
-	Cancel             = protopb.Cancel
-	Validate           = protopb.Validate
-	Batch              = protopb.Batch
-	DependencyAnalysis = protopb.DependencyAnalysis
-	Speculate          = protopb.Speculate
-	Build              = protopb.Build
-	BuildSignal        = protopb.BuildSignal
-	Merge              = protopb.Merge
-	Conclude           = protopb.Conclude
-	Log                = protopb.Log
+	Start                      = protopb.Start
+	Cancel                     = protopb.Cancel
+	Validate                   = protopb.Validate
+	Batch                      = protopb.Batch
+	DependencyAnalysis         = protopb.DependencyAnalysis
+	Speculate                  = protopb.Speculate
+	Build                      = protopb.Build
+	BuildSignal                = protopb.BuildSignal
+	Merge                      = protopb.Merge
+	Conclude                   = protopb.Conclude
+	Log                        = protopb.Log
+	BatchDependencyObservation = protopb.BatchDependencyObservation
+	BatchDependencyVersion     = protopb.BatchDependencyVersion
+	BatchDependencyMember      = protopb.BatchDependencyMember
 )
 
 // marshalOpts keeps the JSON field names identical to the proto field names

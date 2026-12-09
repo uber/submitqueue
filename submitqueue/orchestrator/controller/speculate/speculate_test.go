@@ -28,6 +28,7 @@ import (
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/submitqueue/core/dependencyobservation"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
@@ -92,6 +93,8 @@ type procHarness struct {
 	// logs holds the request-log entries this run reported to batch members,
 	// kept apart from published so pipeline assertions stay about the pipeline.
 	logs []entity.RequestLog
+	// observations are private read-model messages, not public request history.
+	observations []entity.BatchDependencies
 }
 
 func newProcHarness(t *testing.T, ctrl *gomock.Controller, publishErr error) *procHarness {
@@ -125,6 +128,12 @@ func newProcHarness(t *testing.T, ctrl *gomock.Controller, publishErr error) *pr
 				return publishErr
 			}
 			if topic == "log" {
+				var wire sqmq.Log
+				require.NoError(t, sqmq.Unmarshal(msg.Payload, &wire))
+				if wire.DependencyObservation != nil {
+					h.observations = append(h.observations, sqmq.BatchDependenciesFromProto(wire.DependencyObservation))
+					return nil
+				}
 				entry, err := sqmq.UnmarshalRequestLog(msg.Payload)
 				require.NoError(t, err)
 				h.logs = append(h.logs, entry)
@@ -167,6 +176,11 @@ func (h *procHarness) process(t *testing.T, ctrl *gomock.Controller, batchID str
 	d := consumermock.NewMockDelivery(ctrl)
 	d.EXPECT().Message().Return(msg).AnyTimes()
 	d.EXPECT().Attempt().Return(1).AnyTimes()
+	// Existing business-path tests do not provide a second complete observation;
+	// unavailable source records must leave their primary behavior unchanged.
+	// Expectations installed by each test take precedence over these fallbacks.
+	h.batches.EXPECT().Get(gomock.Any(), gomock.Any()).Return(entity.Batch{}, storage.ErrNotFound).AnyTimes()
+	h.pathSets.EXPECT().Get(gomock.Any(), gomock.Any()).Return(entity.SpeculationPathSet{}, storage.ErrNotFound).AnyTimes()
 	return h.controller.Process(context.Background(), d)
 }
 
@@ -214,6 +228,7 @@ func TestProcess_AdmitsCreatedBatch(t *testing.T) {
 	assert.Equal(t, "1", h.logs[0].RequestID)
 	assert.Equal(t, entity.RequestStatusSpeculating, h.logs[0].Status)
 	assert.Equal(t, batch.ID, h.logs[0].Metadata["batch_id"])
+	assert.Equal(t, "2", h.logs[0].Metadata[dependencyobservation.AdmissionVersionMetadata])
 }
 
 // A log that cannot be published must stop admission. This branch runs only

@@ -130,6 +130,7 @@ go_test(
         "http_mock_test.go",
         "main_test.go",
         "profiles_test.go",
+        "service_boundary_test.go",
     ],
     # The pinned git, for the tests that resolve a git change provider against a
     # real repository.
@@ -142,6 +143,7 @@ go_test(
         "SUBMITQUEUE_TEST_GIT": "$(location @git//:git)",
     },
     deps = [
+        "//api/submitqueue/orchestrator/protopb:go_default_library",
         "//platform/base/change:go_default_library",
         "//platform/errs:go_default_library",
         "//platform/git/exec:go_default_library",

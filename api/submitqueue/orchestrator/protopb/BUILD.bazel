@@ -8,7 +8,12 @@ go_library(
         "orchestrator_grpc.pb.go",
     ],
     importpath = "github.com/uber/submitqueue/api/submitqueue/orchestrator/protopb",
-    visibility = ["//visibility:public"],
+    visibility = [
+        "//service/submitqueue/orchestrator:__subpackages__",
+        "//submitqueue/orchestrator:__subpackages__",
+        "//test/e2e/submitqueue:__pkg__",
+        "//test/integration/submitqueue/orchestrator:__pkg__",
+    ],
     deps = [
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",

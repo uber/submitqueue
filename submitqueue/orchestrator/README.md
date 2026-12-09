@@ -22,3 +22,11 @@ The pipeline is queue-driven: each stage consumes one topic, advances one entity
 - **DLQ reconcilers** — one per primary consumed topic, driving stuck requests/batches to a conservative terminal `failed` state.
 
 The orchestrator publishes request-log entries to `log`, but does not consume or persist them; the gateway owns that stage. It also adapts SubmitQueue's land terminology to full cross-service requests on Runway's merge-conflict-check and merge topics.
+
+## Dependency observations
+
+After a successful speculation run and its ordinary handoffs, the controller collects committed batch facts for the trigger and at most three existing snapshot slots. It reads each selected head, path set and at most sixteen dependencies twice, with matching versions, and reuses the planner's wait/landability/bypass predicates. Four collection attempts add at most 144 point reads and four log publications per run, independent of the number of requests in a head batch. Context and cancellation come from the delivery; there is no separate observation timeout.
+
+The private log field carries a complete bounded wait, clear or unavailable observation, including resolved dependency versions. The safe legacy envelope contains no prerequisite metadata. A Speculating admission log includes the expected committed batch version alongside its batch ID so that gateway readers can verify membership against that exact source generation without calling the orchestrator.
+
+An observation publish error follows the existing shared-bus primary retry policy; it never accesses a UI store. The trigger is always a candidate on retry, but passive slot order is unspecified and a passive head may not be selected again. A pre-transition recovery signal is not an unconditional post-transition observation guarantee. Missing, unselected or unverifiable evidence can expire or remain unavailable; this is not fair refresh, an atomic view or guaranteed delivery after retry exhaustion. No heartbeat, outbox, new counter or workflow-restart exception is introduced. Existing history-event publication before state writes is unchanged.

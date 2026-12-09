@@ -49,4 +49,49 @@ message Log {
     string last_error = 8;
     // metadata is free-form additional context.
     map<string, string> metadata = 9;
+    // dependency_observation is private read-model evidence, never public log metadata.
+    // Its safe legacy envelope has type "event" and event "dependency_observation".
+    BatchDependencyObservation dependency_observation = 10;
+}
+
+// BatchDependencyObservation is shared by every publicly admitted member of a batch.
+message BatchDependencyObservation {
+    // Queue scopes all identifiers.
+    string queue = 1;
+    // Batch identifier within queue.
+    string batch_id = 2;
+    // Observed head lifecycle state.
+    string head_state = 3;
+    // Positive head snapshot version.
+    int32 head_version = 4;
+    // Positive path-set snapshot version.
+    int32 path_set_version = 5;
+    // All dependency coordinates, including terminal batches, in their fixed order.
+    repeated BatchDependencyVersion dependency_versions = 6;
+    // "waiting", "not_reported", or "unavailable".
+    string state = 7;
+    // Collection start time in Unix epoch milliseconds, not an ordering token.
+    int64 observed_at_ms = 8;
+    // Passed path when state is waiting.
+    string path_id = 9;
+    // Complete unresolved group, at most twenty references.
+    repeated BatchDependencyMember dependencies = 10;
+}
+
+// BatchDependencyVersion is one fixed coordinate of an observation.
+message BatchDependencyVersion {
+    // Dependency batch identifier within the observation's queue.
+    string batch_id = 1;
+    // Positive batch snapshot version.
+    int32 version = 2;
+}
+
+// BatchDependencyMember is a request in an unresolved dependency batch.
+message BatchDependencyMember {
+    // Queue-scoped request identifier.
+    string request_id = 1;
+    // Batch containing the request.
+    string batch_id = 2;
+    // Batch lifecycle state, not a request status.
+    string batch_state = 3;
 }

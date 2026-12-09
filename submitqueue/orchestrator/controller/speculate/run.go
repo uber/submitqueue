@@ -35,29 +35,31 @@ import (
 // The batch on the triggering message only says which queue woke up; nothing
 // about the plan depends on which batch it was, or on any earlier run. Its
 // identity is carried through only for crash recovery — see snapshot.trigger.
-func (c *Controller) run(ctx context.Context, store orchstorage.Storage, trigger entity.Batch) error {
+// The returned in-flight slice is a bounded-observation candidate hint, not
+// authoritative evidence; the producer reloads any selected head after dispatch.
+func (c *Controller) run(ctx context.Context, store orchstorage.Storage, trigger entity.Batch) ([]entity.Batch, error) {
 	snap, err := c.read(ctx, store, trigger.Queue)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	snap.trigger = trigger.ID
 
 	c.admitCreated(ctx, &snap)
 
 	if err := c.finalize(ctx, &snap); err != nil {
-		return err
+		return nil, err
 	}
 	if len(snap.speculating) == 0 {
 		// No head is open to new work, so there is nothing to ask the
 		// Speculator. The dispatch step still runs: what the build stages saw about a
 		// landing or cancelling head's paths has to be persisted so those
 		// paths stop counting against the budget.
-		return c.dispatch(ctx, trigger.Queue, snap, nil)
+		return snap.inFlight, c.dispatch(ctx, trigger.Queue, snap, nil)
 	}
 
 	proposals, err := c.ask(ctx, trigger.Queue, snap)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	kept, rejected := filterProposals(proposals, snap)
@@ -70,7 +72,7 @@ func (c *Controller) run(ctx context.Context, store orchstorage.Storage, trigger
 		)
 	}
 
-	return c.dispatch(ctx, trigger.Queue, snap, kept)
+	return snap.inFlight, c.dispatch(ctx, trigger.Queue, snap, kept)
 }
 
 // admitCreated admits every batch the run found still in Created, folding each

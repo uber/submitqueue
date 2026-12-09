@@ -17,6 +17,7 @@ package speculate
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/platform/base/failure"
@@ -25,6 +26,7 @@ import (
 	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/platform/publish"
+	"github.com/uber/submitqueue/submitqueue/core/dependencyobservation"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
@@ -133,7 +135,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		if err := c.fanout(ctx, batch.ID, batch.Queue); err != nil {
 			return err
 		}
-		return c.run(ctx, store, batch)
+		return c.runAndPublishDependencyObservations(ctx, store, batch, msg.ID)
 	}
 
 	if batch.State == entity.BatchStateCreated {
@@ -151,7 +153,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		}
 	}
 
-	return c.run(ctx, store, batch)
+	return c.runAndPublishDependencyObservations(ctx, store, batch, msg.ID)
 }
 
 // admit moves a batch from Created to Speculating, which is what makes it
@@ -169,7 +171,10 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 // a batch that never speculated, superseded by whatever the winner wrote.
 func (c *Controller) admit(ctx context.Context, store orchstorage.Storage, batch entity.Batch) (entity.Batch, error) {
 	if err := corerequest.PublishBatchLogs(ctx, c.registry, batch.Queue, batch.Contains,
-		entity.RequestStatusSpeculating, batch.ID, map[string]string{"batch_id": batch.ID},
+		entity.RequestStatusSpeculating, batch.ID, map[string]string{
+			"batch_id": batch.ID,
+			dependencyobservation.AdmissionVersionMetadata: strconv.FormatInt(int64(batch.Version)+1, 10),
+		},
 	); err != nil {
 		metrics.NamedCounter(c.metricsScope, opName, "request_log_errors", 1, metrics.TagsFromContext(ctx)...)
 		return batch, c.attributed(ctx, fmt.Errorf("failed to publish request logs for batch %s: %w", batch.ID, err),

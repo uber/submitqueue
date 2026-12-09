@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "batch.go",
         "batch_changes.go",
+        "batch_dependencies.go",
         "batch_dependent.go",
         "build.go",
         "cancel.go",
@@ -21,6 +22,7 @@ go_library(
         "queue_status.go",
         "request.go",
         "request_batch.go",
+        "request_dependencies.go",
         "request_history.go",
         "request_log.go",
         "request_receipt.go",

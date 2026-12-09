@@ -186,6 +186,8 @@ The orchestrator runs the pipeline that advances a request from acceptance to a 
 
 The gateway and orchestrator communicate through the messaging queue. It is pluggable infrastructure kept in its own database, separate from either service's application data: the gateway publishes land and cancel requests for the orchestrator to consume, and the orchestrator publishes log events for the gateway to consume. Merge requests and their results use the same queue machinery on Runway's topics.
 
+The gateway alone serves business RPC reads. The orchestrator's RPC surface is health-only: a protected, read-only internal method would still make a user query depend on the worker and is not a substitute for a gateway-owned projection. Dependency evidence travels as a typed private observation in the existing log envelope, never as public request-log metadata. It describes committed batch/path/dependency versions, not an atomic live state or a landing estimate.
+
 ## Request-log ownership invariant
 
 The request log has exactly one owner: the **gateway**. The orchestrator only emits log events onto the queue, via `submitqueue/orchestrator/core/request.PublishLog`; it never persists them. The gateway is the sole consumer of those events and the only writer of the request log.
