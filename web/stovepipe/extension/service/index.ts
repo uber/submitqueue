@@ -88,6 +88,10 @@ export interface ProjectIssuePage {
 
 /** Hosts supply a transport client; the library has no generated-binding dependency. */
 export interface StovepipeService {
+  listProjects(
+    request: { queue: string; pageSize: number; pageToken: string },
+    options?: { signal?: AbortSignal },
+  ): Promise<{ projects: { project: string; degree: number; requestId: string }[]; nextPageToken: string }>;
   listBrokenProjects(
     request: { queue: string; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },

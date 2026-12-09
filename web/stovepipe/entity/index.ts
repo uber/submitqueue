@@ -53,6 +53,20 @@ export interface OpenIssuesModel {
   /** Opaque continuation URL; null when no further row was observed. */
   nextHref: string | null;
 }
+export interface ProjectsModel {
+  /** Latest recorded state for each tracked project on this page, in bytewise project order. */
+  projects: {
+    project: string;
+    degree: number;
+    historyHref: string;
+    requestId: string;
+    requestHref: string;
+  }[];
+  /** First project page; null when already on it. */
+  firstHref: string | null;
+  /** Opaque continuation URL; null when exhausted. */
+  nextHref: string | null;
+}
 export interface BrokenProjectsModel {
   /** Recorded broken projects in backend project order. */
   projects: {
@@ -231,6 +245,10 @@ export type StovepipePageModel = PageBase &
     | {
         kind: "issues";
         issues: ReadResult<OpenIssuesModel>;
+      }
+    | {
+        kind: "projects";
+        projects: ReadResult<ProjectsModel>;
       }
     | {
         kind: "broken-projects";

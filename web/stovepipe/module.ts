@@ -10,6 +10,7 @@ import { loadOpenIssues, loadRequestIssues, loadIssueProjects, loadIssueHistory 
 import { loadRequestHistory, type BuildUrlResolver } from "./controller/request.js";
 import { loadProjectStatus, loadProjectIssues } from "./controller/projects.js";
 import { loadProjectHistory } from "./controller/project-history.js";
+import { loadProjects } from "./controller/tracked-projects.js";
 import { loadBrokenProjects } from "./controller/broken-projects.js";
 
 export interface StovepipeWebRequest {
@@ -92,6 +93,7 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
         const route = await resolveRoute(request);
         if (route.kind !== "route") return route;
         const { queue, requestId, service } = route;
+        const projectsView = !requestId && request.search.get("view") === "projects";
         const issuesView = !requestId && request.search.get("view") === "issues";
         const brokenProjectsView = !requestId && request.search.get("view") === "broken-projects";
         const projectHistoryView = !requestId && request.search.get("view") === "project-history";
@@ -100,19 +102,34 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
         const historyTask = request.search.get("task") ?? "";
         const historyUnit = request.search.get("unit") ?? "";
         if (issueHistoryView && !historyTask) return { kind: "not-found" };
+        function queueViewHref(name: string) {
+          if (projectsView) return paths.projects(name);
+          if (issuesView) return paths.openIssues(name);
+          if (brokenProjectsView) return paths.brokenProjects(name);
+          if (projectHistoryView && !historyProject) return paths.projectHistory(name);
+          return paths.queue(name);
+        }
         const common = {
           key: `${request.path}?${request.search}`,
           queue: queue.name,
           queues: options.queues.map((queue) => ({
             name: queue.name,
-            href: issuesView ? paths.openIssues(queue.name) : brokenProjectsView ? paths.brokenProjects(queue.name) : projectHistoryView && !historyProject ? paths.projectHistory(queue.name) : paths.queue(queue.name),
+            href: queueViewHref(queue.name),
           })),
           queueHref: paths.queue(queue.name),
-          latestHref: issuesView ? paths.openIssues(queue.name) : brokenProjectsView ? paths.brokenProjects(queue.name) : projectHistoryView && !historyProject ? paths.projectHistory(queue.name) : paths.queue(queue.name),
+          latestHref: queueViewHref(queue.name),
           showLatestLink: Boolean(!requestId && !issueHistoryView && (!projectHistoryView || !historyProject) && request.search.get("page")),
           loadedAtMs: Date.now(),
         };
 
+        if (projectsView) {
+          const projects = await readSection(
+            () => loadProjects(service, paths, queue.name, request.search.get("page") ?? "", request.signal),
+            onLog,
+            "tracked projects",
+          );
+          return { kind: "render", model: { ...common, kind: "projects", projects } };
+        }
         if (projectHistoryView) {
           const projectHistory = await readSection(
             () => loadProjectHistory(service, paths, queue.name, historyProject, request.search.get("page") ?? "", request.signal),

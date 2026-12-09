@@ -20,6 +20,11 @@ export class StovepipePaths {
     if (page) search.set("page", page);
     return `${this.queue(queue)}?${search}`;
   }
+  projects(queue: string, page = ""): string {
+    const search = new URLSearchParams({ view: "projects" });
+    if (page) search.set("page", page);
+    return `${this.queue(queue)}?${search}`;
+  }
   brokenProjects(queue: string, page = ""): string {
     const search = new URLSearchParams({ view: "broken-projects" });
     if (page) search.set("page", page);
