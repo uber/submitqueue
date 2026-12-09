@@ -36,6 +36,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	SubmitQueueGateway_Ping_FullMethodName                         = "/uber.submitqueue.gateway.SubmitQueueGateway/Ping"
 	SubmitQueueGateway_ListQueues_FullMethodName                   = "/uber.submitqueue.gateway.SubmitQueueGateway/ListQueues"
+	SubmitQueueGateway_GetQueueStatus_FullMethodName               = "/uber.submitqueue.gateway.SubmitQueueGateway/GetQueueStatus"
 	SubmitQueueGateway_Land_FullMethodName                         = "/uber.submitqueue.gateway.SubmitQueueGateway/Land"
 	SubmitQueueGateway_Cancel_FullMethodName                       = "/uber.submitqueue.gateway.SubmitQueueGateway/Cancel"
 	SubmitQueueGateway_GetRequestSummaryByID_FullMethodName        = "/uber.submitqueue.gateway.SubmitQueueGateway/GetRequestSummaryByID"
@@ -55,6 +56,9 @@ type SubmitQueueGatewayClient interface {
 	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (*PingResponse, error)
 	// ListQueues returns all configured submit queues ordered by name ascending.
 	ListQueues(ctx context.Context, in *ListQueuesRequest, opts ...grpc.CallOption) (*ListQueuesResponse, error)
+	// GetQueueStatus reads one configured queue's independent pause switches.
+	// Older servers return Unimplemented; an unavailable read must not be treated as running.
+	GetQueueStatus(ctx context.Context, in *GetQueueStatusRequest, opts ...grpc.CallOption) (*GetQueueStatusResponse, error)
 	// Land lands a set of code changes into a target branch, performing the necessary validations across all other changes in the queue.
 	// The processing is asynchronous and returns a LandResponse immediately. The land request is processed in the background.
 	Land(ctx context.Context, in *LandRequest, opts ...grpc.CallOption) (*LandResponse, error)
@@ -104,6 +108,16 @@ func (c *submitQueueGatewayClient) ListQueues(ctx context.Context, in *ListQueue
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListQueuesResponse)
 	err := c.cc.Invoke(ctx, SubmitQueueGateway_ListQueues_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *submitQueueGatewayClient) GetQueueStatus(ctx context.Context, in *GetQueueStatusRequest, opts ...grpc.CallOption) (*GetQueueStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetQueueStatusResponse)
+	err := c.cc.Invoke(ctx, SubmitQueueGateway_GetQueueStatus_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -190,6 +204,9 @@ type SubmitQueueGatewayServer interface {
 	Ping(context.Context, *PingRequest) (*PingResponse, error)
 	// ListQueues returns all configured submit queues ordered by name ascending.
 	ListQueues(context.Context, *ListQueuesRequest) (*ListQueuesResponse, error)
+	// GetQueueStatus reads one configured queue's independent pause switches.
+	// Older servers return Unimplemented; an unavailable read must not be treated as running.
+	GetQueueStatus(context.Context, *GetQueueStatusRequest) (*GetQueueStatusResponse, error)
 	// Land lands a set of code changes into a target branch, performing the necessary validations across all other changes in the queue.
 	// The processing is asynchronous and returns a LandResponse immediately. The land request is processed in the background.
 	Land(context.Context, *LandRequest) (*LandResponse, error)
@@ -230,6 +247,9 @@ func (UnimplementedSubmitQueueGatewayServer) Ping(context.Context, *PingRequest)
 }
 func (UnimplementedSubmitQueueGatewayServer) ListQueues(context.Context, *ListQueuesRequest) (*ListQueuesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListQueues not implemented")
+}
+func (UnimplementedSubmitQueueGatewayServer) GetQueueStatus(context.Context, *GetQueueStatusRequest) (*GetQueueStatusResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetQueueStatus not implemented")
 }
 func (UnimplementedSubmitQueueGatewayServer) Land(context.Context, *LandRequest) (*LandResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Land not implemented")
@@ -305,6 +325,24 @@ func _SubmitQueueGateway_ListQueues_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(SubmitQueueGatewayServer).ListQueues(ctx, req.(*ListQueuesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SubmitQueueGateway_GetQueueStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetQueueStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SubmitQueueGatewayServer).GetQueueStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SubmitQueueGateway_GetQueueStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SubmitQueueGatewayServer).GetQueueStatus(ctx, req.(*GetQueueStatusRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -449,6 +487,10 @@ var SubmitQueueGateway_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListQueues",
 			Handler:    _SubmitQueueGateway_ListQueues_Handler,
+		},
+		{
+			MethodName: "GetQueueStatus",
+			Handler:    _SubmitQueueGateway_GetQueueStatus_Handler,
 		},
 		{
 			MethodName: "Land",

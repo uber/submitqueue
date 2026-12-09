@@ -165,6 +165,34 @@ func (s *GatewayIntegrationSuite) TestListQueuesAPI() {
 	}, names)
 }
 
+func (s *GatewayIntegrationSuite) TestGetQueueStatusAPI() {
+	for _, tt := range []struct {
+		name     string
+		queue    string
+		wantCode codes.Code
+	}{
+		{name: "configured running queue", queue: "test-queue"},
+		{name: "unknown queue", queue: "unknown-status-queue", wantCode: codes.InvalidArgument},
+		{name: "missing queue", wantCode: codes.InvalidArgument},
+	} {
+		s.T().Run(tt.name, func(t *testing.T) {
+			before := time.Now().UnixMilli()
+			got, err := s.client.GetQueueStatus(s.ctx, &pb.GetQueueStatusRequest{Queue: tt.queue})
+			require.Equal(t, tt.wantCode, status.Code(err))
+			if tt.wantCode != codes.OK {
+				assert.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.queue, got.GetQueue())
+			assert.False(t, got.GetRejectLands())
+			assert.False(t, got.GetFreezeProcessing())
+			assert.GreaterOrEqual(t, got.GetObservedAtMs(), before)
+			assert.LessOrEqual(t, got.GetObservedAtMs(), time.Now().UnixMilli())
+		})
+	}
+}
+
 // TestLandAPI tests the Gateway Land API with queue publishing
 func (s *GatewayIntegrationSuite) TestLandAPI() {
 	t := s.T()

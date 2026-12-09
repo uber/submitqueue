@@ -60,6 +60,7 @@ type GatewayServer struct {
 	requestSummaryController controller.RequestSummaryController
 	listController           controller.ListController
 	listQueuesController     controller.ListQueuesController
+	queueStatusController    controller.QueueStatusController
 	requestHistoryController controller.RequestHistoryController
 }
 
@@ -124,6 +125,29 @@ func (s *GatewayServer) ListQueues(ctx context.Context, _ *pb.ListQueuesRequest)
 		return nil, err
 	}
 	return &pb.ListQueuesResponse{Queues: mapper.QueuesToProto(queues)}, nil
+}
+
+func (s *GatewayServer) GetQueueStatus(ctx context.Context, req *pb.GetQueueStatusRequest) (*pb.GetQueueStatusResponse, error) {
+	snapshot, err := s.queueStatusController.GetQueueStatus(ctx, req.GetQueue())
+	if err != nil {
+		if controller.IsInvalidRequest(err) || controller.IsUnrecognizedQueue(err) {
+			return nil, err
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, status.FromContextError(err).Err()
+		}
+		if code := status.Code(err); code == codes.PermissionDenied || code == codes.Unauthenticated {
+			return nil, status.Error(code, "queue status access denied")
+		}
+		return nil, status.Error(codes.Unavailable, "queue status is unavailable")
+	}
+	return &pb.GetQueueStatusResponse{
+		Queue:            snapshot.Queue,
+		RejectLands:      snapshot.RejectLands,
+		FreezeProcessing: snapshot.FreezeProcessing,
+		ObservedAtMs:     snapshot.ObservedAtMs,
+		Reason:           snapshot.Reason,
+	}, nil
 }
 
 // GetRequestHistoryByID maps the wire request to an entity, delegates to the controller, and maps the result back to the wire response.
@@ -321,6 +345,7 @@ func run() error {
 	requestSummaryController := controller.NewRequestSummaryController(logger.Sugar(), scope, storageFty)
 	listController := controller.NewListController(logger.Sugar(), scope, storageFty, queueConfigs)
 	listQueuesController := controller.NewListQueuesController(logger.Sugar(), scope, queueConfigs)
+	queueStatusController := controller.NewQueueStatusController(logger.Sugar(), scope, queueConfigs, queuePauses)
 	requestHistoryController := controller.NewRequestHistoryController(logger.Sugar(), scope, storageFty)
 	gatewayServer := &GatewayServer{
 		pingController:           pingController,
@@ -329,6 +354,7 @@ func run() error {
 		requestSummaryController: requestSummaryController,
 		listController:           listController,
 		listQueuesController:     listQueuesController,
+		queueStatusController:    queueStatusController,
 		requestHistoryController: requestHistoryController,
 	}
 
