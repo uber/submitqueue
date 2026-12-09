@@ -1,4 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 import { expect, test } from "@playwright/test";
@@ -120,6 +122,20 @@ test("serves a queue's filtered requests as JSON behind the same authentication"
   expect(page.requests.every(request => request.status === "landed")).toBe(true);
   expect((await request.get("/api/queue/not-a-configured-queue/requests")).status()).toBe(404);
 });
+
+test("protects cancellation with the existing access gate and same-origin JSON POST", async ({ request }) => {
+  const body = { queue, sqid: "1", confirmed: true };
+  expect((await fetch(new URL("/api/cancel", webURL), {
+    method: "POST", headers: { origin: webURL, "content-type": "application/json" }, body: JSON.stringify(body),
+  })).status).toBe(401);
+  expect((await request.get("/api/cancel")).status()).toBe(405);
+  expect((await request.post("/api/cancel", { data: body })).status()).toBe(403);
+  expect((await request.post("/api/cancel", { headers: { origin: "https://foreign.test" }, data: body })).status()).toBe(403);
+  expect((await request.post("/api/cancel", { headers: { origin: webURL, "content-type": "text/plain" }, data: JSON.stringify(body) })).status()).toBe(415);
+  expect((await request.post("/api/cancel", { headers: { origin: webURL }, data: { ...body, confirmed: false } })).status()).toBe(400);
+  expect((await request.post("/api/cancel", { headers: { origin: webURL }, data: { ...body, queue: "not-a-configured-queue" } })).status()).toBe(404);
+});
+
 
 test("discovers gateway queues including empty queues and rejects unknown queues", async ({ page }) => {
   const expected = (await gateway.listQueues({})).queues.map(value => value.name);
@@ -643,4 +659,75 @@ test("explains failures and recorded attempt outcomes without inferring older re
   await page.goto(`/queue/${queue}/request/90007`);
   await expect(page.getByRole("heading", { name: "90007", exact: true })).toBeVisible();
   await expect(page.getByText("Build observations are unavailable because history could not be loaded.")).toBeVisible();
+});
+
+test("confirms a local cancellation, distinguishes acceptance and outcome, and handles a lost response without retrying", async ({ page }) => {
+  const gateRoot = process.env.SQ_CONSUMER_GATE_DIR;
+  if (!gateRoot) throw new Error("The local consumer-gate fixture directory is required");
+  const gate = path.join(gateRoot, "gates", "runway-mergeconflictcheck", "all");
+  await mkdir(path.dirname(gate), { recursive: true });
+  await writeFile(gate, JSON.stringify({ reason: "Hold the local check while testing web cancellation" }));
+  try {
+    async function heldRequest(review: string): Promise<string> {
+      const response = await gateway.land({
+        queue, change: { uris: [`github://github.com/example/project/pull/${review}/8888888888888888888888888888888888888888`] },
+        strategy: Strategy.SQUASH_REBASE,
+      });
+      await expect.poll(async () =>
+        (await gateway.getRequestSummaryByID({ queue, sqid: response.sqid })).request?.status, { timeout: 0 }).toBe("validating");
+      return response.sqid;
+    }
+    const sqid = await heldRequest("81001");
+    await page.goto(`/queue/${queue}/request/${sqid}`);
+    const automatic = page.getByRole("banner").getByRole("button", { name: /auto-refresh/i });
+    await expect(automatic).toHaveAttribute("aria-pressed", "false");
+    await page.screenshot({ path: test.info().outputPath("cancel-active.png"), fullPage: true });
+    const section = page.getByRole("region", { name: "Request cancellation", exact: true });
+    await section.getByRole("button", { name: "Request cancellation", exact: true }).click();
+    await expect(section.getByText(/entire batch, including other requests/)).toBeVisible();
+    await expect(section.getByRole("button", { name: "Keep request" })).toBeFocused();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.screenshot({ path: test.info().outputPath("cancel-confirmation.png"), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath("cancel-confirmation-mobile.png"), fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    let writes = 0;
+    page.on("request", request => { if (new URL(request.url()).pathname === "/api/cancel" && request.method() === "POST") writes++; });
+    await section.getByRole("button", { name: "Confirm cancellation request" }).evaluate(button => {
+      (button as HTMLButtonElement).click();
+      (button as HTMLButtonElement).click();
+    });
+    await expect(section.getByRole("status")).toContainText("Cancellation requested, not confirmed");
+    expect(writes).toBe(1);
+    await page.screenshot({ path: test.info().outputPath("cancel-requested.png"), fullPage: true });
+    await expect.poll(async () =>
+      (await gateway.getRequestSummaryByID({ queue, sqid })).request?.status, { timeout: 0 }).toBe("cancelled");
+    await section.getByRole("button", { name: "Check status" }).click();
+    await expect(page.getByText("The request was cancelled.", { exact: true })).toBeVisible();
+    await expect(section.getByRole("status")).toContainText("Cancellation is confirmed");
+    await expect(section.getByRole("status")).not.toContainText("not confirmed");
+    await expect(automatic).toHaveAttribute("aria-pressed", "false");
+    expect(writes).toBe(1);
+    const history = await gateway.getRequestHistoryByID({ queue, sqid });
+    expect(history.events.some(event => event.status === "cancelling")).toBe(true);
+    expect(history.events.some(event => event.status === "cancelled")).toBe(true);
+    expect(history.events.every(event => event.metadata["actor"] === undefined && event.metadata["reason"] === undefined)).toBe(true);
+
+    const ambiguous = await heldRequest("81002");
+    await page.goto(`/queue/${queue}/request/${ambiguous}`);
+    await page.route("**/api/cancel", route => route.fulfill({
+      status: 502, contentType: "application/json", body: JSON.stringify({ kind: "unconfirmed" }),
+    }));
+    await section.getByRole("button", { name: "Request cancellation", exact: true }).click();
+    await section.getByRole("button", { name: "Confirm cancellation request" }).click();
+    await expect(section.getByRole("status")).toContainText("Intent may already be recorded");
+    await section.getByRole("button", { name: "Check status" }).click();
+    await expect(page.locator(".sq-request-detail header")).toContainText("Validating");
+    await expect(section.getByRole("button", { name: "Request cancellation", exact: true })).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath("cancel-unconfirmed.png"), fullPage: true });
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  } finally {
+    await rm(gate, { force: true });
+  }
 });

@@ -56,6 +56,7 @@ const gatewayOperations: Readonly<Record<string, string>> = {
   GetRequestSummaryByID: "summary",
   GetRequestHistoryByID: "history",
   GetRequestHistoryByChangeURI: "change",
+  Cancel: "cancel",
 };
 
 export function measureGatewayRequests(meter: Meter): Interceptor {

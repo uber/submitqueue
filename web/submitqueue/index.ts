@@ -5,6 +5,8 @@ export {
   SubmitQueueApp, SubmitQueuePage, SubmitQueueShell, SubmitQueueStatePage,
   type SubmitQueuePageProps, type SubmitQueueShellProps,
 } from "./view/index.js";
+export { RequestCancellationProvider } from "./view/cancellation.js";
+export type { RequestCancellation, RequestCancellationInput, RequestCancellationResult } from "./entity/cancellation.js";
 export {
   RequestPagesProvider, WebNavigationProvider, type RequestPageLoader, type WebLinkProps, type WebNavigation,
 } from "@submitqueue/web-platform";
