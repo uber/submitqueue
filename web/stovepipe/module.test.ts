@@ -751,8 +751,8 @@ it.each(["", "//pkg:a/b?x=1#hash+%"])("loads retained history for the exact issu
   const { app, service, paths } = createPageTestContext();
   const taskId = "build/test?variant=1";
   vi.mocked(service.listIssueHistory).mockResolvedValue({ events: [
-    { event: "reported", buildId: "runner/7", timestampMs: 9007199254740993n, firstSeenBuildId: "runner/1", requestId: "7" },
-    { event: "future", buildId: "expired", timestampMs: 1000n, firstSeenBuildId: "", requestId: "" },
+    { taskId, unitId, event: "reported", buildId: "runner/7", timestampMs: 9007199254740993n, firstSeenBuildId: "runner/1", requestId: "7" },
+    { taskId, unitId, event: "future", buildId: "expired", timestampMs: 1000n, firstSeenBuildId: "", requestId: "" },
   ], nextPageToken: "next+/=" });
   const url = new URL(paths.issueHistory("repo/main", taskId, unitId, "opaque+/="), "https://example.test");
   const signal = new AbortController().signal;
@@ -783,9 +783,11 @@ it("sanitizes issue history failures", async () => {
   expect(JSON.stringify(result)).not.toContain("private history failure");
 });
 
-it("requires a history task and authorizes the queue before reading history", async () => {
+it("rejects a unit without a history task and authorizes before reading history", async () => {
   const { app, service, paths } = createPageTestContext();
-  expect(await app.handle({ path: paths.queue("repo/main"), search: new URLSearchParams({ view: "issue-history" }) })).toEqual({ kind: "not-found" });
+  const url = new URL(paths.issueHistory("repo/main", "", "//pkg:unit"), "https://example.test");
+  expect(url.searchParams.get("unit")).toBe("//pkg:unit");
+  expect(await app.handle({ path: url.pathname, search: url.searchParams })).toEqual({ kind: "not-found" });
   const denied = createStovepipeWeb({ service, paths, queues: [{ name: "repo/main" }], authorize: () => false });
   expect(await denied.handle({ path: paths.queue("repo/main"), search: new URLSearchParams({ view: "issue-history", task: "task" }) })).toEqual({ kind: "forbidden" });
   expect(service.listIssueHistory).not.toHaveBeenCalled();
@@ -946,4 +948,41 @@ it("authorizes tracked-project listing and sanitizes failures", async () => {
   const result = await allowed.handle({ path: url.pathname, search: url.searchParams });
   expect(result).toMatchObject({ kind: "render", model: { projects: { ok: false, error: expect.stringContaining("Unable to load tracked projects") } } });
   expect(JSON.stringify(result)).not.toContain("private details");
+});
+
+it("loads queue-wide issue history without filters and preserves issue identities and order", async () => {
+  const { app, service, paths } = createPageTestContext();
+  const taskId = "build/test?variant=1";
+  const unitId = "//pkg:unit?x=1&y=2#hash+%";
+  vi.mocked(service.listIssueHistory).mockResolvedValue({ events: [
+    { taskId, unitId, event: "reported", buildId: "build/7", firstSeenBuildId: "build/1", requestId: "7", timestampMs: 1000n },
+    { taskId: "test", unitId: "", event: "closed", buildId: "build/7", firstSeenBuildId: "build/2", requestId: "7", timestampMs: 9007199254740993n },
+  ], nextPageToken: "next+/=" });
+  const url = new URL(paths.issueHistory("repo/main", "", "", "opaque+/="), "https://example.test");
+  expect(url.searchParams.has("task")).toBe(false);
+  expect(url.searchParams.has("unit")).toBe(false);
+  const signal = new AbortController().signal;
+  const result = await app.handle({ path: url.pathname, search: url.searchParams, signal });
+  expect(service.listIssueHistory).toHaveBeenCalledWith({ queue: "repo/main", taskId: "", unitId: "", pageSize: 50, pageToken: "opaque+/=" }, { signal });
+  expect(service.list).not.toHaveBeenCalled();
+  expect(service.listOpenIssues).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ kind: "render", model: { kind: "queue-issue-history", showLatestLink: true,
+    latestHref: paths.issueHistory("repo/main"), queues: [{ name: "repo/main", href: paths.issueHistory("repo/main") }],
+    issueHistory: { ok: true, data: { taskId: "", unitId: "", firstHref: paths.issueHistory("repo/main"),
+      nextHref: paths.issueHistory("repo/main", "", "", "next+/="), events: [
+        { taskId, unitId, timestampMs: "1000", historyHref: paths.issueHistory("repo/main", taskId, unitId) },
+        { taskId: "test", unitId: "", event: "closed", timestampMs: "9007199254740993", historyHref: paths.issueHistory("repo/main", "test", "") },
+      ],
+    } },
+  } });
+  expect(() => JSON.stringify(result)).not.toThrow();
+});
+
+it("preserves continuation when a queue-wide issue-history batch has no retained events", async () => {
+  const { app, service, paths } = createPageTestContext();
+  vi.mocked(service.listIssueHistory).mockResolvedValue({ events: [], nextPageToken: "more" });
+  const url = new URL(paths.issueHistory("repo/main"), "https://example.test");
+  expect(await app.handle({ path: url.pathname, search: url.searchParams })).toMatchObject({ kind: "render", model: {
+    kind: "queue-issue-history", issueHistory: { ok: true, data: { events: [], nextHref: paths.issueHistory("repo/main", "", "", "more") } },
+  } });
 });

@@ -91,6 +91,7 @@ export async function loadIssueHistory(
     unitId,
     events: result.events.map(event => ({
       ...event,
+      historyHref: paths.issueHistory(queue, event.taskId, event.unitId),
       timestampMs: event.timestampMs.toString(),
       requestHref: event.requestId ? paths.requestIssues(queue, event.requestId) : null,
     })),

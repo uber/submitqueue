@@ -19,7 +19,7 @@ const model: Extract<StovepipePageModel, { kind: "projects" }> = {
 it("prioritizes request, issue, and breakage tabs and links both green and broken projects to history", () => {
   render(<StovepipeApp model={model} />);
   const nav = screen.getByRole("navigation", { name: "Queue views" });
-  expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual(["Requests", "Open issues", "Broken projects", "All projects", "Project history"]);
+  expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual(["Requests", "Open issues", "Broken projects", "All projects", "Project history", "Issue history"]);
   expect(within(nav).getByRole("link", { name: "All projects" })).toHaveAttribute("aria-current", "page");
   const table = screen.getByRole("table", { name: "All projects" });
   expect(within(table).getByRole("link", { name: "green" })).toHaveAttribute("href", "/green-history");

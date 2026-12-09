@@ -48,6 +48,7 @@ const queueViewTabs = [
   { id: "broken-projects", view: "broken-projects", label: "Broken projects" },
   { id: "projects", view: "projects", label: "All projects" },
   { id: "queue-project-history", view: "project-history", label: "Project history" },
+  { id: "queue-issue-history", view: "issue-history", label: "Issue history" },
 ] as const;
 
 type QueueView = typeof queueViewTabs[number]["id"];
@@ -60,6 +61,7 @@ const pageDescriptions = {
   "project-history": "Retained observations for one project across requests.",
   "queue-project-history": "Retained observations across all projects in the queue.",
   "issue-history": "Retained events for one issue across requests.",
+  "queue-issue-history": "Retained issue events across the queue.",
 };
 
 function requestViews(routeKey: string, currentSearch: URLSearchParams | null) {
@@ -104,6 +106,8 @@ function QueueViewContent({ model, activeView }: {
     model.kind === "broken-projects" && href === initialHref ? model.brokenProjects : null, activeView === "broken-projects");
   const projectHistory = useViewSection("project-history", href,
     model.kind === "queue-project-history" && href === initialHref ? model.projectHistory : null, activeView === "queue-project-history");
+  const issueHistory = useViewSection("issue-history", href,
+    model.kind === "queue-issue-history" && href === initialHref ? model.issueHistory : null, activeView === "queue-issue-history");
   return <>
     <div hidden={activeView !== "queue"}>
       {(requests.result || activeView === "queue") && <ViewSection cacheKey={href} {...requests} loading="Loading requests…">
@@ -135,6 +139,13 @@ function QueueViewContent({ model, activeView }: {
       {(projectHistory.result || activeView === "queue-project-history") && <Block marginTop="scale600">
         <ViewSection cacheKey={href} {...projectHistory} loading="Loading project history…">
           {data => data && <ProjectHistory model={data} />}
+        </ViewSection>
+      </Block>}
+    </div>
+    <div hidden={activeView !== "queue-issue-history"}>
+      {(issueHistory.result || activeView === "queue-issue-history") && <Block marginTop="scale600">
+        <ViewSection cacheKey={href} {...issueHistory} loading="Loading issue history…">
+          {data => data && <IssueHistory model={data} />}
         </ViewSection>
       </Block>}
     </div>
@@ -233,7 +244,7 @@ function Page({ model }: { model: StovepipePageModel }) {
         </Block>
         {queueView && <ViewNavigation aria-label="Queue views">
           {queueViewTabs.map(tab => <ViewLink key={tab.id} $active={queueKind === tab.id}
-            {...inlineLink(model.queueHref + (tab.view ? `?view=${tab.view}` : ""), ["view", "page"])}
+            {...inlineLink(model.queueHref + (tab.view ? `?view=${tab.view}` : ""), ["view", "page", "task", "unit"])}
             aria-current={queueKind === tab.id ? "page" : undefined}>{tab.label}</ViewLink>)}
         </ViewNavigation>}
         {showLatestLink && (

@@ -102,12 +102,15 @@ export interface ProjectHistoryModel {
   nextHref: string | null;
 }
 export interface IssueHistoryModel {
-  /** Exact validation task selected for this history. */
+  /** Exact task selected for this history; empty includes all issues in the queue. */
   taskId: string;
-  /** Exact unit; empty means a task-wide issue. */
+  /** Selected unit; empty with a selected task means a task-wide issue. */
   unitId: string;
   /** Retained occurrences in newest-first request-acceptance order. */
   events: {
+    taskId: string;
+    unitId: string;
+    historyHref: string;
     event: string;
     buildId: string;
     timestampMs: string;
@@ -261,6 +264,10 @@ export type StovepipePageModel = PageBase &
     | {
         kind: "project-history";
         projectHistory: ReadResult<ProjectHistoryModel>;
+      }
+    | {
+        kind: "queue-issue-history";
+        issueHistory: ReadResult<IssueHistoryModel>;
       }
     | {
         kind: "issue-history";
