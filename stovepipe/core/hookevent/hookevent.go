@@ -106,8 +106,6 @@ func NewFixSubmitted(log entity.RequestLog) *basehook.HookEvent {
 // RequestLogEvent builds a hook for a retained request-log occurrence, or returns nil if it has no hook.
 func RequestLogEvent(log entity.RequestLog) *basehook.HookEvent {
 	switch log.Event {
-	case entity.RequestEventAdmitted:
-		return NewValidationRepositoryStarted(log)
 	case entity.RequestEventProjectAnalysisCompleted:
 		return NewProjectAnalysisCompleted(log)
 	case entity.RequestEventFixSubmitted:
@@ -167,8 +165,8 @@ func NewProjectAnalysisCompleted(log entity.RequestLog) *basehook.HookEvent {
 
 // NewValidationRepositoryStarted builds the event announcing that validation of
 // request's commit has begun.
-func NewValidationRepositoryStarted(log entity.RequestLog) *basehook.HookEvent {
-	return newRequestEvent(TypeValidationRepositoryStarted, log.Queue, log.RequestID, log.TimestampMs)
+func NewValidationRepositoryStarted(request entity.Request) *basehook.HookEvent {
+	return newEvent(TypeValidationRepositoryStarted, request)
 }
 
 // NewValidationRepositoryRecorded builds the event announcing that request's

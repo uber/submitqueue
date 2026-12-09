@@ -38,7 +38,6 @@ func TestMaterializerPublishesRetainedHookOnReplay(t *testing.T) {
 		hookType hookevent.Type
 		payload  map[string]any
 	}{
-		{entity.RequestEventAdmitted, hookevent.TypeValidationRepositoryStarted, map[string]any{"queue": "main", "request_id": "request"}},
 		{entity.RequestEventFixSubmitted, hookevent.TypeFixSubmitted, map[string]any{"queue": "main", "opening_build_id": "build", "task_id": "task", "unit_id": "unit", "executor_id": "executor"}},
 		{entity.RequestEventFixDispatched, hookevent.TypeFixDispatched, map[string]any{"queue": "main", "request_id": "request", "request_log_id": "occurrence"}},
 		{entity.RequestEventFixAvailable, hookevent.TypeFixAvailable, map[string]any{"queue": "main", "request_id": "request", "request_log_id": "occurrence"}},
@@ -88,9 +87,6 @@ func TestMaterializerPublishesRetainedHookOnReplay(t *testing.T) {
 			require.Equal(t, string(milestone.hookType), event.GetType())
 			require.Equal(t, retained.TimestampMs, event.GetTimestampMs())
 			require.Equal(t, milestone.payload, event.GetPayload().AsMap())
-			if milestone.logEvent == entity.RequestEventAdmitted {
-				require.Equal(t, "stovepipe/validation.repository.started/request/0", event.GetId())
-			}
 		})
 	}
 }

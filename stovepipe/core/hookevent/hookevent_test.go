@@ -45,6 +45,11 @@ func TestConstructors(t *testing.T) {
 		wantType Type
 	}{
 		{
+			name:     "started",
+			build:    NewValidationRepositoryStarted,
+			wantType: TypeValidationRepositoryStarted,
+		},
+		{
 			name:     "recorded",
 			build:    NewValidationRepositoryRecorded,
 			wantType: TypeValidationRepositoryRecorded,
@@ -86,7 +91,7 @@ func TestNewValidationRepositoryRecorded_IDIsStable(t *testing.T) {
 }
 
 func TestConstructors_IDsDifferByType(t *testing.T) {
-	started := NewValidationRepositoryStarted(entity.RequestLog{Queue: testQueue, RequestID: testID, TimestampMs: 1234})
+	started := NewValidationRepositoryStarted(testRequest())
 	recorded := NewValidationRepositoryRecorded(testRequest())
 	cancelled := NewValidationRepositoryCancelled(testRequest())
 
@@ -207,4 +212,11 @@ func TestRequestLogEventReferencesTheRetainedOccurrence(t *testing.T) {
 	require.Equal(t, map[string]any{"queue": testQueue, "request_id": testID, "request_log_id": "change-1"}, available.GetPayload().AsMap())
 	log.ID = "change-2"
 	require.NotEqual(t, available.GetId(), RequestLogEvent(log).GetId())
+}
+
+func TestRequestLogEventLeavesValidationHooksWithTheirControllers(t *testing.T) {
+	for _, kind := range []entity.RequestEvent{entity.RequestEventAdmitted, entity.RequestEventValidationFactRecorded} {
+		log := entity.RequestLog{Queue: testQueue, RequestID: testID, Event: kind, TimestampMs: 1234}
+		assert.Nil(t, RequestLogEvent(log), "request log event %s should not enqueue a validation hook", kind)
+	}
 }
