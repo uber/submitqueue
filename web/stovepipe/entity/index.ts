@@ -70,10 +70,12 @@ export interface BrokenProjectsModel {
   nextHref: string | null;
 }
 export interface ProjectHistoryModel {
-  /** Exact project selected for this history. */
+  /** Exact project selected for this history; empty includes all projects in the queue. */
   project: string;
   /** Retained observations in newest-first request-acceptance order. */
   entries: {
+    project: string;
+    historyHref: string;
     requestId: string;
     requestHref: string;
     degree: number;
@@ -233,6 +235,10 @@ export type StovepipePageModel = PageBase &
     | {
         kind: "broken-projects";
         brokenProjects: ReadResult<BrokenProjectsModel>;
+      }
+    | {
+        kind: "queue-project-history";
+        projectHistory: ReadResult<ProjectHistoryModel>;
       }
     | {
         kind: "project-history";

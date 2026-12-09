@@ -1028,3 +1028,60 @@ test("opens project history from request results and preserves special project i
   await page.reload();
   await expect(page.getByRole("region", { name: "Project history", exact: true })).toContainText(project);
 });
+
+test.describe("queue-wide project history without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("lists all projects, paginates across requests, and opens a project's history", async ({ page }) => {
+    await page.goto("/web%2Fpagination");
+    await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Project history", exact: true }).click();
+    const table = page.getByRole("table", { name: "Project history observations" });
+    await expect(table.locator("tbody tr")).toHaveCount(50);
+    await expect(table.getByRole("columnheader", { name: "Project", exact: true })).toBeVisible();
+    await expect(table).toContainText("project-02");
+    await expect(table).toContainText("project-50");
+    await expect(table).toContainText("Green");
+    await expect(table).toContainText("Breakage");
+    await page.getByRole("link", { name: "Next observations →" }).click();
+    await expect(table.locator("tbody tr")).toHaveCount(4);
+    await page.reload();
+    await expect(table.locator("tbody tr")).toHaveCount(4);
+    await expect(page.getByRole("link", { name: "Next observations →" })).toHaveCount(0);
+    await page.getByRole("link", { name: "First observations", exact: true }).click();
+    await table.getByRole("link", { name: "project-02", exact: true }).click();
+    await expect(page).toHaveURL(url => url.searchParams.get("project") === "project-02");
+    await expect(table.locator("tbody tr")).toHaveCount(1);
+    await expect(table.getByRole("columnheader", { name: "Project", exact: true })).toHaveCount(0);
+  });
+});
+
+test("switches queue history tabs in place, recovers failed reads, and preserves selection across queues", async ({ page }) => {
+  let fail = true;
+  await page.route("**/api/project-history?**", route => fail ? route.fulfill({ status: 503 }) : route.continue());
+  await page.goto("/web%2Fpagination");
+  const documentLoads: string[] = [];
+  page.on("request", request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentLoads.push(request.url()); });
+  await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Project history", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Could not load these results." })).toBeVisible();
+  fail = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  const table = page.getByRole("table", { name: "Project history observations" });
+  await expect(table.locator("tbody tr")).toHaveCount(50);
+  await page.getByRole("link", { name: "Next observations →" }).click();
+  await expect(table.locator("tbody tr")).toHaveCount(4);
+  await page.goBack();
+  await expect(table.locator("tbody tr")).toHaveCount(50);
+  await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Requests", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Requests", exact: true })).toBeVisible();
+  await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Project history", exact: true }).click();
+  await expect(table).toBeVisible();
+  expect(documentLoads).toEqual([]);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.reload();
+  await expect(table.locator("tbody tr")).toHaveCount(50);
+  await page.getByRole("navigation", { name: "Queues" }).getByRole("link", { name: "web/empty", exact: true }).click();
+  await expect(page).toHaveURL(/web%2Fempty\?view=project-history$/);
+  await expect(page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Project history", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText(/No retained project observations/)).toBeVisible();
+});

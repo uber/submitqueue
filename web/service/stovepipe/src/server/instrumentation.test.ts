@@ -95,10 +95,10 @@ it("records a failed issue-history section as a failed page load", async () => {
   expect(JSON.stringify(result)).not.toContain("private history failure");
 });
 
-it("records a failed project-history section as a failed page load", async () => {
+it.each(["", "p"])("records a failed project-history section as a failed page load (%s)", async project => {
   const fixture = createHostFixture();
   fixture.listProjectHistory.mockRejectedValue(new Error("private history failure"));
-  const result = await fixture.host.handle({ path: "/demo", search: new URLSearchParams({ view: "project-history", project: "p" }) });
-  expect(result).toMatchObject({ kind: "render", model: { kind: "project-history", projectHistory: { ok: false } } });
+  const result = await fixture.host.handle({ path: "/demo", search: new URLSearchParams({ view: "project-history", project }) });
+  expect(result).toMatchObject({ kind: "render", model: { kind: project ? "project-history" : "queue-project-history", projectHistory: { ok: false } } });
   expect(fixture.add).toHaveBeenCalledWith(1, { outcome: "error" });
 });

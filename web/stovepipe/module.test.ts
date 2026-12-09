@@ -859,18 +859,19 @@ it("loads project observations in backend order with exact identities and opaque
   expect(() => JSON.stringify(result)).not.toThrow();
 });
 
-it("preserves project-history continuation when no observations match a batch", async () => {
+it.each(["", "p"])("preserves project-history continuation when no observations match a batch (%s)", async project => {
   const { app, service, paths } = createPageTestContext();
   vi.mocked(service.listProjectHistory).mockResolvedValue({ entries: [], nextPageToken: "more" });
-  const url = new URL(paths.projectHistory("repo/main", "p"), "https://example.test");
+  const url = new URL(paths.projectHistory("repo/main", project), "https://example.test");
   expect(await app.handle({ path: url.pathname, search: url.searchParams })).toMatchObject({ kind: "render", model: {
-    projectHistory: { ok: true, data: { entries: [], firstHref: null, nextHref: paths.projectHistory("repo/main", "p", "more") } },
+    projectHistory: { ok: true, data: { entries: [], firstHref: null, nextHref: paths.projectHistory("repo/main", project, "more") } },
   } });
 });
 
-it("requires a project and authorizes its queue before reading history", async () => {
+it("authorizes the queue before reading project history", async () => {
   const { app, service, paths } = createPageTestContext();
-  expect(await app.handle({ path: paths.queue("repo/main"), search: new URLSearchParams({ view: "project-history" }) })).toEqual({ kind: "not-found" });
+  expect(await app.handle({ path: paths.queue("repo/main"), search: new URLSearchParams({ view: "project-history" }) })).toMatchObject({ kind: "render", model: { kind: "queue-project-history" } });
+  vi.mocked(service.listProjectHistory).mockClear();
   const denied = createStovepipeWeb({ service, paths, queues: [{ name: "repo/main" }], authorize: () => false });
   expect(await denied.handle({ path: paths.queue("repo/main"), search: new URLSearchParams({ view: "project-history", project: "p" }) })).toEqual({ kind: "forbidden" });
   expect(service.listProjectHistory).not.toHaveBeenCalled();
@@ -883,4 +884,32 @@ it("sanitizes project-history failures", async () => {
   const result = await app.handle({ path: url.pathname, search: url.searchParams });
   expect(result).toMatchObject({ kind: "render", model: { kind: "project-history", projectHistory: { ok: false, error: expect.stringContaining("Unable to load project history") } } });
   expect(JSON.stringify(result)).not.toContain("private history failure");
+});
+
+it("loads queue-wide project history without a filter and preserves projects within the same request", async () => {
+  const { app, service, paths } = createPageTestContext();
+  const project = "//services/checkout:api?x=1&y=2#unit";
+  vi.mocked(service.listProjectHistory).mockResolvedValue({ entries: [
+    { project, requestId: "7", degree: 1, timestampMs: 9007199254740993n, stateSource: "project_fact" },
+    { project: "other", requestId: "7", degree: 0, timestampMs: 2000n, stateSource: "project_fact" },
+  ], nextPageToken: "next+/=" });
+  const url = new URL(paths.projectHistory("repo/main", "", "opaque+/="), "https://example.test");
+  expect(url.searchParams.has("project")).toBe(false);
+  const result = await app.handle({ path: url.pathname, search: url.searchParams });
+  expect(service.listProjectHistory).toHaveBeenCalledWith(
+    { queue: "repo/main", project: "", pageSize: 50, pageToken: "opaque+/=" }, {},
+  );
+  expect(service.list).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ kind: "render", model: {
+    kind: "queue-project-history", showLatestLink: true, latestHref: paths.projectHistory("repo/main"),
+    queues: [{ name: "repo/main", href: paths.projectHistory("repo/main") }],
+    projectHistory: { ok: true, data: {
+      project: "", firstHref: paths.projectHistory("repo/main"), nextHref: paths.projectHistory("repo/main", "", "next+/="),
+      entries: [
+        { project, historyHref: paths.projectHistory("repo/main", project), requestId: "7", timestampMs: "9007199254740993" },
+        { project: "other", historyHref: paths.projectHistory("repo/main", "other"), requestId: "7" },
+      ],
+    } },
+  } });
+  expect(() => JSON.stringify(result)).not.toThrow();
 });

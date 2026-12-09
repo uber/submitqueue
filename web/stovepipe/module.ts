@@ -96,7 +96,6 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
         const brokenProjectsView = !requestId && request.search.get("view") === "broken-projects";
         const projectHistoryView = !requestId && request.search.get("view") === "project-history";
         const historyProject = request.search.get("project") ?? "";
-        if (projectHistoryView && !historyProject) return { kind: "not-found" };
         const issueHistoryView = !requestId && request.search.get("view") === "issue-history";
         const historyTask = request.search.get("task") ?? "";
         const historyUnit = request.search.get("unit") ?? "";
@@ -106,11 +105,11 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
           queue: queue.name,
           queues: options.queues.map((queue) => ({
             name: queue.name,
-            href: issuesView ? paths.openIssues(queue.name) : brokenProjectsView ? paths.brokenProjects(queue.name) : paths.queue(queue.name),
+            href: issuesView ? paths.openIssues(queue.name) : brokenProjectsView ? paths.brokenProjects(queue.name) : projectHistoryView && !historyProject ? paths.projectHistory(queue.name) : paths.queue(queue.name),
           })),
           queueHref: paths.queue(queue.name),
-          latestHref: issuesView ? paths.openIssues(queue.name) : brokenProjectsView ? paths.brokenProjects(queue.name) : paths.queue(queue.name),
-          showLatestLink: Boolean(!requestId && !issueHistoryView && !projectHistoryView && request.search.get("page")),
+          latestHref: issuesView ? paths.openIssues(queue.name) : brokenProjectsView ? paths.brokenProjects(queue.name) : projectHistoryView && !historyProject ? paths.projectHistory(queue.name) : paths.queue(queue.name),
+          showLatestLink: Boolean(!requestId && !issueHistoryView && (!projectHistoryView || !historyProject) && request.search.get("page")),
           loadedAtMs: Date.now(),
         };
 
@@ -120,7 +119,7 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
             onLog,
             "project history",
           );
-          return { kind: "render", model: { ...common, kind: "project-history", projectHistory } };
+          return { kind: "render", model: { ...common, kind: historyProject ? "project-history" : "queue-project-history", projectHistory } };
         }
 
         if (issueHistoryView) {

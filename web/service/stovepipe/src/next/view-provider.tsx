@@ -8,7 +8,7 @@ const loadSection: ViewSectionLoader = async (section, href, signal) => {
   const target = new URL(href, window.location.origin);
   const search = target.searchParams;
   search.set("path", target.pathname);
-  const queueView = section === "queue-requests" || section === "open-issues" || section === "broken-projects";
+  const queueView = section === "queue-requests" || section === "open-issues" || section === "broken-projects" || section === "project-history";
   if (!queueView) search.set("section", section);
   const response = await fetch(`/api/${queueView ? section : "request-section"}?${search}`, { signal, cache: "no-store" });
   if (!response.ok) throw new Error("View section unavailable");
