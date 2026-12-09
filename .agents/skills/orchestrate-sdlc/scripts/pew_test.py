@@ -104,6 +104,19 @@ def user_actions(output: str) -> list[str]:
 
 
 class RenderPewTest(unittest.TestCase):
+    def test_done_state_and_archive_deadline_are_read_only_not_owner_actions(self):
+        cycle = {"id": "cycle-1", "done_at": "2026-11-17T20:00:00Z", "archive_by": "2026-11-24T20:00:00Z"}
+        state = ledger({"done": agent(state="done", completion={"cycle": cycle})})
+        original = copy.deepcopy(state)
+        output = render_pew(state, NOW, fetcher({}))
+        self.assertEqual(table_rows(output)[0][0], "✅")
+        self.assertIn("logical archival overdue by 2026-11-24 12:00 PST", output)
+        self.assertEqual(user_actions(output), [])
+        self.assertEqual(state, original)
+        for invalid in (agent(state="done"), agent(state="unknown")):
+            with self.assertRaises(ValueError):
+                render_pew(ledger({"bad": invalid}), NOW, fetcher({}))
+
     def test_status_and_brief_work_are_separate_from_identity(self):
         agents = {
             "inv-tango-02-implementer": agent(state="working", task="Fix stacked target detection", issue="INV-TANGO-02"),

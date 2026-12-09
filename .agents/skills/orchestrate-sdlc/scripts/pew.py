@@ -24,6 +24,7 @@ from worktree_control import sdlc_root
 
 WORKING_ICON = "⚙️"
 DORMANT_ICON = "🌴"
+DONE_ICON = "✅"
 AUTHOR_ICON = "🙋"
 UNKNOWN = "unknown"
 CI_MARKERS = {"pass": "🟢", "pending": "🟡", "fail": "🔴"}
@@ -256,7 +257,7 @@ def render_agent_row(name: str, agent: dict, bound_reviewer: bool, prs: dict, re
     author = f"{AUTHOR_ICON} " if needs_author(name, agent, prs, records, cap) else ""
     stats = reviewer_stats(name, records) if agent.get("role") == "reviewer" else ""
     return [
-        {"working": WORKING_ICON, "idle": DORMANT_ICON}.get(agent.get("state"), "❔"),
+        {"working": WORKING_ICON, "idle": DORMANT_ICON, "done": DONE_ICON}.get(agent.get("state"), "❔"),
         agent_label(name, agent),
         "; ".join(items) or ("" if bound_reviewer else "—"),
         f"{author}{activity_text(agent, now, zone)}{stats}",
@@ -395,6 +396,17 @@ def validate_agent(name: str, agent: dict) -> None:
     validate_optional_timestamp(agent.get("created_at"), f"agent {name}: created_at")
     require(is_optional_text(agent.get("task")), f"agent {name}: task must be a string or null")
     require(is_optional_text(agent.get("issue")), f"agent {name}: issue must be a string or null")
+    require(agent.get("state") in (None, "working", "idle", "done"), f"agent {name}: state must be working, idle, done or null")
+    completion = agent.get("completion")
+    require(completion is None or isinstance(completion, dict), f"agent {name}: completion must be an object or null")
+    cycle = (completion or {}).get("cycle")
+    if agent.get("state") == "done":
+        require(isinstance(cycle, dict) and bool(cycle.get("id")), f"agent {name}: done requires a completion cycle")
+    if cycle is not None:
+        require(isinstance(cycle, dict), f"agent {name}: completion.cycle must be an object")
+        for field in ("done_at", "archive_by"):
+            require(cycle.get(field) is not None, f"agent {name}: completion.cycle.{field} is required")
+            validate_optional_timestamp(cycle[field], f"agent {name}: completion.cycle.{field}")
 
 
 def review_round_cap(state: dict) -> int:
@@ -493,6 +505,12 @@ def render_pew(state: dict, now: datetime, fetch_pr: PRFetcher) -> str:
     archived = len(agents) - len(active)
     if archived:
         notes.append(f"{archived} archived agent{'s' if archived != 1 else ''}")
+    for name, agent in active.items():
+        cycle = (agent.get("completion") or {}).get("cycle")
+        if agent.get("state") == "done" and cycle:
+            deadline = parse_timestamp(cycle["archive_by"])
+            status = "overdue" if now > deadline else "due"
+            notes.append(f"{markdown_text(name)}: logical archival {status} by {deadline.astimezone(zone).strftime('%Y-%m-%d %H:%M %Z')}; orchestrator must verify quiescence (PEW does not schedule it)")
     if notes:
         lines += ["", "## Notes", ""] + [f"- {note}" for note in notes]
     return "\n".join(lines) + "\n"
