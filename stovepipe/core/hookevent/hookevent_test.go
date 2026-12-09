@@ -45,11 +45,6 @@ func TestConstructors(t *testing.T) {
 		wantType Type
 	}{
 		{
-			name:     "started",
-			build:    NewValidationRepositoryStarted,
-			wantType: TypeValidationRepositoryStarted,
-		},
-		{
 			name:     "recorded",
 			build:    NewValidationRepositoryRecorded,
 			wantType: TypeValidationRepositoryRecorded,
@@ -91,7 +86,7 @@ func TestNewValidationRepositoryRecorded_IDIsStable(t *testing.T) {
 }
 
 func TestConstructors_IDsDifferByType(t *testing.T) {
-	started := NewValidationRepositoryStarted(testRequest())
+	started := NewValidationRepositoryStarted(entity.RequestLog{Queue: testQueue, RequestID: testID, TimestampMs: 1234})
 	recorded := NewValidationRepositoryRecorded(testRequest())
 	cancelled := NewValidationRepositoryCancelled(testRequest())
 
@@ -198,20 +193,18 @@ func TestFixSubmittedIdentity(t *testing.T) {
 	}
 }
 
-func TestFixLifecycleEventReferencesTheRetainedOccurrence(t *testing.T) {
+func TestRequestLogEventReferencesTheRetainedOccurrence(t *testing.T) {
 	log := entity.RequestLog{ID: "dispatched", Queue: testQueue, RequestID: testID, Event: entity.RequestEventFixDispatched, TimestampMs: 1234, Metadata: map[string]string{
 		requestlog.MetadataKeyExecutorID: "repair", requestlog.MetadataKeyFixID: "fix",
 	}}
-	dispatched := FixLifecycleEvent(log)
+	dispatched := RequestLogEvent(log)
 	require.Equal(t, string(TypeFixDispatched), dispatched.GetType())
 	require.Equal(t, map[string]any{"queue": testQueue, "request_id": testID, "request_log_id": "dispatched"}, dispatched.GetPayload().AsMap())
 	log.Event, log.ID = entity.RequestEventFixAvailable, "change-1"
 	log.Metadata[requestlog.MetadataKeyChangeURL] = "https://example.org/pull/1"
-	available := FixLifecycleEvent(log)
+	available := RequestLogEvent(log)
 	require.Equal(t, string(TypeFixAvailable), available.GetType())
 	require.Equal(t, map[string]any{"queue": testQueue, "request_id": testID, "request_log_id": "change-1"}, available.GetPayload().AsMap())
 	log.ID = "change-2"
-	require.NotEqual(t, available.GetId(), FixLifecycleEvent(log).GetId())
-	log.Event = entity.RequestEventFixSubmitted
-	require.Nil(t, FixLifecycleEvent(log))
+	require.NotEqual(t, available.GetId(), RequestLogEvent(log).GetId())
 }

@@ -42,6 +42,7 @@ go_test(
         "//platform/extension/messagequeue/mysql:go_default_library",
         "//platform/publish:go_default_library",
         "//stovepipe/controller/projectanalysis:go_default_library",
+        "//stovepipe/core/hookevent:go_default_library",
         "//stovepipe/core/issuelog:go_default_library",
         "//stovepipe/core/messagequeue:go_default_library",
         "//stovepipe/core/projectissues:go_default_library",

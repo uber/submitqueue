@@ -23,14 +23,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
-	basehook "github.com/uber/submitqueue/api/base/hook"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	"github.com/uber/submitqueue/platform/errs"
 	mqmock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
-	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
@@ -97,7 +95,6 @@ func newControllerWithScope(t *testing.T, ctrl *gomock.Controller, scope tally.S
 		{Key: stovepipemq.TopicKeyProjectTrack, Name: "projecttrack", Queue: queue},
 		{Key: stovepipemq.TopicKeyProcess, Name: "process", Queue: queue},
 		{Key: stovepipemq.TopicKeyBuild, Name: "build", Queue: queue},
-		{Key: basehook.TopicKeyHook, Name: "stovepipe-hook", Queue: queue},
 	})
 	require.NoError(t, err)
 
@@ -243,11 +240,8 @@ func expectProcessingLogAndHandoff(t *testing.T, m processMocks, request entity.
 	t.Helper()
 
 	logCall := expectProcessingLog(t, m, request)
-	hookCall := expectStartValidationAnnounce(t, m, request.ID)
-	buildCall := expectBuildPublish(t, m, request.ID)
 	admissionCall := expectAdmissionLog(m, request).After(logCall)
-	hookCall.After(admissionCall)
-	buildCall.After(hookCall)
+	expectBuildPublish(t, m, request.ID).After(admissionCall)
 	return logCall
 }
 
@@ -270,25 +264,6 @@ func expectStateLog(t *testing.T, m processMocks, request entity.Request, reason
 		m.store,
 		requestlog.NewRequestStateLog(request, reason),
 	).Return(nil)
-}
-
-func expectStartValidationAnnounce(t *testing.T, m processMocks, id string) *gomock.Call {
-	t.Helper()
-
-	return m.publisher.EXPECT().
-		Publish(gomock.Any(), "stovepipe-hook", gomock.AssignableToTypeOf(entityqueue.Message{})).
-		DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
-			assert.Equal(t, id, msg.PartitionKey)
-			assert.Equal(t, testQueue, msg.Tenant)
-			event := &basehook.HookEvent{}
-			require.NoError(t, basehook.Unmarshal(msg.Payload, event))
-			assert.Equal(t, string(hookevent.TypeValidationRepositoryStarted), event.GetType())
-			assert.Equal(t, hookevent.Source, event.GetSource())
-			fields := event.GetPayload().GetFields()
-			assert.Equal(t, id, fields["request_id"].GetStringValue())
-			assert.Equal(t, testQueue, fields["queue"].GetStringValue())
-			return nil
-		})
 }
 
 func expectBuildPublish(t *testing.T, m processMocks, id string) *gomock.Call {
@@ -613,11 +588,9 @@ func TestProcess(t *testing.T) {
 				}, nil)
 				admitted, slotCall := expectAdmitWrites(t, m, testID)
 				logCall := expectProcessingLog(t, m, admitted).After(slotCall)
-				admissionCall := expectAdmissionLog(m, admitted).After(logCall)
-				m.publisher.EXPECT().
-					Publish(gomock.Any(), "stovepipe-hook", gomock.AssignableToTypeOf(entityqueue.Message{})).
-					Return(errors.New("queue unavailable")).
-					After(admissionCall)
+				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store,
+					requestlog.NewRequestEventLog(admitted, entity.RequestEventAdmitted, admitted.ID, nil),
+				).Return(requestlog.ErrHookPublish).After(logCall)
 			},
 		},
 		{
@@ -633,12 +606,10 @@ func TestProcess(t *testing.T) {
 				admitted, slotCall := expectAdmitWrites(t, m, testID)
 				logCall := expectProcessingLog(t, m, admitted).After(slotCall)
 				admissionCall := expectAdmissionLog(m, admitted).After(logCall)
-				hookCall := expectStartValidationAnnounce(t, m, testID)
 				m.publisher.EXPECT().
 					Publish(gomock.Any(), "build", gomock.AssignableToTypeOf(entityqueue.Message{})).
 					Return(errors.New("queue unavailable")).
-					After(hookCall)
-				hookCall.After(admissionCall)
+					After(admissionCall)
 			},
 		},
 		{

@@ -34,7 +34,7 @@ For a delivery carrying request id `R`:
    c. CAS the Request: accepted -> processing, persist build_strategy + base_uri.
       - lost to another writer (no longer accepted) -> ack; that writer owns the outcome and nothing is counted.
    d. CAS the Queue row: in_flight_count += 1, reloading and retrying on a version conflict without re-gating.
-   e. Announce validation start on the hook topic (see "Hooks").
+   e. Materialize the processing state and admission logs; the admission publishes validation start (see "Hooks").
    f. Publish R to build.
    g. ack.
 ```
@@ -146,14 +146,14 @@ A, D, F each get a full cycle; B, C, E end `superseded`. No intermediate is vali
 
 ## Hooks
 
-Admitting a request is when the rest of the company can learn "validation of this commit has begun". `process` publishes that as a `HookEvent` on Stovepipe's durable `hook` topic — the same seam `record` uses to announce the outcome. The mechanics (envelope, delivery promise, per-domain dispatcher stage, `hook_dlq`) are settled in [hook-framework.md](../../hook-framework.md); this section covers only what admitting has to decide.
+Admitting a request is when the rest of the company can learn "validation of this commit has begun". The request-log materializer publishes that as a `HookEvent` for the retained `admitted` occurrence on Stovepipe's durable `hook` topic — the same seam `record` uses to announce the outcome. The mechanics (envelope, delivery promise, per-domain dispatcher stage, `hook_dlq`) are settled in [hook-framework.md](../../hook-framework.md); this section covers only what admitting has to decide.
 
 The event type is `validation.repository.started`. Its payload names the Queue and the Request and nothing else, exactly as the terminal events in [record.md](record.md#hooks) do: a hook resolves the commit, the chosen strategy, and the baseline from the request store rather than reading a snapshot off the wire.
 
 Published after the admit CAS and before the publish to `build`:
 
 ```
-register tracking → validate Queue version → CAS accepted -> processing → publish HookEvent → publish to build → ack
+register tracking → validate Queue version → CAS accepted -> processing → materialize admission and enqueue its HookEvent → publish to build → ack
 ```
 
 After the CAS because the payload names the Request rather than snapshotting it, and the two facts a start event exists to carry — the scope it chose and the baseline it builds on — are written by that very CAS. A hook that reloads the Request must not find it still `accepted` with neither set. Before the build publish because the announce is the cheaper of the two to retry: a failed announce leaves nothing downstream to undo, whereas announcing after the build publish would make a failed announce force the redelivery to re-publish a build that was already accepted.
@@ -165,7 +165,7 @@ Only an admit announces. A Request that coalescing supersedes never reaches step
 Every branch is safe under redelivery:
 
 - **accepted, no strategy** → full admit path. A crash before the request CAS may leave a tracking registration, but no admitted request. Redelivery re-runs the gate and admission using the same registration identity.
-- **processing** → re-announce the start event, re-publish to `build`, ack. Tracking registration already succeeded before the processing transition, so it is not repeated. Stable message IDs make repeated hook and build publications idempotent. Re-announcing repairs an admission that persisted the state but failed before publication.
+- **processing** → re-materialize admission and its start event, re-publish to `build`, ack. Tracking registration already succeeded before the processing transition, so it is not repeated. Stable message IDs make repeated hook and build publications idempotent. Re-announcing repairs an admission that persisted the state but failed before publication.
 - **terminal** (superseded / recorded) → ack, no-op.
 - **deferred (waiting for slot)** → no state or count change; pure deferral (re-enters when the held delivery comes due).
 

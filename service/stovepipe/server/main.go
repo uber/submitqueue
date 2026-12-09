@@ -267,7 +267,7 @@ func run(configPath string) error {
 	repairExecutors := noopRepairExecutorFactory{}
 
 	storageFty := storageFactory{backend: store}
-	materializer := requestlog.NewMaterializer(scope, requestlog.WithHookPublishing(registry, hookevent.FixLifecycleEvent))
+	materializer := requestlog.NewMaterializer(scope, requestlog.WithHookPublishing(registry, hookevent.RequestLogEvent))
 	primaryCount, err := registerPrimaryControllers(
 		primaryConsumer,
 		logger.Sugar(),
@@ -581,7 +581,7 @@ func registerPrimaryControllers(
 	}
 	count++
 
-	fixController := fix.NewController(logger, scope, store, materializer, repairExecutors, registry, stovepipemq.TopicKeyFix, "stovepipe-fix")
+	fixController := fix.NewController(logger, scope, store, materializer, repairExecutors, stovepipemq.TopicKeyFix, "stovepipe-fix")
 	if err := c.Register(fixController); err != nil {
 		return count, fmt.Errorf("failed to register fix controller: %w", err)
 	}

@@ -207,9 +207,9 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue}})
 	require.NoError(t, err)
-	m.materializer = requestlog.NewMaterializer(tally.NoopScope, requestlog.WithHookPublishing(registry, hookevent.FixLifecycleEvent))
+	m.materializer = requestlog.NewMaterializer(tally.NoopScope, requestlog.WithHookPublishing(registry, hookevent.RequestLogEvent))
 	return NewController(zap.NewNop().Sugar(), tally.NoopScope, m.stores, m.materializer, m.executors,
-		registry, consumer.TopicKey("fix"), "stovepipe-fix"), m
+		consumer.TopicKey("fix"), "stovepipe-fix"), m
 }
 
 func testIssue() entity.OpenIssue {
@@ -590,6 +590,7 @@ func TestFixSubmittedRetryDoesNotResubmit(t *testing.T) {
 	*m.hookFailure = context.DeadlineExceeded
 	require.ErrorIs(t, c.processBuild(context.Background(), testQueue, testBuildID), context.DeadlineExceeded)
 	require.Len(t, *m.hookAttempts, 1)
+	require.Equal(t, 1, *m.associationAttempts)
 	// Recovery can close the issue before notification publication succeeds.
 	state.Status = entity.IssueStatusClosed
 	require.ErrorIs(t, c.processBuild(context.Background(), testQueue, testBuildID), context.DeadlineExceeded)
@@ -617,13 +618,18 @@ func TestFixSubmittedReadFailureDoesNotResubmit(t *testing.T) {
 	issue := testIssue()
 	m.expectIssue(issue)
 	m.executor.EXPECT().Submit(gomock.Any(), []entity.OpenIssue{issue}).Return(accepted([]entity.OpenIssue{issue}, "fix"), nil)
+	// The first attempt writes the receipt before failing to enqueue its hook.
+	*m.hookFailure = context.DeadlineExceeded
+	require.ErrorIs(t, c.processBuild(t.Context(), testQueue, testBuildID), context.DeadlineExceeded)
+	*m.hookFailure = nil
 	*m.readFailure = assert.AnError
 	require.ErrorIs(t, c.processBuild(context.Background(), testQueue, testBuildID), assert.AnError)
 	require.Len(t, m.history, 2)
-	require.Empty(t, *m.hookAttempts)
-	*m.readFailure = nil
-	require.NoError(t, c.processBuild(context.Background(), testQueue, testBuildID))
 	require.Len(t, *m.hookAttempts, 1)
+	*m.readFailure = nil
+	require.NoError(t, c.processBuild(t.Context(), testQueue, testBuildID))
+	require.Len(t, *m.hookAttempts, 2)
+	require.Equal(t, (*m.hookAttempts)[0].ID, (*m.hookAttempts)[1].ID)
 }
 
 func TestFixSubmittedFailureDoesNotSuppressOtherRepairs(t *testing.T) {
@@ -638,6 +644,7 @@ func TestFixSubmittedFailureDoesNotSuppressOtherRepairs(t *testing.T) {
 	*m.hookFailure = assert.AnError
 	require.ErrorIs(t, c.processBuild(context.Background(), testQueue, testBuildID), assert.AnError)
 	require.Len(t, m.history, 3)
+	require.Equal(t, 1, *m.associationAttempts)
 	require.Len(t, *m.hookAttempts, 2)
 	require.NotEqual(t, (*m.hookAttempts)[0].ID, (*m.hookAttempts)[1].ID)
 }
