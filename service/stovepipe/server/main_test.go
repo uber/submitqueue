@@ -34,6 +34,7 @@ import (
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
+	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
@@ -444,18 +445,18 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	store.EXPECT().GetRequestLogStore().Return(history).AnyTimes()
 	builds.EXPECT().Get(gomock.Any(), buildID).Return(entity.Build{ID: buildID, RequestID: "1"}, nil).AnyTimes()
 	requests.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{ID: "1", Queue: queueName}, nil).AnyTimes()
-	var retained entity.RequestLog
+	retained := make(map[string]entity.RequestLog)
 	history.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, log entity.RequestLog) error {
-		if retained.ID != "" {
+		if _, exists := retained[log.ID]; exists {
 			return storage.ErrAlreadyExists
 		}
-		retained = log
+		retained[log.ID] = log
 		return nil
-	}).Times(2)
+	}).Times(4)
 	history.EXPECT().Get(gomock.Any(), "1", gomock.Any()).DoAndReturn(func(_ context.Context, _, id string) (entity.RequestLog, error) {
-		require.Equal(t, retained.ID, id)
-		return retained, nil
-	}).Times(3)
+		require.Contains(t, retained, id)
+		return retained[id], nil
+	}).Times(4)
 
 	observation := entity.BuildIssue{TaskID: "test", UnitID: "unit", Version: 1}
 	observations.EXPECT().List(gomock.Any(), buildID, gomock.Any()).DoAndReturn(
@@ -495,11 +496,11 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	var hookAttempts []entityqueue.Message
 	publisher.EXPECT().Publish(gomock.Any(), "stovepipe-hook", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, message entityqueue.Message) error {
 		require.NotEmpty(t, repair.FixID)
-		require.Equal(t, entity.RequestEventFixSubmitted, retained.Event)
+		require.NotEmpty(t, retained)
 		require.Equal(t, queueName, message.Tenant)
 		hookAttempts = append(hookAttempts, message)
 		return nil
-	}).Times(2)
+	}).Times(4)
 	queue := queuemock.NewMockQueue(ctrl)
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := newTopicRegistry(queue, "subscriber")
@@ -513,7 +514,7 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	primary.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
 	primary.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
 	_, err = registerPrimaryControllers(primary, zaptest.NewLogger(t).Sugar(), tally.NoopScope, stores,
-		requestlog.NewMaterializer(tally.NoopScope), testQueueConfigs(t), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
+		requestlog.NewMaterializer(tally.NoopScope, requestlog.WithHookPublishing(registry, hookevent.FixLifecycleEvent)), testQueueConfigs(t), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
 		hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{}, consumergatenoop.New())
 	require.NoError(t, err)
 	var fixController consumer.Controller
@@ -534,11 +535,16 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 		delivery.EXPECT().Message().Return(message)
 		require.NoError(t, fixController.Process(context.Background(), delivery))
 	}
-	require.Equal(t, entity.RequestEventFixSubmitted, retained.Event)
-	require.Equal(t, "noop/"+buildID, retained.Metadata[requestlog.MetadataKeyFixID])
-	require.Len(t, hookAttempts, 2)
-	require.Equal(t, hookAttempts[0].ID, hookAttempts[1].ID)
-	require.Equal(t, hookAttempts[0].Payload, hookAttempts[1].Payload)
+	require.Len(t, retained, 2)
+	for _, log := range retained {
+		require.Equal(t, "noop/"+buildID, log.Metadata[requestlog.MetadataKeyFixID])
+	}
+	require.Len(t, hookAttempts, 4)
+	require.NotEqual(t, hookAttempts[0].ID, hookAttempts[1].ID)
+	for i := range 2 {
+		require.Equal(t, hookAttempts[i].ID, hookAttempts[i+2].ID)
+		require.Equal(t, hookAttempts[i].Payload, hookAttempts[i+2].Payload)
+	}
 }
 
 func TestHookStage(t *testing.T) {

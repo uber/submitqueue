@@ -52,6 +52,8 @@ const (
 	RequestEventIssueTrackingAbandoned RequestEvent = "issue_tracking_abandoned"
 	// RequestEventFixSubmitted records an identified repair attempt associated with a build issue.
 	RequestEventFixSubmitted RequestEvent = "fix_submitted"
+	// RequestEventFixDispatched records the association of a backend-acknowledged fix with one request.
+	RequestEventFixDispatched RequestEvent = "fix_dispatched"
 	// RequestEventFixAvailable records a verified change associated with an accepted fix.
 	RequestEventFixAvailable RequestEvent = "fix_available"
 	// RequestEventFixSubmissionSkipped records a repair decision with no eligible open issue.
@@ -167,7 +169,7 @@ func (e RequestLog) validateEvent() error {
 		RequestEventProjectFactsRecorded, RequestEventProjectIssuesRecorded, RequestEventProjectAnalysisCompleted, RequestEventProjectAnalysisAbandoned,
 		RequestEventRecordAbandoned, RequestEventBuildAnalysisAbandoned, RequestEventBuildAnalysisCompleted,
 		RequestEventIssueTrackingStarted, RequestEventIssuesReconciled, RequestEventIssueTrackingAbandoned,
-		RequestEventFixSubmitted, RequestEventFixAvailable, RequestEventFixSubmissionSkipped, RequestEventFixSubmissionAbandoned:
+		RequestEventFixSubmitted, RequestEventFixDispatched, RequestEventFixAvailable, RequestEventFixSubmissionSkipped, RequestEventFixSubmissionAbandoned:
 	default:
 		return fmt.Errorf("unknown request event %q", e.Event)
 	}

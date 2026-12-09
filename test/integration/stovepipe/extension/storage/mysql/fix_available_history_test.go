@@ -123,11 +123,17 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			for _, id := range []string{"1", "2"} {
 				history, err := scoped.GetRequestLogStore().List(ctx, id)
 				require.NoError(t, err)
-				var accepted int
+				var accepted, fixDispatched int
 				found := map[string]bool{}
 				for _, event := range history {
-					if event.Event == entity.RequestEventFixSubmitted {
+					switch event.Event {
+					case entity.RequestEventFixSubmitted:
 						accepted++
+						continue
+					case entity.RequestEventFixDispatched:
+						fixDispatched++
+						require.Equal(t, backendID, event.Metadata[requestlog.MetadataKeyExecutorID])
+						require.Equal(t, fixID, event.Metadata[requestlog.MetadataKeyFixID])
 						continue
 					}
 					require.Equal(t, entity.RequestEventFixAvailable, event.Event)
@@ -139,6 +145,7 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 					found[link] = event.Metadata[requestlog.MetadataKeyChangeReused] == "true"
 					require.Positive(t, event.TimestampMs)
 				}
+				require.Equal(t, 1, fixDispatched)
 				if id == "1" {
 					require.Equal(t, 2, accepted)
 				} else {
@@ -206,13 +213,19 @@ func testMultiPhaseFixReports(t *testing.T, factory storage.Factory) {
 	require.NoError(t, fixhistory.AssociateAcceptedFix(ctx, scoped, logs, request, executorID, fixID))
 	events, err := scoped.GetRequestLogStore().List(ctx, "1")
 	require.NoError(t, err)
-	require.Len(t, events, 1)
-	first := events[0]
+	require.Len(t, events, 2)
+	var first entity.RequestLog
+	for _, event := range events {
+		if event.Event == entity.RequestEventFixAvailable {
+			first = event
+		}
+	}
+	require.NotEmpty(t, first.ID)
 	submit("", `{"generator":true}`, entity.FixObservation{State: entity.FixStateSkipped})
 	submit("refresh/1002/completed", `{"refresh":1002}`, entity.FixObservation{State: entity.FixStateSucceeded, ChangeURLs: []string{shared, second}, ExistingChangeURLs: []string{shared}})
 	events, err = scoped.GetRequestLogStore().List(ctx, "1")
 	require.NoError(t, err)
-	require.Len(t, events, 2)
+	require.Len(t, events, 3)
 	require.Contains(t, events, first)
 	current, err := store.GetTrackingState(ctx, executorID, fixID)
 	require.NoError(t, err)

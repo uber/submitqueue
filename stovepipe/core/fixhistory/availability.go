@@ -29,10 +29,21 @@ import (
 
 const requestPageSize = 100
 
-// AssociateAcceptedFix publishes changes already observed for a newly associated request, including on replay.
+// AssociateAcceptedFix retains fix-level acceptance and any changes already observed for the request.
 func AssociateAcceptedFix(ctx context.Context, store storage.Storage, logs requestlog.Materializer, request entity.Request, executorID, fixID string) error {
 	results := store.GetFixReportStore()
 	if err := results.AssociateRequest(ctx, executorID, fixID, request.ID); err != nil {
+		return err
+	}
+	identity, err := json.Marshal([]string{executorID, fixID})
+	if err != nil {
+		return err
+	}
+	dispatched := requestlog.NewRequestEventLog(request, entity.RequestEventFixDispatched, fmt.Sprintf("%x", sha256.Sum256(identity)), map[string]string{
+		requestlog.MetadataKeyExecutorID: executorID,
+		requestlog.MetadataKeyFixID:      fixID,
+	})
+	if err := logs.PersistLog(ctx, store, dispatched); err != nil {
 		return err
 	}
 	current, err := results.GetTrackingState(ctx, executorID, fixID)

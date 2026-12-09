@@ -66,6 +66,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/queuehealthmetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/record"
 	"github.com/uber/submitqueue/stovepipe/controller/schedulingmetrics"
+	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
@@ -266,7 +267,7 @@ func run(configPath string) error {
 	repairExecutors := noopRepairExecutorFactory{}
 
 	storageFty := storageFactory{backend: store}
-	materializer := requestlog.NewMaterializer(scope)
+	materializer := requestlog.NewMaterializer(scope, requestlog.WithHookPublishing(registry, hookevent.FixLifecycleEvent))
 	primaryCount, err := registerPrimaryControllers(
 		primaryConsumer,
 		logger.Sugar(),

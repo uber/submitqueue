@@ -161,5 +161,12 @@ func readRequestHistory(ctx context.Context, stores storage.Storage, queue, requ
 	if summary.RequestID != requestID || summary.Queue != queue {
 		return entity.RequestHistory{}, &RequestHistoryConsistencyError{Queue: queue, RequestID: requestID, Reason: "request summary disagrees with history selector"}
 	}
-	return entity.RequestHistory{RequestID: requestID, Events: logs, RequestSummary: summary}, nil
+	// Existing per-issue submission entries remain the public acceptance history.
+	var events []entity.RequestLog
+	for _, log := range logs {
+		if log.Event != entity.RequestEventFixDispatched {
+			events = append(events, log)
+		}
+	}
+	return entity.RequestHistory{RequestID: requestID, Events: events, RequestSummary: summary}, nil
 }

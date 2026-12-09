@@ -36,8 +36,9 @@ func TestFixDLQRetainsAllDispositionsWithoutSubmitting(t *testing.T) {
 	m.repairs[issue] = map[string]entity.IssueRepair{"first": {Issue: issue, ExecutorID: "first", FixID: "fix"}}
 	dlq := NewDLQController(c.logger, tally.NoopScope, m.stores, m.materializer, m.executors, c.topicKey, c.consumerGroup)
 	require.NoError(t, dlq.Process(context.Background(), m.delivery(repairMessage(t))))
-	require.Len(t, m.history, 1)
+	require.Len(t, m.history, 2)
 	require.Empty(t, *m.hookAttempts)
+	require.Len(t, *m.dispatchAttempts, 1)
 }
 
 func TestFixDLQRetainsUnknownAcceptance(t *testing.T) {

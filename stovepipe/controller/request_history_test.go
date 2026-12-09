@@ -64,6 +64,15 @@ func TestGetRequestHistoryByID(t *testing.T) {
 		wantLog      bool
 	}{
 		{name: "ordered passthrough", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID}, logs: ordered, wantLogs: ordered, wantLog: true},
+		{name: "per-issue submission remains the public acceptance history", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID},
+			logs: []entity.RequestLog{
+				{ID: "submission", RequestID: requestID, Event: entity.RequestEventFixSubmitted},
+				{ID: "dispatch", RequestID: requestID, Event: entity.RequestEventFixDispatched},
+				{ID: "available", RequestID: requestID, Event: entity.RequestEventFixAvailable},
+			}, wantLogs: []entity.RequestLog{
+				{ID: "submission", RequestID: requestID, Event: entity.RequestEventFixSubmitted},
+				{ID: "available", RequestID: requestID, Event: entity.RequestEventFixAvailable},
+			}, wantLog: true},
 		{name: "equal timestamp order preserved", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID}, logs: equalTimestamp, wantLogs: equalTimestamp, wantLog: true},
 		{name: "duplicates preserved", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID}, logs: []entity.RequestLog{duplicate, duplicate}, wantLogs: []entity.RequestLog{duplicate, duplicate}, wantLog: true},
 		{name: "empty queue", req: entity.GetRequestHistoryByIDRequest{ID: requestID}, wantInvalid: true, wantUser: true},
