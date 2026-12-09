@@ -112,9 +112,9 @@ class RenderPewTest(unittest.TestCase):
         output = render_pew(ledger(agents), NOW, fetcher({}))
         rows = table_rows(output)
         self.assertEqual(rows[0][:2], ["⚙️", "**inv-tango-02-implementer** (opus-5.5) — *Fix stacked target detection*"])
-        self.assertEqual(rows[1][:2], ["🦥", "**reviewer** (opus-5.5) — *Review target detection*"])
+        self.assertEqual(rows[1][:2], ["🌴", "**reviewer** (opus-5.5) — *Review target detection*"])
         self.assertNotIn("INV-TANGO-02", output)
-        self.assertTrue(all(len(row) == 4 and row[0] in {"⚙️", "🦥"} for row in rows))
+        self.assertTrue(all(len(row) == 4 and row[0] in {"⚙️", "🌴"} for row in rows))
 
     def test_created_tasks_order_actions_not_activity_or_pr_numbers(self):
         agents = {
@@ -379,13 +379,13 @@ class RenderPewTest(unittest.TestCase):
         verdict = lambda n: {"owner": "impl", "gate": "ready", "owner_approval": APPROVAL, "review_verdict": {**SATISFIED, "ref": f"{url(n)}#pullrequestreview-{n}"}}
         impl = lambda **f: agent(**{"prs": ["7"], "last_update": t(10), "next_step": "await CI", "last_action": "pushed", **f})
         rev = lambda **f: agent(**{"role": "reviewer", "reviews": "impl", "prs": ["7"], "last_update": t(9), "next_step": "next round", "last_action": "satisfied", **f})
-        impl_row = ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "await CI · pushed 02:00"]
+        impl_row = ["🌴", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "await CI · pushed 02:00"]
         cases = [
             (
                 "a bound reviewer row shows neither PR links nor PR state",
                 {"impl": impl(), "rev": rev()},
                 {"7": verdict("7")},
-                [impl_row, ["🦥", "**rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 01:00"]],
+                [impl_row, ["🌴", "**rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 01:00"]],
             ),
             (
                 "a bound reviewer row lists only its own artifacts",
@@ -397,15 +397,15 @@ class RenderPewTest(unittest.TestCase):
                 "several reviewers follow newest first",
                 {"impl": impl(), "old": rev(last_update=t(8)), "new": rev(last_update=t(9))},
                 {"7": verdict("7")},
-                [impl_row, ["🦥", "**new** (opus-5.5) — *Ship a change*", "", "next round · satisfied 01:00"], ["🦥", "**old** (opus-5.5) — *Ship a change*", "", "next round · satisfied 00:00"]],
+                [impl_row, ["🌴", "**new** (opus-5.5) — *Ship a change*", "", "next round · satisfied 01:00"], ["🌴", "**old** (opus-5.5) — *Ship a change*", "", "next round · satisfied 00:00"]],
             ),
             (
                 "author actions mark their own rows and an owner-gate wait marks the implementer",
                 {"impl": impl(), "rev": rev(author_action="pick a model", author_action_at=t(9))},
                 {"7": {"owner": "impl", "gate": "owner_review", "review_verdict": SATISFIED}},
                 [
-                    ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass · 🙋 owner review", "🙋 await CI · pushed 02:00"],
-                    ["🦥", "**rev** (opus-5.5) — *Ship a change*", "", "🙋 next round · satisfied 01:00"],
+                    ["🌴", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass · 🙋 owner review", "🙋 await CI · pushed 02:00"],
+                    ["🌴", "**rev** (opus-5.5) — *Ship a change*", "", "🙋 next round · satisfied 01:00"],
                 ],
             ),
             (
@@ -420,11 +420,11 @@ class RenderPewTest(unittest.TestCase):
                 },
                 {"7": verdict("7")},
                 [
-                    ["🦥", "**inv** (opus-5.5) — *Ship a change*", "—", "await review · pushed 06:00"],
-                    ["🦥", "**loose** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "next round · satisfied 05:00"],
-                    ["🦥", "**orphan** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 04:00"],
-                    ["🦥", "**of-inv** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 03:00"],
-                    ["🦥", "**of-ghost** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 02:00"],
+                    ["🌴", "**inv** (opus-5.5) — *Ship a change*", "—", "await review · pushed 06:00"],
+                    ["🌴", "**loose** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "next round · satisfied 05:00"],
+                    ["🌴", "**orphan** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 04:00"],
+                    ["🌴", "**of-inv** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 03:00"],
+                    ["🌴", "**of-ghost** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 02:00"],
                 ],
             ),
             (
@@ -432,9 +432,9 @@ class RenderPewTest(unittest.TestCase):
                 {"impl": impl(last_update=t(8)), "rev": rev(last_update=t(12)), "other": agent(last_update=t(11))},
                 {"7": verdict("7")},
                 [
-                    ["🦥", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "await CI · pushed 00:00"],
-                    ["🦥", "**rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 04:00"],
-                    ["🦥", "**other** (opus-5.5) — *Ship a change*", "—", "await review · pushed 03:00"],
+                    ["🌴", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "await CI · pushed 00:00"],
+                    ["🌴", "**rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 04:00"],
+                    ["🌴", "**other** (opus-5.5) — *Ship a change*", "—", "await review · pushed 03:00"],
                 ],
             ),
         ]

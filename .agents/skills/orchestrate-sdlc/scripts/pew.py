@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from worktree_control import sdlc_root
 
 WORKING_ICON = "⚙️"
-DORMANT_ICON = "🦥"
+DORMANT_ICON = "🌴"
 AUTHOR_ICON = "🙋"
 UNKNOWN = "unknown"
 CI_MARKERS = {"pass": "🟢", "pending": "🟡", "fail": "🔴"}

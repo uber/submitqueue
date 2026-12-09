@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read a bound Codex agent's actual turn model while decoding only metadata records."""
+"""Read an individually bound agent model from Codex or Claude Code runtime metadata."""
 
 from __future__ import annotations
 
@@ -108,15 +108,90 @@ def read_agent_model(path: Path, thread_id: str, agent_path: str, parent_thread_
     }
 
 
+def concrete_claude_model(value) -> str:
+    aliases = {"auto", "default", "inherit", "unknown", "none", "null", "opusplan", "unavailable", "model?"}
+    if (
+        not isinstance(value, str)
+        or not value
+        or re.search(r"\s|[<>]", value)
+        or value.lower() in aliases
+        or re.fullmatch(r"(?:sonnet|opus|haiku)(?:\[[^\]]*\])?", value, re.IGNORECASE)
+    ):
+        raise ValueError("Claude Code execution metadata needs a concrete model ID, not an alias or placeholder")
+    return value
+
+
+def read_claude_agent_model(path: Path, agent_id: str, agent_path: str, parent_session_id: str, tool_use_id: str) -> dict:
+    """Bind a registered agent to its exact parent session, tool call and returned agent ID."""
+    event = json.loads(path.read_text())
+    if not isinstance(event, dict) or event.get("hook_event_name") not in (None, "PostToolUse"):
+        raise ValueError("Claude Code metadata must be an Agent result or PostToolUse receipt")
+    response = event.get("tool_response")
+    if not (
+        agent_path and agent_id and parent_session_id and tool_use_id
+        and event.get("session_id") == parent_session_id
+        and event.get("tool_use_id") == tool_use_id
+        and event.get("tool_name") in ("Agent", "Task")
+        and isinstance(response, dict)
+        and response.get("agentId") == agent_id
+    ):
+        raise ValueError("Claude Code metadata does not bind the requested parent session, tool call and child agent")
+    tool_input = event.get("tool_input")
+    named_agent = tool_input.get("name") if isinstance(tool_input, dict) else None
+    if named_agent is not None and named_agent != agent_path:
+        raise ValueError("Claude Code named agent conflicts with the registered agent")
+    status = response.get("status")
+    if status not in ("completed", "async_launched"):
+        raise ValueError("Claude Code result has no successful model observation")
+    resolved = concrete_claude_model(response.get("resolvedModel"))
+    has_history = "modelsUsed" in response
+    used = response["modelsUsed"] if has_history else []
+    if not isinstance(used, list) or (has_history and status == "completed" and not used):
+        raise ValueError("Claude Code modelsUsed must be actual execution-order model IDs")
+    history = []
+    for index, value in enumerate(used):
+        model = concrete_claude_model(value)
+        if not history or history[-1]["model"] != model:
+            history.append({"model": model, "position": index})
+    complete_history = status == "completed" and has_history
+    observation = "completed_execution" if complete_history else "completed_start_model" if status == "completed" else "background_transition"
+    return {
+        "model": history[-1]["model"] if complete_history else resolved,
+        "runtime": "claude-code",
+        "agent_id": agent_id,
+        "agent_path": agent_path,
+        "parent_session_id": parent_session_id,
+        "tool_use_id": tool_use_id,
+        "result_path": str(path.resolve()),
+        "resolved_model": resolved,
+        "observation": observation,
+        "models_used_complete": complete_history,
+        "model_history": history,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime", choices=("codex", "claude-code"), default="codex")
     parser.add_argument("--agent-path", required=True)
-    parser.add_argument("--parent-thread-id", required=True)
+    parser.add_argument("--parent-thread-id", help="Codex parent thread ID")
     parser.add_argument("--thread-id", default=os.environ.get("CODEX_THREAD_ID"))
     parser.add_argument("--rollout", type=Path, help="explicit registered agent's rollout; otherwise locate only this thread ID")
     parser.add_argument("--codex-home", type=Path, default=Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")))
+    parser.add_argument("--claude-result", type=Path, help="scoped Agent/Task result metadata or PostToolUse receipt")
+    parser.add_argument("--agent-id", help="Claude Code child agent ID returned by this tool call")
+    parser.add_argument("--parent-session-id", help="Claude Code parent session ID")
+    parser.add_argument("--tool-use-id", help="Claude Code Agent/Task invocation ID")
     args = parser.parse_args(argv)
     try:
+        if args.runtime == "claude-code":
+            if not args.claude_result:
+                raise ValueError("Claude Code recognition requires an explicitly captured result")
+            result = read_claude_agent_model(args.claude_result, args.agent_id, args.agent_path, args.parent_session_id, args.tool_use_id)
+            print(json.dumps(result, indent=2))
+            return 0
+        if not args.parent_thread_id:
+            raise ValueError("a concrete Codex parent thread ID is required")
         if not args.thread_id or str(UUID(args.thread_id)) != args.thread_id.lower():
             raise ValueError("a concrete Codex thread UUID is required")
         path = args.rollout

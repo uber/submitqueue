@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from agent_model import main, read_agent_model
+from agent_model import main, read_agent_model, read_claude_agent_model
 
 
 THREAD = "11111111-2222-4333-8444-555555555555"
@@ -120,6 +120,117 @@ class AgentModelTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(main(args), 1)
             self.assertIsNone(json.loads(output.getvalue())["model"])
+
+
+class ClaudeAgentModelTest(unittest.TestCase):
+    child = "child-agent"
+    call = "toolu-probe"
+    first_model = "claude-opus-4-7"
+    last_model = "claude-sonnet-4-6"
+
+    def result(self):
+        return {
+            "hook_event_name": "PostToolUse", "session_id": PARENT,
+            "tool_name": "Agent", "tool_use_id": self.call,
+            "tool_input": {"model": "haiku", "name": AGENT},
+            "tool_response": {
+                "status": "completed", "agentId": self.child,
+                "resolvedModel": self.first_model,
+                "modelsUsed": [self.first_model, self.last_model],
+            },
+        }
+
+    def capture(self, root, event):
+        path = Path(root) / "agent-result.json"
+        path.write_text(json.dumps(event))
+        return path
+
+    def read(self, path):
+        return read_claude_agent_model(path, self.child, AGENT, PARENT, self.call)
+
+    def test_completed_result_uses_actual_execution_order_not_requested_or_parent_models(self):
+        event = self.result()
+        event["model"] = "parent-model"
+        event["agent_id"] = "parent-agent"
+        event["tool_response"]["modelsUsed"] = [self.first_model, self.first_model, self.last_model, self.first_model]
+        with tempfile.TemporaryDirectory() as root:
+            result = self.read(self.capture(root, event))
+        self.assertEqual(result["model"], self.first_model)
+        self.assertEqual([entry["model"] for entry in result["model_history"]], [self.first_model, self.last_model, self.first_model])
+        self.assertTrue(result["models_used_complete"])
+        self.assertEqual(result["observation"], "completed_execution")
+        self.assertNotIn("haiku", json.dumps(result))
+        self.assertNotIn("parent-model", json.dumps(result))
+
+    def test_legacy_completed_result_retains_actual_start_model_without_inventing_history(self):
+        event = self.result()
+        del event["tool_response"]["modelsUsed"]
+        with tempfile.TemporaryDirectory() as root:
+            path = self.capture(root, event)
+            original = path.read_bytes()
+            result = self.read(path)
+            self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(result["model"], self.first_model)
+        self.assertEqual(result["observation"], "completed_start_model")
+        self.assertFalse(result["models_used_complete"])
+        self.assertEqual(result["model_history"], [])
+
+    def test_background_result_is_a_transition_observation_not_complete_execution(self):
+        for used in [None, [self.first_model]]:
+            with self.subTest(used=used), tempfile.TemporaryDirectory() as root:
+                event = self.result()
+                event["tool_response"].update(status="async_launched", resolvedModel=self.last_model)
+                if used is None:
+                    del event["tool_response"]["modelsUsed"]
+                else:
+                    event["tool_response"]["modelsUsed"] = used
+                result = self.read(self.capture(root, event))
+                self.assertEqual(result["model"], self.last_model)
+                self.assertEqual(result["observation"], "background_transition")
+                self.assertFalse(result["models_used_complete"])
+
+    def test_result_binding_is_exact_for_session_call_and_returned_child(self):
+        for field, value in [
+            ("session_id", "another-session"), ("tool_use_id", "another-call"),
+            ("tool_name", "Read"), ("hook_event_name", "PreToolUse"),
+            ("agentId", "another-child"), ("name", "another-agent"),
+        ]:
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as root:
+                event = self.result()
+                container = event["tool_response"] if field == "agentId" else event["tool_input"] if field == "name" else event
+                container[field] = value
+                with self.assertRaises(ValueError):
+                    self.read(self.capture(root, event))
+
+    def test_failed_or_malformed_model_metadata_never_falls_back_to_parent_or_input(self):
+        for changes in [
+            {"status": "error_max_budget_usd"}, {"resolvedModel": None},
+            {"resolvedModel": "sonnet"}, {"resolvedModel": "inherit"},
+            {"resolvedModel": "<synthetic>"}, {"modelsUsed": None},
+            {"modelsUsed": []}, {"modelsUsed": [self.first_model, "unknown"]},
+        ]:
+            with self.subTest(changes=changes), tempfile.TemporaryDirectory() as root:
+                event = self.result()
+                event.update(model=self.first_model, resolvedModel=self.first_model)
+                event["tool_response"].update(changes)
+                with self.assertRaises(ValueError):
+                    self.read(self.capture(root, event))
+
+    def test_explicit_claude_cli_path_is_read_only_and_does_not_require_codex_arguments(self):
+        with tempfile.TemporaryDirectory() as root:
+            event = self.result()
+            del event["tool_input"]
+            path = self.capture(root, event)
+            original = path.read_bytes()
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                result = main([
+                    "--runtime", "claude-code", "--agent-path", AGENT,
+                    "--claude-result", str(path), "--agent-id", self.child,
+                    "--parent-session-id", PARENT, "--tool-use-id", self.call,
+                ])
+            self.assertEqual(result, 0)
+            self.assertEqual(json.loads(output.getvalue())["model"], self.last_model)
+            self.assertEqual(path.read_bytes(), original)
 
 
 if __name__ == "__main__":
