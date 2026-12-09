@@ -19,6 +19,7 @@ go_library(
         "list_broken_projects.go",
         "list_open_issues.go",
         "list_project_history.go",
+        "list_projects.go",
         "open_issue.go",
         "project_fact_by_degree.go",
         "project_issue_attribution.go",

@@ -127,4 +127,35 @@ func testProjectSummaryStore(t *testing.T, ctx context.Context, backend *mysqlst
 		require.NoError(t, err)
 		require.EqualValues(t, 2, got.Version)
 	})
+	t.Run("list includes green and broken projects in bytewise order", func(t *testing.T) {
+		scoped, err := backend.For("project-list/main")
+		require.NoError(t, err)
+		summaries := scoped.GetProjectSummaryStore()
+		projects := []string{"A", "a", "a ", "𐐷"}
+		for i, project := range projects {
+			value := entity.ProjectSummary{Project: project, RequestID: "2", ChangedAtMs: 1000, Version: 1}
+			if i == 1 {
+				value.Degree = 1
+				value.FirstBrokenRequestID = "1"
+				value.BrokenSinceMs = 500
+			}
+			require.NoError(t, summaries.Create(ctx, value))
+		}
+		first, err := summaries.List(ctx, storage.ProjectSummaryRange{Limit: 2})
+		require.NoError(t, err)
+		require.Len(t, first, 2)
+		require.Equal(t, "A", first[0].Project)
+		require.Equal(t, "a", first[1].Project)
+		next, err := summaries.List(ctx, storage.ProjectSummaryRange{AfterProject: first[1].Project, Limit: 3})
+		require.NoError(t, err)
+		require.Len(t, next, 2)
+		require.Equal(t, "a ", next[0].Project)
+		require.Equal(t, "𐐷", next[1].Project)
+		isolated, err := other.GetProjectSummaryStore().List(ctx, storage.ProjectSummaryRange{Limit: 20})
+		require.NoError(t, err)
+		for _, row := range isolated {
+			require.NotEqual(t, "A", row.Project)
+		}
+	})
+
 }

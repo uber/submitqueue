@@ -41,6 +41,7 @@ type StovepipeServer struct {
 	projectStatusController  controller.ProjectStatusController
 	listController           controller.ListController
 	openIssuesController     controller.ListOpenIssuesController
+	projectsController       controller.ListProjectsController
 	brokenProjectsController controller.ListBrokenProjectsController
 	projectHistoryController controller.ListProjectHistoryController
 	requestIssuesController  controller.GetIssuesByRequestIDController
@@ -63,6 +64,7 @@ func NewStovepipeServer(
 	projectIssuesController controller.ProjectIssuesController,
 	issueHistoryController controller.ListIssueHistoryController,
 	fixReportController controller.RecordFixReportController,
+	projectsController controller.ListProjectsController,
 	brokenProjectsController controller.ListBrokenProjectsController,
 	projectHistoryController controller.ListProjectHistoryController,
 ) *StovepipeServer {
@@ -73,6 +75,7 @@ func NewStovepipeServer(
 		projectStatusController:  projectStatusController,
 		listController:           listController,
 		openIssuesController:     openIssuesController,
+		projectsController:       projectsController,
 		brokenProjectsController: brokenProjectsController,
 		projectHistoryController: projectHistoryController,
 		requestIssuesController:  requestIssuesController,
@@ -204,6 +207,21 @@ func (s *StovepipeServer) ListOpenIssues(ctx context.Context, req *pb.ListOpenIs
 		}
 	}
 	return mapper.ListOpenIssuesResultToProto(result), nil
+}
+
+func (s *StovepipeServer) ListProjects(ctx context.Context, req *pb.ListProjectsRequest) (*pb.ListProjectsResponse, error) {
+	result, err := s.projectsController.ListProjects(ctx, mapper.ProtoToListProjectsRequest(req))
+	if err != nil {
+		switch {
+		case controller.IsInvalidRequest(err):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			return nil, status.FromContextError(err).Err()
+		default:
+			return nil, err
+		}
+	}
+	return mapper.ListProjectsResultToProto(result), nil
 }
 
 func (s *StovepipeServer) ListBrokenProjects(ctx context.Context, req *pb.ListBrokenProjectsRequest) (*pb.ListBrokenProjectsResponse, error) {

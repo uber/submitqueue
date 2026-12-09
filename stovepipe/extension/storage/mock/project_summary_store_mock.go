@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	entity "github.com/uber/submitqueue/stovepipe/entity"
+	storage "github.com/uber/submitqueue/stovepipe/extension/storage"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -68,6 +69,21 @@ func (m *MockProjectSummaryStore) Get(ctx context.Context, project string) (enti
 func (mr *MockProjectSummaryStoreMockRecorder) Get(ctx, project any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockProjectSummaryStore)(nil).Get), ctx, project)
+}
+
+// List mocks base method.
+func (m *MockProjectSummaryStore) List(ctx context.Context, bounds storage.ProjectSummaryRange) ([]entity.ProjectSummary, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "List", ctx, bounds)
+	ret0, _ := ret[0].([]entity.ProjectSummary)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// List indicates an expected call of List.
+func (mr *MockProjectSummaryStoreMockRecorder) List(ctx, bounds any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockProjectSummaryStore)(nil).List), ctx, bounds)
 }
 
 // Update mocks base method.

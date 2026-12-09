@@ -25,6 +25,7 @@ go_test(
         "issue_history_test.go",
         "list_broken_projects_test.go",
         "list_open_issues_test.go",
+        "list_projects_test.go",
         "list_test.go",
         "project_history_test.go",
         "project_issues_test.go",
