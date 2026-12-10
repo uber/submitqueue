@@ -32,6 +32,7 @@ import (
 	genericerrs "github.com/uber/submitqueue/platform/errs/generic"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 
+	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
@@ -67,6 +68,9 @@ type controllerMocks struct {
 	repairFailure       *error
 	updateFailure       *error
 	hookAttempts        *[]entityqueue.Message
+	dispatchAttempts    *[]entityqueue.Message
+	dispatchFailure     *error
+	callbackRetained    *bool
 	hookFailure         *error
 	readFailure         *error
 }
@@ -97,7 +101,13 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 		(*m.associationAttempts)++
 		return *m.associationFailure
 	}).AnyTimes()
-	availability.EXPECT().GetTrackingState(gomock.Any(), gomock.Any(), gomock.Any()).Return(entity.FixTrackingState{}, storage.ErrNotFound).AnyTimes()
+	m.callbackRetained = new(bool)
+	availability.EXPECT().GetTrackingState(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string, string) (entity.FixTrackingState, error) {
+		if *m.callbackRetained {
+			return entity.FixTrackingState{}, nil
+		}
+		return entity.FixTrackingState{}, storage.ErrNotFound
+	}).AnyTimes()
 	m.store.EXPECT().GetIssueRepairStore().Return(m.results).AnyTimes()
 	m.results.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, issue entity.OpenIssue, id string) (entity.IssueRepair, error) {
 		if result, ok := m.repairs[issue][id]; ok {
@@ -137,7 +147,6 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 	m.history = map[string]entity.RequestLog{}
 	m.historyFailure = new(error)
 	m.readFailure = new(error)
-	m.materializer = requestlog.NewMaterializer(tally.NoopScope)
 	history := storagemock.NewMockRequestLogStore(ctrl)
 	m.store.EXPECT().GetRequestLogStore().Return(history).AnyTimes()
 	history.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, log entity.RequestLog) error {
@@ -168,12 +177,27 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 	m.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(entity.Build{ID: testBuildID, RequestID: "1"}, nil).AnyTimes()
 	m.requests.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{ID: "1", Queue: testQueue, State: entity.RequestStateFailed}, nil).AnyTimes()
 	m.hookAttempts = new([]entityqueue.Message)
+	m.dispatchAttempts = new([]entityqueue.Message)
+	m.dispatchFailure = new(error)
 	m.hookFailure = new(error)
 	publisher := queuemock.NewMockPublisher(ctrl)
 	publisher.EXPECT().Publish(gomock.Any(), "hook", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
 		event := new(basehook.HookEvent)
 		require.NoError(t, basehook.Unmarshal(msg.Payload, event))
 		payload := event.GetPayload().AsMap()
+		if event.GetType() == string(hookevent.TypeFixDispatched) {
+			require.Equal(t, testQueue, msg.Tenant)
+			require.Equal(t, "1", msg.PartitionKey)
+			require.Equal(t, "1", payload["request_id"])
+			retained, found := m.history[payload["request_log_id"].(string)]
+			require.True(t, found)
+			require.Equal(t, entity.RequestEventFixDispatched, retained.Event)
+			require.Equal(t, retained.TimestampMs, event.GetTimestampMs())
+			require.NotEmpty(t, retained.Metadata[requestlog.MetadataKeyFixID])
+			require.Positive(t, *m.associationAttempts)
+			*m.dispatchAttempts = append(*m.dispatchAttempts, msg)
+			return *m.dispatchFailure
+		}
 		issue := entity.OpenIssue{FirstSeenBuildID: payload["opening_build_id"].(string), TaskID: payload["task_id"].(string), UnitID: payload["unit_id"].(string)}
 		repair := m.repairs[issue][payload["executor_id"].(string)]
 		require.NotEmpty(t, repair.FixID)
@@ -190,6 +214,7 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue}})
 	require.NoError(t, err)
+	m.materializer = requestlog.NewMaterializer(tally.NoopScope, requestlog.WithHookPublishing(registry, hookevent.FixLifecycleEvent))
 	return NewController(zap.NewNop().Sugar(), tally.NoopScope, m.stores, m.materializer, m.executors,
 		registry, consumer.TopicKey("fix"), "stovepipe-fix"), m
 }
@@ -268,6 +293,7 @@ func TestProcessBuildBatchesAcrossPagesAndReplays(t *testing.T) {
 	require.NoError(t, c.processBuild(context.Background(), testQueue, testBuildID))
 	require.Len(t, m.history, 205)
 	require.Len(t, *m.hookAttempts, 410)
+	require.Empty(t, *m.dispatchAttempts)
 	require.Equal(t, 2, *m.associationAttempts)
 	ids := map[string]bool{}
 	for _, msg := range (*m.hookAttempts)[:205] {
@@ -360,10 +386,11 @@ func TestRepairHistoryRetryDoesNotResubmit(t *testing.T) {
 			require.Empty(t, *m.hookAttempts)
 			*m.historyFailure = nil
 			require.NoError(t, c.processBuild(context.Background(), testQueue, testBuildID))
-			require.Len(t, m.history, 1)
 			if skipped {
+				require.Len(t, m.history, 1)
 				require.Empty(t, *m.hookAttempts)
 			} else {
+				require.Len(t, m.history, 1)
 				require.Len(t, *m.hookAttempts, 1)
 			}
 		})
@@ -402,10 +429,11 @@ func TestConcurrentDispositionIsNeverOverwritten(t *testing.T) {
 			require.Equal(t, metadata, m.repairs[issue]["first"].Metadata)
 			require.Equal(t, tt.fixID, m.repairs[issue]["first"].FixID)
 			require.Equal(t, tt.skipReason, m.repairs[issue]["first"].SkipReason)
-			require.Len(t, m.history, 1)
 			if tt.fixID == "" {
+				require.Len(t, m.history, 1)
 				require.Empty(t, *m.hookAttempts)
 			} else {
+				require.Len(t, m.history, 1)
 				require.Len(t, *m.hookAttempts, 1)
 			}
 		})
@@ -620,7 +648,7 @@ func TestFixSubmittedFailureDoesNotSuppressOtherRepairs(t *testing.T) {
 	require.NotEqual(t, (*m.hookAttempts)[0].ID, (*m.hookAttempts)[1].ID)
 }
 
-func TestAssociationFailureDoesNotSuppressAcceptedHook(t *testing.T) {
+func TestAssociationFailureDoesNotSuppressIssueSubmissionHook(t *testing.T) {
 	c, m := newTestController(t)
 	issue := testIssue()
 	m.expectIssue(issue)
@@ -633,4 +661,19 @@ func TestAssociationFailureDoesNotSuppressAcceptedHook(t *testing.T) {
 	require.Equal(t, 2, *m.associationAttempts)
 	require.Len(t, *m.hookAttempts, 2)
 	require.Equal(t, (*m.hookAttempts)[0].ID, (*m.hookAttempts)[1].ID)
+}
+
+func TestFixDispatchPublishFailureReplaysWithoutResubmission(t *testing.T) {
+	c, m := newTestController(t)
+	issue := testIssue()
+	m.expectIssue(issue)
+	m.executor.EXPECT().Submit(gomock.Any(), []entity.OpenIssue{issue}).Return(accepted([]entity.OpenIssue{issue}, "run"), nil)
+	*m.callbackRetained = true
+	*m.dispatchFailure = assert.AnError
+	require.ErrorIs(t, c.processBuild(t.Context(), testQueue, testBuildID), assert.AnError)
+	*m.dispatchFailure = nil
+	require.NoError(t, c.processBuild(t.Context(), testQueue, testBuildID))
+	require.Len(t, *m.dispatchAttempts, 2)
+	require.Equal(t, (*m.dispatchAttempts)[0].ID, (*m.dispatchAttempts)[1].ID)
+	require.Equal(t, (*m.dispatchAttempts)[0].Payload, (*m.dispatchAttempts)[1].Payload)
 }

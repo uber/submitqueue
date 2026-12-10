@@ -102,7 +102,6 @@ func registeredControllersWithConfig(t *testing.T, configs queueconfigprovider.S
 		logger,
 		tally.NoopScope,
 		store,
-		requestlog.NewMaterializer(tally.NoopScope),
 		configs,
 		registry,
 		&fakeSourceControlFactory{},
@@ -114,7 +113,7 @@ func registeredControllersWithConfig(t *testing.T, configs queueconfigprovider.S
 	)
 	require.NoError(t, err)
 
-	_, err = registerDLQControllers(deadLetter, logger, tally.NoopScope, store, requestlog.NewMaterializer(tally.NoopScope), registry, noopRepairExecutorFactory{})
+	_, err = registerDLQControllers(deadLetter, logger, tally.NoopScope, store, registry, noopRepairExecutorFactory{})
 	require.NoError(t, err)
 
 	return registry, primaryControllers, deadLetterControllers
@@ -324,7 +323,7 @@ func TestRegisteredSchedulingMetricsCollectsSnapshot(t *testing.T) {
 			scope := tally.NewTestScope("stovepipe", nil)
 			_, err = registerPrimaryControllers(
 				primary, zaptest.NewLogger(t).Sugar(), scope, stores,
-				requestlog.NewMaterializer(scope), configs, registry, sourceControls, buildRunners,
+				configs, registry, sourceControls, buildRunners,
 				hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{}, executionGate,
 			)
 			require.NoError(t, err)
@@ -444,17 +443,17 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	store.EXPECT().GetRequestLogStore().Return(history).AnyTimes()
 	builds.EXPECT().Get(gomock.Any(), buildID).Return(entity.Build{ID: buildID, RequestID: "1"}, nil).AnyTimes()
 	requests.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{ID: "1", Queue: queueName}, nil).AnyTimes()
-	var retained entity.RequestLog
+	retained := make(map[string]entity.RequestLog)
 	history.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, log entity.RequestLog) error {
-		if retained.ID != "" {
+		if _, exists := retained[log.ID]; exists {
 			return storage.ErrAlreadyExists
 		}
-		retained = log
+		retained[log.ID] = log
 		return nil
 	}).Times(2)
 	history.EXPECT().Get(gomock.Any(), "1", gomock.Any()).DoAndReturn(func(_ context.Context, _, id string) (entity.RequestLog, error) {
-		require.Equal(t, retained.ID, id)
-		return retained, nil
+		require.Contains(t, retained, id)
+		return retained[id], nil
 	}).Times(3)
 
 	observation := entity.BuildIssue{TaskID: "test", UnitID: "unit", Version: 1}
@@ -495,7 +494,7 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	var hookAttempts []entityqueue.Message
 	publisher.EXPECT().Publish(gomock.Any(), "stovepipe-hook", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, message entityqueue.Message) error {
 		require.NotEmpty(t, repair.FixID)
-		require.Equal(t, entity.RequestEventFixSubmitted, retained.Event)
+		require.NotEmpty(t, retained)
 		require.Equal(t, queueName, message.Tenant)
 		hookAttempts = append(hookAttempts, message)
 		return nil
@@ -513,7 +512,7 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	primary.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
 	primary.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
 	_, err = registerPrimaryControllers(primary, zaptest.NewLogger(t).Sugar(), tally.NoopScope, stores,
-		requestlog.NewMaterializer(tally.NoopScope), testQueueConfigs(t), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
+		testQueueConfigs(t), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
 		hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{}, consumergatenoop.New())
 	require.NoError(t, err)
 	var fixController consumer.Controller
@@ -534,11 +533,61 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 		delivery.EXPECT().Message().Return(message)
 		require.NoError(t, fixController.Process(context.Background(), delivery))
 	}
-	require.Equal(t, entity.RequestEventFixSubmitted, retained.Event)
-	require.Equal(t, "noop/"+buildID, retained.Metadata[requestlog.MetadataKeyFixID])
+	require.Len(t, retained, 1)
+	for _, log := range retained {
+		require.Equal(t, "noop/"+buildID, log.Metadata[requestlog.MetadataKeyFixID])
+	}
 	require.Len(t, hookAttempts, 2)
 	require.Equal(t, hookAttempts[0].ID, hookAttempts[1].ID)
 	require.Equal(t, hookAttempts[0].Payload, hookAttempts[1].Payload)
+}
+
+func TestRegisteredFixTrackingDLQRepairsHistoryWithoutHooks(t *testing.T) {
+	const queueName, executorID, fixID, requestID = "validation/main", "repair", "1", "2"
+	const link = "https://example.org/pull/3"
+	ctrl := gomock.NewController(t)
+	stores := storagemock.NewMockFactory(ctrl)
+	store := storagemock.NewMockStorage(ctrl)
+	reports := storagemock.NewMockFixReportStore(ctrl)
+	history := storagemock.NewMockRequestLogStore(ctrl)
+	stores.EXPECT().For(storage.Config{QueueName: queueName}).Return(store, nil)
+	store.EXPECT().GetFixReportStore().Return(reports).AnyTimes()
+	store.EXPECT().GetRequestLogStore().Return(history).Times(2)
+	reports.EXPECT().GetTrackingState(gomock.Any(), executorID, fixID).Return(entity.FixTrackingState{
+		Reports:      map[string]entity.FixReportProgress{"": {FixObservation: entity.FixObservation{State: entity.FixStateSucceeded}}},
+		Availability: map[string]entity.FixAvailability{link: {}},
+	}, nil)
+	reports.EXPECT().ListRequests(gomock.Any(), executorID, fixID, "", gomock.Any()).Return([]string{requestID}, nil)
+	var retained []entity.RequestLog
+	history.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, log entity.RequestLog) error {
+		retained = append(retained, log)
+		return nil
+	}).Times(2)
+
+	// Register a hook topic but do not permit any publisher calls during recovery.
+	registry, err := newTopicRegistry(queuemock.NewMockQueue(ctrl), "subscriber")
+	require.NoError(t, err)
+	deadLetter := consumermock.NewMockConsumer(ctrl)
+	var worker consumer.Controller
+	deadLetter.EXPECT().Register(gomock.Any()).DoAndReturn(func(c consumer.Controller) error {
+		if c.TopicKey() == dlq.TopicKey(stovepipemq.TopicKeyFixTrack) {
+			worker = c
+		}
+		return nil
+	}).AnyTimes()
+	_, err = registerDLQControllers(deadLetter, zaptest.NewLogger(t).Sugar(), tally.NoopScope, stores, registry, noopRepairExecutorFactory{})
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	payload, err := stovepipemq.Marshal(&stovepipemq.FixTrack{QueueName: queueName, ExecutorId: executorID, FixId: fixID})
+	require.NoError(t, err)
+	delivery := consumermock.NewMockDelivery(ctrl)
+	delivery.EXPECT().Message().Return(entityqueue.Message{Tenant: queueName, Payload: payload})
+	require.NoError(t, worker.Process(t.Context(), delivery))
+	require.Len(t, retained, 2)
+	require.Equal(t, requestID, retained[0].RequestID)
+	require.Equal(t, entity.RequestEventFixDispatched, retained[0].Event)
+	require.Equal(t, entity.RequestEventFixAvailable, retained[1].Event)
+	require.Equal(t, link, retained[1].Metadata[requestlog.MetadataKeyChangeURL])
 }
 
 func TestHookStage(t *testing.T) {

@@ -15,6 +15,7 @@
 package mysql
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"github.com/uber-go/tally"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
+	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/stovepipe/controller/fixtrack"
 	"github.com/uber/submitqueue/stovepipe/core/fixhistory"
 	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
@@ -41,9 +43,18 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 	const url = "https://example.org/pull/13"
 	const secondURL = "https://example.org/pull/14"
 	for _, tt := range []struct {
-		name                  string
-		callbackFirst, dryRun bool
-	}{{"acceptance first with interrupted history write", false, false}, {"callback first", true, false}, {"dry run", false, true}} {
+		name           string
+		callbackFirst  bool
+		dryRun         bool
+		enqueueFailure bool
+		pending        bool
+	}{
+		{name: "acceptance first with interrupted history write"},
+		{name: "callback first", callbackFirst: true, pending: true},
+		{name: "dry run", dryRun: true},
+		{name: "dispatch enqueue fails after receipt is durable", enqueueFailure: true},
+		{name: "dispatch enqueue failure does not stop polling", enqueueFailure: true, pending: true},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
 			queue := tt.name
@@ -62,6 +73,10 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 				register("1", "task-A")
 				_, err = store.Get(ctx, backendID, fixID, "")
 				require.ErrorIs(t, err, storage.ErrNotFound)
+				events, err := scoped.GetRequestLogStore().List(ctx, "1")
+				require.NoError(t, err)
+				require.Len(t, events, 1)
+				require.Equal(t, entity.RequestEventFixSubmitted, events[0].Event)
 			}
 			result := entity.FixReport{Queue: queue, ExecutorID: backendID, FixID: fixID, Payload: []byte(`{}`)}
 			require.NoError(t, store.Create(ctx, result))
@@ -74,7 +89,7 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			}{fixermock.NewMockRepairExecutor(m), obs}
 			executors.EXPECT().For(fixer.Config{QueueName: queue}).Return([]fixer.Registration{{ID: backendID, Executor: executor}}, nil)
 			observation := entity.FixObservation{State: entity.FixStatePending, ChangeURLs: []string{url, secondURL, url}, ExistingChangeURLs: []string{secondURL}}
-			if !tt.callbackFirst {
+			if !tt.pending {
 				observation.State = entity.FixStateSucceeded
 			}
 			if tt.dryRun {
@@ -83,9 +98,30 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			obs.EXPECT().ObserveFix(gomock.Any(), result).Return(observation, nil)
 			var projector requestlog.Materializer = logs
 			interrupted := errors.New("history write interrupted after CAS")
-			if !tt.callbackFirst && !tt.dryRun {
+			enqueueErr := errs.NewRetryableError(fmt.Errorf("notification unavailable: %w", requestlog.ErrHookPublish))
+			var failEnqueue bool
+			var dispatchAttempts int
+			if tt.enqueueFailure {
+				failEnqueue = true
 				mock := logmock.NewMockMaterializer(m)
-				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Any()).Return(interrupted)
+				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, stores storage.Storage, log entity.RequestLog) error {
+					if err := logs.PersistLog(ctx, stores, log); err != nil {
+						return err
+					}
+					if log.Event == entity.RequestEventFixDispatched {
+						dispatchAttempts++
+						if failEnqueue {
+							return enqueueErr
+						}
+					}
+					return nil
+				}).AnyTimes()
+				projector = mock
+			} else if !tt.callbackFirst && !tt.dryRun {
+				mock := logmock.NewMockMaterializer(m)
+				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Cond(func(log entity.RequestLog) bool {
+					return log.Event == entity.RequestEventFixAvailable
+				})).Return(interrupted)
 				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(logs.PersistLog).AnyTimes()
 				projector = mock
 			}
@@ -94,13 +130,43 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			payload, err := mq.Marshal(&mq.FixTrack{QueueName: queue, ExecutorId: backendID, FixId: fixID})
 			require.NoError(t, err)
 			delivery.EXPECT().Message().Return(entityqueue.Message{Tenant: queue, Payload: payload}).AnyTimes()
+			if tt.enqueueFailure && tt.pending {
+				delivery.EXPECT().Hold(gomock.Any()).Times(1)
+			}
 			if !tt.dryRun {
 				delivery.EXPECT().Hold(gomock.Any()).AnyTimes()
 			}
-			if !tt.callbackFirst && !tt.dryRun {
+			if tt.enqueueFailure {
+				if tt.pending {
+					require.NoError(t, worker.Process(ctx, delivery))
+				} else {
+					err := worker.Process(ctx, delivery)
+					require.ErrorIs(t, err, enqueueErr)
+					require.True(t, errs.IsRetryable(errs.NewClassifierProcessor().Process(err)))
+				}
+				current, err := store.GetTrackingState(ctx, backendID, fixID)
+				require.NoError(t, err)
+				require.Equal(t, observation.State, current.Reports[""].State)
+				require.Contains(t, current.Availability, url)
+				history, err := scoped.GetRequestLogStore().List(ctx, "1")
+				require.NoError(t, err)
+				var verified []string
+				for _, log := range history {
+					if log.Event == entity.RequestEventFixAvailable {
+						verified = append(verified, log.Metadata[requestlog.MetadataKeyChangeURL])
+					}
+				}
+				require.ElementsMatch(t, []string{url, secondURL}, verified)
+				failEnqueue = false
+			} else if !tt.callbackFirst && !tt.dryRun {
 				require.ErrorIs(t, worker.Process(ctx, delivery), interrupted)
 			}
+			beforeReplay := dispatchAttempts
 			require.NoError(t, worker.Process(ctx, delivery))
+			if tt.enqueueFailure {
+				require.Positive(t, beforeReplay)
+				require.Greater(t, dispatchAttempts, beforeReplay)
+			}
 			if !tt.callbackFirst && !tt.dryRun { // Assert recovery before a new association gets a chance to backfill.
 				events, err := scoped.GetRequestLogStore().List(ctx, "1")
 				require.NoError(t, err)
@@ -123,11 +189,17 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			for _, id := range []string{"1", "2"} {
 				history, err := scoped.GetRequestLogStore().List(ctx, id)
 				require.NoError(t, err)
-				var accepted int
+				var accepted, fixDispatched int
 				found := map[string]bool{}
 				for _, event := range history {
-					if event.Event == entity.RequestEventFixSubmitted {
+					switch event.Event {
+					case entity.RequestEventFixSubmitted:
 						accepted++
+						continue
+					case entity.RequestEventFixDispatched:
+						fixDispatched++
+						require.Equal(t, backendID, event.Metadata[requestlog.MetadataKeyExecutorID])
+						require.Equal(t, fixID, event.Metadata[requestlog.MetadataKeyFixID])
 						continue
 					}
 					require.Equal(t, entity.RequestEventFixAvailable, event.Event)
@@ -139,6 +211,7 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 					found[link] = event.Metadata[requestlog.MetadataKeyChangeReused] == "true"
 					require.Positive(t, event.TimestampMs)
 				}
+				require.Equal(t, 1, fixDispatched)
 				if id == "1" {
 					require.Equal(t, 2, accepted)
 				} else {
@@ -156,13 +229,14 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 		scoped, err := factory.For(storage.Config{QueueName: "paged"})
 		require.NoError(t, err)
 		store := scoped.GetFixReportStore()
+		require.NoError(t, store.Create(t.Context(), entity.FixReport{Queue: "paged", ExecutorID: backendID, FixID: fixID, Payload: []byte(`{}`)}))
 		for i := 0; i < 101; i++ {
 			require.NoError(t, store.AssociateRequest(t.Context(), backendID, fixID, fmt.Sprintf("%03d", i)))
 		}
-		require.NoError(t, fixhistory.ProjectAvailability(t.Context(), scoped, requestlog.NewMaterializer(tally.NoopScope), "paged", backendID, fixID, map[string]entity.FixAvailability{url: {}}))
+		require.NoError(t, fixhistory.ProjectReportedFix(t.Context(), scoped, requestlog.NewMaterializer(tally.NoopScope), "paged", backendID, fixID, map[string]entity.FixAvailability{url: {}}))
 		events, err := scoped.GetRequestLogStore().List(t.Context(), "100")
 		require.NoError(t, err)
-		require.Len(t, events, 1)
+		require.Len(t, events, 2)
 	})
 }
 
@@ -206,13 +280,19 @@ func testMultiPhaseFixReports(t *testing.T, factory storage.Factory) {
 	require.NoError(t, fixhistory.AssociateAcceptedFix(ctx, scoped, logs, request, executorID, fixID))
 	events, err := scoped.GetRequestLogStore().List(ctx, "1")
 	require.NoError(t, err)
-	require.Len(t, events, 1)
-	first := events[0]
+	require.Len(t, events, 2)
+	var first entity.RequestLog
+	for _, event := range events {
+		if event.Event == entity.RequestEventFixAvailable {
+			first = event
+		}
+	}
+	require.NotEmpty(t, first.ID)
 	submit("", `{"generator":true}`, entity.FixObservation{State: entity.FixStateSkipped})
 	submit("refresh/1002/completed", `{"refresh":1002}`, entity.FixObservation{State: entity.FixStateSucceeded, ChangeURLs: []string{shared, second}, ExistingChangeURLs: []string{shared}})
 	events, err = scoped.GetRequestLogStore().List(ctx, "1")
 	require.NoError(t, err)
-	require.Len(t, events, 2)
+	require.Len(t, events, 3)
 	require.Contains(t, events, first)
 	current, err := store.GetTrackingState(ctx, executorID, fixID)
 	require.NoError(t, err)

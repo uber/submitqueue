@@ -2,7 +2,7 @@
 
 ## Summary
 
-Stovepipe retains an append-only request log for each validation request. Its internal `RequestLog` is the counterpart of SubmitQueue's `RequestLog`: both retain request status changes and explanatory lifecycle events, while Stovepipe calls its materializer directly instead of sending records through a cross-service log topic. The public API presents these records as request history. The log records every durable `Request.State` transition plus asynchronous milestones needed to explain those transitions, the public verdict, and abandoned stage work:
+Stovepipe retains an append-only request log for each validation request. Its internal `RequestLog` is the counterpart of SubmitQueue's `RequestLog`: both retain request status changes and explanatory lifecycle events, while Stovepipe calls its materializer directly instead of sending records through a cross-service log topic. The public API presents these records as request history except where marked internal-only. The log records every durable `Request.State` transition plus asynchronous milestones needed to explain those transitions, the public verdict, and abandoned stage work:
 
 - `build_triggered`;
 - `build_finished`;
@@ -139,6 +139,7 @@ State entries retain the selected baseline URI when known, including an empty UR
 | `build_analysis_completed` | Issue analysis for the winning terminal build completed and its detected issues were persisted. | Build ID, first retained completion's issue count, and event retention time |
 | `issues_reconciled` | A final issue-tracking pass completed, including any deliberate suppression of absent-issue closure. | Build ID, closure mode, and event retention time |
 | `fix_submitted` | An identified repair attempt was durably associated with a build issue. It does not imply a patch exists or the issue recovered. | Build, task, unit, executor, and fix IDs and event retention time |
+| `fix_dispatched` (internal only) | A tracking report was retained for a fix associated with this request. Hook extensions resolve it through the queue-scoped request-log store, not the public history API. | Executor ID, fix ID and event retention time |
 | `fix_available` | A published or reused change has been verified for a fix associated with this request. It does not indicate recovery. | Executor ID, fix ID, canonical change URL, reused flag and event retention time |
 | `fix_submission_skipped` | The executor deliberately skipped an issue opening. | Opening build, task, unit, executor ID, skip reason, and event retention time |
 | `fix_submission_abandoned` | Repair processing stopped without a durable fix ID; external acceptance remains unknown. | Build ID, bounded reason, and event retention time |
@@ -248,6 +249,8 @@ The `project_facts_recorded` and `record_abandoned` events project completion of
 Build running and unchanged polls create no entry. A failed runner trigger that creates no Build creates no event. Cancelled and superseded requests create no validation fact.
 
 A terminal `Request` persists its outcome reason in the same compare-and-swap as its state, and every terminal state entry copies that reason. Only a Request made terminal before reasons were persisted falls back to the reason derived by the stage repairing its entry. No controller otherwise infers an outcome reason from `RequestStateFailed` alone or records DLQ as the domain reason. Record DLQ uses that persisted state to recover a missing broken repository fact; it does not infer project verdicts.
+
+Older request-history readers do not filter the internal `fix_dispatched` occurrence. Upgrade readers before enabling writers when deployments are separate, and retain the reader filter if hook publication is rolled back.
 
 ### Repair trigger requirement
 

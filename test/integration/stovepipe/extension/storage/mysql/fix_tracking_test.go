@@ -15,6 +15,7 @@
 package mysql
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -159,9 +160,13 @@ func testReadySiblingWhileReportHeld(t *testing.T, db *sql.DB, stores storage.Fa
 	}
 	events, err := scoped.GetRequestLogStore().List(ctx, requestID)
 	require.NoError(t, err)
-	require.Len(t, events, 1)
-	require.Equal(t, entity.RequestEventFixAvailable, events[0].Event)
-	require.Equal(t, link, events[0].Metadata[requestlog.MetadataKeyChangeURL])
+	require.Len(t, events, 2)
+	require.ElementsMatch(t, []entity.RequestEvent{entity.RequestEventFixDispatched, entity.RequestEventFixAvailable}, []entity.RequestEvent{events[0].Event, events[1].Event})
+	for _, log := range events {
+		if log.Event == entity.RequestEventFixAvailable {
+			require.Equal(t, link, log.Metadata[requestlog.MetadataKeyChangeURL])
+		}
+	}
 }
 
 func pollingFixConfig(t *testing.T, queue string) cfgprovider.Store {
@@ -273,7 +278,13 @@ func testManualFixReportPhases(t *testing.T, db *sql.DB, stores storage.Factory)
 		require.NotNil(t, raw)
 		d := consumermock.NewMockDelivery(m)
 		d.EXPECT().Message().Return(raw.Message()).Times(2)
-		observer.EXPECT().ObserveFix(gomock.Any(), report).Return(observation, nil)
+		observer.EXPECT().ObserveFix(gomock.Any(), report).DoAndReturn(func(context.Context, entity.FixReport) (entity.FixObservation, error) {
+			events, err := scoped.GetRequestLogStore().List(ctx, requestID)
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+			require.Equal(t, entity.RequestEventFixDispatched, events[0].Event)
+			return observation, nil
+		})
 		require.NoError(t, worker.Process(ctx, d))
 		require.NoError(t, worker.Process(ctx, d)) // Redelivery after persistence but before acknowledgment.
 		require.NoError(t, raw.Ack(ctx))
@@ -286,8 +297,10 @@ func testManualFixReportPhases(t *testing.T, db *sql.DB, stores storage.Factory)
 	pending := entity.FixObservation{State: entity.FixStatePending}
 	first := processPhase(started, pending)
 	require.Equal(t, entity.FixReportProgress{FixObservation: pending}, first.Reports[started.ReportID])
-	_, err = scoped.GetRequestLogStore().List(ctx, requestID)
-	require.ErrorIs(t, err, storage.ErrNotFound)
+	dispatched, err := scoped.GetRequestLogStore().List(ctx, requestID)
+	require.NoError(t, err)
+	require.Len(t, dispatched, 1)
+	require.Equal(t, entity.RequestEventFixDispatched, dispatched[0].Event)
 
 	published := started
 	published.Payload = []byte(`{"job_id":17,"change_id":18}`)
@@ -302,7 +315,12 @@ func testManualFixReportPhases(t *testing.T, db *sql.DB, stores storage.Factory)
 	require.Equal(t, started, original)
 	events, err := scoped.GetRequestLogStore().List(ctx, requestID)
 	require.NoError(t, err)
-	require.Len(t, events, 1)
-	require.Equal(t, entity.RequestEventFixAvailable, events[0].Event)
-	require.Equal(t, url, events[0].Metadata[requestlog.MetadataKeyChangeURL])
+	require.Len(t, events, 2)
+	require.Contains(t, events, dispatched[0])
+	for _, log := range events {
+		if log.ID != dispatched[0].ID {
+			require.Equal(t, entity.RequestEventFixAvailable, log.Event)
+			require.Equal(t, url, log.Metadata[requestlog.MetadataKeyChangeURL])
+		}
+	}
 }

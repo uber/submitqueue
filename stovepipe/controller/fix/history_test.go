@@ -23,6 +23,7 @@ import (
 	"github.com/uber-go/tally"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/messagequeue"
+	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	"go.uber.org/mock/gomock"
@@ -34,10 +35,12 @@ func TestFixDLQRetainsAllDispositionsWithoutSubmitting(t *testing.T) {
 	issue := testIssue()
 	m.expectIssue(issue)
 	m.repairs[issue] = map[string]entity.IssueRepair{"first": {Issue: issue, ExecutorID: "first", FixID: "fix"}}
-	dlq := NewDLQController(c.logger, tally.NoopScope, m.stores, m.materializer, m.executors, c.topicKey, c.consumerGroup)
+	dlq := NewDLQController(c.logger, tally.NoopScope, m.stores, requestlog.NewMaterializer(tally.NoopScope), m.executors, c.topicKey, c.consumerGroup)
+	*m.callbackRetained = true
 	require.NoError(t, dlq.Process(context.Background(), m.delivery(repairMessage(t))))
-	require.Len(t, m.history, 1)
+	require.Len(t, m.history, 2)
 	require.Empty(t, *m.hookAttempts)
+	require.Empty(t, *m.dispatchAttempts)
 }
 
 func TestFixDLQRetainsUnknownAcceptance(t *testing.T) {

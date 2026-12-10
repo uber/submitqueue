@@ -162,7 +162,8 @@ func TestDeadLetterRetainsOutcome(t *testing.T) {
 			require.NoError(t, err)
 			d.EXPECT().Message().Return(entityqueue.Message{Tenant: "q", Payload: payload})
 			stores.EXPECT().For(storage.Config{QueueName: "q"}).Return(scoped, nil)
-			scoped.EXPECT().GetFixReportStore().Return(store)
+			scoped.EXPECT().GetFixReportStore().Return(store).AnyTimes()
+			store.EXPECT().ListRequests(gomock.Any(), "e", "f", "", gomock.Any()).Return(nil, nil)
 			current := entity.FixTrackingState{Version: version}
 			if tt.current.State != "" {
 				current.Reports = map[string]entity.FixReportProgress{"": tt.current}

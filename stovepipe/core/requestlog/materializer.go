@@ -26,6 +26,9 @@ import (
 
 	"github.com/uber-go/tally"
 
+	basehook "github.com/uber/submitqueue/api/base/hook"
+	"github.com/uber/submitqueue/platform/consumer"
+	"github.com/uber/submitqueue/platform/hook"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/platform/publish"
 	"github.com/uber/submitqueue/stovepipe/entity"
@@ -79,6 +82,15 @@ var (
 	}
 )
 
+// ErrHookPublish means the log and its projections are durable, but the hook was not confirmed enqueued.
+var ErrHookPublish = errors.New("request log hook publication failed")
+
+type hookPublishError struct{ cause error }
+
+func (e hookPublishError) Error() string        { return ErrHookPublish.Error() + ": " + e.cause.Error() }
+func (e hookPublishError) Is(target error) bool { return target == ErrHookPublish }
+func (e hookPublishError) Unwrap() error        { return e.cause }
+
 // Materializer retains request-log occurrences and advances their derived read models.
 type Materializer interface {
 	// PersistLog retains one occurrence idempotently and updates projections derived from it.
@@ -86,18 +98,38 @@ type Materializer interface {
 }
 
 type materializer struct {
-	scope tally.Scope
-	now   func() time.Time
+	scope           tally.Scope
+	now             func() time.Time
+	hookRegistry    consumer.TopicRegistry
+	hookEventForLog func(entity.RequestLog) *basehook.HookEvent
 }
 
 var _ Materializer = (*materializer)(nil)
 
+// MaterializerOption configures request-log materialization.
+type MaterializerOption func(*materializer)
+
+// WithHookPublishing announces the retained occurrences selected by eventForLog.
+// A registry without a hook topic, or a nil event from the selector, publishes nothing.
+func WithHookPublishing(registry consumer.TopicRegistry, eventForLog func(entity.RequestLog) *basehook.HookEvent) MaterializerOption {
+	return func(m *materializer) {
+		if _, registered := registry.Queue(basehook.TopicKeyHook); registered {
+			m.hookRegistry = registry
+			m.hookEventForLog = eventForLog
+		}
+	}
+}
+
 // NewMaterializer creates a request-log materializer.
-func NewMaterializer(scope tally.Scope) Materializer {
-	return &materializer{
+func NewMaterializer(scope tally.Scope, opts ...MaterializerOption) Materializer {
+	m := &materializer{
 		scope: scope.SubScope("request_log_materializer"),
 		now:   time.Now,
 	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
 }
 
 // NewRequestStateLog constructs the occurrence representing the request's current durable state.
@@ -156,18 +188,31 @@ func (m *materializer) PersistLog(ctx context.Context, stores storage.Storage, l
 		return err
 	}
 
-	if retained.State == entity.RequestStateUnknown {
-		switch retained.Event {
-		case entity.RequestEventProjectFactsRecorded,
-			entity.RequestEventProjectAnalysisCompleted, entity.RequestEventProjectAnalysisAbandoned:
-		default:
-			return nil
+	if retained.State != entity.RequestStateUnknown || retained.Event == entity.RequestEventProjectFactsRecorded ||
+		retained.Event == entity.RequestEventProjectAnalysisCompleted || retained.Event == entity.RequestEventProjectAnalysisAbandoned {
+		if err := materializeRequestProjections(ctx, stores, retained); err != nil {
+			m.count(ctx, "projection_failure")
+			return err
 		}
 	}
-	if err := materializeRequestProjections(ctx, stores, retained); err != nil {
-		m.count(ctx, "projection_failure")
-		return err
+	return m.publishRetainedHook(ctx, retained)
+}
+
+func (m *materializer) publishRetainedHook(ctx context.Context, retained entity.RequestLog) error {
+	if m.hookEventForLog == nil {
+		return nil
 	}
+	event := m.hookEventForLog(retained)
+	if event == nil {
+		return nil
+	}
+	// A replay can find the log after its first publication failed.
+	tags := metrics.TagsFromContext(ctx, metrics.NewTag("event_type", event.GetType()))
+	if err := hook.Publish(ctx, m.hookRegistry, retained.Queue, event, retained.RequestID); err != nil {
+		metrics.NamedCounter(m.scope, "persist", "hook_errors", 1, tags...)
+		return hookPublishError{cause: err}
+	}
+	metrics.NamedCounter(m.scope, "persist", "hook_events_published", 1, tags...)
 	return nil
 }
 

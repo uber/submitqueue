@@ -47,6 +47,10 @@ const (
 	TypeIssueClosed Type = "issue.closed"
 	// TypeFixSubmitted announces backend acceptance of repair work for one opening and executor.
 	TypeFixSubmitted Type = "fix.submitted"
+	// TypeFixDispatched announces that tracking information was received for a fix associated with a request.
+	TypeFixDispatched Type = "fix.dispatched"
+	// TypeFixAvailable announces a verified change associated with a request's fix.
+	TypeFixAvailable Type = "fix.available"
 	// TypeProjectAnalysisCompleted announces durable project facts and issue attribution.
 	TypeProjectAnalysisCompleted Type = "project.analysis.completed"
 	// TypeValidationRepositoryStarted announces that whole-repository validation
@@ -95,6 +99,34 @@ func NewFixSubmitted(log entity.RequestLog) *basehook.HookEvent {
 			"task_id":          structpb.NewStringValue(taskID),
 			"unit_id":          structpb.NewStringValue(unitID),
 			"executor_id":      structpb.NewStringValue(executorID),
+		}},
+	}
+}
+
+// FixLifecycleEvent references a retained fix milestone, or returns nil for other request logs.
+func FixLifecycleEvent(log entity.RequestLog) *basehook.HookEvent {
+	switch log.Event {
+	case entity.RequestEventFixDispatched:
+		return newFixLifecycleEvent(TypeFixDispatched, log, "")
+	case entity.RequestEventFixAvailable:
+		return newFixLifecycleEvent(TypeFixAvailable, log, log.ID)
+	default:
+		return nil
+	}
+}
+
+func newFixLifecycleEvent(kind Type, log entity.RequestLog, occurrence string) *basehook.HookEvent {
+	executorID := log.Metadata[requestlog.MetadataKeyExecutorID]
+	fixID := log.Metadata[requestlog.MetadataKeyFixID]
+	identity := fmt.Sprintf("%q/%q/%q/%q/%q", log.Queue, log.RequestID, executorID, fixID, occurrence)
+	subject := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+	return &basehook.HookEvent{
+		Id:     basehook.NewEventID(Source, string(kind), subject, unversioned),
+		Source: Source, Type: string(kind), TimestampMs: log.TimestampMs,
+		Payload: &structpb.Struct{Fields: map[string]*structpb.Value{
+			"queue":          structpb.NewStringValue(log.Queue),
+			"request_id":     structpb.NewStringValue(log.RequestID),
+			"request_log_id": structpb.NewStringValue(log.ID),
 		}},
 	}
 }
