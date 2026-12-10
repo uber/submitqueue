@@ -25,16 +25,23 @@ The OCI image is built by Bazel without a Dockerfile (`:image`, loaded as `submi
 
 ## Development against a running gateway
 
-Set the URL to the gateway's published API port. The frontend contacts that gateway on the server and listens on a free loopback port. Open the URL Next.js prints and sign in as `test` with the password you set below.
+From the repository root, install the pinned workspace dependencies and build the packages used by the Next.js host.
 
 ```bash
-export SUBMITQUEUE_GATEWAY_URL=http://127.0.0.1:8080
-export SUBMITQUEUE_GATEWAY_ALLOW_PLAINTEXT=true
-export SUBMITQUEUE_WEB_TOKEN=test
-./tool/bazel run //web/service/submitqueue:dev
+pnpm --dir web --filter '@submitqueue/service-submitqueue-web...' install --frozen-lockfile
+pnpm --dir web --filter '@submitqueue/service-submitqueue-web^...' --recursive run build
 ```
 
-For Fast Refresh from checkout edits, run the same target under [iBazel](https://github.com/bazelbuild/bazel-watcher) with `ibazel --bazel_path="$PWD/tool/bazel" run //web/service/submitqueue:dev`. iBazel rebuilds and synchronizes changed sources and CSS into Next.js's development directory without restarting the server.
+Set the URL to the gateway's published API port, then start the Next.js development server.
+
+```bash
+SUBMITQUEUE_GATEWAY_URL=http://127.0.0.1:8080 \
+SUBMITQUEUE_GATEWAY_ALLOW_PLAINTEXT=true \
+SUBMITQUEUE_WEB_TOKEN=test \
+pnpm --dir web/service/submitqueue dev
+```
+
+Open the loopback URL Next.js prints and sign in as `test` with the password you set. Next.js watches the host sources. To edit the UI library at the same time, run `pnpm --dir web/submitqueue exec tsc -p tsconfig.build.json --watch` in another terminal.
 
 For the full local Compose stack, run `make local-submitqueue-start`.
 

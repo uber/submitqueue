@@ -1,5 +1,5 @@
 load("@aspect_rules_js//contrib/nextjs:defs.bzl", "nextjs_standalone_build", "nextjs_standalone_server")
-load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_image_layer", "js_run_devserver")
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_image_layer")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config", "ts_project")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//web/service/submitqueue:eslint/package_json.bzl", eslint = "bin")
@@ -208,35 +208,4 @@ oci_load(
     name = "image_load",
     image = ":image",
     repo_tags = ["submitqueue-web-service:latest"],
-)
-
-js_binary(
-    name = "next_dev",
-    data = [":node_modules/next"],
-    entry_point = "turbopack-dev.mjs",
-    patch_node_fs = False,
-)
-
-js_run_devserver(
-    name = "dev",
-    args = ["dev", "--turbopack", "--hostname", "127.0.0.1", "--port", "0"],
-    chdir = package_name(),
-    data = [
-        "next-env.d.ts",
-        "next.config.ts",
-        "package.json",
-        "tsconfig.json",
-        ":node_modules",
-        "//web:node_modules/baseui",
-        "//web:node_modules/react",
-        "//web:node_modules/react-dom",
-        "//web:node_modules/styletron-react",
-        "//web/platform:pkg",
-        "//web/service/shared:lib",
-        "//web/submitqueue:pkg",
-    ] + glob(["src/**", "public/**"]),
-    env = {"NEXT_TELEMETRY_DISABLED": "1"},
-    grant_sandbox_write_permissions = True,
-    tags = ["ibazel_notify_changes"],
-    tool = ":next_dev",
 )
