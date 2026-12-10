@@ -21,7 +21,7 @@ Two Next.js specifics: `next.config.ts` sets `htmlLimitedBots: /.*/` so page tit
 | `SUBMITQUEUE_WEB_METRICS_PORT` | Optional Prometheus port |
 | `LOG_LEVEL` | pino level, default `info` |
 
-The OCI image is built by Bazel without a Dockerfile (`:image`, loaded as `submitqueue-web-service:latest` by `make web-image-load`), so local Compose, CI, and E2E run the same artifact.
+The OCI image is built by Bazel without a Dockerfile (`:image`, loaded as `submitqueue-web-service:latest` by `make web-image-load`), so local Compose, CI, and E2E run the same artifact. The Bazel production build uses Rspack through the experimental Next.js adapter. The local dev command uses Turbopack.
 
 ## Development against a running gateway
 

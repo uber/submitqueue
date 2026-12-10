@@ -49,6 +49,7 @@ ts_project(
         ":node_modules/react-dom",
         ":node_modules/server-only",
         ":node_modules/vitest",
+        "//web:node_modules/next-rspack",
     ],
 )
 
@@ -118,7 +119,6 @@ nextjs_standalone_build(
     srcs = ["next-env.d.ts"] + glob([
         "src/**",
     ]),
-    args = ["--webpack"],
     config = "next.config.ts",
     data = [
         "package.json",
@@ -126,8 +126,12 @@ nextjs_standalone_build(
         ":node_modules",
         # Workspace UI packages resolve their Base Web peer from the web root.
         "//web:node_modules/baseui",
+        "//web:node_modules/next-rspack",
     ],
-    env = {"NEXT_TELEMETRY_DISABLED": "1"},
+    env = {
+        "NEXT_TELEMETRY_DISABLED": "1",
+        "SUBMITQUEUE_RSPACK_BUILD": "1",
+    },
     next_js_binary = ":next",
 )
 
