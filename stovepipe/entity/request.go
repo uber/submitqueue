@@ -110,6 +110,10 @@ type Request struct {
 	// Empty for full builds and cold start.
 	BaseURI string `json:"base_uri"`
 
+	// ProjectAnalysisEnabled is the decision retained before tracking registration.
+	// Once recorded it is immutable; nil means no decision was recorded.
+	ProjectAnalysisEnabled *bool `json:"project_analysis_enabled,omitempty"`
+
 	// ****************
 	// Following fields could be changed throughout the lifecycle of the request
 	// ****************

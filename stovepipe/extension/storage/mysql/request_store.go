@@ -60,8 +60,8 @@ func (r *requestStore) Create(ctx context.Context, request entity.Request) (retE
 		return err
 	}
 	_, err = r.db.ExecContext(ctx,
-		`INSERT INTO request (id, queue, uri, state, build_strategy, base_uri, build_id, outcome_reason, version, metadata)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO request (id, queue, uri, state, build_strategy, base_uri, build_id, outcome_reason, version, metadata, project_analysis_enabled)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		request.ID,
 		request.Queue,
 		request.URI,
@@ -72,6 +72,7 @@ func (r *requestStore) Create(ctx context.Context, request entity.Request) (retE
 		request.OutcomeReason,
 		request.Version,
 		metadata,
+		request.ProjectAnalysisEnabled,
 	)
 	if err != nil {
 		if isDuplicateEntry(err) {
@@ -91,7 +92,7 @@ func (r *requestStore) Get(ctx context.Context, id string) (ret entity.Request, 
 	var req entity.Request
 	var metadata []byte
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, queue, uri, state, build_strategy, base_uri, build_id, COALESCE(terminal_build_id, ''), outcome_reason, version, metadata
+		`SELECT id, queue, uri, state, build_strategy, base_uri, build_id, COALESCE(terminal_build_id, ''), outcome_reason, version, metadata, project_analysis_enabled
 		 FROM request WHERE queue = ? AND id = ?`,
 		r.queue, id,
 	).Scan(
@@ -106,6 +107,7 @@ func (r *requestStore) Get(ctx context.Context, id string) (ret entity.Request, 
 		&req.OutcomeReason,
 		&req.Version,
 		&metadata,
+		&req.ProjectAnalysisEnabled,
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -123,8 +125,8 @@ func (r *requestStore) Get(ctx context.Context, id string) (ret entity.Request, 
 }
 
 // Update persists the mutable fields of request (URI, state, build strategy,
-// base URI, associated and terminal build IDs, outcome reason, metadata) if the
-// oldVersion matches, writing newVersion. Returns
+// base URI, associated and terminal build IDs, outcome reason, metadata, and
+// project-analysis decision) if oldVersion matches, writing newVersion. Returns
 // ErrVersionMismatch if the stored version does not match (including when the
 // request does not exist). This is a pure conditional write; the caller owns
 // version arithmetic.
@@ -142,7 +144,7 @@ func (r *requestStore) Update(ctx context.Context, request entity.Request, oldVe
 	}
 	result, err := r.db.ExecContext(ctx,
 		`UPDATE request
-		 SET uri = ?, state = ?, build_strategy = ?, base_uri = ?, build_id = ?, terminal_build_id = NULLIF(?, ''), outcome_reason = ?, version = ?, metadata = ?
+		 SET uri = ?, state = ?, build_strategy = ?, base_uri = ?, build_id = ?, terminal_build_id = NULLIF(?, ''), outcome_reason = ?, version = ?, metadata = ?, project_analysis_enabled = ?
 		 WHERE queue = ? AND id = ? AND version = ?`,
 		request.URI,
 		request.State,
@@ -153,6 +155,7 @@ func (r *requestStore) Update(ctx context.Context, request entity.Request, oldVe
 		request.OutcomeReason,
 		newVersion,
 		metadata,
+		request.ProjectAnalysisEnabled,
 		request.Queue,
 		request.ID,
 		oldVersion,

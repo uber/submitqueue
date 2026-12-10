@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -175,12 +176,14 @@ func TestProcessRejectsTenantPayloadQueueMismatch(t *testing.T) {
 }
 
 func acceptedRequest(id string) entity.Request {
+	enabled := true
 	return entity.Request{
-		ID:      id,
-		Queue:   testQueue,
-		URI:     testURI,
-		State:   entity.RequestStateAccepted,
-		Version: 1,
+		ID:                     id,
+		Queue:                  testQueue,
+		URI:                    testURI,
+		State:                  entity.RequestStateAccepted,
+		Version:                1,
+		ProjectAnalysisEnabled: &enabled,
 	}
 }
 
@@ -1007,13 +1010,24 @@ func TestProjectAnalysisDisabledByDefaultDoesNotRegisterTracking(t *testing.T) {
 	configs.EXPECT().Get(gomock.Any(), testQueue).Return(cfg, nil)
 	c.queueConfigs = configs
 
-	m.projectRegistration.Times(0)
-	m.issueRegistration.Times(1)
-	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(acceptedRequest(testID), nil)
+	request := acceptedRequest(testID)
+	enabled := false
+	request.ProjectAnalysisEnabled = &enabled
+	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
 	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{
 		Name: testQueue, LatestRequestID: testID, Version: 1,
 	}, nil)
-	expectAdmit(t, m, testID)
+	m.projectRegistration.Times(0)
+	m.issueRegistration.Times(1)
+
+	request.State = entity.RequestStateProcessing
+	request.BuildStrategy = entity.BuildStrategyFull
+	m.reqStore.EXPECT().Update(gomock.Any(), request, int32(1), int32(2)).Return(nil)
+	request.Version = 2
+	m.queueStore.EXPECT().Update(gomock.Any(), entity.Queue{
+		Name: testQueue, LatestRequestID: testID, InFlightCount: 1, Version: 2,
+	}, int32(2), int32(3)).Return(nil)
+	expectProcessingLogAndHandoff(t, m, request)
 
 	require.NoError(t, c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID))))
 }
@@ -1081,4 +1095,129 @@ func TestTrackingRegistrationPrecedesAdmissionAndBuildDispatch(t *testing.T) {
 	}, int32(2), int32(3)).Return(nil).After(requestCAS)
 	expectProcessingLogAndHandoff(t, m, admitted).After(slotCAS)
 	require.NoError(t, c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID))))
+}
+
+func TestAdmissionRetryRetainsProjectAnalysisSetting(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			c, m := newController(t, ctrl)
+			configs := queueconfigmock.NewMockStore(ctrl)
+			cfg := queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
+			cfg.Stages.ProjectAnalysis.Enabled = enabled
+			configs.EXPECT().Get(gomock.Any(), testQueue).DoAndReturn(func(context.Context, string) (queueconfig.QueueConfig, error) {
+				return cfg, nil
+			}).Times(2)
+			c.queueConfigs = configs
+
+			stored := acceptedRequest(testID)
+			stored.ProjectAnalysisEnabled = nil
+			m.reqStore.EXPECT().Get(gomock.Any(), testID).DoAndReturn(func(context.Context, string) (entity.Request, error) {
+				return stored, nil
+			}).Times(2)
+			m.reqStore.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, updated entity.Request, oldVersion, newVersion int32) error {
+				require.Equal(t, stored.Version, oldVersion)
+				require.Equal(t, oldVersion+1, newVersion)
+				require.Equal(t, &enabled, updated.ProjectAnalysisEnabled)
+				updated.Version = newVersion
+				stored = updated
+				return nil
+			}).Times(2)
+			m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{
+				Name: testQueue, LatestRequestID: testID, Version: 1,
+			}, nil).Times(2)
+
+			attempts := 0
+			m.issueRegistration.DoAndReturn(func(context.Context, string, entityqueue.Message) error {
+				require.Equal(t, &enabled, stored.ProjectAnalysisEnabled)
+				attempts++
+				if attempts == 1 {
+					return assert.AnError
+				}
+				return nil
+			}).Times(2)
+			if enabled {
+				m.projectRegistration.Times(1)
+			} else {
+				m.projectRegistration.Times(0)
+			}
+
+			require.ErrorIs(t, c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID))), assert.AnError)
+			require.Equal(t, int32(2), stored.Version)
+
+			cfg.Stages.ProjectAnalysis.Enabled = !enabled
+			admitted := stored
+			admitted.State = entity.RequestStateProcessing
+			admitted.BuildStrategy = entity.BuildStrategyFull
+			admitted.Version = 3
+			m.queueStore.EXPECT().Update(gomock.Any(), entity.Queue{
+				Name: testQueue, LatestRequestID: testID, InFlightCount: 1, Version: 2,
+			}, int32(2), int32(3)).Return(nil)
+			expectProcessingLogAndHandoff(t, m, admitted)
+
+			require.NoError(t, c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID))))
+		})
+	}
+}
+
+func TestProjectAnalysisSettingMustBeDurableBeforeTracking(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	c, m := newController(t, ctrl)
+	request := acceptedRequest(testID)
+	request.ProjectAnalysisEnabled = nil
+	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
+	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: testID, Version: 1}, nil)
+	m.reqStore.EXPECT().Update(gomock.Any(), gomock.Any(), int32(1), int32(2)).Return(assert.AnError)
+	m.issueRegistration.Times(0)
+	m.projectRegistration.Times(0)
+	m.admissionGuard.Times(0)
+	require.ErrorIs(t, c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID))), assert.AnError)
+	require.Nil(t, request.ProjectAnalysisEnabled)
+	require.Equal(t, int32(1), request.Version)
+}
+
+func TestRetainProjectAnalysisSettingReloadsConcurrentChanges(t *testing.T) {
+	for _, scenario := range []string{"decision recorded", "metadata changed", "terminal", "reload failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			c, m := newController(t, ctrl)
+			request := acceptedRequest(testID)
+			request.ProjectAnalysisEnabled = nil
+			m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
+			m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: testID, Version: 1}, nil)
+			m.reqStore.EXPECT().Update(gomock.Any(), gomock.Any(), int32(1), int32(2)).Return(storage.ErrVersionMismatch)
+			reloaded := request
+			reloaded.Version = 2
+			reloaded.Metadata = map[string]json.RawMessage{"extension": json.RawMessage(`{"thread":"123"}`)}
+			switch scenario {
+			case "reload failed":
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(entity.Request{}, assert.AnError)
+			case "terminal":
+				reloaded.State = entity.RequestStateCancelled
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(reloaded, nil)
+			case "decision recorded":
+				enabled := false
+				reloaded.ProjectAnalysisEnabled = &enabled
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(reloaded, nil)
+			case "metadata changed":
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(reloaded, nil)
+				enabled := true
+				reloaded.ProjectAnalysisEnabled = &enabled
+				m.reqStore.EXPECT().Update(gomock.Any(), reloaded, int32(2), int32(3)).Return(nil)
+			}
+			if scenario == "decision recorded" || scenario == "metadata changed" {
+				m.issueRegistration.Return(assert.AnError).Times(1)
+			} else {
+				m.issueRegistration.Times(0)
+			}
+			m.projectRegistration.Times(0)
+			m.admissionGuard.Times(0)
+			err := c.Process(queueContext(testQueue), delivery(t, ctrl, processPayload(t, testID)))
+			if scenario == "terminal" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, assert.AnError)
+			}
+		})
+	}
 }
