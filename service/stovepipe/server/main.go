@@ -286,7 +286,7 @@ func run(configPath string) error {
 	if err != nil {
 		return err
 	}
-	dlqCount, err := registerDLQControllers(dlqConsumer, logger.Sugar(), scope, storageFty, materializer, registry, repairExecutors)
+	dlqCount, err := registerDLQControllers(dlqConsumer, logger.Sugar(), scope, storageFty, registry, repairExecutors)
 	if err != nil {
 		return err
 	}
@@ -626,54 +626,55 @@ func registerDLQControllers(
 	logger *zap.SugaredLogger,
 	scope tally.Scope,
 	store storage.Factory,
-	materializer requestlog.Materializer,
 	registry consumer.TopicRegistry,
 	repairExecutors fixer.Factory,
 ) (int, error) {
+	// Workflow recovery repairs logs and projections without replaying their notifications.
+	historyOnly := requestlog.NewMaterializer(scope)
 	var count int
 
-	processDLQController := dlq.NewDLQRequestController(logger, scope, store, materializer, dlq.TopicKey(stovepipemq.TopicKeyProcess), "stovepipe-process-dlq")
+	processDLQController := dlq.NewDLQRequestController(logger, scope, store, historyOnly, dlq.TopicKey(stovepipemq.TopicKeyProcess), "stovepipe-process-dlq")
 	if err := c.Register(processDLQController); err != nil {
 		return count, fmt.Errorf("failed to register process dlq controller: %w", err)
 	}
 	count++
 
-	buildDLQController := dlq.NewDLQBuildController(logger, scope, store, materializer, dlq.TopicKey(stovepipemq.TopicKeyBuild), "stovepipe-build-dlq")
+	buildDLQController := dlq.NewDLQBuildController(logger, scope, store, historyOnly, dlq.TopicKey(stovepipemq.TopicKeyBuild), "stovepipe-build-dlq")
 	if err := c.Register(buildDLQController); err != nil {
 		return count, fmt.Errorf("failed to register build dlq controller: %w", err)
 	}
 	count++
 
-	buildSignalDLQController := dlq.NewDLQBuildSignalController(logger, scope, store, materializer, dlq.TopicKey(stovepipemq.TopicKeyBuildSignal), "stovepipe-buildsignal-dlq")
+	buildSignalDLQController := dlq.NewDLQBuildSignalController(logger, scope, store, historyOnly, dlq.TopicKey(stovepipemq.TopicKeyBuildSignal), "stovepipe-buildsignal-dlq")
 	if err := c.Register(buildSignalDLQController); err != nil {
 		return count, fmt.Errorf("failed to register buildsignal dlq controller: %w", err)
 	}
 	count++
 
-	analysisDLQController := buildanalysis.NewDLQController(logger, scope, store, materializer, dlq.TopicKey(stovepipemq.TopicKeyBuildAnalysis), "stovepipe-buildanalysis-dlq")
+	analysisDLQController := buildanalysis.NewDLQController(logger, scope, store, historyOnly, dlq.TopicKey(stovepipemq.TopicKeyBuildAnalysis), "stovepipe-buildanalysis-dlq")
 	if err := c.Register(analysisDLQController); err != nil {
 		return count, fmt.Errorf("failed to register buildanalysis dlq controller: %w", err)
 	}
 	count++
 
-	issueTrackDLQController := issuetrack.NewDLQController(logger, scope, store, materializer, dlq.TopicKey(stovepipemq.TopicKeyIssueTrack), "stovepipe-issuetrack-dlq")
+	issueTrackDLQController := issuetrack.NewDLQController(logger, scope, store, historyOnly, dlq.TopicKey(stovepipemq.TopicKeyIssueTrack), "stovepipe-issuetrack-dlq")
 	if err := c.Register(issueTrackDLQController); err != nil {
 		return count, fmt.Errorf("failed to register issuetrack dlq controller: %w", err)
 	}
 	count++
 
-	if err := c.Register(fixtrack.NewDLQController(logger, store, materializer, dlq.TopicKey(stovepipemq.TopicKeyFixTrack), "stovepipe-fixtrack-dlq")); err != nil {
+	if err := c.Register(fixtrack.NewDLQController(logger, store, historyOnly, dlq.TopicKey(stovepipemq.TopicKeyFixTrack), "stovepipe-fixtrack-dlq")); err != nil {
 		return count, fmt.Errorf("register fix tracking DLQ: %w", err)
 	}
 	count++
 
-	fixDLQController := fix.NewDLQController(logger, scope, store, materializer, repairExecutors, dlq.TopicKey(stovepipemq.TopicKeyFix), "stovepipe-fix-dlq")
+	fixDLQController := fix.NewDLQController(logger, scope, store, historyOnly, repairExecutors, dlq.TopicKey(stovepipemq.TopicKeyFix), "stovepipe-fix-dlq")
 	if err := c.Register(fixDLQController); err != nil {
 		return count, fmt.Errorf("failed to register fix dlq controller: %w", err)
 	}
 	count++
 
-	projectDLQController := projectanalysis.NewDLQController(logger, scope, store, materializer, dlq.TopicKey(stovepipemq.TopicKeyProjectAnalysis), "stovepipe-projectanalysis-dlq")
+	projectDLQController := projectanalysis.NewDLQController(logger, scope, store, historyOnly, dlq.TopicKey(stovepipemq.TopicKeyProjectAnalysis), "stovepipe-projectanalysis-dlq")
 	if err := c.Register(projectDLQController); err != nil {
 		return count, fmt.Errorf("failed to register projectanalysis dlq controller: %w", err)
 	}
@@ -685,7 +686,7 @@ func registerDLQControllers(
 	}
 	count++
 
-	recordDLQController := record.NewDLQController(logger, scope, store, materializer, registry, dlq.TopicKey(stovepipemq.TopicKeyRecord), "stovepipe-record-dlq")
+	recordDLQController := record.NewDLQController(logger, scope, store, historyOnly, registry, dlq.TopicKey(stovepipemq.TopicKeyRecord), "stovepipe-record-dlq")
 	if err := c.Register(recordDLQController); err != nil {
 		return count, fmt.Errorf("failed to register record dlq controller: %w", err)
 	}
