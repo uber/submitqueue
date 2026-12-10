@@ -11,7 +11,7 @@ Every viewer accepted by the existing UI access gate may request cancellation. T
 | `src/app/` | Routes: one optional catch-all page, `/healthz`, the authenticated uncached `/api/queue/<queue>/requests` JSON route, layouts, not-found and unauthorized pages |
 | `src/proxy.ts` | Challenges anonymous browsers with HTTP Basic auth |
 
-The host sets `htmlLimitedBots: /.*/` so page titles resolve before streaming.
+Two Next.js specifics: `next.config.ts` sets `htmlLimitedBots: /.*/` so page titles resolve before streaming, and Next leaves pino unbundled, so the image's runtime layer declares it.
 
 | Variable | Meaning |
 |---|---|
@@ -21,7 +21,7 @@ The host sets `htmlLimitedBots: /.*/` so page titles resolve before streaming.
 | `SUBMITQUEUE_WEB_METRICS_PORT` | Optional Prometheus port |
 | `LOG_LEVEL` | pino level, default `info` |
 
-Bazel builds the workspace packages and passes them with the host source to the Docker build. In the container, pnpm installs from the committed lockfile and Next.js runs its native production build. The image copies the traced standalone server, static files, and public assets. Local Compose, CI, and E2E use the same `submitqueue-web-service:latest` image built by `make web-image-load`.
+The OCI image is built by Bazel without a Dockerfile (`:image`, loaded as `submitqueue-web-service:latest` by `make web-image-load`), so local Compose, CI, and E2E run the same artifact.
 
 ## Development against a running gateway
 
