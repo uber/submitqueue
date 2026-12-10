@@ -29,7 +29,7 @@ For a delivery carrying request id `R`:
    - defer (hold the delivery) -> re-check on redelivery until the slot frees (admit) or a newer head supersedes an ordinary request. See [Waiting for a slot](#waiting-for-a-slot).
 7. Admit R:
    a. Honor an explicit full strategy; otherwise derive strategy + baseline (see "Build-strategy decision").
-   b. Register the tracking job, then CAS the Queue version to revalidate this head.
+   b. Retain the per-request project-analysis setting, then register tracking jobs and CAS the Queue version to revalidate this head.
       - version conflict -> hold for immediate redelivery, rechecking the head and gate from step 1.
    c. CAS the Request: accepted -> processing, persist build_strategy + base_uri.
       - lost to another writer (no longer accepted) -> ack; that writer owns the outcome and nothing is counted.

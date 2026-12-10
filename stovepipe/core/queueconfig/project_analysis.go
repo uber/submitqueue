@@ -16,7 +16,8 @@ package queueconfig
 
 // ProjectAnalysis controls project analysis and its dependent tracking.
 type ProjectAnalysis struct {
-	// Enabled determines whether requests receive project analysis and tracking.
+	// Enabled selects project analysis and tracking at admission.
+	// Requests retain this setting for their lifetime.
 	Enabled bool `json:"enabled" yaml:"enabled"`
 }
 
