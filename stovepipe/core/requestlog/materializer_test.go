@@ -621,3 +621,18 @@ func TestProjectResultMetricsExcludeMissingOrInvalidResults(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestStateLogProjectAnalysisDecision(t *testing.T) {
+	enabled, disabled := true, false
+	for _, decision := range []*bool{nil, &enabled, &disabled} {
+		request := entity.Request{ProjectAnalysisEnabled: decision}
+		log := NewRequestStateLog(request, entity.RequestOutcomeReasonUnknown)
+		value, present := log.Metadata[MetadataKeyProjectAnalysisEnabled]
+		if decision == nil {
+			require.False(t, present)
+		} else {
+			require.True(t, present)
+			require.Equal(t, strconv.FormatBool(*decision), value)
+		}
+	}
+}

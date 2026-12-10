@@ -17,6 +17,7 @@ package requestlog
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -780,4 +781,108 @@ func TestProjectRequestSummaryUsesRetainedCounts(t *testing.T) {
 	want.ProjectCount = 4
 	want.BrokenProjectCount = 2
 	require.Equal(t, want, got)
+}
+
+func TestRequestSummaryProjectAnalysisDecision(t *testing.T) {
+	enabled, disabled := true, false
+	for _, tt := range []struct {
+		name     string
+		current  *bool
+		metadata map[string]string
+		want     *bool
+		wantErr  bool
+	}{
+		{name: "unrecorded"},
+		{name: "enabled", metadata: map[string]string{MetadataKeyProjectAnalysisEnabled: "true"}, want: &enabled},
+		{name: "disabled", metadata: map[string]string{MetadataKeyProjectAnalysisEnabled: "false"}, want: &disabled},
+		{name: "older log preserves enabled", current: &enabled, want: &enabled},
+		{name: "older log preserves disabled", current: &disabled, want: &disabled},
+		{name: "same decision is unchanged", current: &disabled, metadata: map[string]string{MetadataKeyProjectAnalysisEnabled: "false"}, want: &disabled},
+		{name: "conflicting decision", current: &disabled, metadata: map[string]string{MetadataKeyProjectAnalysisEnabled: "true"}, wantErr: true},
+		{name: "malformed decision", metadata: map[string]string{MetadataKeyProjectAnalysisEnabled: "invalid"}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			current := seededRequestSummary()
+			current.State = entity.RequestStateProcessing
+			current.RequestVersion = 3
+			current.ProjectAnalysisEnabled = tt.current
+			// A delayed state log can fill the immutable decision without rewinding lifecycle state.
+			log := entity.RequestLog{
+				Queue: testQueue, RequestID: testRequestID, State: entity.RequestStateProcessing,
+				RequestVersion: 2, TimestampMs: testNowMs, Metadata: tt.metadata,
+			}
+			got, err := projectRequestSummary(current, log)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			want := current
+			want.ProjectAnalysisEnabled = tt.want
+			require.Equal(t, want, got)
+			if tt.current != nil {
+				require.True(t, got == current, "unchanged decisions must not cause redundant summary writes")
+			}
+		})
+	}
+}
+
+func TestInitialSummaryUsesRetainedAnalysisDecision(t *testing.T) {
+	enabled, disabled := true, false
+	request := entity.Request{URI: testRequestURI, ProjectAnalysisEnabled: &enabled}
+	for _, tt := range []struct {
+		name     string
+		metadata map[string]string
+		want     *bool
+		wantErr  bool
+	}{
+		{name: "older log has no decision"},
+		{name: "retained decision wins", metadata: map[string]string{MetadataKeyProjectAnalysisEnabled: "false"}, want: &disabled},
+		{name: "malformed decision", metadata: map[string]string{MetadataKeyProjectAnalysisEnabled: "invalid"}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			log := entity.RequestLog{
+				Queue: testQueue, RequestID: testRequestID, State: entity.RequestStateProcessing,
+				RequestVersion: 2, TimestampMs: testNowMs, Metadata: tt.metadata,
+			}
+			summary, err := requestSummaryFromRequestAndLog(request, log)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, summary.ProjectAnalysisEnabled)
+		})
+	}
+}
+
+func TestMaterializerRetainsProjectAnalysisDecisionOnRetry(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
+			materializer, stores, logs, summaries, _ := newTestMaterializer(t)
+			request := entity.Request{
+				ID: testRequestID, Queue: testQueue, URI: testRequestURI,
+				State: entity.RequestStateProcessing, Version: 2, ProjectAnalysisEnabled: &enabled,
+			}
+			log := NewRequestStateLog(request, entity.RequestOutcomeReasonUnknown)
+			log.TimestampMs = testNowMs
+			current := seededRequestSummary()
+			projected := current
+			projected.State = request.State
+			projected.RequestVersion = request.Version
+			projected.StateTimestampMs = testNowMs
+			projected.ProjectAnalysisEnabled = &enabled
+			logs.EXPECT().Create(gomock.Any(), log).Return(nil)
+			summaries.EXPECT().Get(gomock.Any(), testRequestID).Return(current, nil)
+			summaries.EXPECT().Update(gomock.Any(), projected, int32(1), int32(2)).Return(nil)
+			require.NoError(t, materializer.PersistLog(t.Context(), stores, log))
+
+			projected.Version = 2
+			logs.EXPECT().Create(gomock.Any(), log).Return(storage.ErrAlreadyExists)
+			logs.EXPECT().Get(gomock.Any(), testRequestID, log.ID).Return(log, nil)
+			summaries.EXPECT().Get(gomock.Any(), testRequestID).Return(projected, nil)
+			// The retry must reuse the known value rather than replacing its pointer and writing again.
+			require.NoError(t, materializer.PersistLog(t.Context(), stores, log))
+		})
+	}
 }

@@ -24,6 +24,8 @@ type RequestSummary struct {
 	URI string
 	// BaseURI is the incremental-validation baseline and is empty before selection or for a full build.
 	BaseURI string
+	// ProjectAnalysisEnabled is the retained decision, nil until a known value is projected.
+	ProjectAnalysisEnabled *bool
 	// State is the current durable request lifecycle state.
 	State RequestState
 	// RequestVersion is the version of the request state represented by this summary.

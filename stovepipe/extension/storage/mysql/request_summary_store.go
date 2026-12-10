@@ -48,8 +48,8 @@ func (s *requestSummaryStore) Create(ctx context.Context, summary entity.Request
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO request_summary (
-			queue, request_id, uri, base_uri, state, request_version, state_timestamp_ms, accepted_at_ms, outcome_reason, project_results_completed_at_ms, project_count, broken_project_count, version
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			queue, request_id, uri, base_uri, state, request_version, state_timestamp_ms, accepted_at_ms, outcome_reason, project_results_completed_at_ms, project_count, broken_project_count, version, project_analysis_enabled
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		summary.Queue,
 		summary.RequestID,
 		summary.URI,
@@ -63,6 +63,7 @@ func (s *requestSummaryStore) Create(ctx context.Context, summary entity.Request
 		summary.ProjectCount,
 		summary.BrokenProjectCount,
 		summary.Version,
+		summary.ProjectAnalysisEnabled,
 	)
 	if err != nil {
 		if isDuplicateEntry(err) {
@@ -78,7 +79,7 @@ func (s *requestSummaryStore) Get(ctx context.Context, requestID string) (ret en
 	defer func() { op.Complete(retErr) }()
 
 	err := s.db.QueryRowContext(ctx, `
-		SELECT queue, request_id, uri, base_uri, state, request_version, state_timestamp_ms, accepted_at_ms, outcome_reason, project_results_completed_at_ms, project_count, broken_project_count, version
+		SELECT queue, request_id, uri, base_uri, state, request_version, state_timestamp_ms, accepted_at_ms, outcome_reason, project_results_completed_at_ms, project_count, broken_project_count, version, project_analysis_enabled
 		FROM request_summary
 		WHERE queue = ? AND request_id = ?`,
 		s.queue, requestID,
@@ -96,6 +97,7 @@ func (s *requestSummaryStore) Get(ctx context.Context, requestID string) (ret en
 		&ret.ProjectCount,
 		&ret.BrokenProjectCount,
 		&ret.Version,
+		&ret.ProjectAnalysisEnabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return entity.RequestSummary{}, storage.WrapNotFound(err)
@@ -116,7 +118,7 @@ func (s *requestSummaryStore) Update(ctx context.Context, summary entity.Request
 
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE request_summary
-		SET base_uri = ?, state = ?, request_version = ?, state_timestamp_ms = ?, accepted_at_ms = ?, outcome_reason = ?, project_results_completed_at_ms = ?, project_count = ?, broken_project_count = ?, version = ?
+		SET base_uri = ?, state = ?, request_version = ?, state_timestamp_ms = ?, accepted_at_ms = ?, outcome_reason = ?, project_results_completed_at_ms = ?, project_count = ?, broken_project_count = ?, version = ?, project_analysis_enabled = ?
 		WHERE queue = ? AND request_id = ? AND version = ?`,
 		summary.BaseURI,
 		summary.State,
@@ -128,6 +130,7 @@ func (s *requestSummaryStore) Update(ctx context.Context, summary entity.Request
 		summary.ProjectCount,
 		summary.BrokenProjectCount,
 		newVersion,
+		summary.ProjectAnalysisEnabled,
 		summary.Queue,
 		summary.RequestID,
 		oldVersion,

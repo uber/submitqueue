@@ -202,18 +202,20 @@ func (s *StovepipeIntegrationSuite) TestRequestHistoryAPIs() {
 
 	const baseURI = "git://history-api/main/base"
 	_, err = s.db.Exec(`INSERT INTO request_summary
-		(queue, request_id, uri, base_uri, state, request_version, state_timestamp_ms, version, accepted_at_ms, outcome_reason)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		queue, requestID, uri, baseURI, "succeeded", 3, 2000, 1, 1000, "build_succeeded")
+		(queue, request_id, uri, base_uri, state, request_version, state_timestamp_ms, version, accepted_at_ms, outcome_reason, project_analysis_enabled)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		queue, requestID, uri, baseURI, "succeeded", 3, 2000, 1, 1000, "build_succeeded", false)
 	require.NoError(t, err)
 	byID, err = s.client.GetRequestHistoryByID(s.ctx, &pb.GetRequestHistoryByIDRequest{Queue: queue, RequestId: requestID})
 	require.NoError(t, err)
 	byURI, err = s.client.GetRequestHistoryByURI(s.ctx, &pb.GetRequestHistoryByURIRequest{Queue: queue, Uri: uri})
 	require.NoError(t, err)
 	require.Len(t, byURI.Histories, 1)
+	enabled := false
 	wantSummary := &pb.RequestSummary{
 		RequestId: requestID, Queue: queue, ChangeUri: uri, BaseUri: baseURI, RequestState: "succeeded",
 		StateUpdatedAtMs: 2000, AcceptedAtMs: 1000, OutcomeReason: "build_succeeded",
+		ProjectAnalysisEnabled: &enabled,
 	}
 	assert.True(t, proto.Equal(wantSummary, byID.RequestSummary))
 	assert.True(t, proto.Equal(wantSummary, byURI.Histories[0].RequestSummary))

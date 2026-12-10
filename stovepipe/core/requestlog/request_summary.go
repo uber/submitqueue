@@ -71,7 +71,10 @@ func createInitialRequestSummary(
 		return entity.RequestSummary{}, fmt.Errorf("request URI is empty for summary request_id=%q", log.RequestID)
 	}
 
-	initial := requestSummaryFromRequestAndLog(request, log)
+	initial, err := requestSummaryFromRequestAndLog(request, log)
+	if err != nil {
+		return entity.RequestSummary{}, err
+	}
 	initial.Version = 1
 	if err := summaryStore.Create(ctx, initial); err != nil {
 		return entity.RequestSummary{}, fmt.Errorf("failed to create request summary request_id=%q: %w", log.RequestID, err)
@@ -117,6 +120,18 @@ func projectRequestSummaryFacts(summary entity.RequestSummary, log entity.Reques
 			log.RequestID, summary.RequestID, log.Queue, summary.Queue,
 		)
 	}
+	if value, ok := log.Metadata[MetadataKeyProjectAnalysisEnabled]; ok && log.State != entity.RequestStateUnknown {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return entity.RequestSummary{}, fmt.Errorf("invalid retained project-analysis decision request_id=%q: %w", log.RequestID, err)
+		}
+		if summary.ProjectAnalysisEnabled == nil {
+			summary.ProjectAnalysisEnabled = &enabled
+		} else if *summary.ProjectAnalysisEnabled != enabled {
+			return entity.RequestSummary{}, fmt.Errorf("conflicting retained project-analysis decision request_id=%q", log.RequestID)
+		}
+	}
+
 	switch log.Event {
 	case entity.RequestEventProjectFactsRecorded:
 		return projectRequestSummaryProjectCounts(summary, log)
@@ -192,7 +207,7 @@ func requestSummaryStateMatchesLog(summary entity.RequestSummary, log entity.Req
 	return !updatesBaseURI || summary.BaseURI == baseURI
 }
 
-func requestSummaryFromRequestAndLog(request entity.Request, log entity.RequestLog) entity.RequestSummary {
+func requestSummaryFromRequestAndLog(request entity.Request, log entity.RequestLog) (entity.RequestSummary, error) {
 	summary := entity.RequestSummary{
 		RequestID:        log.RequestID,
 		Queue:            log.Queue,
@@ -202,11 +217,8 @@ func requestSummaryFromRequestAndLog(request entity.Request, log entity.RequestL
 		StateTimestampMs: log.TimestampMs,
 		OutcomeReason:    log.OutcomeReason,
 	}
-	if log.State == entity.RequestStateAccepted {
-		summary.AcceptedAtMs = log.TimestampMs
-	}
 	if baseURI, ok := log.Metadata[MetadataKeyBaseURI]; ok {
 		summary.BaseURI = baseURI
 	}
-	return summary
+	return projectRequestSummaryFacts(summary, log)
 }

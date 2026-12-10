@@ -854,9 +854,8 @@ func TestProcess(t *testing.T) {
 				updated.State = entity.RequestStateSuperseded
 				updated.OutcomeReason = entity.RequestOutcomeReasonSupersededByNewerHead
 				updateCall := m.reqStore.EXPECT().Update(gomock.Any(), updated, int32(1), int32(2)).Return(nil)
-				request := entity.Request{
-					ID: testOlderID, Queue: testQueue, State: entity.RequestStateSuperseded, Version: 2,
-				}
+				request := updated
+				request.Version = 2
 				m.materializer.EXPECT().PersistLog(
 					gomock.Any(),
 					m.store,

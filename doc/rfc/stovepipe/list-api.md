@@ -44,6 +44,7 @@ This is the wire representation of the existing domain `RequestSummary`, not ano
 | `outcome_reason` | string | Reason for the represented state; empty when unavailable or inapplicable. |
 | `project_count` | int32 | Total recorded project results; zero means none recorded. |
 | `broken_project_count` | int32 | Recorded project results with degree above zero. |
+| `project_analysis_enabled` | optional bool | Saved decision for this request, independent of current queue configuration; absent until a decision has been projected. |
 
 The domain already defines a typed [RequestState](../../../stovepipe/entity/request.go). The wire field remains a string to match existing status/history APIs. States and reasons use the existing [public vocabulary](request-log.md#outcome-reasons); clients tolerate future values. Duplicate Ingest calls resolving to the same request produce one row.
 

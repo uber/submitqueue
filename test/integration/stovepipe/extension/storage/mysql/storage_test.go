@@ -435,6 +435,32 @@ func (s *MySQLRequestSummaryStoreSuite) TestCreateGetAndUpdate() {
 	require.ErrorIs(s.T(), s.store.Update(s.ctx, updated, 1, 2), storage.ErrVersionMismatch)
 }
 
+func (s *MySQLRequestSummaryStoreSuite) TestProjectAnalysisDecisions() {
+	enabled, disabled := true, false
+	for i, decision := range []*bool{nil, &enabled, &disabled} {
+		summary := entity.RequestSummary{
+			RequestID: fmt.Sprint(100 + i), Queue: "monorepo/main", URI: "git://repo/head",
+			State: entity.RequestStateAccepted, RequestVersion: 1, Version: 1,
+			ProjectAnalysisEnabled: decision,
+		}
+		require.NoError(s.T(), s.store.Create(s.ctx, summary))
+		got, err := s.store.Get(s.ctx, summary.RequestID)
+		require.NoError(s.T(), err)
+		require.Equal(s.T(), summary, got)
+
+		if decision == nil {
+			summary.ProjectAnalysisEnabled = &disabled
+		}
+		summary.State = entity.RequestStateProcessing
+		summary.RequestVersion = 2
+		require.NoError(s.T(), s.store.Update(s.ctx, summary, 1, 2))
+		summary.Version = 2
+		got, err = s.store.Get(s.ctx, summary.RequestID)
+		require.NoError(s.T(), err)
+		require.Equal(s.T(), summary, got)
+	}
+}
+
 func (s *MySQLRequestSummaryStoreSuite) TestGetNotFound() {
 	_, err := s.store.Get(s.ctx, "999")
 	require.True(s.T(), storage.IsNotFound(err))

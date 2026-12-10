@@ -114,6 +114,8 @@ func testRequestAcceptanceProjection(t *testing.T, ctx context.Context, factory 
 	require.NoError(t, materializer.PersistLog(ctx, stores, retry))
 
 	processing := request
+	enabled := false
+	processing.ProjectAnalysisEnabled = &enabled
 	processing.State = entity.RequestStateProcessing
 	require.NoError(t, stores.GetRequestStore().Update(ctx, processing, request.Version, request.Version+1))
 	processing.Version = request.Version + 1
@@ -127,6 +129,7 @@ func testRequestAcceptanceProjection(t *testing.T, ctx context.Context, factory 
 	require.Equal(t, int64(1000), summary.AcceptedAtMs)
 	require.Equal(t, entity.RequestStateProcessing, summary.State)
 	require.Equal(t, int32(2), summary.RequestVersion)
+	require.Equal(t, &enabled, summary.ProjectAnalysisEnabled)
 	mappings, err := stores.GetRequestAcceptanceStore().List(ctx, storage.RequestAcceptanceRange{AcceptedBeforeMs: 4000, Limit: 10})
 	require.NoError(t, err)
 	require.Equal(t, []entity.RequestAcceptance{{Queue: request.Queue, AcceptedAtMs: 1000, RequestID: request.ID}}, mappings)
