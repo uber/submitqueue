@@ -16,7 +16,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -224,15 +223,19 @@ func TestLoadProfilesConfig_Rejects(t *testing.T) {
 		},
 		{
 			name:     "azure devops without a project URL",
-			contents: "defaults:\n  buildRunner: {type: azuredevops, pipeline: 1, tokenEnv: AZURE_PAT}\n",
+			contents: "defaults:\n  buildRunner: {type: azuredevops, pipeline: 1}\n",
 		},
 		{
 			name:     "azure devops without a pipeline",
-			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project, tokenEnv: AZURE_PAT}\n",
+			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project}\n",
 		},
 		{
 			name:     "azure devops without a positive definition ID",
-			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project, pipeline: -1, tokenEnv: AZURE_PAT}\n",
+			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project, pipeline: -1}\n",
+		},
+		{
+			name:     "azure devops with a token environment variable",
+			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project, pipeline: 1, tokenEnv: AZURE_PAT}\n",
 		},
 		{
 			name:     "queue without a name",
@@ -356,10 +359,6 @@ func TestNewProfiles_FailsWhenAForgeTokenIsMissing(t *testing.T) {
 			name:     "github validator",
 			contents: "queues:\n  - name: gh\n    validator: {type: github, tokenEnv: TEST_GH_TOKEN_UNSET}\n",
 		},
-		{
-			name:     "azure devops build runner",
-			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project, pipeline: 12, tokenEnv: TEST_GH_TOKEN_UNSET}\n",
-		},
 	}
 
 	for _, tt := range tests {
@@ -371,61 +370,6 @@ func TestNewProfiles_FailsWhenAForgeTokenIsMissing(t *testing.T) {
 			_, err = newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg)
 			require.Error(t, err)
 		})
-	}
-}
-
-func TestNewProfiles_QueuesAzureBuildForConfiguredQueue(t *testing.T) {
-	t.Setenv("TEST_AZURE_PAT", "configured-pat")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		_, token, ok := req.BasicAuth()
-		assert.True(t, ok)
-		assert.Equal(t, "configured-pat", token)
-		if req.Method == http.MethodGet {
-			assert.Equal(t, "/org/my%20project/_apis/build/builds/58", req.URL.EscapedPath())
-			fmt.Fprint(w, `{"id":58,"status":"completed","result":"succeeded"}`)
-			return
-		}
-		assert.Equal(t, http.MethodPost, req.Method)
-		assert.Equal(t, "/org/my%20project/_apis/pipelines/12/runs", req.URL.EscapedPath())
-		var body struct {
-			Resources struct {
-				Repositories map[string]map[string]string `json:"repositories"`
-			} `json:"resources"`
-			TemplateParameters map[string]string `json:"templateParameters"`
-		}
-		assert.NoError(t, json.NewDecoder(req.Body).Decode(&body))
-		assert.Equal(t, "refs/heads/release", body.Resources.Repositories["self"]["refName"])
-		assert.Equal(t, "release", body.TemplateParameters["sq_queue"])
-		fmt.Fprint(w, `{"id":58}`)
-	}))
-	t.Cleanup(server.Close)
-	cfg, err := loadProfilesConfig(writeProfiles(t, fmt.Sprintf(`
-queues:
-  - name: release
-    buildRunner:
-      type: azuredevops
-      baseUrl: %s/org/my%%20project
-      pipeline: "12"
-      ref: refs/heads/release
-      tokenEnv: TEST_AZURE_PAT
-`, server.URL)))
-	require.NoError(t, err)
-	profiles, err := newProfiles(t.Context(), zaptest.NewLogger(t), tally.NoopScope, changesetfake.New(), nil, tangoDeps{}, cfg)
-	require.NoError(t, err)
-	factory := profiles.BuildRunnerFactory()
-	for _, queue := range []string{"release", "default"} {
-		runner, err := factory.For(buildrunner.Config{QueueName: queue})
-		require.NoError(t, err)
-		id, err := runner.Trigger(t.Context(), nil, entity.Batch{Queue: queue}, nil)
-		require.NoError(t, err)
-		if queue == "release" {
-			assert.Equal(t, "58", id.ID)
-			status, _, err := runner.Status(t.Context(), id)
-			require.NoError(t, err)
-			assert.Equal(t, entity.BuildStatusSucceeded, status)
-		} else {
-			assert.NotEqual(t, "58", id.ID)
-		}
 	}
 }
 

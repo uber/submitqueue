@@ -237,8 +237,7 @@ type validatorConfig struct {
 // buildRunnerConfig selects how a batch's build is triggered and polled.
 type buildRunnerConfig struct {
 	Type string `yaml:"type"`
-	// TokenEnv names the environment variable holding the API token. Azure
-	// DevOps uses Entra workload identity when TokenEnv is empty.
+	// TokenEnv names the API token environment variable for GitHub Actions and Buildkite.
 	TokenEnv string `yaml:"tokenEnv"`
 	// BaseURL is the GitHub API root, Buildkite organization URL, or Azure
 	// DevOps project URL. With no Pipeline, Buildkite uses a pipeline URL.
@@ -673,6 +672,9 @@ func (b *buildRunnerConfig) normalizeAndValidate(where string) error {
 		}
 		if pipelineID, err := strconv.ParseUint(b.Pipeline, 10, 31); err != nil || pipelineID == 0 {
 			return fmt.Errorf("%s: azuredevops build runner requires a positive numeric pipeline ID", where)
+		}
+		if b.TokenEnv != "" {
+			return fmt.Errorf("%s: azuredevops build runner uses Entra workload identity. Remove tokenEnv", where)
 		}
 	case buildRunnerTypeGitHubActions:
 		if b.Owner == "" || b.Repo == "" || b.Workflow == "" {

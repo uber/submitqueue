@@ -19,13 +19,9 @@ queues:
 
 ### Entra workload identity
 
-The orchestrator uses workload identity when `tokenEnv` is omitted. Register a Microsoft Entra application in the tenant that backs the Azure DevOps organization and federate it with the orchestrator's service account. Configure the federated credential with the deployment's OIDC issuer, the service account subject, and audience `api://AzureADTokenExchange`. Add the application's service principal to the Azure DevOps organization and grant **View builds**, **Queue builds**, and **Stop builds** on the configured pipeline.
+Register a Microsoft Entra application in the tenant that backs the Azure DevOps organization and federate it with the orchestrator's service account. Configure the federated credential with the deployment's OIDC issuer, the service account subject, and audience `api://AzureADTokenExchange`. Add the application's service principal to the Azure DevOps organization and grant **View builds**, **Queue builds**, and **Stop builds** on the configured pipeline.
 
 Set `AZURE_DEVOPS_TENANT_ID` and `AZURE_DEVOPS_CLIENT_ID` to that application's tenant and client IDs. Set `AZURE_FEDERATED_TOKEN_FILE` to the projected service account token file. The orchestrator uses the Azure SDK to acquire and refresh access tokens for Azure DevOps and sends them as bearer tokens.
-
-### Personal access token
-
-Set `tokenEnv: AZURE_DEVOPS_PAT` to use a PAT with **Build (Read & execute)** scope. The PAT identity needs the same pipeline permissions. Inject the named environment variable into the orchestrator process. For Docker Compose, pass it through to `orchestrator-service`.
 
 ## Pipeline contract
 

@@ -27,11 +27,13 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/fake"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uber-go/tally"
+	"go.uber.org/zap/zaptest"
 
 	phttp "github.com/uber/submitqueue/platform/http"
 )
 
-func TestAzureDevOpsWorkloadIdentityConfig(t *testing.T) {
+func TestNewProfiles_RequiresAzureDevOpsWorkloadIdentity(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "projected-token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("service-account-token"), 0o600))
 	env := map[string]string{
@@ -42,13 +44,22 @@ func TestAzureDevOpsWorkloadIdentityConfig(t *testing.T) {
 	for key, value := range env {
 		t.Setenv(key, value)
 	}
-	cfg := buildRunnerConfig{BaseURL: "https://dev.azure.com/org/project"}
-	_, err := newAzureDevOpsHTTPClient(cfg)
+	cfg, err := loadProfilesConfig(writeProfiles(t, `
+queues:
+  - name: release
+    buildRunner:
+      type: azuredevops
+      baseUrl: https://dev.azure.com/org/project
+      pipeline: "31"
+`))
+	require.NoError(t, err)
+	logger := zaptest.NewLogger(t)
+	_, err = newProfiles(t.Context(), logger, tally.NoopScope, nil, nil, tangoDeps{}, cfg)
 	require.NoError(t, err)
 	for key := range env {
 		t.Run("missing "+key, func(t *testing.T) {
 			t.Setenv(key, "")
-			_, err := newAzureDevOpsHTTPClient(cfg)
+			_, err := newProfiles(t.Context(), logger, tally.NoopScope, nil, nil, tangoDeps{}, cfg)
 			require.Error(t, err)
 		})
 	}
