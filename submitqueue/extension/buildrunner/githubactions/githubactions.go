@@ -150,11 +150,11 @@ func (r *runner) Trigger(ctx context.Context, base []entity.Batch, head entity.B
 }
 
 func (r *runner) dispatchInputs(base, head []change.Change, metadata entity.BuildMetadata) (map[string]string, error) {
-	baseJSON, err := json.Marshal(flattenURIs(base))
+	baseJSON, err := json.Marshal(buildrunner.ChangeURIs(base))
 	if err != nil {
 		return nil, fmt.Errorf("marshal base URIs: %w", err)
 	}
-	headJSON, err := json.Marshal(flattenURIs(head))
+	headJSON, err := json.Marshal(buildrunner.ChangeURIs(head))
 	if err != nil {
 		return nil, fmt.Errorf("marshal head URIs: %w", err)
 	}
@@ -218,12 +218,4 @@ func mapRunStatus(status, conclusion string) entity.BuildStatus {
 	default:
 		return entity.BuildStatusUnknown
 	}
-}
-
-func flattenURIs(changes []change.Change) []string {
-	uris := make([]string, 0, len(changes))
-	for _, c := range changes {
-		uris = append(uris, c.URIs...)
-	}
-	return uris
 }

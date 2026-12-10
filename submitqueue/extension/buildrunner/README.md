@@ -13,8 +13,9 @@ See [`doc/rfc/submitqueue/build-runner.md`](../../../doc/rfc/submitqueue/build-r
 
 ## Backends
 
+- `azuredevops` queues and polls an Azure Pipelines definition for each speculative build. [Queue configuration and pipeline parameters](azuredevops/README.md)
 - `fake`: local-development backend; every build succeeds unless a head change URI carries a failure marker (see `fake` package doc).
 - `githubactions`: proof-of-architecture backend that dispatches a GitHub
   Actions workflow. See [`githubactions/README.md`](githubactions/README.md)
   for the workflow inputs and example orchestrator environment variables.
-- `buildkite`: Buildkite-backed backend. Its HTTP client and Buildkite-specific facts (state vocabulary, metadata env-var round-trip) live in [`platform/buildkite`](../../../platform/buildkite/README.md), shared with `stovepipe`'s own Buildkite backend.
+- `buildkite`: Set `baseUrl` to `https://api.buildkite.com/v2/organizations/<org>` and `pipeline` to the pipeline slug. Existing profiles can omit `pipeline` and use a `baseUrl` ending in `/pipelines/<slug>`. The HTTP client is shared with Stovepipe. [Buildkite client](../../../platform/buildkite/README.md)

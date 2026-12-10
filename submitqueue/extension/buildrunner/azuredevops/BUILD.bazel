@@ -1,0 +1,33 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = [
+        "azuredevops.go",
+        "build.go",
+    ],
+    importpath = "github.com/uber/submitqueue/submitqueue/extension/buildrunner/azuredevops",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//platform/http:go_default_library",
+        "//submitqueue/core/changeset:go_default_library",
+        "//submitqueue/entity:go_default_library",
+        "//submitqueue/extension/buildrunner:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["azuredevops_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//platform/base/change:go_default_library",
+        "//platform/http:go_default_library",
+        "//submitqueue/core/changeset:go_default_library",
+        "//submitqueue/core/changeset/fake:go_default_library",
+        "//submitqueue/entity:go_default_library",
+        "//submitqueue/extension/buildrunner:go_default_library",
+        "@com_github_stretchr_testify//assert:go_default_library",
+        "@com_github_stretchr_testify//require:go_default_library",
+    ],
+)
