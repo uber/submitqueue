@@ -267,13 +267,11 @@ func run(configPath string) error {
 	repairExecutors := noopRepairExecutorFactory{}
 
 	storageFty := storageFactory{backend: store}
-	materializer := requestlog.NewMaterializer(scope, requestlog.WithHookPublishing(registry, hookevent.RequestLogEvent))
 	primaryCount, err := registerPrimaryControllers(
 		primaryConsumer,
 		logger.Sugar(),
 		scope,
 		storageFty,
-		materializer,
 		configs,
 		registry,
 		sourceControl,
@@ -316,7 +314,7 @@ func run(configPath string) error {
 		counterFactory{db: storageDB, scope: scope.SubScope("counter")},
 		sourceControl,
 		storageFty,
-		materializer,
+		requestlog.NewMaterializer(scope),
 		registry,
 		tenants,
 	)
@@ -444,7 +442,6 @@ func registerPrimaryControllers(
 	logger *zap.SugaredLogger,
 	scope tally.Scope,
 	store storage.Factory,
-	materializer requestlog.Materializer,
 	configs queueconfigprovider.Store,
 	registry consumer.TopicRegistry,
 	sourceControl sourcecontrol.Factory,
@@ -454,6 +451,7 @@ func registerPrimaryControllers(
 	repairExecutors fixer.Factory,
 	executionGate consumergate.Gate,
 ) (int, error) {
+	materializer := requestlog.NewMaterializer(scope, requestlog.WithHookPublishing(registry, hookevent.RequestLogEvent))
 	var count int
 	queueHealthController := periodicmetrics.NewController(
 		logger, queuehealthmetrics.NewTask(scope, store, sourceControl),

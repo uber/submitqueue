@@ -15,6 +15,7 @@
 package mysql
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -41,9 +42,18 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 	const url = "https://example.org/pull/13"
 	const secondURL = "https://example.org/pull/14"
 	for _, tt := range []struct {
-		name                  string
-		callbackFirst, dryRun bool
-	}{{"acceptance first with interrupted history write", false, false}, {"callback first", true, false}, {"dry run", false, true}} {
+		name           string
+		callbackFirst  bool
+		dryRun         bool
+		enqueueFailure bool
+		pending        bool
+	}{
+		{name: "acceptance first with interrupted history write"},
+		{name: "callback first", callbackFirst: true, pending: true},
+		{name: "dry run", dryRun: true},
+		{name: "dispatch enqueue fails after receipt is durable", enqueueFailure: true},
+		{name: "dispatch enqueue failure does not stop polling", enqueueFailure: true, pending: true},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
 			queue := tt.name
@@ -78,7 +88,7 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			}{fixermock.NewMockRepairExecutor(m), obs}
 			executors.EXPECT().For(fixer.Config{QueueName: queue}).Return([]fixer.Registration{{ID: backendID, Executor: executor}}, nil)
 			observation := entity.FixObservation{State: entity.FixStatePending, ChangeURLs: []string{url, secondURL, url}, ExistingChangeURLs: []string{secondURL}}
-			if !tt.callbackFirst {
+			if !tt.pending {
 				observation.State = entity.FixStateSucceeded
 			}
 			if tt.dryRun {
@@ -87,7 +97,22 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			obs.EXPECT().ObserveFix(gomock.Any(), result).Return(observation, nil)
 			var projector requestlog.Materializer = logs
 			interrupted := errors.New("history write interrupted after CAS")
-			if !tt.callbackFirst && !tt.dryRun {
+			enqueueErr := fmt.Errorf("notification unavailable: %w", requestlog.ErrHookPublish)
+			var failEnqueue bool
+			if tt.enqueueFailure {
+				failEnqueue = true
+				mock := logmock.NewMockMaterializer(m)
+				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, stores storage.Storage, log entity.RequestLog) error {
+					if err := logs.PersistLog(ctx, stores, log); err != nil {
+						return err
+					}
+					if failEnqueue && log.Event == entity.RequestEventFixDispatched {
+						return enqueueErr
+					}
+					return nil
+				}).AnyTimes()
+				projector = mock
+			} else if !tt.callbackFirst && !tt.dryRun {
 				mock := logmock.NewMockMaterializer(m)
 				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Cond(func(log entity.RequestLog) bool {
 					return log.Event == entity.RequestEventFixAvailable
@@ -100,10 +125,33 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			payload, err := mq.Marshal(&mq.FixTrack{QueueName: queue, ExecutorId: backendID, FixId: fixID})
 			require.NoError(t, err)
 			delivery.EXPECT().Message().Return(entityqueue.Message{Tenant: queue, Payload: payload}).AnyTimes()
+			if tt.enqueueFailure && tt.pending {
+				delivery.EXPECT().Hold(gomock.Any()).Times(1)
+			}
 			if !tt.dryRun {
 				delivery.EXPECT().Hold(gomock.Any()).AnyTimes()
 			}
-			if !tt.callbackFirst && !tt.dryRun {
+			if tt.enqueueFailure {
+				if tt.pending {
+					require.NoError(t, worker.Process(ctx, delivery))
+				} else {
+					require.ErrorIs(t, worker.Process(ctx, delivery), enqueueErr)
+				}
+				current, err := store.GetTrackingState(ctx, backendID, fixID)
+				require.NoError(t, err)
+				require.Equal(t, observation.State, current.Reports[""].State)
+				require.Contains(t, current.Availability, url)
+				history, err := scoped.GetRequestLogStore().List(ctx, "1")
+				require.NoError(t, err)
+				var verified []string
+				for _, log := range history {
+					if log.Event == entity.RequestEventFixAvailable {
+						verified = append(verified, log.Metadata[requestlog.MetadataKeyChangeURL])
+					}
+				}
+				require.ElementsMatch(t, []string{url, secondURL}, verified)
+				failEnqueue = false
+			} else if !tt.callbackFirst && !tt.dryRun {
 				require.ErrorIs(t, worker.Process(ctx, delivery), interrupted)
 			}
 			require.NoError(t, worker.Process(ctx, delivery))
