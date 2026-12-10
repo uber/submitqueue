@@ -23,21 +23,11 @@ import "context"
 type Reporter interface {
 	// Checkpoint reports completed work.
 	Checkpoint(ctx context.Context) error
-
-	// BeforeBlocking reports an upcoming operation bounded by timeoutMs.
-	// timeoutMs must be positive. The action decides how to respond;
-	// reporting does not impose an execution deadline.
-	BeforeBlocking(ctx context.Context, timeoutMs int64) error
 }
 
-// Func adapts a caller's action to Reporter. The action receives zero for a
-// checkpoint or the timeout supplied to BeforeBlocking. It must not be nil.
-type Func func(ctx context.Context, timeoutMs int64) error
+// Func adapts a caller's action to Reporter. It must not be nil.
+type Func func(ctx context.Context) error
 
 func (f Func) Checkpoint(ctx context.Context) error {
-	return f(ctx, 0)
-}
-
-func (f Func) BeforeBlocking(ctx context.Context, timeoutMs int64) error {
-	return f(ctx, timeoutMs)
+	return f(ctx)
 }

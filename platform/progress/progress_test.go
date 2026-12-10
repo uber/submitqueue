@@ -25,12 +25,10 @@ import (
 func TestFuncForwardsReportsToCaller(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
-		timeoutMs int64
 		cancelled bool
 		cause     error
 	}{
 		{name: "completed work"},
-		{name: "upcoming bounded wait", timeoutMs: 120000},
 		{name: "action failure", cause: errors.New("action failed")},
 		{name: "caller decides how to handle cancellation", cancelled: true},
 	} {
@@ -41,19 +39,13 @@ func TestFuncForwardsReportsToCaller(t *testing.T) {
 				cancel()
 			}
 			calls := 0
-			var reporter Reporter = Func(func(received context.Context, timeoutMs int64) error {
+			var reporter Reporter = Func(func(received context.Context) error {
 				require.Same(t, ctx, received)
-				require.Equal(t, tt.timeoutMs, timeoutMs)
 				calls++
 				return tt.cause
 			})
 
-			var err error
-			if tt.timeoutMs == 0 {
-				err = reporter.Checkpoint(ctx)
-			} else {
-				err = reporter.BeforeBlocking(ctx, tt.timeoutMs)
-			}
+			err := reporter.Checkpoint(ctx)
 
 			if tt.cause == nil {
 				require.NoError(t, err)

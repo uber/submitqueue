@@ -21,6 +21,7 @@ import (
 	"math"
 	"sort"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -278,9 +279,11 @@ func newFixture(t *testing.T) *fixture {
 	}).AnyTimes()
 	queue := queuemock.NewMockQueue(ctrl)
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
+	subscription := extqueue.ExtendedSubscriptionConfig("test", "stovepipe-projectanalysis")
+	subscription.VisibilityTimeoutMs = 60000
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{Key: stovepipemq.TopicKeyProjectAnalysis, Name: "projectanalysis", Queue: queue,
-			Subscription: extqueue.ExtendedSubscriptionConfig("test", "stovepipe-projectanalysis")},
+			Subscription: subscription},
 		{Key: stovepipemq.TopicKeyRecord, Name: "record", Queue: queue},
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
@@ -333,16 +336,22 @@ func (f *fixture) deliver(ctx context.Context, msg entityqueue.Message) error {
 }
 
 func TestProcessExtendsVisibilityFromAttributionProgress(t *testing.T) {
-	f := newFixture(t)
-	f.attributionProgress = func(ctx context.Context, reporter progress.Reporter) error {
-		return reporter.BeforeBlocking(ctx, 120000)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		f.attributionProgress = func(ctx context.Context, reporter progress.Reporter) error {
+			if err := reporter.Checkpoint(ctx); err != nil {
+				return err
+			}
+			<-time.After(20 * time.Second)
+			return reporter.Checkpoint(ctx)
+		}
 
-	require.NoError(t, f.deliver(context.Background(), f.message(t)))
+		require.NoError(t, f.deliver(context.Background(), f.message(t)))
 
-	require.Equal(t, []int64{60000, 180000}, f.visibilityExtensions)
-	require.Contains(t, f.logs, f.completion().ID)
-	require.Len(t, f.records, 1)
+		require.Equal(t, []int64{60000, 60000}, f.visibilityExtensions)
+		require.Contains(t, f.logs, f.completion().ID)
+		require.Len(t, f.records, 1)
+	})
 }
 
 func TestProcessStopsWhenProgressRenewalFails(t *testing.T) {
@@ -354,22 +363,25 @@ func TestProcessStopsWhenProgressRenewalFails(t *testing.T) {
 		{name: "attribution checkpoint"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFixture(t)
-			renewalErr := errors.New("renewal failed")
-			if tt.initial {
-				f.failures["visibility/extend"] = renewalErr
-			}
-			f.attributionProgress = func(ctx context.Context, reporter progress.Reporter) error {
-				f.failures["visibility/extend"] = renewalErr
-				return reporter.BeforeBlocking(ctx, 120000)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t)
+				renewalErr := errors.New("renewal failed")
+				if tt.initial {
+					f.failures["visibility/extend"] = renewalErr
+				}
+				f.attributionProgress = func(ctx context.Context, reporter progress.Reporter) error {
+					f.failures["visibility/extend"] = renewalErr
+					<-time.After(20 * time.Second)
+					return reporter.Checkpoint(ctx)
+				}
 
-			require.ErrorIs(t, f.deliver(context.Background(), f.message(t)), renewalErr)
+				require.ErrorIs(t, f.deliver(context.Background(), f.message(t)), renewalErr)
 
-			require.Empty(t, f.source)
-			require.Empty(t, f.facts)
-			require.Empty(t, f.records)
-			require.NotContains(t, f.logs, f.completion().ID)
+				require.Empty(t, f.source)
+				require.Empty(t, f.facts)
+				require.Empty(t, f.records)
+				require.NotContains(t, f.logs, f.completion().ID)
+			})
 		})
 	}
 }
@@ -378,7 +390,7 @@ func projectStatusReporter(t *testing.T, ctrl *gomock.Controller) progress.Repor
 	t.Helper()
 	delivery := consumermock.NewMockDelivery(ctrl)
 	delivery.EXPECT().ExtendVisibilityTimeout(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-	return progress.Func(func(ctx context.Context, _ int64) error {
+	return progress.Func(func(ctx context.Context) error {
 		return delivery.ExtendVisibilityTimeout(ctx, 60000)
 	})
 }
