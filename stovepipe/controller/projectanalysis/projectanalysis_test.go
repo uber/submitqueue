@@ -295,7 +295,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	requestLogMaterializer := requestlog.NewMaterializer(tally.NoopScope, requestlog.WithHookPublishing(registry, hookevent.RequestLogEvent))
 	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
-	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
+	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestlog.NewMaterializer(tally.NoopScope), "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
 	return f
 }
 
@@ -749,12 +749,13 @@ func TestCompletedAnalysisRepairsProjection(t *testing.T) {
 			}
 			require.NoError(t, deliver(t.Context(), msg))
 			require.Equal(t, retained.TimestampMs, f.summary.ProjectResultsCompletedAtMs)
-			require.Len(t, f.hookAttempts, 1)
 			require.Equal(t, 1, f.resolverCalls)
 			require.Equal(t, 1, f.attributerCalls)
 			if recovery {
 				require.Empty(t, f.publishAttempts)
+				require.Empty(t, f.hookAttempts)
 			} else {
+				require.Len(t, f.hookAttempts, 1)
 				require.Len(t, f.records, 1)
 			}
 		})

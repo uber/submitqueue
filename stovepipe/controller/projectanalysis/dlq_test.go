@@ -106,11 +106,7 @@ func TestDLQPreservesCompletedAnalysis(t *testing.T) {
 	require.Equal(t, 1, f.attributerCalls)
 	require.Empty(t, f.records)
 	require.Empty(t, f.publishAttempts)
-	require.Len(t, f.hookAttempts, 3)
-	for _, attempt := range f.hookAttempts[1:] {
-		require.Equal(t, f.hookAttempts[0].ID, attempt.ID)
-		require.JSONEq(t, string(f.hookAttempts[0].Payload), string(attempt.Payload))
-	}
+	require.Len(t, f.hookAttempts, 1) // Only the primary delivery attempted to enqueue the hook.
 }
 
 func TestDLQRetriesRecoveryFailures(t *testing.T) {

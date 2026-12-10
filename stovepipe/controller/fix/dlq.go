@@ -95,7 +95,6 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 	for _, issue := range eligible {
 		open[issue] = true
 	}
-	var hookFailures []error
 	for _, registration := range registrations {
 		associated := make(map[string]bool)
 		for _, observation := range observations {
@@ -116,10 +115,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 				continue
 			}
 			if err := persistRepairSubmissionLog(ctx, c.materializer, store, request, result); err != nil {
-				if !errors.Is(err, requestlog.ErrHookPublish) {
-					return err
-				}
-				hookFailures = append(hookFailures, err)
+				return err
 			}
 			if result.FixID != "" && !associated[result.FixID] {
 				if err := fixhistory.AssociateAcceptedFix(ctx, store, c.materializer, request, result.ExecutorID, result.FixID); err != nil {
@@ -129,7 +125,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 			}
 		}
 	}
-	return errs.Group(hookFailures...)
+	return nil
 }
 
 func (c *DLQController) Name() string                { return string(c.topicKey) }

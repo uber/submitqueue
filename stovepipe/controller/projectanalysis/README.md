@@ -39,6 +39,6 @@ Publication follows the durable completion log and its summary projection, and p
 
 ## Recovery
 
-DLQ recovery leaves existing facts and association rows untouched. If `project_analysis_completed` was already retained, recovery repairs the summary and re-enqueues the completion hook using the same event ID and timestamp. Otherwise it records `project_analysis_abandoned` without calling either provider or marking attribution complete. Recovery does not queue repository recording or retry failed hook handlers.
+DLQ recovery leaves existing facts and association rows untouched. If `project_analysis_completed` was already retained, recovery repairs the summary. Otherwise it records `project_analysis_abandoned` without calling either provider or marking attribution complete. Recovery does not enqueue the completion hook or queue repository recording. If normal enqueue retries are exhausted, the notification may be lost even though history is repaired.
 
 Normal redeliveries also recognize abandonment, repair its summary, and stop. An already-running delivery may still finish immutable writes; abandonment does not roll them back or make a partial association set complete.

@@ -60,7 +60,7 @@ func NewDLQController(
 	}
 }
 
-// Process acknowledges unusable messages and retries failures repairing history, summaries, or their hooks.
+// Process acknowledges unusable messages and retries failures retaining history or repairing summaries.
 func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery) (retErr error) {
 	op := metrics.Begin(c.scope, "process", metrics.LongLatencyBuckets, metrics.TagsFromContext(ctx)...)
 	defer func() { op.Complete(retErr) }()
