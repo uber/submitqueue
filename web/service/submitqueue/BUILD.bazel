@@ -1,10 +1,11 @@
 load("@aspect_rules_js//contrib/nextjs:defs.bzl", "nextjs_standalone_build", "nextjs_standalone_server")
 load("@aspect_rules_js//js:defs.bzl", "js_image_layer")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config", "ts_project")
-load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//:defs.bzl", "npm_link_all_packages", "npm_link_targets")
 load("@npm//web/service/submitqueue:eslint/package_json.bzl", eslint = "bin")
 load("@npm//web/service/submitqueue:next/package_json.bzl", next = "bin")
 load("@npm//web/service/submitqueue:vitest/package_json.bzl", vitest = "bin")
+load("@rules_nodejs//nodejs:toolchain.bzl", "nodejs_toolchain")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 
 package(default_visibility = ["//web:__subpackages__"])
@@ -116,23 +117,37 @@ next.next_binary(
 
 nextjs_standalone_build(
     name = "standalone",
-    srcs = ["next-env.d.ts"] + glob([
-        "src/**",
-    ]),
+    srcs = ["next-env.d.ts"] + glob(
+        ["src/**"],
+        exclude = [
+            "src/**/*.test.ts",
+            "src/**/*.test.tsx",
+        ],
+    ),
     config = "next.config.ts",
     data = [
         "package.json",
         "tsconfig.json",
-        ":node_modules",
+        # Next.js checks TypeScript during the production build.
+        ":node_modules/@types/node",
+        ":node_modules/@types/react",
+        ":node_modules/@types/react-dom",
+        ":node_modules/typescript",
         # Workspace UI packages resolve their Base Web peer from the web root.
         "//web:node_modules/baseui",
         "//web:node_modules/next-rspack",
-    ],
+    ] + npm_link_targets(dev = False),
     env = {
         "NEXT_TELEMETRY_DISABLED": "1",
         "SUBMITQUEUE_RSPACK_BUILD": "1",
     },
     next_js_binary = ":next",
+)
+
+# The pinned image base already supplies the runtime executable.
+nodejs_toolchain(
+    name = "image_node",
+    node_path = "/usr/local/bin/node",
 )
 
 nextjs_standalone_server(
@@ -146,6 +161,7 @@ nextjs_standalone_server(
         ":node_modules/react-dom",
         ":node_modules/server-only",
     ],
+    node_toolchain = ":image_node",
     pkg = "service/submitqueue",
 )
 
@@ -160,6 +176,7 @@ platform(
 js_image_layer(
     name = "server_layers",
     binary = ":server",
+    compression = "zstd",
     layer_groups = {
         # These compiler and test binaries stay available to build and test targets.
         # Sharp uses its glibc binary in the Debian image.
