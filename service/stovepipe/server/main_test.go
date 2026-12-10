@@ -34,7 +34,6 @@ import (
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
-	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
@@ -103,7 +102,6 @@ func registeredControllersWithConfig(t *testing.T, configs queueconfigprovider.S
 		logger,
 		tally.NoopScope,
 		store,
-		requestlog.NewMaterializer(tally.NoopScope),
 		configs,
 		registry,
 		&fakeSourceControlFactory{},
@@ -325,7 +323,7 @@ func TestRegisteredSchedulingMetricsCollectsSnapshot(t *testing.T) {
 			scope := tally.NewTestScope("stovepipe", nil)
 			_, err = registerPrimaryControllers(
 				primary, zaptest.NewLogger(t).Sugar(), scope, stores,
-				requestlog.NewMaterializer(scope), configs, registry, sourceControls, buildRunners,
+				configs, registry, sourceControls, buildRunners,
 				hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{}, executionGate,
 			)
 			require.NoError(t, err)
@@ -514,7 +512,7 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	primary.EXPECT().Start(gomock.Any()).Return(nil).AnyTimes()
 	primary.EXPECT().Stop(gomock.Any()).Return(nil).AnyTimes()
 	_, err = registerPrimaryControllers(primary, zaptest.NewLogger(t).Sugar(), tally.NoopScope, stores,
-		requestlog.NewMaterializer(tally.NoopScope, requestlog.WithHookPublishing(registry, hookevent.FixLifecycleEvent)), testQueueConfigs(t), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
+		testQueueConfigs(t), registry, &fakeSourceControlFactory{}, fakeBuildRunnerFactory{},
 		hookResolver{}, buildissuenoop.New(), noopRepairExecutorFactory{}, consumergatenoop.New())
 	require.NoError(t, err)
 	var fixController consumer.Controller

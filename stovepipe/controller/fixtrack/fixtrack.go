@@ -17,6 +17,7 @@ package fixtrack
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -26,6 +27,7 @@ import (
 
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
+	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/stovepipe/core/fixhistory"
 	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
@@ -54,7 +56,7 @@ func (c *trackingController) Name() string                { return "fixtrack" }
 func (c *trackingController) TopicKey() consumer.TopicKey { return mq.TopicKeyFixTrack }
 func (c *trackingController) ConsumerGroup() string       { return c.consumerGroup }
 
-func (c *trackingController) Process(ctx context.Context, delivery consumer.Delivery) error {
+func (c *trackingController) Process(ctx context.Context, delivery consumer.Delivery) (retErr error) {
 	message := delivery.Message()
 	request := &mq.FixTrack{}
 	if err := mq.Unmarshal(message.Payload, request); err != nil {
@@ -76,7 +78,13 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 	if err != nil {
 		return err
 	}
-	if err := fixhistory.ProjectReportedFix(ctx, queueStore, c.logs, queue, executorID, fixID, current.Availability); err != nil {
+	logs := &trackingLogs{Materializer: c.logs}
+	defer func() {
+		if len(logs.hookErrors) != 0 {
+			retErr = errs.Group(append(logs.hookErrors, retErr)...)
+		}
+	}()
+	if err := fixhistory.ProjectReportedFix(ctx, queueStore, logs, queue, executorID, fixID, current.Availability); err != nil {
 		return err
 	}
 	reportID := request.GetReportId()
@@ -90,7 +98,7 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 	}
 	manual := cfg.Stages.FixTrack.ManualWake
 	if delay := progress.NextCheckAt - c.now().UnixMilli(); !manual && delay > 0 {
-		delivery.Hold(delay)
+		logs.holdForObservation(delivery, delay)
 		return nil
 	}
 	report, err := store.Get(ctx, executorID, fixID, reportID)
@@ -130,14 +138,37 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 		return err
 	}
 	if len(added) != 0 {
-		if err := fixhistory.ProjectReportedFix(ctx, queueStore, c.logs, queue, executorID, fixID, added); err != nil {
+		if err := fixhistory.ProjectReportedFix(ctx, queueStore, logs, queue, executorID, fixID, added); err != nil {
 			return err
 		}
 	}
 	if progress.NextCheckAt != 0 {
-		delivery.Hold(max(progress.NextCheckAt-c.now().UnixMilli(), 0))
+		logs.holdForObservation(delivery, max(progress.NextCheckAt-c.now().UnixMilli(), 0))
 	}
 	return nil
+}
+
+// trackingLogs lets tracking finish durable history writes even when hook enqueueing fails.
+// Other failures still stop projection immediately.
+type trackingLogs struct {
+	requestlog.Materializer
+	hookErrors []error
+}
+
+func (l *trackingLogs) PersistLog(ctx context.Context, store storage.Storage, log entity.RequestLog) error {
+	err := l.Materializer.PersistLog(ctx, store, log)
+	if errors.Is(err, requestlog.ErrHookPublish) {
+		l.hookErrors = append(l.hookErrors, err)
+		return nil
+	}
+	return err
+}
+
+func (l *trackingLogs) holdForObservation(delivery consumer.Delivery, delay int64) {
+	// The next poll can retry the hooks. Do not spend the report's delivery
+	// retry budget on a notification instead of continuing scheduled observations.
+	l.hookErrors = nil
+	delivery.Hold(delay)
 }
 
 func reportNeedsObservation(progress entity.FixReportProgress) bool {

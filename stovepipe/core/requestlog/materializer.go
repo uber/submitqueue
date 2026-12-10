@@ -82,6 +82,15 @@ var (
 	}
 )
 
+// ErrHookPublish means the log and its projections are durable, but the hook was not confirmed enqueued.
+var ErrHookPublish = errors.New("request log hook publication failed")
+
+type hookPublishError struct{ cause error }
+
+func (e hookPublishError) Error() string        { return ErrHookPublish.Error() + ": " + e.cause.Error() }
+func (e hookPublishError) Is(target error) bool { return target == ErrHookPublish }
+func (e hookPublishError) Unwrap() error        { return e.cause }
+
 // Materializer retains request-log occurrences and advances their derived read models.
 type Materializer interface {
 	// PersistLog retains one occurrence idempotently and updates projections derived from it.
@@ -198,7 +207,13 @@ func (m *materializer) publishRetainedHook(ctx context.Context, retained entity.
 		return nil
 	}
 	// A replay can find the log after its first publication failed.
-	return hook.Publish(ctx, m.hookRegistry, retained.Queue, event, retained.RequestID)
+	tags := metrics.TagsFromContext(ctx, metrics.NewTag("event_type", event.GetType()))
+	if err := hook.Publish(ctx, m.hookRegistry, retained.Queue, event, retained.RequestID); err != nil {
+		metrics.NamedCounter(m.scope, "persist", "hook_errors", 1, tags...)
+		return hookPublishError{cause: err}
+	}
+	metrics.NamedCounter(m.scope, "persist", "hook_events_published", 1, tags...)
+	return nil
 }
 
 func materializeRequestProjections(ctx context.Context, stores storage.Storage, log entity.RequestLog) error {

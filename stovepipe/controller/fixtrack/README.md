@@ -6,7 +6,7 @@ On a polling queue, while publication is pending, the controller durably saves p
 
 On a manual-wake queue, the controller saves each observation, including any verified links, and acknowledges the delivery without a hold. The next backend phase calls `RecordFixReport` with the same fix ID, a distinct report ID and its own payload. Once the observation is stored, redelivery can repair missing history without calling the executor or reading queue configuration. Switching to polling does not reopen those phases; new reports use the new policy. A previously held polling delivery uses the configured policy when it next runs.
 
-A rejected task or exhausted infrastructure retry goes to the terminal reconciler, which stores `inconclusive` for unfinished work without calling the executor again. Dead-letter recovery preserves discovered links and completed observations without enqueueing notifications. Its storage retries are unlimited.
+A rejected task or exhausted infrastructure retry goes to the terminal reconciler, which stores `inconclusive` for unfinished work without calling the executor again. Dead-letter recovery preserves discovered links and completed observations without enqueueing notifications. Its storage retries are unlimited. During normal tracking, notification enqueue failures do not stop observations or writes. If another poll is scheduled it retries the notification; otherwise the primary delivery returns the enqueue error for retry.
 
 ## Request history
 
