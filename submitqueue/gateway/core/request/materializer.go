@@ -145,11 +145,11 @@ func (m *Materializer) recordLifecycleTransition(before, after entity.RequestSum
 	}
 	statusTag := metrics.NewTag("status", string(after.Status))
 	terminatedTags := []metrics.Tag{queueTag, statusTag, metrics.NewTag("from_status", string(before.Status))}
-	metrics.NamedCounter(m.metricsScope, "request_lifecycle", "terminated", 1, terminatedTags...)
 	category := entity.FailureCategory(after.Metadata[entity.RequestLogMetadataKeyFailureCategory])
 	if after.Status == entity.RequestStatusError && category != entity.FailureCategoryUnknown {
 		terminatedTags = append(terminatedTags, metrics.NewTag("failure_category", string(category)))
 	}
+	metrics.NamedCounter(m.metricsScope, "request_lifecycle", "terminated", 1, terminatedTags...)
 	m.recordChangeCount("terminated_changes", len(after.ChangeURIs), terminatedTags...)
 	if before.ReceivedAtMs <= 0 {
 		return

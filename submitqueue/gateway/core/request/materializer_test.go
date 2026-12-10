@@ -170,7 +170,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 			log:        errorLog(map[string]string{entity.RequestLogMetadataKeyFailureCategory: string(entity.FailureCategoryBuildFailed)}),
 			wantUpdate: true,
 			wantCounters: map[string]int64{
-				"request_lifecycle.terminated+from_status=started,queue=q,status=error":                                       1,
+				"request_lifecycle.terminated+failure_category=build_failed,from_status=started,queue=q,status=error":         1,
 				"request_lifecycle.terminated_changes+failure_category=build_failed,from_status=started,queue=q,status=error": 2,
 			},
 		},
