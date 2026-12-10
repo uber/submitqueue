@@ -1,8 +1,9 @@
 load("@aspect_rules_js//contrib/nextjs:defs.bzl", "nextjs_standalone_build", "nextjs_standalone_server")
-load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_image_layer")
+load("@aspect_rules_js//js:defs.bzl", "js_image_layer")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config", "ts_project")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//web/service/submitqueue:eslint/package_json.bzl", eslint = "bin")
+load("@npm//web/service/submitqueue:next/package_json.bzl", next = "bin")
 load("@npm//web/service/submitqueue:vitest/package_json.bzl", vitest = "bin")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 
@@ -108,11 +109,8 @@ vitest.vitest_test(
     ]),
 )
 
-js_binary(
-    name = "next_build",
-    data = [":node_modules/next"],
-    entry_point = "turbopack-build.mjs",
-    patch_node_fs = False,
+next.next_binary(
+    name = "next",
 )
 
 nextjs_standalone_build(
@@ -120,7 +118,7 @@ nextjs_standalone_build(
     srcs = ["next-env.d.ts"] + glob([
         "src/**",
     ]),
-    args = ["--turbopack"],
+    args = ["--webpack"],
     config = "next.config.ts",
     data = [
         "package.json",
@@ -158,7 +156,7 @@ nextjs_standalone_build(
         "//web/submitqueue:lib_types",
     ],
     env = {"NEXT_TELEMETRY_DISABLED": "1"},
-    next_js_binary = ":next_build",
+    next_js_binary = ":next",
 )
 
 nextjs_standalone_server(
@@ -172,7 +170,7 @@ nextjs_standalone_server(
         ":node_modules/react-dom",
         ":node_modules/server-only",
     ],
-    pkg = "web/service/submitqueue",
+    pkg = "service/submitqueue",
 )
 
 platform(
