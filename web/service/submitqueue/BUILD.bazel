@@ -160,9 +160,39 @@ platform(
 js_image_layer(
     name = "server_layers",
     binary = ":server",
+    layer_groups = {
+        # These compiler and test binaries stay available to build and test targets.
+        # Sharp uses its glibc binary in the Debian image.
+        "excluded": r"/node_modules/(?:\.aspect_rules_js/)?(?:" + "|".join([
+            "@next[+/]swc-linux-x64-(?:gnu|musl)",
+            "@playwright[+/]test",
+            "playwright(?:-core)?",
+            "@img[+/]sharp(?:-libvips)?-linuxmusl-x64",
+        ]) + r")(?:@|/|$)",
+    },
     platform = ":linux_amd64",
     root = "/app",
+    tags = ["manual"],
 )
+
+# Request only runtime groups so Bazel never archives the excluded files.
+_RUNTIME_LAYERS = [
+    "node",
+    "package_store_3p",
+    "package_store_1p",
+    "node_modules",
+    "app",
+]
+
+[
+    filegroup(
+        name = "server_layer_" + layer,
+        srcs = [":server_layers"],
+        output_group = layer,
+        visibility = ["//visibility:private"],
+    )
+    for layer in _RUNTIME_LAYERS
+]
 
 oci_image(
     name = "image",
@@ -173,7 +203,7 @@ oci_image(
         "NODE_ENV": "production",
         "PORT": "3000",
     },
-    tars = [":server_layers"],
+    tars = [":server_layer_" + layer for layer in _RUNTIME_LAYERS],
     user = "node",
     workdir = "/app/web/service/submitqueue/server.runfiles/_main",
 )
