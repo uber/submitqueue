@@ -710,7 +710,8 @@ func (b *profileBuilder) newBuildRunnerFactory(cfg buildRunnerConfig, where stri
 		}
 		pipelineURL := cfg.BaseURL
 		if cfg.Pipeline != "" {
-			pipelineURL, err := url.JoinPath(cfg.BaseURL, "pipelines", url.PathEscape(cfg.Pipeline))
+			var err error
+			pipelineURL, err = url.JoinPath(cfg.BaseURL, "pipelines", url.PathEscape(cfg.Pipeline))
 			if err != nil {
 				return nil, fmt.Errorf("%s: failed to build Buildkite pipeline URL: %w", where, err)
 			}
