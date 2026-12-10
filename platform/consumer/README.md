@@ -138,9 +138,7 @@ Gate vs hold, since both pause a partition through the same postpone mechanism: 
 
 ## Progress checkpoints
 
-Controllers can pass a `platform/progress.Reporter` to long-running dependencies and use `progress.Func` to supply the response to checkpoints. The generic reporter only forwards reports; it does not implement visibility renewal, throttling, expiry tracking, or execution deadlines.
-
-The controller owns its callback's behavior and concurrency requirements. It may extend visibility, record metrics, or do something else. Dependencies must propagate callback errors and finish reporting before `Process` returns. Visibility renewal is not proof of partition ownership, and opaque blocking calls still need independently enforced deadlines.
+Use `platform/progress.Reporter` to report progress from long-running work. `progress.Func` forwards checkpoints to a callback supplied by the caller.
 
 ## Lifecycle
 
