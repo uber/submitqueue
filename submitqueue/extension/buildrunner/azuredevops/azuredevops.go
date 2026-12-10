@@ -33,10 +33,8 @@ import (
 type Params struct {
 	// Config identifies the SubmitQueue queue.
 	Config buildrunner.Config
-	// Client resolves requests relative to the Azure DevOps project URL.
+	// Client authenticates requests and resolves them relative to the Azure DevOps project URL.
 	Client *http.Client
-	// Token is the Azure DevOps personal access token.
-	Token string
 	// PipelineID is the numeric Azure Pipelines identifier as a string.
 	PipelineID string
 	// Ref is the trusted pipeline source branch, defaulting to refs/heads/main.

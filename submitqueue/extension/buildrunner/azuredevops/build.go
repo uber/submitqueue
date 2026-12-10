@@ -94,7 +94,6 @@ func (r *runner) requestBuild(ctx context.Context, method, path string, payload 
 		body = data
 	}
 	code, response, err := phttp.SendRequest(ctx, r.params.Client, method, path+"?api-version=7.1", body, func(req *http.Request) {
-		req.SetBasicAuth("", r.params.Token)
 		req.Header.Set("Accept", "application/json")
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")

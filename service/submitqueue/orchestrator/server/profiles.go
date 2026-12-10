@@ -660,22 +660,14 @@ func (b *profileBuilder) newBuildRunnerFactory(cfg buildRunnerConfig, where stri
 		}), nil
 
 	case buildRunnerTypeAzureDevOps:
-		token, ok := tokenFrom(cfg.TokenEnv)
-		if !ok {
-			return nil, fmt.Errorf("%s: azuredevops build runner needs %s to be set", where, cfg.TokenEnv)
-		}
-		client, err := http.NewClient(cfg.BaseURL)
+		client, err := newAzureDevOpsHTTPClient(cfg)
 		if err != nil {
-			return nil, fmt.Errorf("%s: invalid azuredevops build runner baseUrl: %w", where, err)
+			return nil, fmt.Errorf("%s: configure azuredevops build runner: %w", where, err)
 		}
-		client.Timeout = timeoutOr(cfg.Timeout, defaultHTTPTimeout)
-		// Azure can redirect an unauthenticated API call to its sign-in page.
-		client.CheckRedirect = func(*nethttp.Request, []*nethttp.Request) error { return nethttp.ErrUseLastResponse }
 		return buildRunnerFunc(func(c buildrunner.Config) (buildrunner.BuildRunner, error) {
 			return azuredevops.NewBuildRunner(azuredevops.Params{
 				Config:     c,
 				Client:     client,
-				Token:      token,
 				PipelineID: cfg.Pipeline,
 				Ref:        cfg.Ref,
 				Resolver:   b.resolver,

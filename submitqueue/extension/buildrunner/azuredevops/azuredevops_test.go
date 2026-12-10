@@ -38,10 +38,6 @@ import (
 func testRunner(t *testing.T, resolver changeset.Resolver, handle http.HandlerFunc) buildrunner.BuildRunner {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		user, token, ok := req.BasicAuth()
-		assert.True(t, ok)
-		assert.Empty(t, user)
-		assert.Equal(t, "test-pat", token)
 		assert.Equal(t, "7.1", req.URL.Query().Get("api-version"))
 		if req.Method != http.MethodGet {
 			assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
@@ -53,7 +49,7 @@ func testRunner(t *testing.T, resolver changeset.Resolver, handle http.HandlerFu
 	require.NoError(t, err)
 	return NewBuildRunner(Params{
 		Config: buildrunner.Config{QueueName: "release"},
-		Client: client, Token: "test-pat", PipelineID: "31", Resolver: resolver,
+		Client: client, PipelineID: "31", Resolver: resolver,
 	})
 }
 

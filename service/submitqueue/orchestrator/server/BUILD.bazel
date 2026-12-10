@@ -8,6 +8,7 @@ exports_files(
 go_library(
     name = "orchestrator_lib",
     srcs = [
+        "azuredevops.go",
         "changerepo.go",
         "config.go",
         "main.go",
@@ -82,6 +83,9 @@ go_library(
         "//submitqueue/orchestrator:go_default_library",
         "//submitqueue/orchestrator/extension/storage:go_default_library",
         "//submitqueue/orchestrator/extension/storage/mysql:go_default_library",
+        "@com_github_azure_azure_sdk_for_go_sdk_azcore//:go_default_library",
+        "@com_github_azure_azure_sdk_for_go_sdk_azcore//policy:go_default_library",
+        "@com_github_azure_azure_sdk_for_go_sdk_azidentity//:go_default_library",
         "@com_github_go_sql_driver_mysql//:go_default_library",
         "@com_github_uber_go_tally//:go_default_library",
         "@in_gopkg_yaml_v3//:go_default_library",
@@ -127,6 +131,7 @@ filegroup(
 go_test(
     name = "go_default_test",
     srcs = [
+        "azuredevops_test.go",
         "config_test.go",
         "http_mock_test.go",
         "main_test.go",
@@ -149,6 +154,7 @@ go_test(
         "//platform/git/exectest:go_default_library",
         "//platform/git/repo:go_default_library",
         "//platform/githubactions:go_default_library",
+        "//platform/http:go_default_library",
         "//submitqueue/core/changeset/fake:go_default_library",
         "//submitqueue/entity:go_default_library",
         "//submitqueue/extension/buildrunner:go_default_library",
@@ -161,6 +167,7 @@ go_test(
         "//submitqueue/extension/speculation/speculator:go_default_library",
         "//submitqueue/extension/validator:go_default_library",
         "//submitqueue/orchestrator/extension/storage:go_default_library",
+        "@com_github_azure_azure_sdk_for_go_sdk_azcore//fake:go_default_library",
         "@com_github_data_dog_go_sqlmock//:go_default_library",
         "@com_github_stretchr_testify//assert:go_default_library",
         "@com_github_stretchr_testify//require:go_default_library",

@@ -235,10 +235,6 @@ func TestLoadProfilesConfig_Rejects(t *testing.T) {
 			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project, pipeline: -1, tokenEnv: AZURE_PAT}\n",
 		},
 		{
-			name:     "azure devops without a token source",
-			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project, pipeline: 1}\n",
-		},
-		{
 			name:     "queue without a name",
 			contents: "queues:\n  - analyzer: {type: none}\n",
 		},
