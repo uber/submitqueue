@@ -56,7 +56,10 @@ func TestDLQRetainsPartialResults(t *testing.T) {
 
 			require.NoError(t, f.recover(context.Background(), msg))
 			projectAnalysisAbandonedLog := requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisAbandoned, "projects", nil)
-			require.Equal(t, projectAnalysisAbandonedLog, f.logs[projectAnalysisAbandonedLog.ID])
+			retained := f.logs[projectAnalysisAbandonedLog.ID]
+			require.Positive(t, retained.TimestampMs)
+			projectAnalysisAbandonedLog.TimestampMs = retained.TimestampMs
+			require.Equal(t, projectAnalysisAbandonedLog, retained)
 			require.Empty(t, f.logs[projectAnalysisAbandonedLog.ID].Metadata)
 			require.NotContains(t, f.logs, f.completion().ID)
 			require.Equal(t, request, f.request)
@@ -88,7 +91,7 @@ func TestDLQRetainsPartialResults(t *testing.T) {
 func TestDLQPreservesCompletedAnalysis(t *testing.T) {
 	f := newFixture(t)
 	msg := f.message(t)
-	f.failures["record/publish"] = assert.AnError
+	f.failures["hook/publish"] = assert.AnError
 	require.ErrorIs(t, f.deliver(context.Background(), msg), assert.AnError)
 	facts, source, reverse := maps.Clone(f.facts), maps.Clone(f.source), maps.Clone(f.reverse)
 	require.Contains(t, f.logs, f.completion().ID)
@@ -102,8 +105,8 @@ func TestDLQPreservesCompletedAnalysis(t *testing.T) {
 	require.Equal(t, 1, f.resolverCalls)
 	require.Equal(t, 1, f.attributerCalls)
 	require.Empty(t, f.records)
-	require.Len(t, f.publishAttempts, 1)
-	require.Len(t, f.hookAttempts, 1)
+	require.Empty(t, f.publishAttempts)
+	require.Len(t, f.hookAttempts, 1) // Only the primary delivery attempted to enqueue the hook.
 }
 
 func TestDLQRetriesRecoveryFailures(t *testing.T) {
@@ -157,7 +160,10 @@ func TestDLQHandlesTerminalOutcomes(t *testing.T) {
 			require.Empty(t, f.records)
 			if tt.abandoned {
 				projectAnalysisAbandonedLog := requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectAnalysisAbandoned, "projects", nil)
-				require.Equal(t, projectAnalysisAbandonedLog, f.logs[projectAnalysisAbandonedLog.ID])
+				retained := f.logs[projectAnalysisAbandonedLog.ID]
+				require.Positive(t, retained.TimestampMs)
+				projectAnalysisAbandonedLog.TimestampMs = retained.TimestampMs
+				require.Equal(t, projectAnalysisAbandonedLog, retained)
 				require.NoError(t, f.deliver(context.Background(), msg))
 				require.Empty(t, f.records)
 			} else {

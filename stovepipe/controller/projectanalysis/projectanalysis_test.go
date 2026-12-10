@@ -16,6 +16,7 @@ package projectanalysis
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"math"
@@ -30,8 +31,11 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
+	"github.com/uber/submitqueue/platform/errs"
+	mysqlerrs "github.com/uber/submitqueue/platform/errs/mysql"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	requestlogmock "github.com/uber/submitqueue/stovepipe/core/requestlog/mock"
@@ -60,6 +64,7 @@ type fixture struct {
 	source          map[entity.ProjectIssueAttribution]bool
 	reverse         map[entity.ProjectIssueAttribution]bool
 	logs            map[string]entity.RequestLog
+	summary         entity.RequestSummary
 	failures        map[string]error
 	records         []entityqueue.Message
 	publishAttempts []entityqueue.Message
@@ -93,10 +98,12 @@ func newFixture(t *testing.T) *fixture {
 	analysis := requestlog.NewRequestEventLog(f.request, entity.RequestEventBuildAnalysisCompleted, f.request.TerminalBuildID,
 		map[string]string{requestlog.MetadataKeyValidationComplete: "true"})
 	f.logs[analysis.ID] = analysis
+	f.summary = entity.RequestSummary{Queue: f.request.Queue, RequestID: f.request.ID}
 	stores := storagemock.NewMockFactory(ctrl)
 	store := storagemock.NewMockStorage(ctrl)
 	requests := storagemock.NewMockRequestStore(ctrl)
 	history := storagemock.NewMockRequestLogStore(ctrl)
+	summaries := storagemock.NewMockRequestSummaryStore(ctrl)
 	facts := storagemock.NewMockValidationFactStore(ctrl)
 	indexes := storagemock.NewMockProjectFactByDegreeStore(ctrl)
 	source := storagemock.NewMockRequestProjectsByIssueStore(ctrl)
@@ -106,6 +113,20 @@ func newFixture(t *testing.T) *fixture {
 	}).AnyTimes()
 	store.EXPECT().GetRequestStore().Return(requests).AnyTimes()
 	store.EXPECT().GetRequestLogStore().Return(history).AnyTimes()
+	store.EXPECT().GetRequestSummaryStore().Return(summaries).AnyTimes()
+	summaries.EXPECT().Get(gomock.Any(), f.request.ID).DoAndReturn(func(context.Context, string) (entity.RequestSummary, error) {
+		return f.summary, nil
+	}).AnyTimes()
+	summaries.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, summary entity.RequestSummary, _, newVersion int32) error {
+		if summary.ProjectResultsCompletedAtMs != 0 {
+			if err := f.fail("summary/complete"); err != nil {
+				return err
+			}
+		}
+		summary.Version = newVersion
+		f.summary = summary
+		return nil
+	}).AnyTimes()
 	store.EXPECT().GetValidationFactStore().Return(facts).AnyTimes()
 	store.EXPECT().GetProjectFactByDegreeStore().Return(indexes).AnyTimes()
 	store.EXPECT().GetRequestProjectsByIssueStore().Return(source).AnyTimes()
@@ -190,8 +211,7 @@ func newFixture(t *testing.T) *fixture {
 	}).AnyTimes()
 	source.EXPECT().Create(gomock.Any(), "7", gomock.Any()).DoAndReturn(f.retainAttribution(f.source, "source/create")).AnyTimes()
 	reverse.EXPECT().Create(gomock.Any(), "7", gomock.Any()).DoAndReturn(f.retainAttribution(f.reverse, "reverse/create")).AnyTimes()
-	requestLogMaterializer := requestlogmock.NewMockMaterializer(ctrl)
-	requestLogMaterializer.EXPECT().PersistLog(gomock.Any(), store, gomock.Any()).DoAndReturn(func(_ context.Context, _ storage.Storage, log entity.RequestLog) error {
+	history.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, log entity.RequestLog) error {
 		validationComplete := f.logs[analysis.ID].Metadata[requestlog.MetadataKeyValidationComplete] == "true"
 		if validationComplete && (log.Event == entity.RequestEventProjectFactsRecorded || log.Event == entity.RequestEventProjectAnalysisCompleted) {
 			for _, status := range f.projectStatuses {
@@ -214,12 +234,10 @@ func newFixture(t *testing.T) *fixture {
 		if err := f.fail("log/" + string(log.Event)); err != nil {
 			return err
 		}
-		if _, exists := f.logs[log.ID]; !exists {
-			if log.Event == entity.RequestEventProjectAnalysisCompleted && log.TimestampMs == 0 {
-				log.TimestampMs = 1234
-			}
-			f.logs[log.ID] = log
+		if _, exists := f.logs[log.ID]; exists {
+			return storage.ErrAlreadyExists
 		}
+		f.logs[log.ID] = log
 		return nil
 	}).AnyTimes()
 	resolvers := projectstatusmock.NewMockResolverFactory(ctrl)
@@ -247,6 +265,7 @@ func newFixture(t *testing.T) *fixture {
 	publisher := queuemock.NewMockPublisher(ctrl)
 	publisher.EXPECT().Publish(gomock.Any(), "hook", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
 		require.Contains(t, f.logs, f.completion().ID)
+		require.Equal(t, f.logs[f.completion().ID].TimestampMs, f.summary.ProjectResultsCompletedAtMs)
 		require.Equal(t, testQueue, msg.Tenant)
 		require.Equal(t, f.request.ID, msg.PartitionKey)
 		f.hookAttempts = append(f.hookAttempts, msg)
@@ -274,15 +293,14 @@ func newFixture(t *testing.T) *fixture {
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
+	requestLogMaterializer := requestlog.NewMaterializer(tally.NoopScope, requestlog.WithHookPublishing(registry, hookevent.RequestLogEvent))
 	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
-	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
+	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestlog.NewMaterializer(tally.NoopScope), "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
 	return f
 }
 
 func (f *fixture) completion() entity.RequestLog {
-	log := requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectAnalysisCompleted, f.request.TerminalBuildID, nil)
-	log.TimestampMs = 1234
-	return log
+	return requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectAnalysisCompleted, f.request.TerminalBuildID, nil)
 }
 
 func (f *fixture) fail(operation string) error {
@@ -354,7 +372,7 @@ func TestProcessRecordsProjectStatuses(t *testing.T) {
 			require.Len(t, f.indexes, len(f.projectStatuses))
 			require.Equal(t, wantPairs, f.source)
 			require.Equal(t, f.source, f.reverse)
-			require.Equal(t, f.completion(), f.logs[f.completion().ID])
+			require.Contains(t, f.logs, f.completion().ID)
 			factsLog := requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectFactsRecorded, "all", nil)
 			expectedCounts := map[string]string{requestlog.MetadataKeyProjectFactCount: "2", requestlog.MetadataKeyBrokenProjectFactCount: "1"}
 			if tt.empty {
@@ -365,7 +383,7 @@ func TestProcessRecordsProjectStatuses(t *testing.T) {
 			event := &basehook.HookEvent{}
 			require.NoError(t, basehook.Unmarshal(f.hookAttempts[0].Payload, event))
 			require.Equal(t, "project.analysis.completed", event.GetType())
-			require.Equal(t, int64(1234), event.GetTimestampMs())
+			require.Equal(t, f.logs[f.completion().ID].TimestampMs, event.GetTimestampMs())
 			require.Equal(t, map[string]any{"queue": testQueue, "request_id": f.request.ID}, event.GetPayload().AsMap())
 			require.Len(t, f.records, 1)
 			record := &stovepipemq.Record{}
@@ -384,10 +402,26 @@ func TestProcessRecordsProjectStatuses(t *testing.T) {
 	}
 }
 
+func TestTransientHookEnqueueFailureKeepsRepositoryRecordingRetryable(t *testing.T) {
+	f := newFixture(t)
+	msg := f.message(t)
+	f.failures["hook/publish"] = driver.ErrBadConn
+	err := f.deliver(t.Context(), msg)
+	require.ErrorIs(t, err, requestlog.ErrHookPublish)
+	require.ErrorIs(t, err, driver.ErrBadConn)
+	require.True(t, errs.IsRetryable(errs.NewClassifierProcessor(mysqlerrs.Classifier).Process(err)))
+	require.Empty(t, f.records)
+
+	require.NoError(t, f.deliver(t.Context(), msg))
+	require.Len(t, f.records, 1)
+	require.Equal(t, 1, f.resolverCalls)
+	require.Equal(t, 1, f.attributerCalls)
+}
+
 func TestProcessRetriesPartialWork(t *testing.T) {
 	for _, operation := range []string{
 		"storage/for", "request/get", "abandonment/get", "completion/get", "analysis/get", "resolver/for", "resolve", "attributer/for", "attribute",
-		"source/create", "reverse/create", "fact/create", "fact/create/b", "fact/list", "index/create", "index/create/b", "log/project_facts_recorded", "log/project_issues_recorded", "log/project_analysis_completed", "retained-completion/get", "hook/publish", "record/publish",
+		"source/create", "reverse/create", "fact/create", "fact/create/b", "fact/list", "index/create", "index/create/b", "log/project_facts_recorded", "log/project_issues_recorded", "log/project_analysis_completed", "hook/publish", "record/publish",
 	} {
 		t.Run(operation, func(t *testing.T) {
 			f := newFixture(t)
@@ -395,7 +429,7 @@ func TestProcessRetriesPartialWork(t *testing.T) {
 			msg := f.message(t)
 			require.ErrorIs(t, f.deliver(context.Background(), msg), assert.AnError)
 			require.Empty(t, f.records)
-			if operation != "record/publish" && operation != "hook/publish" && operation != "retained-completion/get" {
+			if operation != "record/publish" && operation != "hook/publish" {
 				require.Empty(t, f.hookAttempts)
 				require.NotContains(t, f.logs, f.completion().ID)
 			}
@@ -439,7 +473,7 @@ func TestProcessRetriesPartialWork(t *testing.T) {
 				require.Equal(t, f.hookAttempts[0].ID, attempt.ID)
 				require.JSONEq(t, string(f.hookAttempts[0].Payload), string(attempt.Payload))
 			}
-			if operation == "record/publish" || operation == "hook/publish" || operation == "retained-completion/get" {
+			if operation == "record/publish" || operation == "hook/publish" {
 				require.Equal(t, 1, f.resolverCalls)
 				require.Equal(t, 1, f.attributerCalls)
 			}
@@ -564,7 +598,7 @@ func TestProcessSkipsProjectResultsForIncompleteValidation(t *testing.T) {
 				require.Empty(t, f.reverse)
 				require.Empty(t, f.facts)
 				require.Empty(t, f.indexes)
-				require.Equal(t, f.completion(), f.logs[f.completion().ID])
+				require.Contains(t, f.logs, f.completion().ID)
 				require.NotContains(t, f.logs, requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectIssuesRecorded, f.request.TerminalBuildID, nil).ID)
 				require.NotContains(t, f.logs, requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectFactsRecorded, "all", nil).ID)
 				require.Len(t, f.hookAttempts, 1)
@@ -587,7 +621,7 @@ func TestIncompleteValidationRetriesRepositoryRecording(t *testing.T) {
 	f.failures["record/publish"] = assert.AnError
 
 	require.ErrorIs(t, f.deliver(context.Background(), f.message(t)), assert.AnError)
-	require.Equal(t, f.completion(), f.logs[f.completion().ID])
+	require.Contains(t, f.logs, f.completion().ID)
 	require.Empty(t, f.records)
 
 	require.NoError(t, f.deliver(context.Background(), f.message(t)))
@@ -701,23 +735,27 @@ func TestCompletedAnalysisRepairsProjection(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			msg := f.message(t)
-			f.failures["record/publish"] = assert.AnError
-			require.ErrorIs(t, f.deliver(context.Background(), msg), assert.AnError)
-			f.failures["log/project_analysis_completed"] = assert.AnError
+			f.failures["summary/complete"] = assert.AnError
+			require.ErrorIs(t, f.deliver(t.Context(), msg), assert.AnError)
+			retained := f.logs[f.completion().ID]
+			require.Positive(t, retained.TimestampMs)
+			require.Zero(t, f.summary.ProjectResultsCompletedAtMs)
+			require.Empty(t, f.hookAttempts)
+			require.Empty(t, f.publishAttempts)
+
 			deliver := f.deliver
 			if recovery {
 				deliver = f.recover
 			}
-			require.ErrorIs(t, deliver(context.Background(), msg), assert.AnError)
-			require.Empty(t, f.records)
+			require.NoError(t, deliver(t.Context(), msg))
+			require.Equal(t, retained.TimestampMs, f.summary.ProjectResultsCompletedAtMs)
 			require.Equal(t, 1, f.resolverCalls)
 			require.Equal(t, 1, f.attributerCalls)
-			require.NoError(t, deliver(context.Background(), msg))
 			if recovery {
-				require.Empty(t, f.records)
-				require.Len(t, f.publishAttempts, 1)
-				require.Len(t, f.hookAttempts, 1)
+				require.Empty(t, f.publishAttempts)
+				require.Empty(t, f.hookAttempts)
 			} else {
+				require.Len(t, f.hookAttempts, 1)
 				require.Len(t, f.records, 1)
 			}
 		})

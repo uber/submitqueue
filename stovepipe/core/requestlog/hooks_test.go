@@ -32,13 +32,15 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-func TestMaterializerPublishesRetainedFixHookOnReplay(t *testing.T) {
+func TestMaterializerPublishesRetainedHookOnReplay(t *testing.T) {
 	for _, milestone := range []struct {
 		logEvent entity.RequestEvent
 		hookType hookevent.Type
+		payload  map[string]any
 	}{
-		{entity.RequestEventFixDispatched, hookevent.TypeFixDispatched},
-		{entity.RequestEventFixAvailable, hookevent.TypeFixAvailable},
+		{entity.RequestEventFixSubmitted, hookevent.TypeFixSubmitted, map[string]any{"queue": "main", "opening_build_id": "build", "task_id": "task", "unit_id": "unit", "executor_id": "executor"}},
+		{entity.RequestEventFixDispatched, hookevent.TypeFixDispatched, map[string]any{"queue": "main", "request_id": "request", "request_log_id": "occurrence"}},
+		{entity.RequestEventFixAvailable, hookevent.TypeFixAvailable, map[string]any{"queue": "main", "request_id": "request", "request_log_id": "occurrence"}},
 	} {
 		t.Run(string(milestone.logEvent), func(t *testing.T) {
 			ctx := t.Context()
@@ -51,9 +53,10 @@ func TestMaterializerPublishesRetainedFixHookOnReplay(t *testing.T) {
 			queue.EXPECT().Publisher().Return(publisher).Times(2)
 			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: basehook.TopicKeyHook, Name: "hooks", Queue: queue}})
 			require.NoError(t, err)
-			materializer := requestlog.NewMaterializer(tally.NoopScope, requestlog.WithHookPublishing(registry, hookevent.FixLifecycleEvent))
+			materializer := requestlog.NewMaterializer(tally.NoopScope, requestlog.WithHookPublishing(registry, hookevent.RequestLogEvent))
 			retained := entity.RequestLog{Queue: "main", RequestID: "request", ID: "occurrence", Event: milestone.logEvent, TimestampMs: 1234,
 				Metadata: map[string]string{requestlog.MetadataKeyExecutorID: "executor", requestlog.MetadataKeyFixID: "fix",
+					requestlog.MetadataKeyBuildID: "build", requestlog.MetadataKeyTaskID: "task", requestlog.MetadataKeyUnitID: "unit",
 					requestlog.MetadataKeyChangeURL: "https://example.org/repo/pull/42", requestlog.MetadataKeyChangeReused: "true"}}
 			replay := retained
 			replay.TimestampMs++
@@ -71,7 +74,9 @@ func TestMaterializerPublishesRetainedFixHookOnReplay(t *testing.T) {
 					return nil
 				}),
 			)
-			require.ErrorIs(t, materializer.PersistLog(ctx, store, retained), context.DeadlineExceeded)
+			publishErr := materializer.PersistLog(ctx, store, retained)
+			require.ErrorIs(t, publishErr, requestlog.ErrHookPublish)
+			require.ErrorIs(t, publishErr, context.DeadlineExceeded)
 			require.NoError(t, materializer.PersistLog(ctx, store, replay))
 			require.Len(t, attempts, 2)
 			require.Equal(t, attempts[0].ID, attempts[1].ID)
@@ -81,7 +86,7 @@ func TestMaterializerPublishesRetainedFixHookOnReplay(t *testing.T) {
 			require.NoError(t, basehook.Unmarshal(attempts[1].Payload, event))
 			require.Equal(t, string(milestone.hookType), event.GetType())
 			require.Equal(t, retained.TimestampMs, event.GetTimestampMs())
-			require.Equal(t, map[string]any{"queue": retained.Queue, "request_id": retained.RequestID, "request_log_id": retained.ID}, event.GetPayload().AsMap())
+			require.Equal(t, milestone.payload, event.GetPayload().AsMap())
 		})
 	}
 }

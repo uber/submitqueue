@@ -21,10 +21,9 @@ import (
 	"math"
 
 	"github.com/uber/submitqueue/platform/errs"
-	"github.com/uber/submitqueue/platform/hook"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/core/fixhistory"
-	"github.com/uber/submitqueue/stovepipe/core/hookevent"
+	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -134,33 +133,20 @@ func (c *Controller) persistRepairHistory(ctx context.Context, store storage.Sto
 	for _, repair := range recorded {
 		if err := persistRepairSubmissionLog(ctx, c.materializer, store, request, repair); err != nil {
 			failures = append(failures, fmt.Errorf("persist repair history for task %q unit %q: %w", repair.Issue.TaskID, repair.Issue.UnitID, err))
-			continue
-		}
-		if repair.FixID != "" {
-			if !associated[repair.FixID] {
-				associated[repair.FixID] = true
-				if err := fixhistory.AssociateAcceptedFix(ctx, store, c.materializer, request, repair.ExecutorID, repair.FixID); err != nil {
-					failures = append(failures, fmt.Errorf("associate accepted fix %q with request: %w", repair.FixID, err))
-				}
+			// An enqueue failure leaves the receipt log durable. Associate the fix now;
+			// redelivery can repair the notification without resubmitting to the executor.
+			if !errors.Is(err, requestlog.ErrHookPublish) {
+				continue
 			}
-			if err := c.publishFixSubmitted(ctx, store, request, repair); err != nil {
-				failures = append(failures, fmt.Errorf("publish repair submission for task %q unit %q: %w", repair.Issue.TaskID, repair.Issue.UnitID, err))
+		}
+		if repair.FixID != "" && !associated[repair.FixID] {
+			associated[repair.FixID] = true
+			if err := fixhistory.AssociateAcceptedFix(ctx, store, c.materializer, request, repair.ExecutorID, repair.FixID); err != nil {
+				failures = append(failures, fmt.Errorf("associate accepted fix %q with request: %w", repair.FixID, err))
 			}
 		}
 	}
 	return errs.Group(failures...)
-}
-
-func (c *Controller) publishFixSubmitted(ctx context.Context, store storage.Storage, request entity.Request, repair entity.IssueRepair) error {
-	log, err := newRepairEventLog(request, repair, entity.RequestEventFixSubmitted, "")
-	if err != nil {
-		return err
-	}
-	retained, err := store.GetRequestLogStore().Get(ctx, request.ID, log.ID)
-	if err != nil {
-		return fmt.Errorf("read retained repair submission: %w", err)
-	}
-	return hook.Publish(ctx, c.registry, request.Queue, hookevent.NewFixSubmitted(retained), request.ID)
 }
 
 func persistRepairSubmission(ctx context.Context, repairs storage.IssueRepairStore, executorID string, submission fixer.Submission) (entity.IssueRepair, error) {

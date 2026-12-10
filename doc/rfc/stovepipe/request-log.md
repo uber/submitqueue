@@ -184,6 +184,8 @@ SubmitQueue applies that identity to the message carrying a log to its materiali
 
 The controller passes the materializer the same queue-scoped storage aggregate used for the source write. The materializer preserves a supplied occurrence time or assigns the current time immediately before the first insertion attempt, then calls `RequestLogStore.Create`. If the ID already exists, it loads the stored record and compares the explicitly designated stable semantic fields. The first successfully retained timestamp is authoritative and is not compared with a later retry's newly sampled time. Metadata keys emitted by both records must agree, while a key present on only one record remains compatible so an additive metadata rollout does not turn retries of older occurrences into conflicts. Compatible content is idempotent success; conflicting content is an internal consistency error, and the stored record is never overwritten or enriched.
 
+During normal processing, the materializer enqueues hooks for selected events after retaining the occurrence and applying its projections. It uses the retained timestamp and a stable event ID. If enqueueing fails, normal redelivery can repair it without rerunning the work. Workflow DLQs use history-only materialization: they can repair the occurrence and its projections but do not enqueue its hook.
+
 ## Storage Contract
 
 The queue-scoped store is append-only and key/value-shaped:

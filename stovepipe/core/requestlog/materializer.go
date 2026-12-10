@@ -93,7 +93,7 @@ func (e hookPublishError) Unwrap() error        { return e.cause }
 
 // Materializer retains request-log occurrences and advances their derived read models.
 type Materializer interface {
-	// PersistLog retains one occurrence idempotently and updates projections derived from it.
+	// PersistLog retains one occurrence idempotently, updates its projections, and enqueues any configured hook.
 	PersistLog(context.Context, storage.Storage, entity.RequestLog) error
 }
 

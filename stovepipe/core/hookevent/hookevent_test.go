@@ -198,20 +198,25 @@ func TestFixSubmittedIdentity(t *testing.T) {
 	}
 }
 
-func TestFixLifecycleEventReferencesTheRetainedOccurrence(t *testing.T) {
+func TestRequestLogEventReferencesTheRetainedOccurrence(t *testing.T) {
 	log := entity.RequestLog{ID: "dispatched", Queue: testQueue, RequestID: testID, Event: entity.RequestEventFixDispatched, TimestampMs: 1234, Metadata: map[string]string{
 		requestlog.MetadataKeyExecutorID: "repair", requestlog.MetadataKeyFixID: "fix",
 	}}
-	dispatched := FixLifecycleEvent(log)
+	dispatched := RequestLogEvent(log)
 	require.Equal(t, string(TypeFixDispatched), dispatched.GetType())
 	require.Equal(t, map[string]any{"queue": testQueue, "request_id": testID, "request_log_id": "dispatched"}, dispatched.GetPayload().AsMap())
 	log.Event, log.ID = entity.RequestEventFixAvailable, "change-1"
 	log.Metadata[requestlog.MetadataKeyChangeURL] = "https://example.org/pull/1"
-	available := FixLifecycleEvent(log)
+	available := RequestLogEvent(log)
 	require.Equal(t, string(TypeFixAvailable), available.GetType())
 	require.Equal(t, map[string]any{"queue": testQueue, "request_id": testID, "request_log_id": "change-1"}, available.GetPayload().AsMap())
 	log.ID = "change-2"
-	require.NotEqual(t, available.GetId(), FixLifecycleEvent(log).GetId())
-	log.Event = entity.RequestEventFixSubmitted
-	require.Nil(t, FixLifecycleEvent(log))
+	require.NotEqual(t, available.GetId(), RequestLogEvent(log).GetId())
+}
+
+func TestRequestLogEventLeavesValidationHooksWithTheirControllers(t *testing.T) {
+	for _, kind := range []entity.RequestEvent{entity.RequestEventAdmitted, entity.RequestEventValidationFactRecorded} {
+		log := entity.RequestLog{Queue: testQueue, RequestID: testID, Event: kind, TimestampMs: 1234}
+		assert.Nil(t, RequestLogEvent(log), "request log event %s should not enqueue a validation hook", kind)
+	}
 }

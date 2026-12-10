@@ -27,10 +27,8 @@ import (
 	"github.com/uber/submitqueue/platform/base/id"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
-	"github.com/uber/submitqueue/platform/hook"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/platform/publish"
-	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	"github.com/uber/submitqueue/stovepipe/core/loader"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	projectissuescore "github.com/uber/submitqueue/stovepipe/core/projectissues"
@@ -139,7 +137,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 		if err := c.requestLogMaterializer.PersistLog(ctx, store, retained); err != nil {
 			return err
 		}
-		return c.publishCompletion(ctx, request, retained)
+		return publishRecord(ctx, c.registry, request)
 	}
 	if !errors.Is(err, storage.ErrNotFound) {
 		return fmt.Errorf("read project analysis completion: %w", err)
@@ -161,18 +159,6 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 
 	if err := c.requestLogMaterializer.PersistLog(ctx, store, projectAnalysisCompletedLog); err != nil {
 		return fmt.Errorf("record project analysis completion: %w", err)
-	}
-	retained, err = history.Get(ctx, request.ID, projectAnalysisCompletedLog.ID)
-	if err != nil {
-		return fmt.Errorf("read retained project analysis completion: %w", err)
-	}
-	return c.publishCompletion(ctx, request, retained)
-}
-
-func (c *Controller) publishCompletion(ctx context.Context, request entity.Request, log entity.RequestLog) error {
-	event := hookevent.NewProjectAnalysisCompleted(log)
-	if err := hook.Publish(ctx, c.registry, request.Queue, event, request.ID); err != nil {
-		return fmt.Errorf("publish project analysis completion: %w", err)
 	}
 	return publishRecord(ctx, c.registry, request)
 }
