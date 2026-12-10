@@ -16,6 +16,7 @@ package projectanalysis
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"math"
@@ -30,6 +31,8 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
+	"github.com/uber/submitqueue/platform/errs"
+	mysqlerrs "github.com/uber/submitqueue/platform/errs/mysql"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/core/hookevent"
@@ -115,6 +118,11 @@ func newFixture(t *testing.T) *fixture {
 		return f.summary, nil
 	}).AnyTimes()
 	summaries.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, summary entity.RequestSummary, _, newVersion int32) error {
+		if summary.ProjectResultsCompletedAtMs != 0 {
+			if err := f.fail("summary/complete"); err != nil {
+				return err
+			}
+		}
 		summary.Version = newVersion
 		f.summary = summary
 		return nil
@@ -392,6 +400,22 @@ func TestProcessRecordsProjectStatuses(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTransientHookEnqueueFailureKeepsRepositoryRecordingRetryable(t *testing.T) {
+	f := newFixture(t)
+	msg := f.message(t)
+	f.failures["hook/publish"] = driver.ErrBadConn
+	err := f.deliver(t.Context(), msg)
+	require.ErrorIs(t, err, requestlog.ErrHookPublish)
+	require.ErrorIs(t, err, driver.ErrBadConn)
+	require.True(t, errs.IsRetryable(errs.NewClassifierProcessor(mysqlerrs.Classifier).Process(err)))
+	require.Empty(t, f.records)
+
+	require.NoError(t, f.deliver(t.Context(), msg))
+	require.Len(t, f.records, 1)
+	require.Equal(t, 1, f.resolverCalls)
+	require.Equal(t, 1, f.attributerCalls)
 }
 
 func TestProcessRetriesPartialWork(t *testing.T) {
@@ -711,24 +735,25 @@ func TestCompletedAnalysisRepairsProjection(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			msg := f.message(t)
-			f.failures["record/publish"] = assert.AnError
-			require.ErrorIs(t, f.deliver(context.Background(), msg), assert.AnError)
-			f.failures["log/project_analysis_completed"] = assert.AnError
+			f.failures["summary/complete"] = assert.AnError
+			require.ErrorIs(t, f.deliver(t.Context(), msg), assert.AnError)
+			retained := f.logs[f.completion().ID]
+			require.Positive(t, retained.TimestampMs)
+			require.Zero(t, f.summary.ProjectResultsCompletedAtMs)
+			require.Empty(t, f.hookAttempts)
+			require.Empty(t, f.publishAttempts)
+
 			deliver := f.deliver
 			if recovery {
 				deliver = f.recover
 			}
-			require.ErrorIs(t, deliver(context.Background(), msg), assert.AnError)
-			require.Empty(t, f.records)
+			require.NoError(t, deliver(t.Context(), msg))
+			require.Equal(t, retained.TimestampMs, f.summary.ProjectResultsCompletedAtMs)
+			require.Len(t, f.hookAttempts, 1)
 			require.Equal(t, 1, f.resolverCalls)
 			require.Equal(t, 1, f.attributerCalls)
-			require.NoError(t, deliver(context.Background(), msg))
 			if recovery {
-				require.Empty(t, f.records)
-				require.Len(t, f.publishAttempts, 1)
-				require.Len(t, f.hookAttempts, 2)
-				require.Equal(t, f.hookAttempts[0].ID, f.hookAttempts[1].ID)
-				require.JSONEq(t, string(f.hookAttempts[0].Payload), string(f.hookAttempts[1].Payload))
+				require.Empty(t, f.publishAttempts)
 			} else {
 				require.Len(t, f.records, 1)
 			}
