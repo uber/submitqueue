@@ -237,10 +237,35 @@ func (c *Controller) admitRequest(ctx context.Context, store storage.Storage, de
 		return err
 	}
 
+	// Retain the decision before publishing tracking, including across admission retries.
+	for request.State == entity.RequestStateAccepted && request.ProjectAnalysisEnabled == nil {
+		updated := request
+		updated.ProjectAnalysisEnabled = &cfg.Stages.ProjectAnalysis.Enabled
+		newVersion := request.Version + 1
+
+		err := store.GetRequestStore().Update(ctx, updated, request.Version, newVersion)
+		if errors.Is(err, storage.ErrVersionMismatch) {
+			request, err = c.loadRequest(ctx, store, request.ID)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("retain project-analysis setting: %w", err)
+		}
+		updated.Version = newVersion
+		request = updated
+	}
+
+	if request.State != entity.RequestStateAccepted {
+		return nil
+	}
+
 	if err := c.publishIssueTracking(ctx, request); err != nil {
 		return err
 	}
-	if cfg.Stages.ProjectAnalysis.Enabled {
+	if *request.ProjectAnalysisEnabled {
 		if err := c.publishProjectTracking(ctx, request); err != nil {
 			return err
 		}

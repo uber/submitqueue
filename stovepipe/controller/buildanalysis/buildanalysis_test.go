@@ -758,3 +758,39 @@ func TestProcessReturnsConfigurationError(t *testing.T) {
 
 	require.ErrorIs(t, c.Process(context.Background(), m.delivery(t)), assert.AnError)
 }
+
+func TestCompletedBuildUsesRetainedProjectAnalysisSetting(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		for _, status := range []entity.BuildStatus{entity.BuildStatusSucceeded, entity.BuildStatusFailed} {
+			t.Run(fmt.Sprintf("enabled=%t/%s", enabled, status), func(t *testing.T) {
+				c, m := newTestController(t)
+				configs := queueconfigmock.NewMockStore(m.ctrl)
+				cfg := queueconfig.QueueConfig{Name: testQueue, Stages: queueconfig.DefaultStages()}
+				cfg.Stages.ProjectAnalysis.Enabled = !enabled
+				configs.EXPECT().Get(gomock.Any(), testQueue).Return(cfg, nil).AnyTimes()
+				c.queueConfigs = configs
+				m.request.ProjectAnalysisEnabled = &enabled
+				var recorded []entityqueue.Message
+				m.publisher.EXPECT().Publish(gomock.Any(), "record", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
+					var job stovepipemq.Record
+					require.NoError(t, stovepipemq.Unmarshal(msg.Payload, &job))
+					require.Equal(t, m.request.ID, job.Id)
+					require.Equal(t, testQueue, job.QueueName)
+					recorded = append(recorded, msg)
+					return nil
+				}).AnyTimes()
+				for range 2 {
+					m.expectPass(status, nil, nil)
+					require.NoError(t, c.Process(context.Background(), m.delivery(t)))
+				}
+				if enabled {
+					require.Len(t, *m.published, 2)
+					require.Empty(t, recorded)
+				} else {
+					require.Empty(t, *m.published)
+					require.Len(t, recorded, 2)
+				}
+			})
+		}
+	}
+}
