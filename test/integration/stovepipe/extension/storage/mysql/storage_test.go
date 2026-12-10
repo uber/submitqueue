@@ -465,6 +465,40 @@ func (s *MySQLRequestStoreSuite) TestCreateAndGet() {
 	require.Equal(s.T(), req, got)
 }
 
+func (s *MySQLRequestStoreSuite) TestProjectAnalysisDecisionPersistence() {
+	enabled, disabled := true, false
+	for i, decision := range []*bool{nil, &enabled, &disabled} {
+		req := entity.Request{
+			ID:                     fmt.Sprint(100 + i),
+			Queue:                  "monorepo/main",
+			State:                  entity.RequestStateAccepted,
+			Version:                1,
+			ProjectAnalysisEnabled: decision,
+		}
+		require.NoError(s.T(), s.store.Create(s.ctx, req))
+
+		got, err := s.store.Get(s.ctx, req.ID)
+		require.NoError(s.T(), err)
+		require.Equal(s.T(), req, got)
+	}
+
+	request := entity.Request{ID: "110", Queue: "monorepo/main", State: entity.RequestStateAccepted, Version: 1}
+	require.NoError(s.T(), s.store.Create(s.ctx, request))
+	request.ProjectAnalysisEnabled = &disabled
+	require.NoError(s.T(), s.store.Update(s.ctx, request, 1, 2))
+
+	stale := request
+	stale.ProjectAnalysisEnabled = &enabled
+	require.ErrorIs(s.T(), s.store.Update(s.ctx, stale, 1, 2), storage.ErrVersionMismatch)
+
+	request.State = entity.RequestStateProcessing
+	require.NoError(s.T(), s.store.Update(s.ctx, request, 2, 3))
+
+	got, err := s.store.Get(s.ctx, request.ID)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), &disabled, got.ProjectAnalysisEnabled)
+}
+
 func (s *MySQLRequestStoreSuite) TestCreateAndGetWithProcessFields() {
 	req := entity.Request{
 		ID:            "3",
