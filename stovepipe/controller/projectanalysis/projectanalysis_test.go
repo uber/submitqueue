@@ -349,11 +349,9 @@ func TestProcessStopsWhenProgressRenewalFails(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		initial bool
-		ignored bool
 	}{
 		{name: "initial checkpoint", initial: true},
 		{name: "attribution checkpoint"},
-		{name: "attribution ignores failed checkpoint", ignored: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -363,11 +361,7 @@ func TestProcessStopsWhenProgressRenewalFails(t *testing.T) {
 			}
 			f.attributionProgress = func(ctx context.Context, reporter progress.Reporter) error {
 				f.failures["visibility/extend"] = renewalErr
-				err := reporter.BeforeBlocking(ctx, 120000)
-				if tt.ignored {
-					return nil
-				}
-				return err
+				return reporter.BeforeBlocking(ctx, 120000)
 			}
 
 			require.ErrorIs(t, f.deliver(context.Background(), f.message(t)), renewalErr)
@@ -384,9 +378,9 @@ func projectStatusReporter(t *testing.T, ctrl *gomock.Controller) progress.Repor
 	t.Helper()
 	delivery := consumermock.NewMockDelivery(ctrl)
 	delivery.EXPECT().ExtendVisibilityTimeout(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-	reporter, err := consumer.NewVisibilityProgressReporter(delivery.ExtendVisibilityTimeout, 60000)
-	require.NoError(t, err)
-	return reporter
+	return progress.Func(func(ctx context.Context, _ int64) error {
+		return delivery.ExtendVisibilityTimeout(ctx, 60000)
+	})
 }
 
 func TestProcessRecordsProjectStatuses(t *testing.T) {

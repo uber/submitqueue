@@ -17,15 +17,27 @@ package progress
 
 import "context"
 
-// Reporter must be scoped to one operation and may be called concurrently.
-// Callers must propagate checkpoint errors and finish all calls before returning.
-// Reporting progress does not impose an execution deadline.
+// Reporter observes progress using a caller-defined action.
+// Callers must propagate errors and finish all reports before returning.
+// Concurrency support is determined by the supplied implementation.
 type Reporter interface {
 	// Checkpoint reports completed work.
 	Checkpoint(ctx context.Context) error
 
-	// BeforeBlocking reserves time for an operation bounded by timeoutMs.
-	// timeoutMs must be positive. The caller must enforce that operation's
-	// deadline and honor cancellation; this method does not start a timer for it.
+	// BeforeBlocking reports an upcoming operation bounded by timeoutMs.
+	// timeoutMs must be positive. The action decides how to respond;
+	// reporting does not impose an execution deadline.
 	BeforeBlocking(ctx context.Context, timeoutMs int64) error
+}
+
+// Func adapts a caller's action to Reporter. The action receives zero for a
+// checkpoint or the timeout supplied to BeforeBlocking. It must not be nil.
+type Func func(ctx context.Context, timeoutMs int64) error
+
+func (f Func) Checkpoint(ctx context.Context) error {
+	return f(ctx, 0)
+}
+
+func (f Func) BeforeBlocking(ctx context.Context, timeoutMs int64) error {
+	return f(ctx, timeoutMs)
 }

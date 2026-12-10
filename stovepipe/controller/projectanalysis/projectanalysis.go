@@ -156,10 +156,28 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 		if !ok {
 			return fmt.Errorf("project analysis subscription is not configured")
 		}
-		reporter, err := consumer.NewVisibilityProgressReporter(delivery.ExtendVisibilityTimeout, subscription.VisibilityTimeoutMs)
-		if err != nil {
-			return err
+		windowMs := subscription.VisibilityTimeoutMs
+		if windowMs <= 0 || windowMs > int64((1<<63-1)/time.Millisecond) {
+			return fmt.Errorf("project analysis visibility timeout is invalid")
 		}
+		var nextRenewal time.Time
+		reporter := progress.Func(func(ctx context.Context, timeoutMs int64) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if timeoutMs < 0 || timeoutMs > int64((1<<63-1)/time.Millisecond)-windowMs {
+				return fmt.Errorf("project analysis blocking timeout is invalid")
+			}
+			now := time.Now()
+			if timeoutMs == 0 && now.Before(nextRenewal) {
+				return nil
+			}
+			if err := delivery.ExtendVisibilityTimeout(ctx, windowMs+timeoutMs); err != nil {
+				return err
+			}
+			nextRenewal = now.Add(time.Duration(windowMs) * time.Millisecond / 3)
+			return nil
+		})
 		if err := reporter.Checkpoint(ctx); err != nil {
 			return err
 		}

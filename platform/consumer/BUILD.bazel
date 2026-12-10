@@ -5,7 +5,6 @@ go_library(
     srcs = [
         "consumer.go",
         "controller.go",
-        "progress.go",
         "registry.go",
     ],
     importpath = "github.com/uber/submitqueue/platform/consumer",
@@ -17,7 +16,6 @@ go_library(
         "//platform/extension/consumergate:go_default_library",
         "//platform/extension/messagequeue:go_default_library",
         "//platform/metrics:go_default_library",
-        "//platform/progress:go_default_library",
         "@com_github_uber_go_tally//:go_default_library",
         "@org_uber_go_zap//:go_default_library",
     ],
@@ -27,7 +25,6 @@ go_test(
     name = "go_default_test",
     srcs = [
         "consumer_test.go",
-        "progress_test.go",
         "registry_test.go",
     ],
     embed = [":go_default_library"],
