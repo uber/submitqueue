@@ -90,7 +90,7 @@ The repository publishes `.proto` sources. The module depends only on the struct
 
 ## Layout
 
-The workspace lives under `web/` and repeats the Go root layout; the UI is a gateway client rather than a Go service, so the domain uses the single-service shape. Bazel owns the Node toolchain, dependency graph, generated bindings, compilation, tests, Next.js production build, OCI image, and browser E2E; the pnpm workspace exists for editors, and Gazelle excludes `web/`.
+The workspace lives under `web/` and repeats the Go root layout; the UI is a gateway client rather than a Go service, so the domain uses the single-service shape. Bazel owns the Node toolchain, workspace package compilation, generated bindings, and tests. It stages the packages and reference host source for a Docker build that installs the committed pnpm lockfile and runs the native Next.js production build. The pnpm workspace also supports local development. Gazelle excludes `web/`.
 
 | Go | Web | Holds |
 |---|---|---|
@@ -102,7 +102,7 @@ The workspace lives under `web/` and repeats the Go root layout; the UI is a gat
 
 - Unit tests cover route round-trips, readable paths, timestamp conversion, stable list bounds, token-only continuation and rejected tokens, error classification and host classifiers, catalog caching, request-scoped logging, gateway and page metrics, mount paths and authorization, client navigation, and polling (transition-aware single flight, progressive backoff, hidden and offline pause, history-aware terminal stop).
 - Every protected host layout and route repeats the authentication check rather than relying only on the Next.js proxy.
-- `//web/test/e2e/submitqueue:web_test` runs the Bazel-built Go services, the Bazel-built web image, and a digest-pinned MySQL image with pulls and Dockerfile builds disabled. It covers the Basic-auth challenge, explicit h2c, newest-first lists, client-side navigation, a slash-containing request ID, lifecycle and build history, paginated change history, and axe checks.
+- `//web/test/e2e/submitqueue:web_test` runs the Bazel-built Go services, the production web image, and a digest-pinned MySQL image. The image loaders prepare the images before Compose starts with pulls and builds disabled. It covers the Basic-auth challenge, explicit h2c, newest-first lists, client-side navigation, a slash-containing request ID, lifecycle and build history, paginated change history, and axe checks.
 - Built package tarballs are inspected for contents and forbidden imports, typechecked by a consumer written only against public entry points, rendered by a plain Node consumer through `handle`, and server-rendered and hydrated under React 18.
 
 ## Deferred

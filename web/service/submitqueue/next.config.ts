@@ -10,9 +10,6 @@ const nextConfig: NextConfig = {
   htmlLimitedBots: /.*/,
   output: "standalone",
   outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
-  outputFileTracingExcludes: {
-    "*": ["**/node_modules/**"],
-  },
   transpilePackages: ["@submitqueue/web-platform", "@submitqueue/web-service-shared", "@submitqueue/api", "@submitqueue/web-submitqueue"],
 };
 

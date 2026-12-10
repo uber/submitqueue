@@ -1,11 +1,9 @@
-load("@aspect_rules_js//contrib/nextjs:defs.bzl", "nextjs_standalone_build", "nextjs_standalone_server")
-load("@aspect_rules_js//js:defs.bzl", "js_image_layer")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config", "ts_project")
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//web/service/submitqueue:eslint/package_json.bzl", eslint = "bin")
-load("@npm//web/service/submitqueue:next/package_json.bzl", next = "bin")
 load("@npm//web/service/submitqueue:vitest/package_json.bzl", vitest = "bin")
-load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
+load("@rules_python//python:defs.bzl", "py_binary")
 
 package(default_visibility = ["//web:__subpackages__"])
 
@@ -109,101 +107,36 @@ vitest.vitest_test(
     ]),
 )
 
-next.next_binary(
-    name = "next",
-)
-
-nextjs_standalone_build(
-    name = "standalone",
-    srcs = ["next-env.d.ts"] + glob([
-        "src/**",
-    ]),
-    args = ["--webpack"],
-    config = "next.config.ts",
-    data = [
+copy_to_directory(
+    name = "image_context",
+    srcs = [
+        "Dockerfile",
+        "next-env.d.ts",
+        "next.config.ts",
         "package.json",
         "tsconfig.json",
-        ":node_modules",
-        ":node_modules/@bufbuild/protobuf",
-        ":node_modules/@connectrpc/connect",
-        ":node_modules/@connectrpc/connect-node",
-        ":node_modules/@opentelemetry/api",
-        ":node_modules/@opentelemetry/exporter-prometheus",
-        ":node_modules/@opentelemetry/sdk-metrics",
-        ":node_modules/@submitqueue/api",
-        ":node_modules/@submitqueue/web-service-shared",
-        ":node_modules/@submitqueue/web-submitqueue",
-        ":node_modules/next",
-        ":node_modules/react",
-        ":node_modules/react-dom",
-        ":node_modules/server-only",
-        "//web:node_modules/@connectrpc/connect",
-        "//web:node_modules/@connectrpc/connect-node",
-        "//web:node_modules/@opentelemetry/api",
-        "//web:node_modules/baseui",
-        "//web:node_modules/next",
-        "//web:node_modules/pino",
-        "//web:node_modules/react",
-        "//web:node_modules/react-dom",
-        "//web:node_modules/styletron-engine-atomic",
-        "//web:node_modules/styletron-react",
-        "//web/platform:lib",
-        "//web/platform:lib_types",
+        "//web:package.json",
+        "//web:pnpm-lock.yaml",
+        "//web:pnpm-workspace.yaml",
+        "//web:tsconfig.base.json",
+        "//web/api:pkg",
         "//web/platform:pkg",
-        "//web/service/shared:lib",
-        "//web/service/shared:lib_types",
-        "//web/submitqueue:lib",
-        "//web/submitqueue:lib_types",
-    ],
-    env = {"NEXT_TELEMETRY_DISABLED": "1"},
-    next_js_binary = ":next",
-)
-
-nextjs_standalone_server(
-    name = "server",
-    app = ":standalone",
-    # Next.js leaves pino unbundled, so the runtime layer must supply it.
-    data = [
-        ":node_modules/next",
-        ":node_modules/pino",
-        ":node_modules/react",
-        ":node_modules/react-dom",
-        ":node_modules/server-only",
-    ],
-    pkg = "service/submitqueue",
-)
-
-platform(
-    name = "linux_amd64",
-    constraint_values = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-    ],
-)
-
-js_image_layer(
-    name = "server_layers",
-    binary = ":server",
-    platform = ":linux_amd64",
-    root = "/app",
-)
-
-oci_image(
-    name = "image",
-    base = "@node_22_20_0_bookworm_slim_linux_amd64",
-    entrypoint = ["/app/web/service/submitqueue/server"],
-    env = {
-        "HOSTNAME": "0.0.0.0",
-        "NODE_ENV": "production",
-        "PORT": "3000",
+        "//web/service/shared:pkg",
+        "//web/submitqueue:pkg",
+    ] + glob(["public/**", "src/**"], exclude = ["src/**/*.test.ts", "src/test/**"]),
+    root_paths = [],
+    replace_prefixes = {
+        "web/api/pkg": "web/api",
+        "web/platform/pkg": "web/platform",
+        "web/service/shared/pkg": "web/service/shared",
+        "web/submitqueue/pkg": "web/submitqueue",
     },
-    tars = [":server_layers"],
-    user = "node",
-    workdir = "/app/web/service/submitqueue/server.runfiles/_main",
 )
 
-oci_load(
+py_binary(
     name = "image_load",
-    image = ":image",
-    repo_tags = ["submitqueue-web-service:latest"],
+    srcs = ["image_load.py"],
+    data = [":image_context"],
+    legacy_create_init = 0,
+    deps = ["@rules_python//python/runfiles"],
 )

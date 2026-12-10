@@ -34,7 +34,7 @@ UI entry points are ESM for the host's bundler, including server-side rendering.
 
 ## Build, test, run
 
-Bazel is the build (it pins Node 22); the pnpm workspace exists only for editors (`make web-install`).
+Bazel builds the workspace packages and pins Node 22. The SubmitQueue image runs the native Next.js production build in Docker. Use the pnpm workspace for editors and direct frontend development.
 
 ```bash
 make web-check                 # unit, type, lint, drift, and package checks
