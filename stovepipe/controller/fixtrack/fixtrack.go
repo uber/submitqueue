@@ -56,7 +56,7 @@ func (c *trackingController) Name() string                { return "fixtrack" }
 func (c *trackingController) TopicKey() consumer.TopicKey { return mq.TopicKeyFixTrack }
 func (c *trackingController) ConsumerGroup() string       { return c.consumerGroup }
 
-func (c *trackingController) Process(ctx context.Context, delivery consumer.Delivery) (retErr error) {
+func (c *trackingController) Process(ctx context.Context, delivery consumer.Delivery) error {
 	message := delivery.Message()
 	request := &mq.FixTrack{}
 	if err := mq.Unmarshal(message.Payload, request); err != nil {
@@ -73,41 +73,53 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 	if err != nil {
 		return fmt.Errorf("resolve fix storage: %w", err)
 	}
+	logs := &trackingLogs{Materializer: c.logs}
+	nextPollAt, trackingErr := c.trackReport(ctx, queueStore, request, logs)
+	if trackingErr != nil {
+		if hookErr := logs.enqueueError(); hookErr != nil {
+			return errs.Group(trackingErr, hookErr)
+		}
+		return trackingErr
+	}
+	if nextPollAt != 0 {
+		// The next poll retries the hooks without spending the delivery's retry budget.
+		delivery.Hold(max(nextPollAt-c.now().UnixMilli(), 0))
+		return nil
+	}
+	return logs.enqueueError()
+}
+
+// trackReport returns the next poll's Unix millisecond timestamp, or zero when there is no poll.
+func (c *trackingController) trackReport(ctx context.Context, queueStore storage.Storage, request *mq.FixTrack, logs requestlog.Materializer) (int64, error) {
+	queue, executorID, fixID := request.GetQueueName(), request.GetExecutorId(), request.GetFixId()
 	store := queueStore.GetFixReportStore()
 	current, err := store.GetTrackingState(ctx, executorID, fixID)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	logs := &trackingLogs{Materializer: c.logs}
-	defer func() {
-		if len(logs.hookErrors) != 0 {
-			retErr = errs.Group(append(logs.hookErrors, retErr)...)
-		}
-	}()
 	if err := fixhistory.ProjectReportedFix(ctx, queueStore, logs, queue, executorID, fixID, current.Availability); err != nil {
-		return err
+		return 0, err
 	}
 	reportID := request.GetReportId()
 	progress := current.Reports[reportID]
 	if !reportNeedsObservation(progress) {
-		return nil
+		return 0, nil
 	}
 	cfg, err := c.configs.Get(ctx, queue)
 	if err != nil {
-		return fmt.Errorf("load fix tracking configuration for %q: %w", queue, err)
+		return 0, fmt.Errorf("load fix tracking configuration for %q: %w", queue, err)
 	}
 	manual := cfg.Stages.FixTrack.ManualWake
-	if delay := progress.NextCheckAt - c.now().UnixMilli(); !manual && delay > 0 {
-		logs.holdForObservation(delivery, delay)
-		return nil
+	if !manual && progress.NextCheckAt > c.now().UnixMilli() {
+		return progress.NextCheckAt, nil
 	}
 	report, err := store.Get(ctx, executorID, fixID, reportID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	observation, err := c.observeFix(ctx, report)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	next := current
@@ -119,7 +131,7 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 		}
 		u, err := url.Parse(change)
 		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-			return fmt.Errorf("executor returned a non-HTTP change URL")
+			return 0, fmt.Errorf("executor returned a non-HTTP change URL")
 		}
 		if next.Availability == nil {
 			next.Availability = make(map[string]entity.FixAvailability)
@@ -130,22 +142,19 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 	}
 	progress, err = nextReportProgress(observation, progress.Checks, cfg.Stages.FixTrack, c.now())
 	if err != nil {
-		return err
+		return 0, err
 	}
 	newVersion := current.Version + 1
 	next = withReportProgress(next, reportID, progress)
 	if err := store.UpdateTrackingState(ctx, executorID, fixID, next, current.Version, newVersion); err != nil {
-		return err
+		return 0, err
 	}
 	if len(added) != 0 {
 		if err := fixhistory.ProjectReportedFix(ctx, queueStore, logs, queue, executorID, fixID, added); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	if progress.NextCheckAt != 0 {
-		logs.holdForObservation(delivery, max(progress.NextCheckAt-c.now().UnixMilli(), 0))
-	}
-	return nil
+	return progress.NextCheckAt, nil
 }
 
 // trackingLogs lets tracking finish durable history writes even when hook enqueueing fails.
@@ -164,11 +173,8 @@ func (l *trackingLogs) PersistLog(ctx context.Context, store storage.Storage, lo
 	return err
 }
 
-func (l *trackingLogs) holdForObservation(delivery consumer.Delivery, delay int64) {
-	// The next poll can retry the hooks. Do not spend the report's delivery
-	// retry budget on a notification instead of continuing scheduled observations.
-	l.hookErrors = nil
-	delivery.Hold(delay)
+func (l *trackingLogs) enqueueError() error {
+	return errs.Group(l.hookErrors...)
 }
 
 func reportNeedsObservation(progress entity.FixReportProgress) bool {

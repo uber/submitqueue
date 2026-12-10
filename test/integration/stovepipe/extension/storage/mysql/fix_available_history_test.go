@@ -24,6 +24,7 @@ import (
 	"github.com/uber-go/tally"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
+	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/stovepipe/controller/fixtrack"
 	"github.com/uber/submitqueue/stovepipe/core/fixhistory"
 	mq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
@@ -97,8 +98,9 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			obs.EXPECT().ObserveFix(gomock.Any(), result).Return(observation, nil)
 			var projector requestlog.Materializer = logs
 			interrupted := errors.New("history write interrupted after CAS")
-			enqueueErr := fmt.Errorf("notification unavailable: %w", requestlog.ErrHookPublish)
+			enqueueErr := errs.NewRetryableError(fmt.Errorf("notification unavailable: %w", requestlog.ErrHookPublish))
 			var failEnqueue bool
+			var dispatchAttempts int
 			if tt.enqueueFailure {
 				failEnqueue = true
 				mock := logmock.NewMockMaterializer(m)
@@ -106,8 +108,11 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 					if err := logs.PersistLog(ctx, stores, log); err != nil {
 						return err
 					}
-					if failEnqueue && log.Event == entity.RequestEventFixDispatched {
-						return enqueueErr
+					if log.Event == entity.RequestEventFixDispatched {
+						dispatchAttempts++
+						if failEnqueue {
+							return enqueueErr
+						}
 					}
 					return nil
 				}).AnyTimes()
@@ -135,7 +140,9 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 				if tt.pending {
 					require.NoError(t, worker.Process(ctx, delivery))
 				} else {
-					require.ErrorIs(t, worker.Process(ctx, delivery), enqueueErr)
+					err := worker.Process(ctx, delivery)
+					require.ErrorIs(t, err, enqueueErr)
+					require.True(t, errs.IsRetryable(errs.NewClassifierProcessor().Process(err)))
 				}
 				current, err := store.GetTrackingState(ctx, backendID, fixID)
 				require.NoError(t, err)
@@ -154,7 +161,12 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			} else if !tt.callbackFirst && !tt.dryRun {
 				require.ErrorIs(t, worker.Process(ctx, delivery), interrupted)
 			}
+			beforeReplay := dispatchAttempts
 			require.NoError(t, worker.Process(ctx, delivery))
+			if tt.enqueueFailure {
+				require.Positive(t, beforeReplay)
+				require.Greater(t, dispatchAttempts, beforeReplay)
+			}
 			if !tt.callbackFirst && !tt.dryRun { // Assert recovery before a new association gets a chance to backfill.
 				events, err := scoped.GetRequestLogStore().List(ctx, "1")
 				require.NoError(t, err)
