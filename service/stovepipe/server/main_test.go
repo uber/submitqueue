@@ -452,11 +452,11 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 		}
 		retained[log.ID] = log
 		return nil
-	}).Times(4)
+	}).Times(2)
 	history.EXPECT().Get(gomock.Any(), "1", gomock.Any()).DoAndReturn(func(_ context.Context, _, id string) (entity.RequestLog, error) {
 		require.Contains(t, retained, id)
 		return retained[id], nil
-	}).Times(2)
+	}).Times(1)
 
 	observation := entity.BuildIssue{TaskID: "test", UnitID: "unit", Version: 1}
 	observations.EXPECT().List(gomock.Any(), buildID, gomock.Any()).DoAndReturn(
@@ -500,7 +500,7 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 		require.Equal(t, queueName, message.Tenant)
 		hookAttempts = append(hookAttempts, message)
 		return nil
-	}).Times(4)
+	}).Times(2)
 	queue := queuemock.NewMockQueue(ctrl)
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := newTopicRegistry(queue, "subscriber")
@@ -535,16 +535,13 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 		delivery.EXPECT().Message().Return(message)
 		require.NoError(t, fixController.Process(context.Background(), delivery))
 	}
-	require.Len(t, retained, 2)
+	require.Len(t, retained, 1)
 	for _, log := range retained {
 		require.Equal(t, "noop/"+buildID, log.Metadata[requestlog.MetadataKeyFixID])
 	}
-	require.Len(t, hookAttempts, 4)
-	require.NotEqual(t, hookAttempts[0].ID, hookAttempts[1].ID)
-	for i := range 2 {
-		require.Equal(t, hookAttempts[i].ID, hookAttempts[i+2].ID)
-		require.Equal(t, hookAttempts[i].Payload, hookAttempts[i+2].Payload)
-	}
+	require.Len(t, hookAttempts, 2)
+	require.Equal(t, hookAttempts[0].ID, hookAttempts[1].ID)
+	require.Equal(t, hookAttempts[0].Payload, hookAttempts[1].Payload)
 }
 
 func TestHookStage(t *testing.T) {

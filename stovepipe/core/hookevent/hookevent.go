@@ -47,7 +47,7 @@ const (
 	TypeIssueClosed Type = "issue.closed"
 	// TypeFixSubmitted announces backend acceptance of repair work for one opening and executor.
 	TypeFixSubmitted Type = "fix.submitted"
-	// TypeFixDispatched announces that the backend returned a fix ID for an associated request.
+	// TypeFixDispatched announces that tracking information was received for a fix associated with a request.
 	TypeFixDispatched Type = "fix.dispatched"
 	// TypeFixAvailable announces a verified change associated with a request's fix.
 	TypeFixAvailable Type = "fix.available"

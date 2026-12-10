@@ -62,6 +62,10 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 				register("1", "task-A")
 				_, err = store.Get(ctx, backendID, fixID, "")
 				require.ErrorIs(t, err, storage.ErrNotFound)
+				events, err := scoped.GetRequestLogStore().List(ctx, "1")
+				require.NoError(t, err)
+				require.Len(t, events, 1)
+				require.Equal(t, entity.RequestEventFixSubmitted, events[0].Event)
 			}
 			result := entity.FixReport{Queue: queue, ExecutorID: backendID, FixID: fixID, Payload: []byte(`{}`)}
 			require.NoError(t, store.Create(ctx, result))
@@ -85,7 +89,9 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 			interrupted := errors.New("history write interrupted after CAS")
 			if !tt.callbackFirst && !tt.dryRun {
 				mock := logmock.NewMockMaterializer(m)
-				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Any()).Return(interrupted)
+				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Cond(func(log entity.RequestLog) bool {
+					return log.Event == entity.RequestEventFixAvailable
+				})).Return(interrupted)
 				mock.EXPECT().PersistLog(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(logs.PersistLog).AnyTimes()
 				projector = mock
 			}
@@ -163,13 +169,14 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 		scoped, err := factory.For(storage.Config{QueueName: "paged"})
 		require.NoError(t, err)
 		store := scoped.GetFixReportStore()
+		require.NoError(t, store.Create(t.Context(), entity.FixReport{Queue: "paged", ExecutorID: backendID, FixID: fixID, Payload: []byte(`{}`)}))
 		for i := 0; i < 101; i++ {
 			require.NoError(t, store.AssociateRequest(t.Context(), backendID, fixID, fmt.Sprintf("%03d", i)))
 		}
-		require.NoError(t, fixhistory.ProjectAvailability(t.Context(), scoped, requestlog.NewMaterializer(tally.NoopScope), "paged", backendID, fixID, map[string]entity.FixAvailability{url: {}}))
+		require.NoError(t, fixhistory.ProjectReportedFix(t.Context(), scoped, requestlog.NewMaterializer(tally.NoopScope), "paged", backendID, fixID, map[string]entity.FixAvailability{url: {}}))
 		events, err := scoped.GetRequestLogStore().List(t.Context(), "100")
 		require.NoError(t, err)
-		require.Len(t, events, 1)
+		require.Len(t, events, 2)
 	})
 }
 

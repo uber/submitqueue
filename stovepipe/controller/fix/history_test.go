@@ -37,11 +37,11 @@ func TestFixDLQRetainsAllDispositionsWithoutSubmitting(t *testing.T) {
 	dlq := NewDLQController(c.logger, tally.NoopScope, m.stores, m.materializer, m.executors, c.topicKey, c.consumerGroup)
 	*m.hookFailure = context.DeadlineExceeded
 	require.ErrorIs(t, dlq.Process(t.Context(), m.delivery(repairMessage(t))), context.DeadlineExceeded)
-	require.Len(t, m.history, 2)
-	require.Len(t, *m.dispatchAttempts, 1)
+	require.Len(t, m.history, 1)
+	require.Empty(t, *m.dispatchAttempts)
 	*m.hookFailure = nil
 	require.NoError(t, dlq.Process(t.Context(), m.delivery(repairMessage(t))))
-	require.Len(t, m.history, 2)
+	require.Len(t, m.history, 1)
 	require.Len(t, *m.hookAttempts, 2)
 	require.Equal(t, (*m.hookAttempts)[0].ID, (*m.hookAttempts)[1].ID)
 }

@@ -70,6 +70,7 @@ type controllerMocks struct {
 	hookAttempts        *[]entityqueue.Message
 	dispatchAttempts    *[]entityqueue.Message
 	dispatchFailure     *error
+	callbackRetained    *bool
 	hookFailure         *error
 	readFailure         *error
 }
@@ -100,7 +101,13 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 		(*m.associationAttempts)++
 		return *m.associationFailure
 	}).AnyTimes()
-	availability.EXPECT().GetTrackingState(gomock.Any(), gomock.Any(), gomock.Any()).Return(entity.FixTrackingState{}, storage.ErrNotFound).AnyTimes()
+	m.callbackRetained = new(bool)
+	availability.EXPECT().GetTrackingState(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string, string) (entity.FixTrackingState, error) {
+		if *m.callbackRetained {
+			return entity.FixTrackingState{}, nil
+		}
+		return entity.FixTrackingState{}, storage.ErrNotFound
+	}).AnyTimes()
 	m.store.EXPECT().GetIssueRepairStore().Return(m.results).AnyTimes()
 	m.results.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, issue entity.OpenIssue, id string) (entity.IssueRepair, error) {
 		if result, ok := m.repairs[issue][id]; ok {
@@ -284,10 +291,9 @@ func TestProcessBuildBatchesAcrossPagesAndReplays(t *testing.T) {
 	require.Len(t, m.repairs, 205)
 	require.Equal(t, 1, *m.associationAttempts)
 	require.NoError(t, c.processBuild(context.Background(), testQueue, testBuildID))
-	require.Len(t, m.history, 206)
+	require.Len(t, m.history, 205)
 	require.Len(t, *m.hookAttempts, 410)
-	require.Len(t, *m.dispatchAttempts, 2)
-	require.Equal(t, (*m.dispatchAttempts)[0].ID, (*m.dispatchAttempts)[1].ID)
+	require.Empty(t, *m.dispatchAttempts)
 	require.Equal(t, 2, *m.associationAttempts)
 	ids := map[string]bool{}
 	for _, msg := range (*m.hookAttempts)[:205] {
@@ -384,7 +390,7 @@ func TestRepairHistoryRetryDoesNotResubmit(t *testing.T) {
 				require.Len(t, m.history, 1)
 				require.Empty(t, *m.hookAttempts)
 			} else {
-				require.Len(t, m.history, 2)
+				require.Len(t, m.history, 1)
 				require.Len(t, *m.hookAttempts, 1)
 			}
 		})
@@ -427,7 +433,7 @@ func TestConcurrentDispositionIsNeverOverwritten(t *testing.T) {
 				require.Len(t, m.history, 1)
 				require.Empty(t, *m.hookAttempts)
 			} else {
-				require.Len(t, m.history, 2)
+				require.Len(t, m.history, 1)
 				require.Len(t, *m.hookAttempts, 1)
 			}
 		})
@@ -452,7 +458,7 @@ func TestFixerMetadataPersistsAcrossSubmissionAndReplay(t *testing.T) {
 	require.NoError(t, c.processBuild(context.Background(), testQueue, testBuildID))
 	require.Equal(t, "fix", m.repairs[issue]["first"].FixID)
 	require.Equal(t, metadata, m.repairs[issue]["first"].Metadata)
-	require.Len(t, m.history, 2)
+	require.Len(t, m.history, 1)
 }
 
 func TestConcurrentMetadataUpdateRetriesReceipt(t *testing.T) {
@@ -493,7 +499,7 @@ func TestPartialExecutorFailuresRetainRetryClassification(t *testing.T) {
 	require.True(t, errs.IsRetryable(processed))
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, "accepted", m.repairs[issue]["first"].FixID)
-	require.Len(t, m.history, 2)
+	require.Len(t, m.history, 1)
 }
 
 func TestFailedDispositionWriteRetriesOnlyUnrecordedItems(t *testing.T) {
@@ -549,7 +555,7 @@ func TestPreparationFailurePreservesHistoryErrors(t *testing.T) {
 	require.Empty(t, m.repairs[pending])
 	*m.historyFailure = nil
 	require.ErrorIs(t, c.processBuild(context.Background(), testQueue, testBuildID), assert.AnError)
-	require.Len(t, m.history, 2)
+	require.Len(t, m.history, 1)
 }
 
 func TestExhaustedRepairVersionDoesNotOverwriteState(t *testing.T) {
@@ -624,7 +630,7 @@ func TestFixSubmittedReadFailureDoesNotResubmit(t *testing.T) {
 	*m.hookFailure = nil
 	*m.readFailure = assert.AnError
 	require.ErrorIs(t, c.processBuild(context.Background(), testQueue, testBuildID), assert.AnError)
-	require.Len(t, m.history, 2)
+	require.Len(t, m.history, 1)
 	require.Len(t, *m.hookAttempts, 1)
 	*m.readFailure = nil
 	require.NoError(t, c.processBuild(t.Context(), testQueue, testBuildID))
@@ -643,7 +649,7 @@ func TestFixSubmittedFailureDoesNotSuppressOtherRepairs(t *testing.T) {
 	m.executor.EXPECT().Submit(gomock.Any(), items).Return(accepted(items, "shared-fix"), nil)
 	*m.hookFailure = assert.AnError
 	require.ErrorIs(t, c.processBuild(context.Background(), testQueue, testBuildID), assert.AnError)
-	require.Len(t, m.history, 3)
+	require.Len(t, m.history, 2)
 	require.Equal(t, 1, *m.associationAttempts)
 	require.Len(t, *m.hookAttempts, 2)
 	require.NotEqual(t, (*m.hookAttempts)[0].ID, (*m.hookAttempts)[1].ID)
@@ -669,6 +675,7 @@ func TestFixDispatchPublishFailureReplaysWithoutResubmission(t *testing.T) {
 	issue := testIssue()
 	m.expectIssue(issue)
 	m.executor.EXPECT().Submit(gomock.Any(), []entity.OpenIssue{issue}).Return(accepted([]entity.OpenIssue{issue}, "run"), nil)
+	*m.callbackRetained = true
 	*m.dispatchFailure = assert.AnError
 	require.ErrorIs(t, c.processBuild(t.Context(), testQueue, testBuildID), assert.AnError)
 	*m.dispatchFailure = nil
