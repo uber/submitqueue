@@ -49,6 +49,8 @@ const (
 	MetadataKeyBrokenProjectFactCount = "broken_project_fact_count"
 	// MetadataKeyBaseURI records the selected build baseline; an empty value means a full build.
 	MetadataKeyBaseURI = "base_uri"
+	// MetadataKeyProjectAnalysisEnabled records the request's retained analysis decision.
+	MetadataKeyProjectAnalysisEnabled = "project_analysis_enabled"
 	// MetadataKeyIssueCount records the issue count at the first retained analysis completion.
 	MetadataKeyIssueCount = "issue_count"
 	// MetadataKeyValidationComplete confirms usable outcomes for all required validation work.
@@ -141,6 +143,9 @@ func NewRequestStateLog(request entity.Request, fallbackReason entity.RequestOut
 		outcomeReason = fallbackReason
 	}
 	metadata := make(map[string]string)
+	if request.ProjectAnalysisEnabled != nil {
+		metadata[MetadataKeyProjectAnalysisEnabled] = strconv.FormatBool(*request.ProjectAnalysisEnabled)
+	}
 	switch request.BuildStrategy {
 	case entity.BuildStrategyFull:
 		metadata[MetadataKeyBaseURI] = ""

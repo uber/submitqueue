@@ -115,7 +115,8 @@ func TestMaterializerRetriesAcceptanceMappingAfterPartialWrite(t *testing.T) {
 			request := entity.Request{ID: testRequestID, Queue: testQueue, URI: testRequestURI, State: entity.RequestStateAccepted, Version: 1}
 			log := NewRequestStateLog(request, entity.RequestOutcomeReasonUnknown)
 			log.TimestampMs = testNowMs
-			persisted := requestSummaryFromRequestAndLog(request, log)
+			persisted, err := requestSummaryFromRequestAndLog(request, log)
+			require.NoError(t, err)
 			persisted.Version = 1
 			mapping := entity.RequestAcceptance{Queue: testQueue, RequestID: testRequestID, AcceptedAtMs: testNowMs}
 			mappingErr := errors.New("mapping unavailable")

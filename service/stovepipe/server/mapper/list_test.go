@@ -17,6 +17,8 @@ package mapper
 import (
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protojson"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	pb "github.com/uber/submitqueue/api/stovepipe/protopb"
@@ -140,5 +142,31 @@ func TestListResultProjectCounts(t *testing.T) {
 			require.Len(t, response.Requests, 1)
 			assert.Equal(t, &pb.RequestSummary{RequestId: "7", ProjectCount: tt.count, BrokenProjectCount: tt.broken}, response.Requests[0])
 		})
+	}
+}
+
+func TestRequestSummaryProjectAnalysisDecisionPresence(t *testing.T) {
+	enabled, disabled := true, false
+	for _, decision := range []*bool{nil, &enabled, &disabled} {
+		summary := entity.RequestSummary{ProjectAnalysisEnabled: decision}
+		history := entity.RequestHistory{RequestSummary: summary}
+		responses := []*pb.RequestSummary{
+			ListResultToProto(entity.ListResult{Requests: []entity.RequestSummary{summary}}).Requests[0],
+			RequestHistoryByIDToProto(history).RequestSummary,
+			RequestHistoriesToProto([]entity.RequestHistory{history})[0].RequestSummary,
+		}
+		for _, response := range responses {
+			require.Equal(t, decision, response.ProjectAnalysisEnabled)
+			encoded, err := protojson.Marshal(response)
+			require.NoError(t, err)
+			if decision == nil {
+				require.NotContains(t, string(encoded), "projectAnalysisEnabled")
+			} else {
+				require.Contains(t, string(encoded), "projectAnalysisEnabled")
+				var decoded pb.RequestSummary
+				require.NoError(t, protojson.Unmarshal(encoded, &decoded))
+				require.Equal(t, decision, decoded.ProjectAnalysisEnabled)
+			}
+		}
 	}
 }
