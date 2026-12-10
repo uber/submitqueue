@@ -9,6 +9,7 @@ export interface RequestSummary {
   outcomeReason: string;
   projectCount: number;
   brokenProjectCount: number;
+  projectAnalysisDecision: number;
 }
 
 export interface HistoryEvent {

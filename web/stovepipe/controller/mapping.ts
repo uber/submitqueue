@@ -17,5 +17,6 @@ export function mapRequestSummary(
     outcomeReason: request.outcomeReason,
     projectCount: request.projectCount,
     brokenProjectCount: request.brokenProjectCount,
+    projectAnalysisDecision: request.projectAnalysisDecision,
   };
 }

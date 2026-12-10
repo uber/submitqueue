@@ -5,6 +5,11 @@ export interface Queue {
 export type ReadResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: string };
+export enum ProjectAnalysisDecision {
+  UNKNOWN = 0,
+  ENABLED = 1,
+  DISABLED = 2,
+}
 export interface RequestSummaryModel {
   /** Request identifier within its queue. */
   id: string;
@@ -26,6 +31,8 @@ export interface RequestSummaryModel {
   projectCount: number;
   /** Recorded project results with nonzero breakage. */
   brokenProjectCount: number;
+  /** Saved decision; unavailable until a decision has been projected. */
+  projectAnalysisDecision: ProjectAnalysisDecision;
 }
 export interface QueueRequestsModel {
   /** Requests on this page, newest accepted first. */

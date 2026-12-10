@@ -8,7 +8,7 @@ import { Tag } from "baseui/tag";
 import { StatefulTooltip } from "baseui/tooltip";
 import { HeadingSmall, ParagraphSmall } from "baseui/typography";
 import { Fragment, useTransition } from "react";
-import type { ProjectStatusModel, ProjectIssuesSelection } from "../entity/index.js";
+import { ProjectAnalysisDecision, type ProjectStatusModel, type ProjectIssuesSelection } from "../entity/index.js";
 import { projectIssueFields, projectPageFields, selectProjectIssues } from "../core/request-sections.js";
 import { ViewSection, viewSectionHref, useViewLinks, useViewSearch, useViewSection } from "./view-sections.js";
 import { Link, Table } from "./components.js";
@@ -59,14 +59,34 @@ function projectRecordingStatus(model: ProjectStatusModel): {
   }
 }
 
+function projectAnalysisStatus(decision: ProjectAnalysisDecision): {
+  label: string; explanation: string;
+} {
+  switch (decision) {
+    case ProjectAnalysisDecision.ENABLED: return {
+      label: "Analysis enabled",
+      explanation: "Project analysis was enabled for this request.",
+    };
+    case ProjectAnalysisDecision.DISABLED: return {
+      label: "Analysis disabled",
+      explanation: "Project analysis was disabled for this request.",
+    };
+    default: return {
+      label: "Enablement unavailable",
+      explanation: "No saved project-analysis decision is available for this request.",
+    };
+  }
+}
+
 const projectPaginationFields = [...projectPageFields, ...projectIssueFields];
 
-export function ProjectResults({ model, pageKey, issues, active = true, loadingPage = false }: {
+export function ProjectResults({ model, pageKey, issues, active = true, loadingPage = false, projectAnalysisDecision = ProjectAnalysisDecision.UNKNOWN }: {
   model: ProjectStatusModel;
   pageKey: string;
   issues?: ProjectIssuesSelection | null;
   active?: boolean;
   loadingPage?: boolean;
+  projectAnalysisDecision?: ProjectAnalysisDecision | undefined;
 }) {
   const search = useViewSearch();
   const { inlineLink, pushView } = useViewLinks();
@@ -78,6 +98,7 @@ export function ProjectResults({ model, pageKey, issues, active = true, loadingP
   const navigation = useWebNavigation();
   const [pending, startTransition] = useTransition();
   const recordingStatus = projectRecordingStatus(model);
+  const analysisStatus = projectAnalysisStatus(projectAnalysisDecision);
   const repositoryOnlyBreakage = model.complete && model.repositoryBreakageDegree === 1
     && !model.projects.length && !model.firstHref && !model.nextHref;
   const options = model.pageSizeChoices.map(choice => ({
@@ -114,13 +135,20 @@ export function ProjectResults({ model, pageKey, issues, active = true, loadingP
     <>
       <Block display="flex" alignItems="center" flexWrap gridGap="scale400" marginBottom="scale400">
         <HeadingSmall as="h2" margin="0">Project Results</HeadingSmall>
-        <StatefulTooltip content={recordingStatus.explanation} accessibilityType="tooltip">
+        <StatefulTooltip content={analysisStatus.explanation} accessibilityType="tooltip">
+          <span tabIndex={0} aria-label="Project analysis enablement">
+            <Tag closeable={false} size="small" noMargin contentMaxWidth={null} kind="neutral">
+              {analysisStatus.label}
+            </Tag>
+          </span>
+        </StatefulTooltip>
+        {(projectAnalysisDecision !== ProjectAnalysisDecision.DISABLED || model.complete) && <StatefulTooltip content={recordingStatus.explanation} accessibilityType="tooltip">
           <span tabIndex={0} aria-label="Project result recording">
             <Tag closeable={false} size="small" noMargin contentMaxWidth={null} kind={recordingStatus.kind}>
               {recordingStatus.label}
             </Tag>
           </span>
-        </StatefulTooltip>
+        </StatefulTooltip>}
         <ParagraphSmall margin="0" color="contentSecondary">Results updated: {model.updatedAtMs === "0"
           ? "Unknown" : <Timestamp value={model.updatedAtMs} />}</ParagraphSmall>
       </Block>

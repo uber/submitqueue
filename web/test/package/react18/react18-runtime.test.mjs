@@ -11,7 +11,7 @@ import { SubmitQueueApp } from "@submitqueue/web-submitqueue";
 import { createSubmitQueueWeb } from "@submitqueue/web-submitqueue/server";
 import { createFakeGatewayReader } from "@submitqueue/web-submitqueue/extension/gateway/mock";
 
-import { StovepipeApp } from "@submitqueue/web-stovepipe";
+import { ProjectAnalysisDecision, StovepipeApp } from "@submitqueue/web-stovepipe";
 import { createStovepipeWeb } from "@submitqueue/web-stovepipe/server";
 
 test("renders and hydrates packaged pages with React 18 and host themes", { timeout: 30_000 }, async () => {
@@ -80,7 +80,7 @@ test("renders and hydrates packaged pages with React 18 and host themes", { time
       projectResultsComplete: true, nextPageToken: "",
       projects: [{ project: "example-project", projectType: "service", result: { case: "breakageDegree", value: 0 } }],
     }),
-    getRequestHistoryByID: async () => ({ requestSummary: { requestId: "1", queue: "repo/main", changeUri: "git://repo/main/sha", baseUri: "", requestState: "accepted", stateUpdatedAtMs: 100n, acceptedAtMs: 100n, outcomeReason: "", projectCount: 0, brokenProjectCount: 0 }, events: [] }),
+    getRequestHistoryByID: async () => ({ requestSummary: { requestId: "1", queue: "repo/main", changeUri: "git://repo/main/sha", baseUri: "", requestState: "accepted", stateUpdatedAtMs: 100n, acceptedAtMs: 100n, outcomeReason: "", projectCount: 0, brokenProjectCount: 0, projectAnalysisDecision: ProjectAnalysisDecision.UNKNOWN }, events: [] }),
   } });
   for (const href of ["/repo%2Fmain?view=issue-history&task=buildtest&unit=unit-1", "/repo%2Fmain", "/repo%2Fmain/request/1", "/repo%2Fmain/request/1?view=history", "/repo%2Fmain/request/1?view=issues", "/repo%2Fmain/request/1?view=issues&issueTask=buildtest&issueUnit=unit-1", "/repo%2Fmain/request/1?project=example-project"]) {
     const url = new URL(href, "https://submitqueue.test");
