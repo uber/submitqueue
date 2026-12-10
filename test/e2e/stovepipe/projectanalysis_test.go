@@ -27,6 +27,7 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
+	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	queuemysql "github.com/uber/submitqueue/platform/extension/messagequeue/mysql"
 	"github.com/uber/submitqueue/platform/publish"
@@ -137,6 +138,8 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	queue := queuemock.NewMockQueue(ctrl)
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
+		{Key: stovepipemq.TopicKeyProjectAnalysis, Name: "projectanalysis", Queue: queue,
+			Subscription: extqueue.ExtendedSubscriptionConfig("test", "batch-test")},
 		{Key: stovepipemq.TopicKeyRecord, Name: "record", Queue: queue},
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
@@ -146,6 +149,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	require.NoError(t, err)
 	delivery := consumermock.NewMockDelivery(ctrl)
 	delivery.EXPECT().Message().Return(entityqueue.Message{ID: request.ID, Tenant: request.Queue, PartitionKey: request.ID, Payload: payload}).AnyTimes()
+	delivery.EXPECT().ExtendVisibilityTimeout(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	require.ErrorIs(t, controller.Process(s.ctx, delivery), writeErr)
 	require.Zero(t, publications)
 	factsRecorded := requestlog.NewRequestEventLog(request, entity.RequestEventProjectFactsRecorded, "all", nil)

@@ -13,6 +13,7 @@ import (
 	context "context"
 	reflect "reflect"
 
+	progress "github.com/uber/submitqueue/platform/progress"
 	entity "github.com/uber/submitqueue/stovepipe/entity"
 	projectissues "github.com/uber/submitqueue/stovepipe/extension/projectissues"
 	gomock "go.uber.org/mock/gomock"
@@ -43,18 +44,18 @@ func (m *MockAttributer) EXPECT() *MockAttributerMockRecorder {
 }
 
 // Attribute mocks base method.
-func (m *MockAttributer) Attribute(ctx context.Context, request entity.Request) ([]projectissues.Attribution, error) {
+func (m *MockAttributer) Attribute(ctx context.Context, request entity.Request, reporter progress.Reporter) ([]projectissues.Attribution, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Attribute", ctx, request)
+	ret := m.ctrl.Call(m, "Attribute", ctx, request, reporter)
 	ret0, _ := ret[0].([]projectissues.Attribution)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Attribute indicates an expected call of Attribute.
-func (mr *MockAttributerMockRecorder) Attribute(ctx, request any) *gomock.Call {
+func (mr *MockAttributerMockRecorder) Attribute(ctx, request, reporter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Attribute", reflect.TypeOf((*MockAttributer)(nil).Attribute), ctx, request)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Attribute", reflect.TypeOf((*MockAttributer)(nil).Attribute), ctx, request, reporter)
 }
 
 // MockAttributerFactory is a mock of AttributerFactory interface.

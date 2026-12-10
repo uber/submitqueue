@@ -29,6 +29,7 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/hook"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/platform/progress"
 	"github.com/uber/submitqueue/platform/publish"
 	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	"github.com/uber/submitqueue/stovepipe/core/loader"
@@ -151,10 +152,24 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 	}
 
 	if buildAnalysis.Metadata[requestlog.MetadataKeyValidationComplete] == "true" {
-		if err := c.recordIssueAttribution(ctx, store, request); err != nil {
+		subscription, ok := c.registry.SubscriptionConfig(c.topicKey, c.consumerGroup)
+		if !ok {
+			return fmt.Errorf("project analysis subscription is not configured")
+		}
+		reporter, err := consumer.NewVisibilityProgressReporter(delivery.ExtendVisibilityTimeout, subscription.VisibilityTimeoutMs)
+		if err != nil {
 			return err
 		}
-		if err := c.recordProjectStatuses(ctx, store, request); err != nil {
+		if err := reporter.Checkpoint(ctx); err != nil {
+			return err
+		}
+		if err := c.recordIssueAttribution(ctx, store, request, reporter); err != nil {
+			return err
+		}
+		if err := c.recordProjectStatuses(ctx, store, request, reporter); err != nil {
+			return err
+		}
+		if err := reporter.Checkpoint(ctx); err != nil {
 			return err
 		}
 	}
@@ -177,7 +192,7 @@ func (c *Controller) publishCompletion(ctx context.Context, request entity.Reque
 	return publishRecord(ctx, c.registry, request)
 }
 
-func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.Storage, request entity.Request) (retErr error) {
+func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.Storage, request entity.Request, reporter progress.Reporter) (retErr error) {
 	op := metrics.Begin(c.scope, "record_project_statuses", metrics.LongLatencyBuckets, metrics.TagsFromContext(ctx)...)
 	defer func() { op.Complete(retErr) }()
 
@@ -188,6 +203,9 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 	projectStatuses, err := resolver.Resolve(ctx, request)
 	if err != nil {
 		return fmt.Errorf("resolve project statuses for request %q: %w", request.ID, err)
+	}
+	if err := reporter.Checkpoint(ctx); err != nil {
+		return err
 	}
 
 	if err := validateProjectStatuses(request, projectStatuses); err != nil {
@@ -222,6 +240,9 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 		retained := make(map[string]entity.ValidationFact, len(facts))
 		cursor := ""
 		for len(retained) < len(facts) {
+			if err := reporter.Checkpoint(ctx); err != nil {
+				return err
+			}
 			page, err := factStore.ListProjects(ctx, request.URI, cursor, projectFactReadPageSize)
 			if err != nil {
 				return fmt.Errorf("read project facts for request %q: %w", request.ID, err)
@@ -289,14 +310,17 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 	return nil
 }
 
-func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.Storage, request entity.Request) error {
+func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.Storage, request entity.Request, reporter progress.Reporter) error {
 	attributer, err := c.attributers.For(projectissues.AttributerConfig{QueueName: request.Queue})
 	if err != nil {
 		return fmt.Errorf("resolve project issue attributer: %w", err)
 	}
-	attributions, err := attributer.Attribute(ctx, request)
+	attributions, err := attributer.Attribute(ctx, request, reporter)
 	if err != nil {
 		return fmt.Errorf("attribute issues for request %q: %w", request.ID, err)
+	}
+	if err := reporter.Checkpoint(ctx); err != nil {
+		return err
 	}
 	for _, attribution := range attributions {
 		if attribution.TaskID == "" {
@@ -306,6 +330,9 @@ func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.S
 			return fmt.Errorf("project issue attribution requires a unit-level issue")
 		}
 		for _, project := range attribution.Projects {
+			if err := reporter.Checkpoint(ctx); err != nil {
+				return err
+			}
 			entry := entity.ProjectIssueAttribution{TaskID: attribution.TaskID, UnitID: attribution.UnitID, Project: project}
 			if err := c.projectIssueMaterializer.PersistAttribution(ctx, store, request.ID, entry); err != nil {
 				return err

@@ -136,6 +136,14 @@ Several mechanisms can delay work; they mean different things. Pick by what you'
 
 Gate vs hold, since both pause a partition through the same postpone mechanism: the **gate** is an external stop — someone stops the controller at the door, before `Process` ever sees the message, and the wait ends when they open it. **Hold** is a controller-chosen wait — the controller saw the work and decided to come back later, and the wait ends on its own timer. Business logic never closes or opens gates; a controller that needs to back off uses hold.
 
+## Progress checkpoints
+
+Controllers that need progress-driven visibility renewal can create a per-delivery reporter with `NewVisibilityProgressReporter`, supplying their chosen extension callback and subscription's visibility timeout. The generic `platform/progress.Reporter` contract does not prescribe an action: this consumer adapter supplies the visibility policy, while dependencies see only progress checkpoints. Other controllers are unchanged.
+
+The first checkpoint establishes a fresh visibility window. Subsequent checkpoints renew once roughly one third of that window has elapsed. `BeforeBlocking` bypasses that throttling when the remaining window cannot cover the caller's bounded operation plus headroom. A longer reservation is never shortened by an ordinary checkpoint. Renewal is synchronous, serialized across callers, and bounded by the lesser of one third of the normal visibility window and the last confirmed window's remaining time; no renewal goroutine is started.
+
+All reporter calls must finish before `Process` returns. Renewal failures are retained, so a later checkpoint cannot hide an earlier failure, and a known-expired window is not revived. Dependencies must propagate checkpoint errors. Callers must independently enforce blocking-call deadlines and any overall runtime limit: no checkpoints execute while an opaque call is blocked. A visibility extension is not proof of partition ownership and cannot fence an older delivery.
+
 ## Lifecycle
 
 1. **Register** controllers before starting.
