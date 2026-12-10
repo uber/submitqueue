@@ -52,7 +52,7 @@ const (
 	RequestEventIssueTrackingAbandoned RequestEvent = "issue_tracking_abandoned"
 	// RequestEventFixSubmitted records an identified repair attempt associated with a build issue.
 	RequestEventFixSubmitted RequestEvent = "fix_submitted"
-	// RequestEventFixDispatched records the association of a backend-acknowledged fix with one request.
+	// RequestEventFixDispatched records receipt of tracking information for a fix associated with the request.
 	RequestEventFixDispatched RequestEvent = "fix_dispatched"
 	// RequestEventFixAvailable records a verified change associated with an accepted fix.
 	RequestEventFixAvailable RequestEvent = "fix_available"

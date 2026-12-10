@@ -34,7 +34,8 @@ type FixReportStore interface {
 	AssociateRequest(ctx context.Context, executorID, fixID, requestID string) error
 	// ListRequests returns the next page of associated request IDs in bytewise order, strictly after afterID.
 	ListRequests(ctx context.Context, executorID, fixID, afterID string, limit int) ([]string, error)
-	// GetTrackingState yields a zero snapshot for an existing report not yet checked.
+	// GetTrackingState returns ErrNotFound until a durable report initializes the fix.
+	// An unchecked report has an empty snapshot.
 	GetTrackingState(ctx context.Context, executorID, fixID string) (entity.FixTrackingState, error)
 	// UpdateTrackingState replaces progress without changing the callback payload.
 	UpdateTrackingState(ctx context.Context, executorID, fixID string, snapshot entity.FixTrackingState, oldVersion, newVersion int32) error

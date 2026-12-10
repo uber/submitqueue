@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package fixhistory joins accepted requests and verified changes into immutable history occurrences.
+// Package fixhistory joins accepted requests, retained reports, and verified changes into history.
 package fixhistory
 
 import (
@@ -29,12 +29,45 @@ import (
 
 const requestPageSize = 100
 
-// AssociateAcceptedFix retains fix-level acceptance and any changes already observed for the request.
+// AssociateAcceptedFix records the request association and projects any report already retained.
 func AssociateAcceptedFix(ctx context.Context, store storage.Storage, logs requestlog.Materializer, request entity.Request, executorID, fixID string) error {
 	results := store.GetFixReportStore()
 	if err := results.AssociateRequest(ctx, executorID, fixID, request.ID); err != nil {
 		return err
 	}
+	current, err := results.GetTrackingState(ctx, executorID, fixID)
+	if storage.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return appendReportedFix(ctx, store, logs, request, executorID, fixID, current.Availability)
+}
+
+// ProjectReportedFix projects receipt of a report and any verified links to associated requests.
+// Call only after confirming tracking state exists, which requires a durable report.
+func ProjectReportedFix(ctx context.Context, store storage.Storage, logs requestlog.Materializer, queue, executorID, fixID string, available map[string]entity.FixAvailability) error {
+	results := store.GetFixReportStore()
+	after := ""
+	for {
+		ids, err := results.ListRequests(ctx, executorID, fixID, after, requestPageSize)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := appendReportedFix(ctx, store, logs, entity.Request{Queue: queue, ID: id}, executorID, fixID, available); err != nil {
+				return err
+			}
+		}
+		if len(ids) < requestPageSize {
+			return nil
+		}
+		after = ids[len(ids)-1]
+	}
+}
+
+func appendReportedFix(ctx context.Context, store storage.Storage, logs requestlog.Materializer, request entity.Request, executorID, fixID string, available map[string]entity.FixAvailability) error {
 	identity, err := json.Marshal([]string{executorID, fixID})
 	if err != nil {
 		return err
@@ -46,38 +79,7 @@ func AssociateAcceptedFix(ctx context.Context, store storage.Storage, logs reque
 	if err := logs.PersistLog(ctx, store, dispatched); err != nil {
 		return err
 	}
-	current, err := results.GetTrackingState(ctx, executorID, fixID)
-	if storage.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return appendAvailability(ctx, store, logs, request, executorID, fixID, current.Availability)
-}
-
-// ProjectAvailability is replayable after a successful CAS or a partially written page. Late associations backfill themselves.
-func ProjectAvailability(ctx context.Context, store storage.Storage, logs requestlog.Materializer, queue, executorID, fixID string, available map[string]entity.FixAvailability) error {
-	if len(available) == 0 {
-		return nil
-	}
-	results := store.GetFixReportStore()
-	after := ""
-	for {
-		ids, err := results.ListRequests(ctx, executorID, fixID, after, requestPageSize)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			if err := appendAvailability(ctx, store, logs, entity.Request{Queue: queue, ID: id}, executorID, fixID, available); err != nil {
-				return err
-			}
-		}
-		if len(ids) < requestPageSize {
-			return nil
-		}
-		after = ids[len(ids)-1]
-	}
+	return appendAvailability(ctx, store, logs, request, executorID, fixID, available)
 }
 
 func appendAvailability(ctx context.Context, store storage.Storage, logs requestlog.Materializer, request entity.Request, executorID, fixID string, available map[string]entity.FixAvailability) error {

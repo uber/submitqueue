@@ -35,7 +35,7 @@ type terminalController struct {
 	group  string
 }
 
-// NewDLQController retains terminal evidence without re-invoking the executor. The host must retry storage errors.
+// NewDLQController retains report receipt and terminal evidence without re-invoking the executor. The host must retry storage errors.
 func NewDLQController(logger *zap.SugaredLogger, stores storage.Factory, logs requestlog.Materializer, topic consumer.TopicKey, group string) consumer.Controller {
 	return &terminalController{logger: logger, stores: stores, logs: logs, topic: topic, group: group}
 }
@@ -62,7 +62,7 @@ func (c *terminalController) Process(ctx context.Context, delivery consumer.Deli
 	if err != nil {
 		return err
 	}
-	if err := fixhistory.ProjectAvailability(ctx, scoped, c.logs, key.QueueName, key.ExecutorId, key.FixId, snapshot.Availability); err != nil {
+	if err := fixhistory.ProjectReportedFix(ctx, scoped, c.logs, key.QueueName, key.ExecutorId, key.FixId, snapshot.Availability); err != nil {
 		return err
 	}
 	progress := snapshot.Reports[key.ReportId]

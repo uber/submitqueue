@@ -76,7 +76,7 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 	if err != nil {
 		return err
 	}
-	if err := fixhistory.ProjectAvailability(ctx, queueStore, c.logs, queue, executorID, fixID, current.Availability); err != nil {
+	if err := fixhistory.ProjectReportedFix(ctx, queueStore, c.logs, queue, executorID, fixID, current.Availability); err != nil {
 		return err
 	}
 	reportID := request.GetReportId()
@@ -129,8 +129,10 @@ func (c *trackingController) Process(ctx context.Context, delivery consumer.Deli
 	if err := store.UpdateTrackingState(ctx, executorID, fixID, next, current.Version, newVersion); err != nil {
 		return err
 	}
-	if err := fixhistory.ProjectAvailability(ctx, queueStore, c.logs, queue, executorID, fixID, added); err != nil {
-		return err
+	if len(added) != 0 {
+		if err := fixhistory.ProjectReportedFix(ctx, queueStore, c.logs, queue, executorID, fixID, added); err != nil {
+			return err
+		}
 	}
 	if progress.NextCheckAt != 0 {
 		delivery.Hold(max(progress.NextCheckAt-c.now().UnixMilli(), 0))
