@@ -136,6 +136,10 @@ Several mechanisms can delay work; they mean different things. Pick by what you'
 
 Gate vs hold, since both pause a partition through the same postpone mechanism: the **gate** is an external stop — someone stops the controller at the door, before `Process` ever sees the message, and the wait ends when they open it. **Hold** is a controller-chosen wait — the controller saw the work and decided to come back later, and the wait ends on its own timer. Business logic never closes or opens gates; a controller that needs to back off uses hold.
 
+## Progress checkpoints
+
+Use `platform/progress.Reporter` to report progress from long-running work. `progress.Func` forwards checkpoints to a callback supplied by the caller.
+
 ## Lifecycle
 
 1. **Register** controllers before starting.
