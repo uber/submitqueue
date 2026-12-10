@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 import path from "node:path";
 
+const workspaceRoot = path.join(import.meta.dirname, "../../..");
+
 const nextConfig: NextConfig = {
   experimental: {
     authInterrupts: true,
@@ -9,10 +11,11 @@ const nextConfig: NextConfig = {
   // than leaving the document untitled until streamed metadata arrives.
   htmlLimitedBots: /.*/,
   output: "standalone",
-  outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
+  outputFileTracingRoot: workspaceRoot,
   outputFileTracingExcludes: {
     "*": ["**/node_modules/**"],
   },
+  turbopack: { root: workspaceRoot },
   transpilePackages: ["@submitqueue/web-platform", "@submitqueue/web-service-shared", "@submitqueue/api", "@submitqueue/web-submitqueue"],
 };
 
