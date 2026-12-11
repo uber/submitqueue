@@ -150,12 +150,21 @@ func TestRequestSummaryProjectAnalysisDecision(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		decision *bool
-		want     bool
+		want     pb.ProjectAnalysisDecision
 		wantJSON string
 	}{
-		{name: "not recorded", wantJSON: `{}`},
-		{name: "disabled", decision: &disabled, wantJSON: `{}`},
-		{name: "enabled", decision: &enabled, want: true, wantJSON: `{"projectAnalysisEnabled":true}`},
+		{
+			name: "not recorded", want: pb.ProjectAnalysisDecision_PROJECT_ANALYSIS_DECISION_UNKNOWN,
+			wantJSON: `{}`,
+		},
+		{
+			name: "disabled", decision: &disabled, want: pb.ProjectAnalysisDecision_PROJECT_ANALYSIS_DECISION_DISABLED,
+			wantJSON: `{"projectAnalysisDecision":"PROJECT_ANALYSIS_DECISION_DISABLED"}`,
+		},
+		{
+			name: "enabled", decision: &enabled, want: pb.ProjectAnalysisDecision_PROJECT_ANALYSIS_DECISION_ENABLED,
+			wantJSON: `{"projectAnalysisDecision":"PROJECT_ANALYSIS_DECISION_ENABLED"}`,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			summary := entity.RequestSummary{ProjectAnalysisEnabled: tt.decision}
@@ -166,7 +175,7 @@ func TestRequestSummaryProjectAnalysisDecision(t *testing.T) {
 				RequestHistoriesToProto([]entity.RequestHistory{history})[0].RequestSummary,
 			}
 			for _, response := range responses {
-				require.Equal(t, tt.want, response.GetProjectAnalysisEnabled())
+				require.Equal(t, tt.want, response.GetProjectAnalysisDecision())
 				encoded, err := protojson.Marshal(response)
 				require.NoError(t, err)
 				require.JSONEq(t, tt.wantJSON, string(encoded))

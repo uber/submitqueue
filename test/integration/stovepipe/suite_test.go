@@ -214,6 +214,7 @@ func (s *StovepipeIntegrationSuite) TestRequestHistoryAPIs() {
 	wantSummary := &pb.RequestSummary{
 		RequestId: requestID, Queue: queue, ChangeUri: uri, BaseUri: baseURI, RequestState: "succeeded",
 		StateUpdatedAtMs: 2000, AcceptedAtMs: 1000, OutcomeReason: "build_succeeded",
+		ProjectAnalysisDecision: pb.ProjectAnalysisDecision_PROJECT_ANALYSIS_DECISION_DISABLED,
 	}
 	assert.True(t, proto.Equal(wantSummary, byID.RequestSummary))
 	assert.True(t, proto.Equal(wantSummary, byURI.Histories[0].RequestSummary))

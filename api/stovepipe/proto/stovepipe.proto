@@ -312,6 +312,16 @@ message GetProjectStatusByURIResponse {
     string next_page_token = 9;
 }
 
+// ProjectAnalysisDecision is whether project analysis is enabled for a request if it runs.
+enum ProjectAnalysisDecision {
+    // No decision has been recorded in the summary.
+    PROJECT_ANALYSIS_DECISION_UNKNOWN = 0;
+    // Project analysis is enabled for the request.
+    PROJECT_ANALYSIS_DECISION_ENABLED = 1;
+    // Project analysis is disabled for the request.
+    PROJECT_ANALYSIS_DECISION_DISABLED = 2;
+}
+
 // RequestSummary contains one request's current materialized lifecycle state.
 message RequestSummary {
     // Opaque identifier returned from Ingest.
@@ -335,8 +345,7 @@ message RequestSummary {
     // Recorded project results with degree above zero.
     int32 broken_project_count = 10;
     // Retained project-analysis decision, independent of current queue configuration.
-    // False if no decision has been projected.
-    bool project_analysis_enabled = 11;
+    ProjectAnalysisDecision project_analysis_decision = 11;
 }
 
 // ListRequest selects a page of retained request summaries for one queue.
