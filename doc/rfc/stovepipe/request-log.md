@@ -150,6 +150,8 @@ Build running and unchanged polls are not retained. Trigger and terminal result 
 
 Analysis and repair events do not advance Request state or alter validation facts. Analysis completion is retained only when the Request records the analyzed terminal build as its winning outcome, immediately before the final issue-tracking handoff. Its issue count and timestamp are an immutable snapshot of the first retained completion, including zero for an empty result. Retries still persist detected issues and publish the handoff, but reuse that snapshot if later detector results differ; count discrepancies are logged rather than treated as history conflicts. Other semantic conflicts remain errors. `issues_reconciled` records closure mode `reconciled`, `suppressed_cancelled`, or `suppressed_task_wide_issue`; suppression does not mean reconciliation failed. Skipped repair retains the executor’s skip reason; abandoned repair uses `acceptance_unknown`. Raw dependency errors remain in operational logs.
 
+The `request_log_materializer.fix.submit_to_available` duration histogram measures from the earliest retained `fix_submitted` to the first retained `fix_available` for the same request, executor, and fix. It is tagged by `queue`, `executor`, and `reused`. Sampling is best effort and does not replay or backfill; use request history for exact cohorts, including fixes that never became available.
+
 ### Evolution
 
 State and event strings never change meaning or get reused. A new event must satisfy the scope rule and update required-field validation, storage mapping, public projection, and compatibility tests.

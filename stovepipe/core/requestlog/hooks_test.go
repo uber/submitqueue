@@ -58,8 +58,13 @@ func TestMaterializerPublishesRetainedFixHookOnReplay(t *testing.T) {
 			replay := retained
 			replay.TimestampMs++
 			var attempts []entityqueue.Message
+			create := requestLogs.EXPECT().Create(ctx, retained).Return(nil)
+			if milestone.logEvent == entity.RequestEventFixAvailable {
+				// A telemetry read failure must not prevent publishing the hook.
+				create = requestLogs.EXPECT().List(ctx, retained.RequestID).After(create).Return(nil, context.DeadlineExceeded)
+			}
 			gomock.InOrder(
-				requestLogs.EXPECT().Create(ctx, retained).Return(nil),
+				create,
 				publisher.EXPECT().Publish(ctx, "hooks", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
 					attempts = append(attempts, msg)
 					return context.DeadlineExceeded

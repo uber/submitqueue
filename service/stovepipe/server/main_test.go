@@ -563,6 +563,9 @@ func TestRegisteredFixTrackingDLQRepairsHistoryWithoutHooks(t *testing.T) {
 		retained = append(retained, log)
 		return nil
 	}).Times(2)
+	history.EXPECT().List(gomock.Any(), requestID).DoAndReturn(func(context.Context, string) ([]entity.RequestLog, error) {
+		return retained, nil
+	})
 
 	// Register a hook topic but do not permit any publisher calls during recovery.
 	registry, err := newTopicRegistry(queuemock.NewMockQueue(ctrl), "subscriber")
