@@ -15,6 +15,7 @@
 package requestlog
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -110,4 +111,34 @@ func TestFixSummaryProjectsOutOfOrderAndRecordsOneLatency(t *testing.T) {
 		samples += count
 	}
 	assert.EqualValues(t, 1, samples)
+}
+
+func TestFixSummaryRepairsProjectionOnLogReplay(t *testing.T) {
+	m, stores, logs, _, _ := newTestMaterializer(t)
+	scope := tally.NewTestScope("request_log_materializer", nil)
+	m.scope = scope
+	fixes := storagemock.NewMockFixSummaryStore(gomock.NewController(t))
+	stores.EXPECT().GetFixSummaryStore().Return(fixes).Times(2)
+	ctx := t.Context()
+	log := NewRequestEventLog(entity.Request{ID: testRequestID, Queue: testQueue}, entity.RequestEventFixSubmitted, "issue",
+		map[string]string{MetadataKeyExecutorID: "executor", MetadataKeyFixID: "fix"})
+	log.TimestampMs = testNowMs
+	summary := entity.FixSummary{RequestID: testRequestID, ExecutorID: "executor", FixID: "fix", SubmittedAtMs: testNowMs, Version: 1}
+	projectionErr := errors.New("summary write unavailable")
+	gomock.InOrder(
+		logs.EXPECT().Create(ctx, log).Return(nil),
+		fixes.EXPECT().Get(ctx, testRequestID, "executor", "fix").Return(entity.FixSummary{}, storage.ErrNotFound),
+		fixes.EXPECT().Create(ctx, summary).Return(projectionErr),
+		logs.EXPECT().Create(ctx, log).Return(storage.ErrAlreadyExists),
+		logs.EXPECT().Get(ctx, testRequestID, log.ID).Return(log, nil),
+		fixes.EXPECT().Get(ctx, testRequestID, "executor", "fix").Return(entity.FixSummary{}, storage.ErrNotFound),
+		fixes.EXPECT().Create(ctx, summary).Return(nil),
+	)
+	key := "request_log_materializer.fix.submitted+executor=executor,queue=" + testQueue
+	require.ErrorIs(t, m.PersistLog(ctx, stores, log), projectionErr)
+	assert.NotContains(t, scope.Snapshot().Counters(), key)
+	require.NoError(t, m.PersistLog(ctx, stores, log))
+	counter, ok := scope.Snapshot().Counters()[key]
+	require.True(t, ok)
+	assert.EqualValues(t, 1, counter.Value())
 }
