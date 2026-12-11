@@ -51,4 +51,6 @@ const (
 	MetadataKeyFailureCategory = messagequeue.MetadataKeyFailureCategory
 	// MetadataKeyConflictingFiles is the conclude message metadata attribute for a merge-conflicted batch's paths.
 	MetadataKeyConflictingFiles = messagequeue.MetadataKeyConflictingFiles
+	// MetadataKeyStage is the conclude message metadata attribute for the stage the batch's requests finished in.
+	MetadataKeyStage = messagequeue.MetadataKeyStage
 )

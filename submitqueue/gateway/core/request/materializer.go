@@ -116,6 +116,9 @@ func (m *Materializer) PersistLog(ctx context.Context, log entity.RequestLog) er
 		if updatedSummary && beforeUpdate.Status == entity.RequestStatusAccepting {
 			m.announceReceipt(ctx, summary)
 		}
+		if updatedSummary && beforeUpdate.Status != summary.Status {
+			m.announceStatusChange(ctx, summary)
+		}
 		if err := ensureRequestURIMappings(ctx, stores.GetRequestURIStore(), summary); err != nil {
 			return err
 		}
@@ -177,6 +180,18 @@ func (m *Materializer) announceReceipt(ctx context.Context, summary entity.Reque
 		return
 	}
 	for _, event := range hookevent.NewRequestReceived(summary) {
+		_ = m.publishRequestHookEvent(ctx, summary, event)
+	}
+}
+
+// announceStatusChange announces a move to a pipeline status on the update that
+// makes it. Like the receipt, nothing repeats that update, so a failed publish
+// is only counted.
+func (m *Materializer) announceStatusChange(ctx context.Context, summary entity.RequestSummary) {
+	if !m.publishesHooks {
+		return
+	}
+	for _, event := range hookevent.NewRequestStatusChanged(summary) {
 		_ = m.publishRequestHookEvent(ctx, summary, event)
 	}
 }

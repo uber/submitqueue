@@ -1034,7 +1034,7 @@ func TestController_Reject_RecordsFailureCategory(t *testing.T) {
 			require.NoError(t, controller.reject(context.Background(), store, request.ID, "rejected", tt.category, tt.metadata))
 
 			assert.Equal(t, "rejected", gotLog.LastError)
-			assert.Equal(t, entity.FailureCategoryMetadata(tt.metadata, tt.category), gotLog.Metadata)
+			assert.Equal(t, entity.StageMetadata(entity.FailureCategoryMetadata(tt.metadata, tt.category), entity.RequestStatusValidating), gotLog.Metadata)
 		})
 	}
 }

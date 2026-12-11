@@ -67,3 +67,8 @@ const MetadataKeyFailureCategory = "failure_category"
 // MetadataKeyConflictingFiles is the conclude message's metadata attribute carrying
 // a merge-conflicted batch's conflicting paths, encoded by entity.JoinConflictingFiles.
 const MetadataKeyConflictingFiles = "conflicting_files"
+
+// MetadataKeyStage is the conclude message's metadata attribute carrying the
+// pipeline status the batch's requests were in when it finished, on any outcome.
+// Conclude stamps it on their terminal logs as entity.RequestLogMetadataKeyStage.
+const MetadataKeyStage = "stage"

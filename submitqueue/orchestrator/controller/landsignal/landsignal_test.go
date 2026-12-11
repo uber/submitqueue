@@ -285,6 +285,7 @@ func TestProcess_NotLandedMarksBatchFailed(t *testing.T) {
 			assert.Empty(t, byTopic["speculate"].Metadata[topickey.MetadataKeyFailureReason])
 			assert.Equal(t, string(tt.wantCategory), byTopic["conclude"].Metadata[topickey.MetadataKeyFailureCategory])
 			assert.Equal(t, tt.wantFiles, byTopic["conclude"].Metadata[topickey.MetadataKeyConflictingFiles])
+			assert.Equal(t, string(entity.RequestStatusLanding), byTopic["conclude"].Metadata[topickey.MetadataKeyStage])
 		})
 	}
 }

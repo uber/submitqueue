@@ -15,6 +15,7 @@
 package entity
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -51,4 +52,29 @@ func TestRequestLogConstructors(t *testing.T) {
 		assert.Equal(t, "building", log.Value())
 		assert.Zero(t, log.RequestVersion)
 	})
+}
+
+func TestStageMetadata(t *testing.T) {
+	tests := []struct {
+		name     string
+		metadata map[string]string
+		want     map[string]string
+	}{
+		{name: "nil metadata", metadata: nil, want: map[string]string{RequestLogMetadataKeyStage: "landing"}},
+		{
+			name:     "beside other metadata",
+			metadata: map[string]string{RequestLogMetadataKeyFailureCategory: "land_failed"},
+			want:     map[string]string{RequestLogMetadataKeyFailureCategory: "land_failed", RequestLogMetadataKeyStage: "landing"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := maps.Clone(tt.metadata)
+
+			got := StageMetadata(tt.metadata, RequestStatusLanding)
+
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, before, tt.metadata, "the caller's metadata is unchanged")
+		})
+	}
 }

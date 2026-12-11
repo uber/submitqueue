@@ -81,11 +81,45 @@ func (f Failure) ConcludeMetadata() map[string]string {
 	return metadata
 }
 
+// stageByBatchState maps each live batch state to the pipeline status its
+// members show while the batch is in it.
+var stageByBatchState = map[entity.BatchState]entity.RequestStatus{
+	entity.BatchStateCreating:    entity.RequestStatusBatching,
+	entity.BatchStateCreated:     entity.RequestStatusBatched,
+	entity.BatchStateSpeculating: entity.RequestStatusSpeculating,
+	entity.BatchStateLanding:     entity.RequestStatusLanding,
+}
+
+// Stage returns the pipeline status a batch's members show while it is in
+// state, and false for cancelling and the terminal states, which have none.
+func Stage(state entity.BatchState) (entity.RequestStatus, bool) {
+	stage, ok := stageByBatchState[state]
+	return stage, ok
+}
+
+// StageConcludeMetadata returns a copy of metadata carrying stage for a conclude
+// message, so conclude stamps it on the members' terminal logs.
+func StageConcludeMetadata(metadata map[string]string, stage entity.RequestStatus) map[string]string {
+	withStage := make(map[string]string, len(metadata)+1)
+	for key, value := range metadata {
+		withStage[key] = value
+	}
+	withStage[topickey.MetadataKeyStage] = string(stage)
+	return withStage
+}
+
+// StageFromConcludeMetadata reads the stage a conclude message carries, or
+// entity.RequestStatusUnknown when it carries none.
+func StageFromConcludeMetadata(metadata map[string]string) entity.RequestStatus {
+	return entity.RequestStatus(metadata[topickey.MetadataKeyStage])
+}
+
 // ConcludeBatchRequests reconciles each member with the authoritative terminal batch outcome.
 // Matching terminal requests repair their status logs; different terminal winners remain unchanged.
 // A missing member or failed write/publish is an error so redelivery retains unfinished work.
-// failure applies only to Failed batches, not successful or cancelled outcomes.
-func ConcludeBatchRequests(ctx context.Context, store orchstorage.Storage, registry consumer.TopicRegistry, logger *zap.SugaredLogger, scope tally.Scope, batch entity.Batch, failure Failure) error {
+// failure applies only to Failed batches, not successful or cancelled outcomes;
+// stage, when known, is stamped on every outcome.
+func ConcludeBatchRequests(ctx context.Context, store orchstorage.Storage, registry consumer.TopicRegistry, logger *zap.SugaredLogger, scope tally.Scope, batch entity.Batch, failure Failure, stage entity.RequestStatus) error {
 	requestState, err := batchStateToRequestState(batch.State)
 	if err != nil {
 		metrics.NamedCounter(scope, "process", "unexpected_state_errors", 1, metrics.TagsFromContext(ctx)...)
@@ -98,6 +132,9 @@ func ConcludeBatchRequests(ctx context.Context, store orchstorage.Storage, regis
 	base := map[string]string{"batch_id": batch.ID}
 	for key, value := range failure.Details {
 		base[key] = value
+	}
+	if stage != entity.RequestStatusUnknown {
+		base[entity.RequestLogMetadataKeyStage] = string(stage)
 	}
 	metadata := entity.FailureCategoryMetadata(base, failure.Category)
 	for _, requestID := range batch.Contains {
