@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "../../
 import { afterEach, expect, it } from "vitest";
 import { WebNavigationProvider } from "@submitqueue/web-platform";
 import { StovepipeApp } from "./app.js";
-import type { StovepipePageModel } from "../entity/index.js";
+import { ProjectAnalysisDecision, type StovepipePageModel } from "../entity/index.js";
 afterEach(cleanup);
 const model: StovepipePageModel = {
   kind: "request",
@@ -52,6 +52,7 @@ const model: StovepipePageModel = {
         outcomeReason: "all_targets_passed",
         projectCount: 51,
         brokenProjectCount: 2,
+        projectAnalysisDecision: ProjectAnalysisDecision.UNKNOWN,
       },
       events: [
         {
@@ -330,6 +331,7 @@ it("shows repository and project results when history is unavailable", async () 
     .getByText("No result recorded")).toBeVisible();
   expect(screen.getByText("green-project")).toBeVisible();
   expect(screen.getByLabelText("Project result recording")).toHaveTextContent("Waiting for builds");
+  expect(screen.getByLabelText("Project analysis enablement")).toHaveTextContent("Enablement unavailable");
 });
 
 it("shows history when repository and project results are unavailable", async () => {
@@ -387,4 +389,20 @@ it("shows retained issue history independently and retains only the same page on
   rerender(<StovepipeApp model={{ ...historyModel, key: historyModel.key + "&page=next", issueHistory: { ok: false, error: "Next history unavailable" } }} />);
   expect(screen.getByRole("alert")).toHaveTextContent("Next history unavailable");
   expect(screen.queryByText("build/7")).toBeNull();
+});
+
+it("shows the summary's saved decision in Project Results rather than request status", () => {
+  if (model.kind !== "request" || !model.history.ok) throw new Error("Missing request fixture");
+  const requestModel: StovepipePageModel = {
+    ...model,
+    history: { ok: true, data: {
+      ...model.history.data,
+      request: { ...model.history.data.request, projectAnalysisDecision: ProjectAnalysisDecision.DISABLED },
+    } },
+  };
+  render(<StovepipeApp model={requestModel} />);
+  const results = screen.getByRole("region", { name: "Project Results" });
+  expect(within(results).getByLabelText("Project analysis enablement")).toHaveTextContent("Analysis disabled");
+  expect(within(results).queryByLabelText("Project result recording")).toBeNull();
+  expect(within(screen.getByRole("region", { name: "Request status" })).queryByText("Analysis disabled")).toBeNull();
 });

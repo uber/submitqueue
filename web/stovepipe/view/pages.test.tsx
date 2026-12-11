@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "../../platform/test/rtl.js";
 import { afterEach, expect, it } from "vitest";
-import type { HistoryEventModel, RequestSummaryModel } from "../entity/index.js";
+import { ProjectAnalysisDecision, type HistoryEventModel, type RequestSummaryModel } from "../entity/index.js";
 import { History, RequestDetails, RequestList } from "./pages.js";
 import { QueueRequests } from "./queue.js";
 
@@ -56,6 +56,7 @@ const request: RequestSummaryModel = {
   outcomeReason: "build_failed",
   projectCount: 0,
   brokenProjectCount: 0,
+  projectAnalysisDecision: ProjectAnalysisDecision.UNKNOWN,
 };
 
 it.each([

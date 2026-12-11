@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createStovepipeWeb, type StovepipeWebOptions } from "./module.js";
 import { StovepipePaths } from "./core/paths.js";
+import { ProjectAnalysisDecision } from "./entity/index.js";
 import type {
   StovepipeService,
   RequestSummary,
@@ -19,6 +20,7 @@ const summary: RequestSummary = {
   outcomeReason: "future_reason",
   projectCount: 51,
   brokenProjectCount: 2,
+  projectAnalysisDecision: ProjectAnalysisDecision.UNKNOWN,
 };
 function createPageTestContext(options: Pick<StovepipeWebOptions, "resolveBuildUrl"> = {}) {
   const service: StovepipeService = {
@@ -326,6 +328,31 @@ describe("Stovepipe page loading", () => {
     });
     expect(service.list).not.toHaveBeenCalled();
     expect(() => JSON.stringify(result)).not.toThrow();
+  });
+  it.each([
+    ProjectAnalysisDecision.UNKNOWN,
+    ProjectAnalysisDecision.ENABLED,
+    ProjectAnalysisDecision.DISABLED,
+  ])("retains project-analysis decision %s from the summary", async decision => {
+    const { app, service, paths } = createPageTestContext();
+    vi.mocked(service.getRequestHistoryByID).mockResolvedValue({
+      requestSummary: { ...summary, projectAnalysisDecision: decision },
+      events: [],
+    });
+    const result = await app.handle({
+      path: paths.request("repo/main", summary.requestId),
+      search: new URLSearchParams(),
+    });
+    expect(result).toMatchObject({
+      kind: "render",
+      model: {
+        kind: "request",
+        history: {
+          ok: true,
+          data: { request: { projectAnalysisDecision: decision } },
+        },
+      },
+    });
   });
   it("retains the current summary when there are no retained events", async () => {
     const { app, service, paths } = createPageTestContext();

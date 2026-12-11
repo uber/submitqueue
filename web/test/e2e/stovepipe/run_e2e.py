@@ -32,15 +32,21 @@ def _pagination_fixture_sql() -> str:
         )
         state = "failed" if i == 51 else "succeeded"
         project_count, broken_project_count = (51, 2) if i == 51 else (0, 0)
+        project_analysis_enabled = "TRUE" if i == 51 else "FALSE" if i == 50 else "NULL"
         statements.append(
             "INSERT INTO request_summary "
             "(queue,request_id,uri,base_uri,state,request_version,"
-            "state_timestamp_ms,version,accepted_at_ms,outcome_reason,project_count,broken_project_count) "
-            f"VALUES ('web/pagination','{i}','{uri}','','{state}',1,{1000+i},1,{1000+i},'',{project_count},{broken_project_count});"
+            "state_timestamp_ms,version,accepted_at_ms,outcome_reason,project_count,broken_project_count,project_analysis_enabled) "
+            f"VALUES ('web/pagination','{i}','{uri}','','{state}',1,{1000+i},1,{1000+i},'',{project_count},{broken_project_count},{project_analysis_enabled});"
         )
         statements.append(
             f"INSERT INTO request_acceptance VALUES ('web/pagination',{1000+i},'{i}');"
         )
+        if i in (49, 50):
+            statements.append(
+                "INSERT INTO request_log VALUES "
+                f"('web/pagination','{i}','accepted',{1000+i},'accepted','',1,'','{{}}');"
+            )
     statements.append(
         "INSERT INTO request_log VALUES ('web/pagination','51','accepted',1000,'accepted','',1,'','{}');"
     )

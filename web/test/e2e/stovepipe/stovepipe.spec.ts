@@ -1194,3 +1194,21 @@ test("retries queue history reads, switches tabs in place, and preserves history
   await expect(navigation.getByRole("link", { name: "Issue history", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText(/No retained issue events/)).toBeVisible();
 });
+
+test("shows saved project-analysis decisions next to Project Results", async ({ page }) => {
+  for (const { id, label } of [
+    { id: "51", label: "Analysis enabled" },
+    { id: "50", label: "Analysis disabled" },
+    { id: "49", label: "Enablement unavailable" },
+  ]) {
+    await page.goto(`/web%2Fpagination/request/${id}`);
+    const results = page.getByRole("region", { name: "Project Results", exact: true });
+    await expect(results.getByLabel("Project analysis enablement")).toHaveText(label);
+    if (id === "50") {
+      await expect(results.getByLabel("Project result recording")).toHaveCount(0);
+      await page.screenshot({ path: `${process.env.TEST_UNDECLARED_OUTPUTS_DIR}/analysis-disabled.png` });
+    } else {
+      await expect(results.getByLabel("Project result recording")).toHaveText("Results pending");
+    }
+  }
+});

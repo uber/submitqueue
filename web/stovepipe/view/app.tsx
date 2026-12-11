@@ -183,7 +183,7 @@ function RequestContent({ model }: { model: Extract<StovepipePageModel, { kind: 
           <section key={tab.id} className="sq-stovepipe-request-view" aria-label={tab.label} hidden={!tab.selected}>
             {(tab.id !== "projects" || !projects) && <HeadingSmall as="h2" marginTop="0" marginBottom="scale400">{tab.label}</HeadingSmall>}
             {tab.id === "projects" ? <>
-              {projects ? <ProjectResults model={projects} pageKey={visibleHref} issues={href === initialHref ? model.projectIssues : null}
+              {projects ? <ProjectResults model={projects} projectAnalysisDecision={history?.request.projectAnalysisDecision} pageKey={visibleHref} issues={href === initialHref ? model.projectIssues : null}
                 active={tab.selected} loadingPage={loading} />
                 : loading && <ParagraphSmall role="status">Loading project results…</ParagraphSmall>}
               {page.retry && <Button size="compact" onClick={page.retry}>Retry project results</Button>}

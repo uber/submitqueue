@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "../../platform/test/rtl.js";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ProjectStatusModel } from "../entity/index.js";
+import { ProjectAnalysisDecision, type ProjectStatusModel } from "../entity/index.js";
 import { ProjectResults } from "./projects.js";
 
 afterEach(() => {
@@ -103,4 +103,29 @@ it("shows associated task/unit identities and keeps recorded results when a page
   expect(screen.queryByText("//pkg:failed")).toBeNull();
   expect(screen.getByText("Partial Breakage")).toBeVisible();
   expect(screen.getByRole("link", { name: "Hide issues" })).toBeVisible();
+});
+
+it.each([
+  { decision: ProjectAnalysisDecision.ENABLED, label: "Analysis enabled" },
+  { decision: ProjectAnalysisDecision.DISABLED, label: "Analysis disabled" },
+  { decision: ProjectAnalysisDecision.UNKNOWN, label: "Enablement unavailable" },
+])("shows the saved project-analysis decision as $label", ({ decision, label }) => {
+  render(<ProjectResults model={{ ...model, requestState: "failed" }} pageKey="/queue/request/7" projectAnalysisDecision={decision} />);
+  expect(screen.getByLabelText("Project analysis enablement")).toHaveTextContent(label);
+  if (decision === ProjectAnalysisDecision.DISABLED)
+    expect(screen.queryByLabelText("Project result recording")).toBeNull();
+  else
+    expect(screen.getByLabelText("Project result recording")).toHaveTextContent("Results pending");
+});
+
+it.each([false, true])("keeps recorded results visible when analysis is disabled (recording complete: %s)", complete => {
+  render(<ProjectResults model={{ ...model, complete, projects: [
+    { project: "p", historyHref: "/project-history", projectType: "service", breakageDegree: 1, issuesHref: null },
+  ] }} pageKey="/queue/request/7" projectAnalysisDecision={ProjectAnalysisDecision.DISABLED} />);
+  expect(screen.getByLabelText("Project analysis enablement")).toHaveTextContent("Analysis disabled");
+  if (complete)
+    expect(screen.getByLabelText("Project result recording")).toHaveTextContent("Recording finished");
+  else
+    expect(screen.queryByLabelText("Project result recording")).toBeNull();
+  expect(screen.getByRole("row", { name: "p service Breakage Not available" })).toBeVisible();
 });
