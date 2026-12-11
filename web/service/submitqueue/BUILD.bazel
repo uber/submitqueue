@@ -1,10 +1,11 @@
 load("@aspect_rules_js//contrib/nextjs:defs.bzl", "nextjs_standalone_build", "nextjs_standalone_server")
 load("@aspect_rules_js//js:defs.bzl", "js_image_layer")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config", "ts_project")
-load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//:defs.bzl", "npm_link_all_packages", "npm_link_targets")
 load("@npm//web/service/submitqueue:eslint/package_json.bzl", eslint = "bin")
 load("@npm//web/service/submitqueue:next/package_json.bzl", next = "bin")
 load("@npm//web/service/submitqueue:vitest/package_json.bzl", vitest = "bin")
+load("@rules_nodejs//nodejs:toolchain.bzl", "nodejs_toolchain")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 
 package(default_visibility = ["//web:__subpackages__"])
@@ -49,6 +50,7 @@ ts_project(
         ":node_modules/react-dom",
         ":node_modules/server-only",
         ":node_modules/vitest",
+        "//web:node_modules/next-rspack",
     ],
 )
 
@@ -115,48 +117,37 @@ next.next_binary(
 
 nextjs_standalone_build(
     name = "standalone",
-    srcs = ["next-env.d.ts"] + glob([
-        "src/**",
-    ]),
-    args = ["--webpack"],
+    srcs = ["next-env.d.ts"] + glob(
+        ["src/**"],
+        exclude = [
+            "src/**/*.test.ts",
+            "src/**/*.test.tsx",
+        ],
+    ),
     config = "next.config.ts",
     data = [
         "package.json",
         "tsconfig.json",
-        ":node_modules",
-        ":node_modules/@bufbuild/protobuf",
-        ":node_modules/@connectrpc/connect",
-        ":node_modules/@connectrpc/connect-node",
-        ":node_modules/@opentelemetry/api",
-        ":node_modules/@opentelemetry/exporter-prometheus",
-        ":node_modules/@opentelemetry/sdk-metrics",
-        ":node_modules/@submitqueue/api",
-        ":node_modules/@submitqueue/web-service-shared",
-        ":node_modules/@submitqueue/web-submitqueue",
-        ":node_modules/next",
-        ":node_modules/react",
-        ":node_modules/react-dom",
-        ":node_modules/server-only",
-        "//web:node_modules/@connectrpc/connect",
-        "//web:node_modules/@connectrpc/connect-node",
-        "//web:node_modules/@opentelemetry/api",
+        # Next.js checks TypeScript during the production build.
+        ":node_modules/@types/node",
+        ":node_modules/@types/react",
+        ":node_modules/@types/react-dom",
+        ":node_modules/typescript",
+        # Workspace UI packages resolve their Base Web peer from the web root.
         "//web:node_modules/baseui",
-        "//web:node_modules/next",
-        "//web:node_modules/pino",
-        "//web:node_modules/react",
-        "//web:node_modules/react-dom",
-        "//web:node_modules/styletron-engine-atomic",
-        "//web:node_modules/styletron-react",
-        "//web/platform:lib",
-        "//web/platform:lib_types",
-        "//web/platform:pkg",
-        "//web/service/shared:lib",
-        "//web/service/shared:lib_types",
-        "//web/submitqueue:lib",
-        "//web/submitqueue:lib_types",
-    ],
-    env = {"NEXT_TELEMETRY_DISABLED": "1"},
+        "//web:node_modules/next-rspack",
+    ] + npm_link_targets(dev = False),
+    env = {
+        "NEXT_TELEMETRY_DISABLED": "1",
+        "SUBMITQUEUE_RSPACK_BUILD": "1",
+    },
     next_js_binary = ":next",
+)
+
+# The pinned image base already supplies the runtime executable.
+nodejs_toolchain(
+    name = "image_node",
+    node_path = "/usr/local/bin/node",
 )
 
 nextjs_standalone_server(
@@ -170,6 +161,7 @@ nextjs_standalone_server(
         ":node_modules/react-dom",
         ":node_modules/server-only",
     ],
+    node_toolchain = ":image_node",
     pkg = "service/submitqueue",
 )
 
@@ -184,9 +176,40 @@ platform(
 js_image_layer(
     name = "server_layers",
     binary = ":server",
+    compression = "zstd",
+    layer_groups = {
+        # These compiler and test binaries stay available to build and test targets.
+        # Sharp uses its glibc binary in the Debian image.
+        "excluded": r"/node_modules/(?:\.aspect_rules_js/)?(?:" + "|".join([
+            "@next[+/]swc-linux-x64-(?:gnu|musl)",
+            "@playwright[+/]test",
+            "playwright(?:-core)?",
+            "@img[+/]sharp(?:-libvips)?-linuxmusl-x64",
+        ]) + r")(?:@|/|$)",
+    },
     platform = ":linux_amd64",
     root = "/app",
+    tags = ["manual"],
 )
+
+# Request only runtime groups so Bazel never archives the excluded files.
+_RUNTIME_LAYERS = [
+    "node",
+    "package_store_3p",
+    "package_store_1p",
+    "node_modules",
+    "app",
+]
+
+[
+    filegroup(
+        name = "server_layer_" + layer,
+        srcs = [":server_layers"],
+        output_group = layer,
+        visibility = ["//visibility:private"],
+    )
+    for layer in _RUNTIME_LAYERS
+]
 
 oci_image(
     name = "image",
@@ -197,7 +220,7 @@ oci_image(
         "NODE_ENV": "production",
         "PORT": "3000",
     },
-    tars = [":server_layers"],
+    tars = [":server_layer_" + layer for layer in _RUNTIME_LAYERS],
     user = "node",
     workdir = "/app/web/service/submitqueue/server.runfiles/_main",
 )

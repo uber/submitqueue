@@ -21,9 +21,30 @@ Two Next.js specifics: `next.config.ts` sets `htmlLimitedBots: /.*/` so page tit
 | `SUBMITQUEUE_WEB_METRICS_PORT` | Optional Prometheus port |
 | `LOG_LEVEL` | pino level, default `info` |
 
-The OCI image is built by Bazel without a Dockerfile (`:image`, loaded as `submitqueue-web-service:latest` by `make web-image-load`), so local Compose, CI, and E2E run the same artifact.
+The OCI image is built by Bazel without a Dockerfile (`:image`, loaded as `submitqueue-web-service:latest` by `make web-image-load`), so local Compose, CI, and E2E run the same artifact. The Bazel production build uses Rspack through the experimental Next.js adapter. The local dev command uses Turbopack.
+
+## Development against a running gateway
+
+From the repository root, install the pinned workspace dependencies and build the packages used by the Next.js host.
+
+```bash
+pnpm --dir web --filter '@submitqueue/service-submitqueue-web...' install --frozen-lockfile
+pnpm --dir web --filter '@submitqueue/service-submitqueue-web^...' --recursive run build
+```
+
+Set the URL to the gateway's published API port, then start the Next.js development server.
+
+```bash
+SUBMITQUEUE_GATEWAY_URL=http://127.0.0.1:8080 \
+SUBMITQUEUE_GATEWAY_ALLOW_PLAINTEXT=true \
+SUBMITQUEUE_WEB_TOKEN=test \
+pnpm --dir web/service/submitqueue dev
+```
+
+Open the loopback URL Next.js prints and sign in as `test` with the password you set. Next.js watches the host sources. To edit the UI library at the same time, run `pnpm --dir web/submitqueue exec tsc -p tsconfig.build.json --watch` in another terminal.
+
+For the full local Compose stack, run `make local-submitqueue-start`.
 
 ```bash
 ./tool/bazel test //web/service/submitqueue:all
-make local-submitqueue-start
 ```
