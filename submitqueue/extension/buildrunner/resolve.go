@@ -37,3 +37,13 @@ func ResolveBatches(ctx context.Context, resolver changeset.Resolver, batches []
 	}
 	return changes, nil
 }
+
+// ChangeURIs flattens a sequence of changes in application order. An empty
+// sequence encodes as a JSON array in pipeline parameters.
+func ChangeURIs(changes []change.Change) []string {
+	uris := make([]string, 0, len(changes))
+	for _, c := range changes {
+		uris = append(uris, c.URIs...)
+	}
+	return uris
+}

@@ -123,11 +123,11 @@ func (r *runner) Trigger(ctx context.Context, base []entity.Batch, head entity.B
 		return entity.BuildID{}, fmt.Errorf("buildkite: resolve head: %w", err)
 	}
 
-	baseJSON, err := json.Marshal(flattenURIs(baseChanges))
+	baseJSON, err := json.Marshal(buildrunner.ChangeURIs(baseChanges))
 	if err != nil {
 		return entity.BuildID{}, fmt.Errorf("buildkite: marshal base URIs: %w", err)
 	}
-	headJSON, err := json.Marshal(flattenURIs(headChanges))
+	headJSON, err := json.Marshal(buildrunner.ChangeURIs(headChanges))
 	if err != nil {
 		return entity.BuildID{}, fmt.Errorf("buildkite: marshal head URIs: %w", err)
 	}
@@ -190,21 +190,12 @@ func (r *runner) Cancel(ctx context.Context, buildID entity.BuildID) error {
 	return nil
 }
 
-// flattenURIs concatenates the URI lists from all changes into a single slice.
-func flattenURIs(changes []change.Change) []string {
-	uris := make([]string, 0, len(changes))
-	for _, c := range changes {
-		uris = append(uris, c.URIs...)
-	}
-	return uris
-}
-
 // buildTitle lists every change the build applies, base layer first, so a
 // build can be identified in the Buildkite UI. A URI that is not a GitHub or
 // Phabricator change is shown verbatim.
 func buildTitle(base, head []change.Change) string {
 	labels := make([]string, 0, len(base)+len(head))
-	for _, uri := range append(flattenURIs(base), flattenURIs(head)...) {
+	for _, uri := range append(buildrunner.ChangeURIs(base), buildrunner.ChangeURIs(head)...) {
 		labels = append(labels, labelForURI(uri))
 	}
 	if len(labels) == 0 {

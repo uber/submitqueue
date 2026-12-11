@@ -17,6 +17,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -33,7 +35,9 @@ import (
 	"github.com/uber/submitqueue/platform/base/change"
 	gitexec "github.com/uber/submitqueue/platform/git/exec"
 	gitexectest "github.com/uber/submitqueue/platform/git/exectest"
+	changesetfake "github.com/uber/submitqueue/submitqueue/core/changeset/fake"
 	"github.com/uber/submitqueue/submitqueue/entity"
+	"github.com/uber/submitqueue/submitqueue/extension/buildrunner"
 	"github.com/uber/submitqueue/submitqueue/extension/changeprovider"
 	"github.com/uber/submitqueue/submitqueue/extension/conflict"
 	"github.com/uber/submitqueue/submitqueue/extension/conflict/tango"
@@ -218,6 +222,22 @@ func TestLoadProfilesConfig_Rejects(t *testing.T) {
 			contents: "defaults:\n  buildRunner: {type: buildkite, tokenEnv: BK}\n",
 		},
 		{
+			name:     "azure devops without a project URL",
+			contents: "defaults:\n  buildRunner: {type: azuredevops, pipeline: 1}\n",
+		},
+		{
+			name:     "azure devops without a pipeline",
+			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project}\n",
+		},
+		{
+			name:     "azure devops without a positive definition ID",
+			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project, pipeline: -1}\n",
+		},
+		{
+			name:     "azure devops with a token environment variable",
+			contents: "defaults:\n  buildRunner: {type: azuredevops, baseUrl: https://dev.azure.com/org/project, pipeline: 1, tokenEnv: AZURE_PAT}\n",
+		},
+		{
 			name:     "queue without a name",
 			contents: "queues:\n  - analyzer: {type: none}\n",
 		},
@@ -349,6 +369,44 @@ func TestNewProfiles_FailsWhenAForgeTokenIsMissing(t *testing.T) {
 
 			_, err = newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg)
 			require.Error(t, err)
+		})
+	}
+}
+
+func TestNewProfiles_QueuesBuildkiteBuildWithEitherURLFormat(t *testing.T) {
+	t.Setenv("TEST_BUILDKITE_TOKEN", "test-token")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		assert.Equal(t, "Bearer test-token", req.Header.Get("Authorization"))
+		assert.Equal(t, http.MethodPost, req.Method)
+		assert.Equal(t, "/v2/organizations/org/pipelines/release/builds", req.URL.Path)
+		fmt.Fprint(w, `{"number":47}`)
+	}))
+	t.Cleanup(server.Close)
+	organizationURL := server.URL + "/v2/organizations/org"
+	cfg, err := loadProfilesConfig(writeProfiles(t, fmt.Sprintf(`
+queues:
+  - name: separate
+    buildRunner:
+      type: buildkite
+      baseUrl: %s/
+      pipeline: release
+      tokenEnv: TEST_BUILDKITE_TOKEN
+  - name: embedded
+    buildRunner:
+      type: buildkite
+      baseUrl: %s/pipelines/release
+      tokenEnv: TEST_BUILDKITE_TOKEN
+`, organizationURL, organizationURL)))
+	require.NoError(t, err)
+	profiles, err := newProfiles(t.Context(), zaptest.NewLogger(t), tally.NoopScope, changesetfake.New(), nil, tangoDeps{}, cfg)
+	require.NoError(t, err)
+	for _, queue := range []string{"separate", "embedded"} {
+		t.Run(queue, func(t *testing.T) {
+			runner, err := profiles.BuildRunnerFactory().For(buildrunner.Config{QueueName: queue})
+			require.NoError(t, err)
+			id, err := runner.Trigger(t.Context(), nil, entity.Batch{Queue: queue}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, "47", id.ID)
 		})
 	}
 }

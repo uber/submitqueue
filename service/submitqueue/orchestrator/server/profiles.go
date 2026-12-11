@@ -18,6 +18,7 @@ import (
 	"database/sql"
 	"fmt"
 	nethttp "net/http"
+	"net/url"
 	"sync"
 
 	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
@@ -42,6 +43,7 @@ import (
 	baserevisiongit "github.com/uber/submitqueue/submitqueue/extension/baserevision/git"
 	baserevisiongithub "github.com/uber/submitqueue/submitqueue/extension/baserevision/github"
 	"github.com/uber/submitqueue/submitqueue/extension/buildrunner"
+	"github.com/uber/submitqueue/submitqueue/extension/buildrunner/azuredevops"
 	buildkiterunner "github.com/uber/submitqueue/submitqueue/extension/buildrunner/buildkite"
 	buildfake "github.com/uber/submitqueue/submitqueue/extension/buildrunner/fake"
 	githubactionsrunner "github.com/uber/submitqueue/submitqueue/extension/buildrunner/githubactions"
@@ -657,6 +659,21 @@ func (b *profileBuilder) newBuildRunnerFactory(cfg buildRunnerConfig, where stri
 			return buildfake.New(c, b.resolver), nil
 		}), nil
 
+	case buildRunnerTypeAzureDevOps:
+		client, err := newAzureDevOpsHTTPClient(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("%s: configure azuredevops build runner: %w", where, err)
+		}
+		return buildRunnerFunc(func(c buildrunner.Config) (buildrunner.BuildRunner, error) {
+			return azuredevops.NewBuildRunner(azuredevops.Params{
+				Config:     c,
+				Client:     client,
+				PipelineID: cfg.Pipeline,
+				Ref:        cfg.Ref,
+				Resolver:   b.resolver,
+			}), nil
+		}), nil
+
 	case buildRunnerTypeGitHubActions:
 		token, ok := tokenFrom(cfg.TokenEnv)
 		if !ok {
@@ -683,7 +700,15 @@ func (b *profileBuilder) newBuildRunnerFactory(cfg buildRunnerConfig, where stri
 		if !ok {
 			return nil, fmt.Errorf("%s: buildkite build runner needs %s to be set", where, cfg.TokenEnv)
 		}
-		client, err := http.NewClient(cfg.BaseURL)
+		pipelineURL := cfg.BaseURL
+		if cfg.Pipeline != "" {
+			var err error
+			pipelineURL, err = url.JoinPath(cfg.BaseURL, "pipelines", url.PathEscape(cfg.Pipeline))
+			if err != nil {
+				return nil, fmt.Errorf("%s: failed to build Buildkite pipeline URL: %w", where, err)
+			}
+		}
+		client, err := http.NewClient(pipelineURL)
 		if err != nil {
 			return nil, fmt.Errorf("%s: failed to build Buildkite HTTP client: %w", where, err)
 		}

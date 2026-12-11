@@ -32,7 +32,7 @@ Everything provider-specific is reached through an existing seam, so a new provi
 | `platform/base/change/{provider}/change_id.go` | parse `{provider}://…` change URIs |
 | `runway/extension/merger/git/changeref.go` | one `case` in `resolveChange`, mapping the URI to the ref the provider publishes a change's head under — GitHub `refs/pull/{n}/head`, GitLab `refs/merge-requests/{iid}/head` |
 | `submitqueue/extension/changeprovider/{provider}/` and one case in `changeprovider/routing` | fetch change metadata |
-| `submitqueue/extension/buildrunner/{provider}/` | only if the provider's CI is not already covered by the Buildkite or GitHub Actions runners |
+| `submitqueue/extension/buildrunner/{provider}/` | only if the provider's CI needs a new runner. See the [available backends](../../../../submitqueue/extension/buildrunner/README.md#backends) |
 | `service/submitqueue/gateway/client/main.go` | one case in `resolvePullRequest`, so `land -pr <url>` accepts the provider's change URLs |
 | this directory | a `{provider}/` with the two files above |
 | `Makefile` | one line in the `PROVIDER_COMPOSE_FILE_{provider}` map, naming which compose overlay the mode needs |

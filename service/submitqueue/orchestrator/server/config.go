@@ -18,7 +18,10 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	yamlv3 "gopkg.in/yaml.v3"
@@ -40,6 +43,7 @@ const (
 	buildRunnerTypeFake          = "fake"
 	buildRunnerTypeGitHubActions = "githubactions"
 	buildRunnerTypeBuildkite     = "buildkite"
+	buildRunnerTypeAzureDevOps   = "azuredevops"
 )
 
 // Validator types selectable from configuration.
@@ -233,19 +237,21 @@ type validatorConfig struct {
 // buildRunnerConfig selects how a batch's build is triggered and polled.
 type buildRunnerConfig struct {
 	Type string `yaml:"type"`
-	// TokenEnv names the environment variable holding the API token.
+	// TokenEnv names the API token environment variable for GitHub Actions and Buildkite.
 	TokenEnv string `yaml:"tokenEnv"`
-	// BaseURL is the API root. For githubactions it defaults to the public
-	// GitHub API; for buildkite it is the pipeline's builds endpoint and is
-	// required, since a Buildkite client is bound to one pipeline by its URL.
+	// BaseURL is the GitHub API root, Buildkite organization URL, or Azure
+	// DevOps project URL. With no Pipeline, Buildkite uses a pipeline URL.
 	BaseURL string `yaml:"baseUrl"`
 	Timeout string `yaml:"timeout"`
+	// Pipeline is the Buildkite pipeline slug or the Azure DevOps pipeline ID.
+	Pipeline string `yaml:"pipeline"`
 	// Owner, Repo, and Workflow identify the workflow to dispatch
-	// (githubactions only). Ref is the branch the workflow is read from.
+	// (githubactions only).
 	Owner    string `yaml:"owner"`
 	Repo     string `yaml:"repo"`
 	Workflow string `yaml:"workflow"`
-	Ref      string `yaml:"ref"`
+	// Ref selects the trusted workflow or pipeline source.
+	Ref string `yaml:"ref"`
 	// ExtraInputs are passed to every dispatch alongside the reserved sq_*
 	// inputs (githubactions only).
 	ExtraInputs map[string]string `yaml:"extraInputs"`
@@ -657,6 +663,19 @@ func (b *buildRunnerConfig) normalizeAndValidate(where string) error {
 	switch b.Type {
 	case buildRunnerTypeFake:
 		return nil
+	case buildRunnerTypeAzureDevOps:
+		project, err := url.Parse(b.BaseURL)
+		if err != nil || project.Hostname() == "" || (project.Scheme != "https" && project.Scheme != "http") ||
+			strings.Trim(project.Path, "/") == "" || project.User != nil || project.ForceQuery ||
+			project.RawQuery != "" || project.Fragment != "" {
+			return fmt.Errorf("%s: azuredevops build runner requires an absolute project baseUrl without credentials, query, or fragment", where)
+		}
+		if pipelineID, err := strconv.ParseUint(b.Pipeline, 10, 31); err != nil || pipelineID == 0 {
+			return fmt.Errorf("%s: azuredevops build runner requires a positive numeric pipeline ID", where)
+		}
+		if b.TokenEnv != "" {
+			return fmt.Errorf("%s: azuredevops build runner uses Entra workload identity. Remove tokenEnv", where)
+		}
 	case buildRunnerTypeGitHubActions:
 		if b.Owner == "" || b.Repo == "" || b.Workflow == "" {
 			return fmt.Errorf("%s: githubactions build runner requires owner, repo, and workflow", where)
@@ -668,10 +687,11 @@ func (b *buildRunnerConfig) normalizeAndValidate(where string) error {
 			b.BaseURL = defaultGitHubBaseURL
 		}
 	case buildRunnerTypeBuildkite:
-		// A Buildkite client is bound to one pipeline by its base URL, so there
-		// is no meaningful default to fall back on.
 		if b.BaseURL == "" {
-			return fmt.Errorf("%s: buildkite build runner requires baseUrl (the pipeline's builds endpoint)", where)
+			return fmt.Errorf("%s: buildkite build runner requires baseUrl", where)
+		}
+		if b.Pipeline == "." || b.Pipeline == ".." || strings.ContainsAny(b.Pipeline, "/\\") {
+			return fmt.Errorf("%s: buildkite pipeline must be a single slug", where)
 		}
 		if b.TokenEnv == "" {
 			return fmt.Errorf("%s: buildkite build runner requires tokenEnv", where)
