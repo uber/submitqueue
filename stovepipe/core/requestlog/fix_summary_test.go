@@ -82,12 +82,24 @@ func TestFixSummaryProjectsOutOfOrderAndRecordsOneLatency(t *testing.T) {
 		require.NoError(t, m.PersistLog(ctx, stores, log))
 	}
 	require.Empty(t, scope.Snapshot().Histograms())
+	tags := "+executor=executor,queue=" + testQueue
+	availableKey := "request_log_materializer.fix.available" + tags
+	submittedKey := "request_log_materializer.fix.submitted" + tags
+	counters := scope.Snapshot().Counters()
+	require.Contains(t, counters, availableKey)
+	assert.EqualValues(t, 1, counters[availableKey].Value())
+	assert.NotContains(t, counters, submittedKey)
 	require.NoError(t, m.PersistLog(ctx, stores, submitted))
 	logs.EXPECT().Create(ctx, submitted).Return(storage.ErrAlreadyExists)
 	logs.EXPECT().Get(ctx, testRequestID, submitted.ID).Return(submitted, nil)
 	require.NoError(t, m.PersistLog(ctx, stores, submitted))
 	require.NoError(t, m.PersistLog(ctx, stores, laterURL))
-	key := "request_log_materializer.fix.submit_to_available+executor=executor,queue=" + testQueue
+	counters = scope.Snapshot().Counters()
+	for _, key := range []string{availableKey, submittedKey} {
+		require.Contains(t, counters, key)
+		assert.EqualValues(t, 1, counters[key].Value(), key)
+	}
+	key := "request_log_materializer.fix.submit_to_available" + tags
 	histograms := scope.Snapshot().Histograms()
 	require.Len(t, histograms, 1)
 	require.Contains(t, histograms, key)

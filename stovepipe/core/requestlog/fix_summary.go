@@ -45,11 +45,13 @@ func (m *materializer) materializeFixSummary(ctx context.Context, stores storage
 		current, err := store.Get(ctx, log.RequestID, executorID, fixID)
 		if storage.IsNotFound(err) {
 			initial := entity.FixSummary{RequestID: log.RequestID, ExecutorID: executorID, FixID: fixID, Version: 1}
-			if err := store.Create(ctx, applyFixMilestone(initial, log)); errors.Is(err, storage.ErrAlreadyExists) {
+			next := applyFixMilestone(initial, log)
+			if err := store.Create(ctx, next); errors.Is(err, storage.ErrAlreadyExists) {
 				continue
 			} else if err != nil {
 				return fmt.Errorf("create fix milestone projection: %w", err)
 			}
+			m.recordFixMilestones(log.Queue, entity.FixSummary{}, next)
 			return nil
 		}
 		if err != nil {
@@ -67,13 +69,23 @@ func (m *materializer) materializeFixSummary(ctx context.Context, stores storage
 		} else if err != nil {
 			return fmt.Errorf("update fix milestone projection: %w", err)
 		}
-		// Only the writer that completes the pair samples latency; corrections and replays do not.
-		if !hasFixLatencyEndpoints(current) && hasFixLatencyEndpoints(next) && next.AvailableAtMs >= next.SubmittedAtMs {
-			metrics.NamedHistogram(m.scope, "fix", "submit_to_available", metrics.LongLatencyBuckets,
-				metrics.NewTag("queue", log.Queue), metrics.NewTag("executor", executorID),
-			).RecordDuration(time.Duration(next.AvailableAtMs-next.SubmittedAtMs) * time.Millisecond)
-		}
+		m.recordFixMilestones(log.Queue, current, next)
 		return nil
+	}
+}
+
+func (m *materializer) recordFixMilestones(queue string, before, after entity.FixSummary) {
+	tags := []metrics.Tag{metrics.NewTag("queue", queue), metrics.NewTag("executor", after.ExecutorID)}
+	if before.SubmittedAtMs == 0 && after.SubmittedAtMs > 0 {
+		metrics.NamedCounter(m.scope, "fix", "submitted", 1, tags...)
+	}
+	if before.AvailableAtMs == 0 && after.AvailableAtMs > 0 {
+		metrics.NamedCounter(m.scope, "fix", "available", 1, tags...)
+	}
+	// Only the writer that completes the pair samples latency; corrections and replays do not.
+	if !hasFixLatencyEndpoints(before) && hasFixLatencyEndpoints(after) && after.AvailableAtMs >= after.SubmittedAtMs {
+		metrics.NamedHistogram(m.scope, "fix", "submit_to_available", metrics.LongLatencyBuckets, tags...).
+			RecordDuration(time.Duration(after.AvailableAtMs-after.SubmittedAtMs) * time.Millisecond)
 	}
 }
 
