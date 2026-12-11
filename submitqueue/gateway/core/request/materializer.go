@@ -138,13 +138,19 @@ func (m *Materializer) recordLifecycleTransition(before, after entity.RequestSum
 	queueTag := metrics.NewTag("queue", after.Queue)
 	if before.Status == entity.RequestStatusAccepting && after.Status != entity.RequestStatusAccepting {
 		metrics.NamedCounter(m.metricsScope, "request_lifecycle", "accepted", 1, queueTag)
+		m.recordChangeCount("accepted_changes", len(after.ChangeURIs), queueTag)
 	}
 	if isTerminalStatus(before.Status) || !isTerminalStatus(after.Status) {
 		return
 	}
 	statusTag := metrics.NewTag("status", string(after.Status))
-	metrics.NamedCounter(m.metricsScope, "request_lifecycle", "terminated", 1,
-		queueTag, statusTag, metrics.NewTag("from_status", string(before.Status)))
+	terminatedTags := []metrics.Tag{queueTag, statusTag, metrics.NewTag("from_status", string(before.Status))}
+	category := entity.FailureCategory(after.Metadata[entity.RequestLogMetadataKeyFailureCategory])
+	if after.Status == entity.RequestStatusError && category != entity.FailureCategoryUnknown {
+		terminatedTags = append(terminatedTags, metrics.NewTag("failure_category", string(category)))
+	}
+	metrics.NamedCounter(m.metricsScope, "request_lifecycle", "terminated", 1, terminatedTags...)
+	m.recordChangeCount("terminated_changes", len(after.ChangeURIs), terminatedTags...)
 	if before.ReceivedAtMs <= 0 {
 		return
 	}
@@ -152,6 +158,12 @@ func (m *Materializer) recordLifecycleTransition(before, after entity.RequestSum
 	elapsed := max(time.Duration(after.StatusTimestampMs-before.ReceivedAtMs)*time.Millisecond, 0)
 	metrics.NamedHistogram(m.metricsScope, "request_lifecycle", "end_to_end_latency", metrics.LandLatencyBuckets,
 		queueTag, statusTag).RecordDuration(elapsed)
+}
+
+func (m *Materializer) recordChangeCount(name string, changes int, tags ...metrics.Tag) {
+	if changes > 0 {
+		metrics.NamedCounter(m.metricsScope, "request_lifecycle", name, int64(changes), tags...)
+	}
 }
 
 // announceReceipt announces the receipt on the update that took the summary
