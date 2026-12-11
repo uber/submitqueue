@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -26,12 +27,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	basehook "github.com/uber/submitqueue/api/base/hook"
+	"github.com/uber/submitqueue/platform/base/change"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	platformbuildkite "github.com/uber/submitqueue/platform/buildkite"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	phttp "github.com/uber/submitqueue/platform/http"
+	"github.com/uber/submitqueue/submitqueue/core/hookevent"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
@@ -66,6 +70,9 @@ type testHarness struct {
 	pathBuilds   *storagemock.MockPathBuildStore
 	signalPub    *queuemock.MockPublisher
 	speculatePub *queuemock.MockPublisher
+	store        *orchstoragemock.MockStorage
+	// topics are the registry's topics, so a test can add the hook topic.
+	topics []consumer.TopicConfig
 	// logs holds the request-log entries this poll reported to the members of
 	// the batch the build verifies.
 	logs []entity.RequestLog
@@ -105,11 +112,12 @@ func newTestHarness(t *testing.T, ctrl *gomock.Controller, batchState entity.Bat
 	logQ := queuemock.NewMockQueue(ctrl)
 	logQ.EXPECT().Publisher().Return(logPub).AnyTimes()
 
-	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
+	h.topics = []consumer.TopicConfig{
 		{Key: topickey.TopicKeyBuildSignal, Name: "buildsignal", Queue: signalQ},
 		{Key: topickey.TopicKeySpeculate, Name: "speculate", Queue: speculateQ},
 		{Key: topickey.TopicKeyLog, Name: "log", Queue: logQ},
-	})
+	}
+	registry, err := consumer.NewTopicRegistry(h.topics)
 	require.NoError(t, err)
 
 	builds := storagemock.NewMockBuildStore(ctrl)
@@ -152,11 +160,52 @@ func newTestHarness(t *testing.T, ctrl *gomock.Controller, batchState entity.Bat
 	h.pathBuilds = pathBuilds
 	h.signalPub = signalPub
 	h.speculatePub = speculatePub
+	h.store = store
 	return h
+}
+
+// withHooks registers the hook topic, which turns on build announcements, and
+// returns the events announced. The batch's one request has one change.
+func (h *testHarness) withHooks(t *testing.T, ctrl *gomock.Controller, publishErr error) *[]*basehook.HookEvent {
+	t.Helper()
+	hookPub := queuemock.NewMockPublisher(ctrl)
+	hookQ := queuemock.NewMockQueue(ctrl)
+	hookQ.EXPECT().Publisher().Return(hookPub).AnyTimes()
+	registry, err := consumer.NewTopicRegistry(append(h.topics, consumer.TopicConfig{Key: basehook.TopicKeyHook, Name: "hook", Queue: hookQ}))
+	require.NoError(t, err)
+	h.controller.registry = registry
+
+	requests := storagemock.NewMockRequestStore(ctrl)
+	requests.EXPECT().Get(gomock.Any(), testRequestID).
+		Return(entity.Request{ID: testRequestID, Change: change.Change{URIs: []string{"github://github.com/o/r/pull/1/abc"}}}, nil).AnyTimes()
+	requests.EXPECT().Get(gomock.Any(), testBaseRequestID).
+		Return(entity.Request{ID: testBaseRequestID, Change: change.Change{URIs: []string{"github://github.com/o/r/pull/0/def"}}}, nil).AnyTimes()
+	h.store.EXPECT().GetRequestStore().Return(requests).AnyTimes()
+
+	var events []*basehook.HookEvent
+	hookPub.EXPECT().Publish(gomock.Any(), "hook", gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
+			if publishErr != nil {
+				return publishErr
+			}
+			event := &basehook.HookEvent{}
+			require.NoError(t, basehook.Unmarshal(msg.Payload, event))
+			assert.Equal(t, testBuildID, msg.PartitionKey, "a build's events partition on the build so they keep their order")
+			events = append(events, event)
+			return nil
+		}).AnyTimes()
+	return &events
 }
 
 // wanted wires the kill-list reads to say the build is still wanted: its entry
 // is live on the build's own attempt, and the attempt's link names this build.
+// testBaseRequestID is the one member of testBaseBatchID, a batch a path can
+// assume lands under the batch under test.
+const (
+	testBaseBatchID   = "base-batch"
+	testBaseRequestID = "base-request"
+)
+
 func (h *testHarness) wanted() {
 	h.pathSets.EXPECT().Get(gomock.Any(), testBatchID).Return(entity.SpeculationPathSet{
 		Head: testBatchID,
@@ -903,6 +952,174 @@ func TestProcess_ReportsBeforeRecordingStatus(t *testing.T) {
 			h.controller.registry = registry
 
 			require.ErrorIs(t, h.controller.Process(context.Background(), delivery(t, ctrl)), publishErr)
+		})
+	}
+}
+
+// A build is announced as started when it is first seen running, if wanted, and
+// with its outcome when it finishes; who stopped a cancelled build is named.
+func TestProcess_AnnouncesBuilds(t *testing.T) {
+	const url = "https://buildkite.com/acme/ci/builds/42"
+	wantedNowhere := func(h *testHarness) {
+		h.pathSets.EXPECT().Get(gomock.Any(), testBatchID).Return(entity.SpeculationPathSet{
+			Head: testBatchID,
+			Paths: []entity.SpeculationPathEntry{
+				{ID: testPathID, Status: entity.SpeculationPathStatusCancelling, Attempt: testAttempt},
+			},
+		}, nil).AnyTimes()
+		h.pathBuilds.EXPECT().Get(gomock.Any(), testPathID, testAttempt).Return(entity.PathBuild{
+			PathID: testPathID, Attempt: testAttempt, BuildID: testBuildID,
+		}, nil).AnyTimes()
+	}
+	lostRace := func(h *testHarness) {
+		h.pathSets.EXPECT().Get(gomock.Any(), testBatchID).Return(entity.SpeculationPathSet{
+			Head: testBatchID,
+			Paths: []entity.SpeculationPathEntry{
+				{ID: testPathID, Status: entity.SpeculationPathStatusBuilding, Attempt: testAttempt},
+			},
+		}, nil).AnyTimes()
+		h.pathBuilds.EXPECT().Get(gomock.Any(), testPathID, testAttempt).Return(entity.PathBuild{
+			PathID: testPathID, Attempt: testAttempt, BuildID: "build-winner",
+		}, nil).AnyTimes()
+	}
+
+	tests := []struct {
+		name string
+		from entity.BuildStatus
+		to   entity.BuildStatus
+		// kill wires the kill-list reads; nil means the build is wanted.
+		kill       func(*testHarness)
+		publishErr error
+		wantErr    bool
+		// wantEvent is the announced build event, empty for none.
+		wantEvent       hookevent.BuildEvent
+		wantCancelledBy string
+		wantLogs        []entity.RequestEvent
+	}{
+		{name: "a build first seen running is announced started", from: entity.BuildStatusAccepted, to: entity.BuildStatusRunning,
+			wantEvent: hookevent.BuildEventStarted, wantLogs: []entity.RequestEvent{entity.RequestEventBuilding}},
+		{name: "a build being stopped is not announced started", from: entity.BuildStatusAccepted, to: entity.BuildStatusRunning,
+			kill: wantedNowhere, wantLogs: []entity.RequestEvent{entity.RequestEventBuilding}},
+		{name: "a build that lost its dispatch race is not announced started", from: entity.BuildStatusAccepted, to: entity.BuildStatusRunning,
+			kill: lostRace, wantLogs: []entity.RequestEvent{entity.RequestEventBuilding}},
+		{name: "a build seen finished before running is announced finished only", from: entity.BuildStatusAccepted, to: entity.BuildStatusSucceeded,
+			wantEvent: hookevent.BuildEventSucceeded, wantLogs: []entity.RequestEvent{entity.RequestEventBuilding, entity.RequestEventBuilt}},
+		{name: "a passed build", from: entity.BuildStatusRunning, to: entity.BuildStatusSucceeded,
+			wantEvent: hookevent.BuildEventSucceeded, wantLogs: []entity.RequestEvent{entity.RequestEventBuilding, entity.RequestEventBuilt}},
+		{name: "a failed build", from: entity.BuildStatusRunning, to: entity.BuildStatusFailed,
+			wantEvent: hookevent.BuildEventFailed, wantLogs: []entity.RequestEvent{entity.RequestEventBuilding, entity.RequestEventBuildFailed}},
+		{name: "a build SubmitQueue stopped is cancelled by SubmitQueue", from: entity.BuildStatusRunning, to: entity.BuildStatusCancelled,
+			kill: wantedNowhere, wantEvent: hookevent.BuildEventCancelled, wantCancelledBy: hookevent.CancelledBySubmitQueue,
+			wantLogs: []entity.RequestEvent{entity.RequestEventBuilding, entity.RequestEventBuildCancelled}},
+		{name: "a build cancelled at the runner names no canceller", from: entity.BuildStatusRunning, to: entity.BuildStatusCancelled,
+			wantEvent: hookevent.BuildEventCancelled, wantLogs: []entity.RequestEvent{entity.RequestEventBuilding, entity.RequestEventBuildCancelled}},
+		{name: "a finished build that lost its dispatch race is not announced", from: entity.BuildStatusRunning, to: entity.BuildStatusCancelled,
+			kill: lostRace, wantLogs: []entity.RequestEvent{entity.RequestEventBuilding, entity.RequestEventBuildCancelled}},
+		{name: "a failed announcement fails the poll before the record moves", from: entity.BuildStatusAccepted, to: entity.BuildStatusRunning,
+			publishErr: fmt.Errorf("hook queue down"), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			h := newTestHarness(t, ctrl, entity.BatchStateSpeculating)
+			events := h.withHooks(t, ctrl, tt.publishErr)
+			if tt.kill != nil {
+				tt.kill(h)
+			} else {
+				h.wanted()
+			}
+			h.br.EXPECT().Cancel(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			h.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(testBuild(tt.from), nil)
+			h.br.EXPECT().Status(gomock.Any(), gomock.Any()).Return(tt.to, entity.BuildMetadata{"url": url}, nil)
+			d := delivery(t, ctrl)
+			if !tt.wantErr {
+				h.builds.EXPECT().Update(gomock.Any(), testBuild(tt.to)).Return(nil)
+				h.speculatePub.EXPECT().Publish(gomock.Any(), "speculate", gomock.Any()).Return(nil)
+				d.EXPECT().Hold(gomock.Any()).AnyTimes()
+			}
+
+			err := h.controller.Process(context.Background(), d)
+
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			var gotLogs []entity.RequestEvent
+			for _, log := range h.logs {
+				gotLogs = append(gotLogs, log.Event)
+			}
+			assert.Equal(t, tt.wantLogs, gotLogs)
+			if tt.wantEvent == "" {
+				assert.Empty(t, *events)
+				return
+			}
+			require.Len(t, *events, 1)
+			fields := (*events)[0].GetPayload().GetFields()
+			assert.Equal(t, string(tt.wantEvent), fields[hookevent.PayloadKeyBuildEvent].GetStringValue())
+			assert.Equal(t, url, fields[hookevent.PayloadKeyBuildURL].GetStringValue())
+			assert.Equal(t, tt.wantCancelledBy, fields[hookevent.PayloadKeyCancelledBy].GetStringValue())
+			assert.Equal(t, []any{map[string]any{
+				hookevent.PayloadKeyRequestID:  testRequestID,
+				hookevent.PayloadKeyChangeURIs: []any{"github://github.com/o/r/pull/1/abc"},
+			}}, fields[hookevent.PayloadKeyRequests].GetListValue().AsSlice())
+		})
+	}
+}
+
+func TestProcess_AnnouncesTheRequestsOnTheBuildsPath(t *testing.T) {
+	ownRequest := map[string]any{
+		hookevent.PayloadKeyRequestID:  testRequestID,
+		hookevent.PayloadKeyChangeURIs: []any{"github://github.com/o/r/pull/1/abc"},
+	}
+	baseRequest := map[string]any{
+		hookevent.PayloadKeyRequestID:  testBaseRequestID,
+		hookevent.PayloadKeyChangeURIs: []any{"github://github.com/o/r/pull/0/def"},
+	}
+	tests := []struct {
+		name         string
+		paths        []entity.SpeculationPathEntry
+		wantRequests []any
+	}{
+		{
+			name: "a path assuming a batch lands names that batch's requests first",
+			paths: []entity.SpeculationPathEntry{{ID: testPathID, Status: entity.SpeculationPathStatusBuilding, Attempt: testAttempt,
+				Path: entity.SpeculationPath{Head: testBatchID, Dependencies: []entity.PathDependency{
+					{Batch: testBaseBatchID, Assumption: entity.DependencyAssumptionSucceeds},
+					{Batch: "failing-batch", Assumption: entity.DependencyAssumptionFails},
+				}}}},
+			wantRequests: []any{baseRequest, ownRequest},
+		},
+		{
+			name:         "a path gone from the set names only the batch's requests",
+			wantRequests: []any{ownRequest},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			h := newTestHarness(t, ctrl, entity.BatchStateSpeculating)
+			events := h.withHooks(t, ctrl, nil)
+			h.pathSets.EXPECT().Get(gomock.Any(), testBatchID).Return(entity.SpeculationPathSet{Head: testBatchID, Paths: tt.paths}, nil).AnyTimes()
+			h.pathBuilds.EXPECT().Get(gomock.Any(), testPathID, testAttempt).Return(entity.PathBuild{
+				PathID: testPathID, Attempt: testAttempt, BuildID: testBuildID,
+			}, nil).AnyTimes()
+			h.batchStore.EXPECT().Get(gomock.Any(), testBaseBatchID).Return(entity.Batch{
+				ID: testBaseBatchID, Queue: "test-queue", Contains: []string{testBaseRequestID}, State: entity.BatchStateSpeculating,
+			}, nil).AnyTimes()
+			h.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(testBuild(entity.BuildStatusAccepted), nil)
+			h.br.EXPECT().Status(gomock.Any(), gomock.Any()).Return(entity.BuildStatusRunning, entity.BuildMetadata{}, nil)
+			h.builds.EXPECT().Update(gomock.Any(), testBuild(entity.BuildStatusRunning)).Return(nil)
+			h.speculatePub.EXPECT().Publish(gomock.Any(), "speculate", gomock.Any()).Return(nil).AnyTimes()
+			d := delivery(t, ctrl)
+			d.EXPECT().Hold(gomock.Any()).AnyTimes()
+
+			require.NoError(t, h.controller.Process(context.Background(), d))
+
+			require.Len(t, *events, 1)
+			fields := (*events)[0].GetPayload().GetFields()
+			assert.Equal(t, string(hookevent.BuildEventStarted), fields[hookevent.PayloadKeyBuildEvent].GetStringValue())
+			assert.Equal(t, tt.wantRequests, fields[hookevent.PayloadKeyRequests].GetListValue().AsSlice())
 		})
 	}
 }

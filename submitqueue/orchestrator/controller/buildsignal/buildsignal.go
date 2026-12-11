@@ -50,6 +50,7 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/platform/publish"
+	"github.com/uber/submitqueue/submitqueue/core/hookevent"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
@@ -197,8 +198,9 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	// more is asked to stop. Best-effort by design — the reschedule below is
 	// what guarantees the request is remade, so a failed Cancel must not fail
 	// the message and take that reschedule with it.
+	var stop bool
 	if !status.IsTerminal() {
-		stop, err := c.unwanted(ctx, store, batch, build)
+		stop, err = c.unwanted(ctx, store, batch, build)
 		if err != nil {
 			return err
 		}
@@ -231,6 +233,10 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		if err := c.publishBuildLogs(ctx, batch, build, status, buildMeta); err != nil {
 			metrics.NamedCounter(c.metricsScope, opName, "request_log_errors", 1, metrics.TagsFromContext(ctx)...)
 			return fmt.Errorf("failed to publish request logs for build %s: %w", build.ID, err)
+		}
+		if err := c.announceBuild(ctx, store, batch, build, status, stop, buildMeta); err != nil {
+			metrics.NamedCounter(c.metricsScope, opName, "hook_publish_errors", 1, metrics.TagsFromContext(ctx)...)
+			return fmt.Errorf("failed to announce build %s: %w", build.ID, err)
 		}
 
 		build.Status = status
@@ -314,15 +320,15 @@ func (c *Controller) publishBuildLogs(
 	buildMeta entity.BuildMetadata,
 ) error {
 	logMeta := map[string]string{
-		"batch_id": batch.ID,
-		"build_id": build.ID,
-		"path_id":  build.PathID,
-		"attempt":  strconv.Itoa(build.Attempt),
+		entity.RequestLogMetadataKeyBatchID: batch.ID,
+		entity.RequestLogMetadataKeyBuildID: build.ID,
+		entity.RequestLogMetadataKeyPathID:  build.PathID,
+		entity.RequestLogMetadataKeyAttempt: strconv.Itoa(build.Attempt),
 	}
 	// Runners report the run's web address under "url"; it is the only part of
 	// this that a customer can click, so it is worth carrying when present.
 	if url := buildMeta["url"]; url != "" {
-		logMeta["build_url"] = url
+		logMeta[entity.RequestLogMetadataKeyBuildURL] = url
 	}
 
 	// Emitted on any observed transition, not just the first, so a build that
@@ -346,6 +352,92 @@ func (c *Controller) publishBuildLogs(
 	}
 	return corerequest.PublishBatchEvents(ctx, c.registry, batch.Queue, batch.Contains,
 		event, build.ID, logMeta)
+}
+
+// announceBuild announces the change a poll observed: started when the build is
+// first seen running, the outcome once it finishes. Like the logs,
+// it runs before the record moves, so a replay announces again and dedups. A
+// build that lost its dispatch race was never announced as scheduled, so it is
+// not announced at all.
+func (c *Controller) announceBuild(
+	ctx context.Context,
+	store orchstorage.Storage,
+	batch entity.Batch,
+	build entity.Build,
+	status entity.BuildStatus,
+	stop bool,
+	buildMeta entity.BuildMetadata,
+) error {
+	if !corerequest.PublishesBuildHooks(c.registry) {
+		return nil
+	}
+	announcement := corerequest.BuildAnnouncement{URL: buildMeta["url"]}
+	if !status.IsTerminal() {
+		// A build moves to running once; one nothing wants is being stopped, or
+		// lost its dispatch race.
+		if status != entity.BuildStatusRunning || stop {
+			return nil
+		}
+		announcement.Event = hookevent.BuildEventStarted
+		return c.announceBuildOnItsPath(ctx, store, batch, build, announcement)
+	}
+
+	if lost, err := c.lostDispatchRace(ctx, store, build); err != nil || lost {
+		return err
+	}
+	switch status {
+	case entity.BuildStatusSucceeded:
+		announcement.Event = hookevent.BuildEventSucceeded
+	case entity.BuildStatusFailed:
+		announcement.Event = hookevent.BuildEventFailed
+	case entity.BuildStatusCancelled:
+		announcement.Event = hookevent.BuildEventCancelled
+		// Nothing wanting the build means this loop asked the runner to stop it.
+		stopped, err := c.unwanted(ctx, store, batch, build)
+		if err != nil {
+			return err
+		}
+		if stopped {
+			announcement.CancelledBy = hookevent.CancelledBySubmitQueue
+		}
+	}
+	return c.announceBuildOnItsPath(ctx, store, batch, build, announcement)
+}
+
+// announceBuildOnItsPath announces build with the requests of its speculation
+// path. A build without path coordinates, or whose path is gone from the set,
+// names only its batch's requests.
+func (c *Controller) announceBuildOnItsPath(ctx context.Context, store orchstorage.Storage, batch entity.Batch, build entity.Build, announcement corerequest.BuildAnnouncement) error {
+	var path entity.SpeculationPath
+	if build.PathID != "" {
+		set, err := store.GetSpeculationPathSetStore().Get(ctx, batch.ID)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			metrics.NamedCounter(c.metricsScope, opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
+			return fmt.Errorf("failed to get path set for batch %s: %w", batch.ID, err)
+		}
+		if entry, found := findEntry(set, build.PathID); found {
+			path = entry.Path
+		}
+	}
+	return corerequest.AnnounceBuild(ctx, c.registry, store, batch, path, build, announcement)
+}
+
+// lostDispatchRace reports whether the link of the build's path attempt names a
+// different build. A missing link is a store anomaly (see unwanted) and keeps
+// the build.
+func (c *Controller) lostDispatchRace(ctx context.Context, store orchstorage.Storage, build entity.Build) (bool, error) {
+	if build.PathID == "" {
+		return false, nil
+	}
+	link, err := store.GetPathBuildStore().Get(ctx, build.PathID, build.Attempt)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return false, nil
+		}
+		metrics.NamedCounter(c.metricsScope, opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
+		return false, fmt.Errorf("failed to look up build for path %s attempt %d: %w", build.PathID, build.Attempt, err)
+	}
+	return link.BuildID != build.ID, nil
 }
 
 // unwanted reports whether nothing wants this build running any more: its

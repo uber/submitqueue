@@ -40,11 +40,13 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/platform/publish"
+	"github.com/uber/submitqueue/submitqueue/core/hookevent"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/buildrunner"
 	"github.com/uber/submitqueue/submitqueue/extension/storage"
+	corerequest "github.com/uber/submitqueue/submitqueue/orchestrator/core/request"
 	"go.uber.org/zap"
 )
 
@@ -175,7 +177,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		}
 
 		if entry.Status == entity.SpeculationPathStatusPending && !halted {
-			if err := c.startPath(ctx, store, batch, entry); err != nil {
+			if err := c.startPath(ctx, store, batch, entry, recovering); err != nil {
 				return err
 			}
 			continue
@@ -219,13 +221,20 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 // BuildRunner.Trigger accepts one, so a retry re-attaches to the existing build
 // instead of orphaning it. Only the runner can close this window, because the
 // build exists before anything here can write it down.
-func (c *Controller) startPath(ctx context.Context, store orchstorage.Storage, batch entity.Batch, entry entity.SpeculationPathEntry) error {
+func (c *Controller) startPath(ctx context.Context, store orchstorage.Storage, batch entity.Batch, entry entity.SpeculationPathEntry, recovering bool) error {
 	existing, err := store.GetPathBuildStore().Get(ctx, entry.ID, entry.Attempt)
 	switch {
 	case err == nil:
 		// Already dispatched and named; all that can be missing is the signal,
 		// and a re-publish is deduped by the queue when it is not.
 		metrics.NamedCounter(c.metricsScope, opName, "already_dispatched", 1, metrics.TagsFromContext(ctx)...)
+		// Only a redelivery can have died before announcing; a later dispatch of the
+		// same path would repeat it after the queue forgot the first.
+		if recovering {
+			if err := c.reannounceScheduled(ctx, store, batch, entry, existing.BuildID); err != nil {
+				return err
+			}
+		}
 		return c.publishBuildSignal(ctx, existing.BuildID, batch.Queue)
 	case !errors.Is(err, storage.ErrNotFound):
 		metrics.NamedCounter(c.metricsScope, opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
@@ -298,6 +307,15 @@ func (c *Controller) startPath(ctx context.Context, store orchstorage.Storage, b
 		return fmt.Errorf("failed to link path %s attempt %d to build %s: %w", entry.ID, entry.Attempt, buildID.ID, err)
 	}
 
+	// Announced once the link names this build, so a build that lost the race
+	// above is never announced. A failure here is retried by the redelivery,
+	// which takes the already-dispatched branch and announces it again.
+	if err := corerequest.AnnounceBuild(ctx, c.registry, store, batch, entry.Path, build,
+		corerequest.BuildAnnouncement{Event: hookevent.BuildEventScheduled}); err != nil {
+		metrics.NamedCounter(c.metricsScope, opName, "hook_publish_errors", 1, metrics.TagsFromContext(ctx)...)
+		return fmt.Errorf("failed to announce build %s: %w", buildID.ID, err)
+	}
+
 	metrics.NamedCounter(c.metricsScope, opName, "build_triggered", 1, metrics.TagsFromContext(ctx)...)
 	c.logger.Debugw("triggered build for speculation path",
 		"batch_id", batch.ID,
@@ -308,6 +326,18 @@ func (c *Controller) startPath(ctx context.Context, store orchstorage.Storage, b
 	)
 
 	return c.publishBuildSignal(ctx, buildID.ID, batch.Queue)
+}
+
+// reannounceScheduled repeats a linked build's scheduled announcement on a redelivery, repairing
+// a dispatch that died between the link and the announcement; a repeat dedups into the first.
+func (c *Controller) reannounceScheduled(ctx context.Context, store orchstorage.Storage, batch entity.Batch, entry entity.SpeculationPathEntry, buildID string) error {
+	build := entity.Build{ID: buildID, BatchID: batch.ID, PathID: entry.ID, Attempt: entry.Attempt}
+	if err := corerequest.AnnounceBuild(ctx, c.registry, store, batch, entry.Path, build,
+		corerequest.BuildAnnouncement{Event: hookevent.BuildEventScheduled}); err != nil {
+		metrics.NamedCounter(c.metricsScope, opName, "hook_publish_errors", 1, metrics.TagsFromContext(ctx)...)
+		return fmt.Errorf("failed to announce build %s: %w", buildID, err)
+	}
+	return nil
 }
 
 // ensureSignal re-publishes the build signal for a live path whose build is
@@ -337,6 +367,9 @@ func (c *Controller) ensureSignal(ctx context.Context, store orchstorage.Storage
 		return fmt.Errorf("failed to look up build for path %s attempt %d: %w", entry.ID, entry.Attempt, err)
 	}
 
+	if err := c.reannounceScheduled(ctx, store, batch, entry, link.BuildID); err != nil {
+		return err
+	}
 	metrics.NamedCounter(c.metricsScope, opName, "signal_ensured", 1, metrics.TagsFromContext(ctx)...)
 	c.logger.Infow("re-published build signal on redelivery",
 		"batch_id", batch.ID,
