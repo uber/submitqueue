@@ -200,6 +200,10 @@ func (m *materializer) PersistLog(ctx context.Context, stores storage.Storage, l
 			return err
 		}
 	}
+	if err := m.materializeFixSummary(ctx, stores, retained); err != nil {
+		m.count(ctx, "projection_failure")
+		return err
+	}
 	return m.publishRetainedHook(ctx, retained)
 }
 
@@ -240,7 +244,6 @@ func (m *materializer) retainRequestLog(
 	if err == nil {
 		m.count(ctx, "created")
 		m.recordProjectResults(ctx, log)
-		m.recordFixAvailabilityLatency(ctx, requestLogs, log)
 		return log, nil
 	}
 	if !errors.Is(err, storage.ErrAlreadyExists) {
@@ -263,49 +266,6 @@ func (m *materializer) retainRequestLog(
 
 func (m *materializer) count(ctx context.Context, counter string) {
 	metrics.NamedCounter(m.scope, "persist", counter, 1, metrics.TagsFromContext(ctx)...)
-}
-
-// recordFixAvailabilityLatency samples newly retained first availability occurrences per request and fix.
-// Telemetry is best effort: a failed history read must not block hook publication, and concurrent
-// first URLs may both skip sampling if each already sees the other. History remains authoritative.
-func (m *materializer) recordFixAvailabilityLatency(ctx context.Context, logs storage.RequestLogStore, available entity.RequestLog) {
-	if available.Event != entity.RequestEventFixAvailable {
-		return
-	}
-	executorID, fixID := available.Metadata[MetadataKeyExecutorID], available.Metadata[MetadataKeyFixID]
-	if executorID == "" || fixID == "" {
-		return
-	}
-	history, err := logs.List(ctx, available.RequestID)
-	if err != nil {
-		metrics.NamedCounter(m.scope, "fix", "history_read_errors", 1, metrics.NewTag("queue", available.Queue))
-		return
-	}
-	var submittedAt int64
-	var sawAvailability bool
-	for _, entry := range history {
-		if entry.Metadata[MetadataKeyExecutorID] != executorID || entry.Metadata[MetadataKeyFixID] != fixID {
-			continue
-		}
-		switch entry.Event {
-		case entity.RequestEventFixAvailable:
-			if entry.ID != available.ID {
-				return
-			}
-			sawAvailability = true
-		case entity.RequestEventFixSubmitted:
-			if entry.TimestampMs > 0 && (submittedAt == 0 || entry.TimestampMs < submittedAt) {
-				submittedAt = entry.TimestampMs
-			}
-		}
-	}
-	if !sawAvailability || submittedAt == 0 || submittedAt > available.TimestampMs {
-		return
-	}
-	metrics.NamedHistogram(m.scope, "fix", "submit_to_available", metrics.LongLatencyBuckets,
-		metrics.NewTag("queue", available.Queue), metrics.NewTag("executor", executorID),
-		metrics.NewTag("reused", strconv.FormatBool(available.Metadata[MetadataKeyChangeReused] == "true")),
-	).RecordDuration(time.Duration(available.TimestampMs-submittedAt) * time.Millisecond)
 }
 
 func (m *materializer) recordProjectResults(ctx context.Context, log entity.RequestLog) {
