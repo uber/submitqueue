@@ -161,6 +161,9 @@ func (c *requestController) Process(ctx context.Context, delivery consumer.Deliv
 		return nil
 	}
 
+	if stage, ok := stageByRequestTopic[primaryTopicKey(c.topicKey)]; ok {
+		failureMeta = entity.StageMetadata(failureMeta, stage)
+	}
 	if err := failRequest(ctx, store, c.registry, c.logger, rid.ID, lastError, failureMeta); err != nil {
 		metrics.NamedCounter(c.metricsScope, opName, "reconcile_errors", 1, metrics.TagsFromContext(ctx)...)
 		return err
@@ -213,6 +216,13 @@ func owningBatch(ctx context.Context, store orchstorage.Storage, requestID strin
 // Name returns the controller name for logging and metrics.
 func (c *requestController) Name() string {
 	return string(c.topicKey)
+}
+
+// stageByRequestTopic is the stage a request was in when a message on each
+// request topic dead-lettered. A request on the batch topic is not enrolled yet.
+var stageByRequestTopic = map[consumer.TopicKey]entity.RequestStatus{
+	sqmq.TopicKeyValidate: entity.RequestStatusValidating,
+	sqmq.TopicKeyBatch:    entity.RequestStatusValidated,
 }
 
 // TopicKey returns the topic key this controller subscribes to.

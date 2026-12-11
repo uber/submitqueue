@@ -107,7 +107,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		"partition_key", msg.PartitionKey,
 	)
 
-	return corebatch.ConcludeBatchRequests(ctx, store, c.registry, c.logger, c.metricsScope, batch, corebatch.FailureFromConcludeMetadata(msg.Metadata))
+	return corebatch.ConcludeBatchRequests(ctx, store, c.registry, c.logger, c.metricsScope, batch, corebatch.FailureFromConcludeMetadata(msg.Metadata), corebatch.StageFromConcludeMetadata(msg.Metadata))
 }
 
 // Name returns the controller name for logging and metrics.

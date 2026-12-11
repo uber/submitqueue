@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/uber/submitqueue/submitqueue/entity"
 	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 
 	"github.com/uber-go/tally"
@@ -98,6 +99,7 @@ func (c *landConflictSignalController) Process(ctx context.Context, delivery con
 		"dlq_last_error", dmeta["dlq.last_error"],
 	)
 
+	failureMeta = entity.StageMetadata(failureMeta, entity.RequestStatusValidating)
 	if err := failRequest(ctx, store, c.registry, c.logger, result.Id, lastError, failureMeta); err != nil {
 		metrics.NamedCounter(c.metricsScope, opName, "reconcile_errors", 1, metrics.TagsFromContext(ctx)...)
 		return err

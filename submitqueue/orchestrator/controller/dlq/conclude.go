@@ -75,7 +75,7 @@ func (c *concludeController) Process(ctx context.Context, delivery consumer.Deli
 	if err := corebatch.EnsureRecord(ctx, store, batch); err != nil {
 		return err
 	}
-	return corebatch.ConcludeBatchRequests(ctx, store, c.registry, c.logger, c.metricsScope, batch, corebatch.FailureFromConcludeMetadata(msg.Metadata))
+	return corebatch.ConcludeBatchRequests(ctx, store, c.registry, c.logger, c.metricsScope, batch, corebatch.FailureFromConcludeMetadata(msg.Metadata), corebatch.StageFromConcludeMetadata(msg.Metadata))
 }
 
 func (c *concludeController) Name() string                { return string(c.topicKey) }

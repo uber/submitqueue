@@ -18,7 +18,8 @@
 // assembling one.
 //
 // The events follow a request's public status, the one its summary shows: one
-// when the request is received, and one when it lands, fails or is cancelled.
+// when the request is received, one each time it moves to a pipeline status
+// (validating through landing), and one when it lands, fails or is cancelled.
 // Deriving them from the summary rather than from pipeline transitions keeps
 // every hook in step with what a user sees, including a request whose start
 // failed before the pipeline saved it.
@@ -29,7 +30,10 @@
 // payload also carries the failure's category, its reason, and the details a
 // category has (the request a duplicate repeats, a merge conflict's paths),
 // when the request has them, so a hook can say why without asking for the
-// summary. The gateway
+// summary. A request.failed or request.cancelled payload carries the pipeline
+// status the request was in when it finished, when the orchestrator's terminal
+// log recorded one.
+// The gateway
 // publishes these events and the orchestrator's hook stage consumes them, and a
 // hook there cannot read the gateway's store, so the payload carries what a
 // hook needs to reach the change. A request's URIs never change, so they cannot
@@ -84,6 +88,10 @@ const (
 	// TypeRequestCancelled announces that the request named in the payload was
 	// cancelled before it landed.
 	TypeRequestCancelled Type = "request.cancelled"
+	// TypeRequestStatusChanged announces that the request named in the payload
+	// moved to the pipeline status in the payload. It is published at most once
+	// per request, change and status.
+	TypeRequestStatusChanged Type = "request.status_changed"
 )
 
 // Payload keys. The failure keys appear only on request.failed, and only when
@@ -104,6 +112,11 @@ const (
 	// PayloadKeyConflictingFiles holds a merge conflict's paths, one per line
 	// (see entity.SplitConflictingFiles), at most entity.MaxConflictingFiles.
 	PayloadKeyConflictingFiles = "conflicting_files"
+	// PayloadKeyStage holds, on request.failed and request.cancelled, the pipeline
+	// status the request was in when it finished (see entity.RequestLogMetadataKeyStage).
+	PayloadKeyStage = "stage"
+	// PayloadKeyStatus holds, on request.status_changed, the status the request moved to.
+	PayloadKeyStatus = "status"
 )
 
 // failureMetadataPayloadKeys maps the summary metadata a failed payload may carry
@@ -127,6 +140,18 @@ var finishedTypeByStatus = map[entity.RequestStatus]Type{
 	entity.RequestStatusCancelled: TypeRequestCancelled,
 }
 
+// pipelineStatuses are the statuses request.status_changed announces: the
+// pipeline's progress between receipt and finish.
+var pipelineStatuses = map[entity.RequestStatus]bool{
+	entity.RequestStatusValidating:  true,
+	entity.RequestStatusValidated:   true,
+	entity.RequestStatusBatching:    true,
+	entity.RequestStatusBatched:     true,
+	entity.RequestStatusSpeculating: true,
+	entity.RequestStatusSpeculated:  true,
+	entity.RequestStatusLanding:     true,
+}
+
 // NewRequestReceived builds the events announcing that summary's request was
 // received, one per change. A request is received once, so the ids carry version
 // 0 and every republish for the same request mints the same ids.
@@ -146,6 +171,18 @@ func NewRequestFinished(summary entity.RequestSummary) []*basehook.HookEvent {
 	return newRequestEvents(eventType, summary, summary.RequestVersion, summary.StatusTimestampMs)
 }
 
+// NewRequestStatusChanged builds the events announcing that summary's request
+// moved to its current status, one per change, and none unless that status is a
+// pipeline status. A request enters each pipeline status once, so the ids name
+// the status and carry version 0: every republish of the same move mints the
+// same ids.
+func NewRequestStatusChanged(summary entity.RequestSummary) []*basehook.HookEvent {
+	if !pipelineStatuses[summary.Status] {
+		return nil
+	}
+	return newRequestEvents(TypeRequestStatusChanged, summary, 0, summary.StatusTimestampMs)
+}
+
 func newRequestEvents(eventType Type, summary entity.RequestSummary, version int32, timestampMs int64) []*basehook.HookEvent {
 	events := make([]*basehook.HookEvent, 0, len(summary.ChangeURIs))
 	for _, uri := range summary.ChangeURIs {
@@ -154,11 +191,20 @@ func newRequestEvents(eventType Type, summary entity.RequestSummary, version int
 			PayloadKeyRequestID: structpb.NewStringValue(summary.RequestID),
 			PayloadKeyChangeURI: structpb.NewStringValue(uri),
 		}
-		if eventType == TypeRequestFailed {
+		subject := changeSubject(summary, uri)
+		switch eventType {
+		case TypeRequestFailed:
 			addFailureFields(fields, summary)
+			addStage(fields, summary)
+		case TypeRequestCancelled:
+			addStage(fields, summary)
+		case TypeRequestStatusChanged:
+			fields[PayloadKeyStatus] = structpb.NewStringValue(string(summary.Status))
+			// Statuses never contain the id separator.
+			subject += "." + string(summary.Status)
 		}
 		events = append(events, &basehook.HookEvent{
-			Id:          basehook.NewEventID(Source, string(eventType), changeSubject(summary, uri), version),
+			Id:          basehook.NewEventID(Source, string(eventType), subject, version),
 			Source:      Source,
 			Type:        string(eventType),
 			TimestampMs: timestampMs,
@@ -179,6 +225,12 @@ func addFailureFields(fields map[string]*structpb.Value, summary entity.RequestS
 	}
 	if summary.LastError != "" {
 		fields[PayloadKeyFailureReason] = structpb.NewStringValue(truncateRunes(summary.LastError, maxFailureReasonRunes))
+	}
+}
+
+func addStage(fields map[string]*structpb.Value, summary entity.RequestSummary) {
+	if stage := summary.Metadata[entity.RequestLogMetadataKeyStage]; stage != "" {
+		fields[PayloadKeyStage] = structpb.NewStringValue(stage)
 	}
 }
 

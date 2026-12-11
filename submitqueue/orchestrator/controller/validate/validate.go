@@ -272,7 +272,8 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 // error so the delivery is retried; the request itself is never re-queued for
 // validation once rejected.
 func (c *Controller) reject(ctx context.Context, store orchstorage.Storage, requestID, reason string, category entity.FailureCategory, metadata map[string]string) error {
-	if _, err := corerequest.TerminateRequest(ctx, store, c.registry, requestID, entity.RequestStateError, reason, entity.FailureCategoryMetadata(metadata, category)); err != nil {
+	if _, err := corerequest.TerminateRequest(ctx, store, c.registry, requestID, entity.RequestStateError, reason,
+		entity.StageMetadata(entity.FailureCategoryMetadata(metadata, category), entity.RequestStatusValidating)); err != nil {
 		coremetrics.NamedCounter(c.metricsScope, "process", "terminate_errors", 1, coremetrics.TagsFromContext(ctx)...)
 		return fmt.Errorf("failed to terminate rejected request %s: %w", requestID, err)
 	}

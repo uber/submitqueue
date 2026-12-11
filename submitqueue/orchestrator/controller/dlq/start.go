@@ -78,6 +78,7 @@ func (c *startController) Process(ctx context.Context, delivery consumer.Deliver
 		return fmt.Errorf("failed to resolve storage for queue %q: %w", rid.Queue, err)
 	}
 	lastError, metadata := failureContext(delivery)
+	metadata = entity.StageMetadata(metadata, entity.RequestStatusStarted)
 	c.logger.Warnw("reconciling failed start", "request_id", rid.ID, "queue", rid.Queue, "attempt", delivery.Attempt())
 	request, err := store.GetRequestStore().Get(ctx, rid.ID)
 	switch {

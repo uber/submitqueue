@@ -375,6 +375,13 @@ func (c *Controller) applyOutcome(ctx context.Context, store orchstorage.Storage
 		// distinct from the conclude landsignal sends for a landed batch.
 		// A conclude that goes missing is recovered by fanout, which is
 		// deliberately un-deduplicated.
+		//
+		// batch is the copy from before the transition, so its state is the
+		// requests' stage. A cancellation finds it cancelling, which has none: the
+		// state it was cancelled from is not kept.
+		if stage, ok := corebatch.Stage(batch.State); ok {
+			concludeMeta = corebatch.StageConcludeMetadata(concludeMeta, stage)
+		}
 		if err := c.publishBatchIDWithMetadata(ctx, topickey.TopicKeyConclude, publish.IntentID(batch.ID, "conclude", "speculate"), batch.ID, batch.Queue, batch.Queue, concludeMeta); err != nil {
 			metrics.NamedCounter(c.metricsScope, opName, "publish_errors", 1, metrics.TagsFromContext(ctx)...)
 			return true, fmt.Errorf("failed to publish batch %s to conclude: %w", batch.ID, err)
