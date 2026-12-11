@@ -211,11 +211,10 @@ func (s *StovepipeIntegrationSuite) TestRequestHistoryAPIs() {
 	byURI, err = s.client.GetRequestHistoryByURI(s.ctx, &pb.GetRequestHistoryByURIRequest{Queue: queue, Uri: uri})
 	require.NoError(t, err)
 	require.Len(t, byURI.Histories, 1)
-	enabled := false
 	wantSummary := &pb.RequestSummary{
 		RequestId: requestID, Queue: queue, ChangeUri: uri, BaseUri: baseURI, RequestState: "succeeded",
 		StateUpdatedAtMs: 2000, AcceptedAtMs: 1000, OutcomeReason: "build_succeeded",
-		ProjectAnalysisEnabled: &enabled,
+		ProjectAnalysisDecision: pb.ProjectAnalysisDecision_PROJECT_ANALYSIS_DECISION_DISABLED,
 	}
 	assert.True(t, proto.Equal(wantSummary, byID.RequestSummary))
 	assert.True(t, proto.Equal(wantSummary, byURI.Histories[0].RequestSummary))

@@ -145,28 +145,41 @@ func TestListResultProjectCounts(t *testing.T) {
 	}
 }
 
-func TestRequestSummaryProjectAnalysisDecisionPresence(t *testing.T) {
+func TestRequestSummaryProjectAnalysisDecision(t *testing.T) {
 	enabled, disabled := true, false
-	for _, decision := range []*bool{nil, &enabled, &disabled} {
-		summary := entity.RequestSummary{ProjectAnalysisEnabled: decision}
-		history := entity.RequestHistory{RequestSummary: summary}
-		responses := []*pb.RequestSummary{
-			ListResultToProto(entity.ListResult{Requests: []entity.RequestSummary{summary}}).Requests[0],
-			RequestHistoryByIDToProto(history).RequestSummary,
-			RequestHistoriesToProto([]entity.RequestHistory{history})[0].RequestSummary,
-		}
-		for _, response := range responses {
-			require.Equal(t, decision, response.ProjectAnalysisEnabled)
-			encoded, err := protojson.Marshal(response)
-			require.NoError(t, err)
-			if decision == nil {
-				require.NotContains(t, string(encoded), "projectAnalysisEnabled")
-			} else {
-				require.Contains(t, string(encoded), "projectAnalysisEnabled")
-				var decoded pb.RequestSummary
-				require.NoError(t, protojson.Unmarshal(encoded, &decoded))
-				require.Equal(t, decision, decoded.ProjectAnalysisEnabled)
+	for _, tt := range []struct {
+		name     string
+		decision *bool
+		want     pb.ProjectAnalysisDecision
+		wantJSON string
+	}{
+		{
+			name: "not recorded", want: pb.ProjectAnalysisDecision_PROJECT_ANALYSIS_DECISION_UNKNOWN,
+			wantJSON: `{}`,
+		},
+		{
+			name: "disabled", decision: &disabled, want: pb.ProjectAnalysisDecision_PROJECT_ANALYSIS_DECISION_DISABLED,
+			wantJSON: `{"projectAnalysisDecision":"PROJECT_ANALYSIS_DECISION_DISABLED"}`,
+		},
+		{
+			name: "enabled", decision: &enabled, want: pb.ProjectAnalysisDecision_PROJECT_ANALYSIS_DECISION_ENABLED,
+			wantJSON: `{"projectAnalysisDecision":"PROJECT_ANALYSIS_DECISION_ENABLED"}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			summary := entity.RequestSummary{ProjectAnalysisEnabled: tt.decision}
+			history := entity.RequestHistory{RequestSummary: summary}
+			responses := []*pb.RequestSummary{
+				ListResultToProto(entity.ListResult{Requests: []entity.RequestSummary{summary}}).Requests[0],
+				RequestHistoryByIDToProto(history).RequestSummary,
+				RequestHistoriesToProto([]entity.RequestHistory{history})[0].RequestSummary,
 			}
-		}
+			for _, response := range responses {
+				require.Equal(t, tt.want, response.GetProjectAnalysisDecision())
+				encoded, err := protojson.Marshal(response)
+				require.NoError(t, err)
+				require.JSONEq(t, tt.wantJSON, string(encoded))
+			}
+		})
 	}
 }
