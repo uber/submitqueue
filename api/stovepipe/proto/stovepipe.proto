@@ -335,8 +335,8 @@ message RequestSummary {
     // Recorded project results with degree above zero.
     int32 broken_project_count = 10;
     // Retained project-analysis decision, independent of current queue configuration.
-    // Absent until a recorded decision has been projected.
-    optional bool project_analysis_enabled = 11;
+    // False if no decision has been projected.
+    bool project_analysis_enabled = 11;
 }
 
 // ListRequest selects a page of retained request summaries for one queue.

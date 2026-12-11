@@ -2042,8 +2042,8 @@ type RequestSummary struct {
 	// Recorded project results with degree above zero.
 	BrokenProjectCount int32 `protobuf:"varint,10,opt,name=broken_project_count,json=brokenProjectCount,proto3" json:"broken_project_count,omitempty"`
 	// Retained project-analysis decision, independent of current queue configuration.
-	// Absent until a recorded decision has been projected.
-	ProjectAnalysisEnabled *bool `protobuf:"varint,11,opt,name=project_analysis_enabled,json=projectAnalysisEnabled,proto3,oneof" json:"project_analysis_enabled,omitempty"`
+	// False if no decision has been projected.
+	ProjectAnalysisEnabled bool `protobuf:"varint,11,opt,name=project_analysis_enabled,json=projectAnalysisEnabled,proto3" json:"project_analysis_enabled,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -2149,8 +2149,8 @@ func (x *RequestSummary) GetBrokenProjectCount() int32 {
 }
 
 func (x *RequestSummary) GetProjectAnalysisEnabled() bool {
-	if x != nil && x.ProjectAnalysisEnabled != nil {
-		return *x.ProjectAnalysisEnabled
+	if x != nil {
+		return x.ProjectAnalysisEnabled
 	}
 	return false
 }
@@ -4491,7 +4491,7 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\x18project_results_complete\x18\a \x01(\bR\x16projectResultsComplete\x12I\n" +
 	"\bprojects\x18\b \x03(\v2-.uber.submitqueue.stovepipe.ProjectValidationR\bprojects\x12&\n" +
 	"\x0fnext_page_token\x18\t \x01(\tR\rnextPageTokenB\x13\n" +
-	"\x11repository_result\"\xd3\x03\n" +
+	"\x11repository_result\"\xb1\x03\n" +
 	"\x0eRequestSummary\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x14\n" +
@@ -4505,9 +4505,8 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\x0eoutcome_reason\x18\b \x01(\tR\routcomeReason\x12#\n" +
 	"\rproject_count\x18\t \x01(\x05R\fprojectCount\x120\n" +
 	"\x14broken_project_count\x18\n" +
-	" \x01(\x05R\x12brokenProjectCount\x12=\n" +
-	"\x18project_analysis_enabled\x18\v \x01(\bH\x00R\x16projectAnalysisEnabled\x88\x01\x01B\x1b\n" +
-	"\x19_project_analysis_enabled\"\xf7\x01\n" +
+	" \x01(\x05R\x12brokenProjectCount\x128\n" +
+	"\x18project_analysis_enabled\x18\v \x01(\bR\x16projectAnalysisEnabled\"\xf7\x01\n" +
 	"\vListRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x126\n" +
 	"\x17accepted_at_or_after_ms\x18\x02 \x01(\x03H\x00R\x13acceptedAtOrAfterMs\x12.\n" +
@@ -4876,7 +4875,6 @@ func file_stovepipe_proto_init() {
 	file_stovepipe_proto_msgTypes[23].OneofWrappers = []any{
 		(*GetProjectStatusByURIResponse_RepositoryBreakageDegree)(nil),
 	}
-	file_stovepipe_proto_msgTypes[24].OneofWrappers = []any{}
 	file_stovepipe_proto_msgTypes[25].OneofWrappers = []any{
 		(*ListRequest_AcceptedAtOrAfterMs)(nil),
 		(*ListRequest_AcceptedBeforeMs)(nil),

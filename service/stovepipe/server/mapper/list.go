@@ -54,6 +54,6 @@ func RequestSummaryToProto(summary entity.RequestSummary) *pb.RequestSummary {
 		OutcomeReason:          string(summary.OutcomeReason),
 		ProjectCount:           summary.ProjectCount,
 		BrokenProjectCount:     summary.BrokenProjectCount,
-		ProjectAnalysisEnabled: summary.ProjectAnalysisEnabled,
+		ProjectAnalysisEnabled: summary.ProjectAnalysisEnabled != nil && *summary.ProjectAnalysisEnabled,
 	}
 }
