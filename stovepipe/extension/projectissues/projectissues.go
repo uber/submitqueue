@@ -20,6 +20,7 @@ package projectissues
 import (
 	"context"
 
+	"github.com/uber/submitqueue/platform/progress"
 	"github.com/uber/submitqueue/stovepipe/entity"
 )
 
@@ -40,7 +41,8 @@ type Attribution struct {
 // Calls must be concurrency-safe and leave inputs unchanged.
 // Results returned with an error must not be used.
 type Attributer interface {
-	Attribute(ctx context.Context, request entity.Request) ([]Attribution, error)
+	// Invoke reporter serially within long steps and return checkpoint failures.
+	Attribute(ctx context.Context, request entity.Request, reporter progress.Reporter) ([]Attribution, error)
 }
 
 // AttributerConfig identifies the queue whose attributer is requested.

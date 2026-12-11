@@ -32,7 +32,7 @@ func TestAttributerSkipsAttribution(t *testing.T) {
 		State: entity.RequestStateFailed, BuildID: "build-1", TerminalBuildID: "build-1",
 	}
 
-	attributions, err := attributer.Attribute(context.Background(), request)
+	attributions, err := attributer.Attribute(context.Background(), request, nil)
 
 	require.NoError(t, err)
 	require.Empty(t, attributions)
