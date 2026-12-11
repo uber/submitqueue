@@ -20,6 +20,12 @@
 // The events follow a request's public status, the one its summary shows: one
 // when the request is received, one each time it moves to a pipeline status
 // (validating through landing), and one when it lands, fails or is cancelled.
+// Alongside them, request.build reports each build verifying one of a batch's
+// speculation paths: when SubmitQueue triggers it, when the runner first reports
+// it running, and when it finishes. A build is not a status: a batch runs
+// several, so these say nothing about where its requests are. Each is one event
+// per build naming every request in the batch and its changes, published by the
+// orchestrator and partitioned by build.
 // Deriving them from the summary rather than from pipeline transitions keeps
 // every hook in step with what a user sees, including a request whose start
 // failed before the pipeline saved it.
@@ -61,6 +67,7 @@ package hookevent
 import (
 	"crypto/sha256"
 	"fmt"
+	"strconv"
 	"unicode/utf8"
 
 	basehook "github.com/uber/submitqueue/api/base/hook"
@@ -92,6 +99,10 @@ const (
 	// moved to the pipeline status in the payload. It is published at most once
 	// per request, change and status.
 	TypeRequestStatusChanged Type = "request.status_changed"
+	// TypeRequestBuild reports a BuildEvent of one build verifying a speculation
+	// path of a batch. Unlike the request events it is one event per build, and
+	// its payload lists every request in the batch with its changes.
+	TypeRequestBuild Type = "request.build"
 )
 
 // Payload keys. The failure keys appear only on request.failed, and only when
@@ -117,7 +128,68 @@ const (
 	PayloadKeyStage = "stage"
 	// PayloadKeyStatus holds, on request.status_changed, the status the request moved to.
 	PayloadKeyStatus = "status"
+	// PayloadKeyBuildEvent holds, on request.build, the BuildEvent.
+	PayloadKeyBuildEvent = "build_event"
+	// PayloadKeyBatchID, PayloadKeyBuildID, PayloadKeyPathID, PayloadKeyAttempt
+	// and PayloadKeyBuildURL hold, on request.build, the batch, the runner's build
+	// id, the speculation path, the path's attempt and, when the runner reports
+	// one, the build's URL.
+	PayloadKeyBatchID  = "batch_id"
+	PayloadKeyBuildID  = "build_id"
+	PayloadKeyPathID   = "path_id"
+	PayloadKeyAttempt  = "attempt"
+	PayloadKeyBuildURL = "build_url"
+	// PayloadKeyCancelledBy holds, on a cancelled request.build, who stopped the
+	// build: CancelledBySubmitQueue, or absent when the runner reported it.
+	PayloadKeyCancelledBy = "cancelled_by"
+	// PayloadKeyRequests holds, on request.build, a list with one struct per
+	// request in the batch: its id under PayloadKeyRequestID and its change URIs
+	// under PayloadKeyChangeURIs.
+	PayloadKeyRequests   = "requests"
+	PayloadKeyChangeURIs = "change_uris"
 )
+
+// BuildEvent is the moment in a build's life a request.build event reports.
+type BuildEvent string
+
+const (
+	// BuildEventScheduled reports that SubmitQueue triggered the build.
+	BuildEventScheduled BuildEvent = "scheduled"
+	// BuildEventStarted reports that the runner first reported the build
+	// running. A build seen finished before it was seen running has none.
+	BuildEventStarted BuildEvent = "started"
+	// BuildEventSucceeded, BuildEventFailed and BuildEventCancelled report how
+	// the build finished.
+	BuildEventSucceeded BuildEvent = "succeeded"
+	BuildEventFailed    BuildEvent = "failed"
+	BuildEventCancelled BuildEvent = "cancelled"
+)
+
+// CancelledBySubmitQueue is PayloadKeyCancelledBy's value when SubmitQueue
+// stopped the build because nothing wanted it any more.
+const CancelledBySubmitQueue = "submitqueue"
+
+// Build is what a request.build event says about its build.
+type Build struct {
+	Queue   string
+	BatchID string
+	// ID is the runner's build id.
+	ID      string
+	PathID  string
+	Attempt int
+	// URL is the build's web address, when the runner reports one.
+	URL string
+	// CancelledBy is set on a cancelled build SubmitQueue stopped.
+	CancelledBy string
+	// Requests are the batch's requests, each with its change URIs.
+	Requests []BuildRequest
+}
+
+// BuildRequest is one request a build verifies.
+type BuildRequest struct {
+	ID         string
+	ChangeURIs []string
+}
 
 // failureMetadataPayloadKeys maps the summary metadata a failed payload may carry
 // to its payload key. Anything else in the metadata, such as dead-letter
@@ -183,6 +255,45 @@ func NewRequestStatusChanged(summary entity.RequestSummary) []*basehook.HookEven
 	return newRequestEvents(TypeRequestStatusChanged, summary, 0, summary.StatusTimestampMs)
 }
 
+// NewBuild builds the event reporting event for build. A build passes each
+// event once, so the id names the build and the event, and a republish after a
+// failure mints the same id.
+func NewBuild(build Build, event BuildEvent, timestampMs int64) *basehook.HookEvent {
+	requests := make([]*structpb.Value, 0, len(build.Requests))
+	for _, request := range build.Requests {
+		uris := make([]*structpb.Value, 0, len(request.ChangeURIs))
+		for _, uri := range request.ChangeURIs {
+			uris = append(uris, structpb.NewStringValue(uri))
+		}
+		requests = append(requests, structpb.NewStructValue(&structpb.Struct{Fields: map[string]*structpb.Value{
+			PayloadKeyRequestID:  structpb.NewStringValue(request.ID),
+			PayloadKeyChangeURIs: structpb.NewListValue(&structpb.ListValue{Values: uris}),
+		}}))
+	}
+	fields := map[string]*structpb.Value{
+		PayloadKeyQueue:      structpb.NewStringValue(build.Queue),
+		PayloadKeyBuildEvent: structpb.NewStringValue(string(event)),
+		PayloadKeyBatchID:    structpb.NewStringValue(build.BatchID),
+		PayloadKeyBuildID:    structpb.NewStringValue(build.ID),
+		PayloadKeyPathID:     structpb.NewStringValue(build.PathID),
+		PayloadKeyAttempt:    structpb.NewStringValue(strconv.Itoa(build.Attempt)),
+		PayloadKeyRequests:   structpb.NewListValue(&structpb.ListValue{Values: requests}),
+	}
+	if build.URL != "" {
+		fields[PayloadKeyBuildURL] = structpb.NewStringValue(build.URL)
+	}
+	if build.CancelledBy != "" {
+		fields[PayloadKeyCancelledBy] = structpb.NewStringValue(build.CancelledBy)
+	}
+	return &basehook.HookEvent{
+		Id:          basehook.NewUnversionedEventID(Source, string(TypeRequestBuild), buildSubject(build.Queue, build.ID), string(event), 0),
+		Source:      Source,
+		Type:        string(TypeRequestBuild),
+		TimestampMs: timestampMs,
+		Payload:     &structpb.Struct{Fields: fields},
+	}
+}
+
 func newRequestEvents(eventType Type, summary entity.RequestSummary, version int32, timestampMs int64) []*basehook.HookEvent {
 	events := make([]*basehook.HookEvent, 0, len(summary.ChangeURIs))
 	for _, uri := range summary.ChangeURIs {
@@ -246,6 +357,12 @@ func truncateRunes(text string, max int) string {
 // are only unique within a queue, and queue names and URIs contain the id
 // separator, so every part is length-prefixed and hashed into one separator-free
 // component.
+// buildSubject names a build within its queue, as changeSubject names a change.
+func buildSubject(queue, buildID string) string {
+	identity := fmt.Sprintf("%d:%s%d:%s", len(queue), queue, len(buildID), buildID)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+}
+
 func changeSubject(summary entity.RequestSummary, uri string) string {
 	identity := fmt.Sprintf("%d:%s%d:%s%d:%s", len(summary.Queue), summary.Queue, len(summary.RequestID), summary.RequestID, len(uri), uri)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))

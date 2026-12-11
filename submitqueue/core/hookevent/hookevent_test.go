@@ -156,6 +156,73 @@ func TestNewRequestStatusChanged(t *testing.T) {
 	}
 }
 
+func TestNewBuild(t *testing.T) {
+	build := Build{
+		Queue: "acme/monorepo", BatchID: "b1", ID: "build-42", PathID: "p1", Attempt: 2,
+		URL: "https://ci.example/builds/42",
+		Requests: []BuildRequest{
+			{ID: "1149", ChangeURIs: []string{"uri/1", "uri/2"}},
+			{ID: "1150", ChangeURIs: []string{"uri/3"}},
+		},
+	}
+	wantRequests := []any{
+		map[string]any{PayloadKeyRequestID: "1149", PayloadKeyChangeURIs: []any{"uri/1", "uri/2"}},
+		map[string]any{PayloadKeyRequestID: "1150", PayloadKeyChangeURIs: []any{"uri/3"}},
+	}
+	withoutURL := build
+	withoutURL.URL = ""
+	stopped := build
+	stopped.CancelledBy = CancelledBySubmitQueue
+
+	tests := []struct {
+		name  string
+		build Build
+		event BuildEvent
+		// wantExtra are the payload fields beyond the ones every event carries.
+		wantExtra map[string]any
+	}{
+		{name: "scheduled", build: build, event: BuildEventScheduled, wantExtra: map[string]any{PayloadKeyBuildURL: build.URL}},
+		{name: "started", build: build, event: BuildEventStarted, wantExtra: map[string]any{PayloadKeyBuildURL: build.URL}},
+		{name: "succeeded", build: build, event: BuildEventSucceeded, wantExtra: map[string]any{PayloadKeyBuildURL: build.URL}},
+		{name: "failed", build: build, event: BuildEventFailed, wantExtra: map[string]any{PayloadKeyBuildURL: build.URL}},
+		{name: "a build without a URL leaves it out", build: withoutURL, event: BuildEventScheduled, wantExtra: map[string]any{}},
+		{
+			name:      "a build SubmitQueue stopped says so",
+			build:     stopped,
+			event:     BuildEventCancelled,
+			wantExtra: map[string]any{PayloadKeyBuildURL: build.URL, PayloadKeyCancelledBy: CancelledBySubmitQueue},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			event := NewBuild(tt.build, tt.event, 500)
+
+			require.NoError(t, basehook.Validate(event))
+			assert.Equal(t, Source, event.GetSource())
+			assert.Equal(t, string(TypeRequestBuild), event.GetType())
+			assert.Equal(t, int64(500), event.GetTimestampMs())
+			want := map[string]any{
+				PayloadKeyQueue: "acme/monorepo", PayloadKeyBuildEvent: string(tt.event), PayloadKeyBatchID: "b1",
+				PayloadKeyBuildID: "build-42", PayloadKeyPathID: "p1", PayloadKeyAttempt: "2", PayloadKeyRequests: wantRequests,
+			}
+			for key, value := range tt.wantExtra {
+				want[key] = value
+			}
+			assert.Equal(t, want, event.GetPayload().AsMap())
+
+			assert.Equal(t, event.GetId(), NewBuild(tt.build, tt.event, 900).GetId(), "a republish mints the same id")
+			otherBuild := tt.build
+			otherBuild.ID = "build-43"
+			assert.NotEqual(t, event.GetId(), NewBuild(otherBuild, tt.event, 500).GetId(), "each build mints its own id")
+			otherQueue := tt.build
+			otherQueue.Queue = "acme/other"
+			assert.NotEqual(t, event.GetId(), NewBuild(otherQueue, tt.event, 500).GetId(), "a build id is unique only within its queue")
+		})
+	}
+	assert.NotEqual(t, NewBuild(build, BuildEventScheduled, 500).GetId(), NewBuild(build, BuildEventStarted, 500).GetId(), "each event of a build has its own id")
+}
+
 func TestChangeSubject(t *testing.T) {
 	tests := []struct {
 		name string
