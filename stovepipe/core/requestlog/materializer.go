@@ -200,6 +200,10 @@ func (m *materializer) PersistLog(ctx context.Context, stores storage.Storage, l
 			return err
 		}
 	}
+	if err := m.materializeFixSummary(ctx, stores, retained); err != nil {
+		m.count(ctx, "projection_failure")
+		return err
+	}
 	return m.publishRetainedHook(ctx, retained)
 }
 

@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Uber Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package mysql
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/storage"
+)
+
+type fixSummaryStore struct {
+	db    *sql.DB
+	scope tally.Scope
+	queue string
+}
+
+// NewFixSummaryStore binds request fix summaries to one queue.
+func NewFixSummaryStore(db *sql.DB, scope tally.Scope, queue string) storage.FixSummaryStore {
+	return &fixSummaryStore{db: db, scope: scope, queue: queue}
+}
+
+func (s *fixSummaryStore) Get(ctx context.Context, requestID, executorID, fixID string) (summary entity.FixSummary, retErr error) {
+	op := metrics.Begin(s.scope, "get", metrics.StorageLatencyBuckets)
+	defer func() { op.Complete(retErr) }()
+	summary = entity.FixSummary{RequestID: requestID, ExecutorID: executorID, FixID: fixID}
+	err := s.db.QueryRowContext(ctx, `SELECT submitted_at_ms, dispatched_at_ms, available_at_ms, change_url, version
+		FROM fix_summary WHERE queue = ? AND request_id = ? AND executor_id = ? AND fix_id = ?`,
+		s.queue, requestID, executorID, fixID).Scan(&summary.SubmittedAtMs, &summary.DispatchedAtMs, &summary.AvailableAtMs, &summary.ChangeURL, &summary.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return entity.FixSummary{}, storage.WrapNotFound(err)
+	}
+	if err != nil {
+		return entity.FixSummary{}, fmt.Errorf("get fix summary: %w", err)
+	}
+	return summary, nil
+}
+
+func (s *fixSummaryStore) Create(ctx context.Context, summary entity.FixSummary) (retErr error) {
+	op := metrics.Begin(s.scope, "create", metrics.StorageLatencyBuckets)
+	defer func() { op.Complete(retErr) }()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO fix_summary
+		(queue, request_id, executor_id, fix_id, submitted_at_ms, dispatched_at_ms, available_at_ms, change_url, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.queue, summary.RequestID, summary.ExecutorID, summary.FixID,
+		summary.SubmittedAtMs, summary.DispatchedAtMs, summary.AvailableAtMs, summary.ChangeURL, summary.Version)
+	if isDuplicateEntry(err) {
+		return storage.ErrAlreadyExists
+	}
+	if err != nil {
+		return fmt.Errorf("create fix summary: %w", err)
+	}
+	return nil
+}
+
+func (s *fixSummaryStore) Update(ctx context.Context, summary entity.FixSummary, oldVersion, newVersion int32) (retErr error) {
+	op := metrics.Begin(s.scope, "update", metrics.StorageLatencyBuckets)
+	defer func() { op.Complete(retErr) }()
+	result, err := s.db.ExecContext(ctx, `UPDATE fix_summary SET submitted_at_ms = ?, dispatched_at_ms = ?,
+		available_at_ms = ?, change_url = ?, version = ? WHERE queue = ? AND request_id = ? AND executor_id = ? AND fix_id = ? AND version = ?`,
+		summary.SubmittedAtMs, summary.DispatchedAtMs, summary.AvailableAtMs, summary.ChangeURL, newVersion,
+		s.queue, summary.RequestID, summary.ExecutorID, summary.FixID, oldVersion)
+	if err != nil {
+		return fmt.Errorf("update fix summary: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read fix summary update count: %w", err)
+	}
+	if rows != 1 {
+		return storage.ErrVersionMismatch
+	}
+	return nil
+}

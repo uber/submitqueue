@@ -52,6 +52,7 @@ func (s *Storage) For(queueName string) (storage.Storage, error) {
 		requestStore:                NewRequestStore(s.db, queueScope.SubScope("request_store"), queueName),
 		requestURIStore:             NewRequestURIStore(s.db, queueScope.SubScope("request_uri_store"), queueName),
 		requestLogStore:             NewRequestLogStore(s.db, queueScope.SubScope("request_log_store"), queueName),
+		fixSummaryStore:             NewFixSummaryStore(s.db, queueScope.SubScope("fix_summary_store"), queueName),
 		requestSummaryStore:         NewRequestSummaryStore(s.db, queueScope.SubScope("request_summary_store"), queueName),
 		requestAcceptanceStore:      NewRequestAcceptanceStore(s.db, queueScope.SubScope("request_acceptance_store"), queueName),
 		queueSummaryStore:           NewQueueSummaryStore(s.db, queueScope.SubScope("queue_summary_store"), queueName),
@@ -89,6 +90,7 @@ type mysqlStorage struct {
 	requestStore                storage.RequestStore
 	requestURIStore             storage.RequestURIStore
 	requestLogStore             storage.RequestLogStore
+	fixSummaryStore             storage.FixSummaryStore
 	requestSummaryStore         storage.RequestSummaryStore
 	requestAcceptanceStore      storage.RequestAcceptanceStore
 	queueStore                  storage.QueueStore
@@ -132,6 +134,11 @@ func (f *mysqlStorage) GetRequestURIStore() storage.RequestURIStore {
 // GetRequestLogStore returns the MySQL-backed RequestLogStore.
 func (f *mysqlStorage) GetRequestLogStore() storage.RequestLogStore {
 	return f.requestLogStore
+}
+
+// GetFixSummaryStore returns the MySQL-backed fix milestone store.
+func (f *mysqlStorage) GetFixSummaryStore() storage.FixSummaryStore {
+	return f.fixSummaryStore
 }
 
 // GetRequestSummaryStore returns the MySQL-backed RequestSummaryStore.

@@ -441,6 +441,19 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	store.EXPECT().GetBuildStore().Return(builds).AnyTimes()
 	store.EXPECT().GetRequestStore().Return(requests).AnyTimes()
 	store.EXPECT().GetRequestLogStore().Return(history).AnyTimes()
+	fixes := storagemock.NewMockFixSummaryStore(ctrl)
+	store.EXPECT().GetFixSummaryStore().Return(fixes).Times(2)
+	var summary entity.FixSummary
+	gomock.InOrder(
+		fixes.EXPECT().Get(gomock.Any(), "1", "noop", "noop/"+buildID).Return(entity.FixSummary{}, storage.ErrNotFound),
+		fixes.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, value entity.FixSummary) error {
+			summary = value
+			return nil
+		}),
+		fixes.EXPECT().Get(gomock.Any(), "1", "noop", "noop/"+buildID).DoAndReturn(func(context.Context, string, string, string) (entity.FixSummary, error) {
+			return summary, nil
+		}),
+	)
 	builds.EXPECT().Get(gomock.Any(), buildID).Return(entity.Build{ID: buildID, RequestID: "1"}, nil).AnyTimes()
 	requests.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{ID: "1", Queue: queueName}, nil).AnyTimes()
 	retained := make(map[string]entity.RequestLog)
@@ -563,6 +576,20 @@ func TestRegisteredFixTrackingDLQRepairsHistoryWithoutHooks(t *testing.T) {
 		retained = append(retained, log)
 		return nil
 	}).Times(2)
+	fixes := storagemock.NewMockFixSummaryStore(ctrl)
+	store.EXPECT().GetFixSummaryStore().Return(fixes).Times(2)
+	var summary entity.FixSummary
+	gomock.InOrder(
+		fixes.EXPECT().Get(gomock.Any(), requestID, executorID, fixID).Return(entity.FixSummary{}, storage.ErrNotFound),
+		fixes.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, value entity.FixSummary) error {
+			summary = value
+			return nil
+		}),
+		fixes.EXPECT().Get(gomock.Any(), requestID, executorID, fixID).DoAndReturn(func(context.Context, string, string, string) (entity.FixSummary, error) {
+			return summary, nil
+		}),
+		fixes.EXPECT().Update(gomock.Any(), gomock.Any(), int32(1), int32(2)).Return(nil),
+	)
 
 	// Register a hook topic but do not permit any publisher calls during recovery.
 	registry, err := newTopicRegistry(queuemock.NewMockQueue(ctrl), "subscriber")

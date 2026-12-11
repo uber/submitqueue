@@ -8,6 +8,7 @@ go_library(
         "build_issue_store_mock.go",
         "build_store_mock.go",
         "fix_report_store_mock.go",
+        "fix_summary_store_mock.go",
         "issue_log_store_mock.go",
         "issue_repair_store_mock.go",
         "issue_state_store_mock.go",
