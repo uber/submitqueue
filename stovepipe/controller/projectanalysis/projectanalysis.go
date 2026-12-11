@@ -56,8 +56,10 @@ type Controller struct {
 	registry                 consumer.TopicRegistry
 	topicKey                 consumer.TopicKey
 	consumerGroup            string
+	reporters                ReporterFactory
 }
 
+// NewController accepts a nil reporter factory to leave checkpoints without an external action.
 func NewController(
 	logger *zap.SugaredLogger,
 	scope tally.Scope,
@@ -68,6 +70,7 @@ func NewController(
 	registry consumer.TopicRegistry,
 	topicKey consumer.TopicKey,
 	consumerGroup string,
+	reporters ReporterFactory,
 ) *Controller {
 	return &Controller{
 		logger:                   logger.Named("projectanalysis_controller"),
@@ -80,6 +83,7 @@ func NewController(
 		registry:                 registry,
 		topicKey:                 topicKey,
 		consumerGroup:            consumerGroup,
+		reporters:                reporters,
 	}
 }
 
@@ -152,29 +156,12 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 	}
 
 	if buildAnalysis.Metadata[requestlog.MetadataKeyValidationComplete] == "true" {
-		subscription, ok := c.registry.SubscriptionConfig(c.topicKey, c.consumerGroup)
-		if !ok {
-			return fmt.Errorf("project analysis subscription is not configured")
-		}
-		windowMs := subscription.VisibilityTimeoutMs
-		if windowMs <= 0 || windowMs > int64((1<<63-1)/time.Millisecond) {
-			return fmt.Errorf("project analysis visibility timeout is invalid")
-		}
-		var nextRenewal time.Time
-		reporter := progress.Func(func(ctx context.Context) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			now := time.Now()
-			if now.Before(nextRenewal) {
-				return nil
-			}
-			if err := delivery.ExtendVisibilityTimeout(ctx, windowMs); err != nil {
-				return err
-			}
-			nextRenewal = now.Add(time.Duration(windowMs) * time.Millisecond / 3)
-			return nil
+		var reporter progress.Reporter = progress.Func(func(ctx context.Context) error {
+			return ctx.Err()
 		})
+		if c.reporters != nil {
+			reporter = c.reporters.ForDelivery(delivery)
+		}
 		if err := reporter.Checkpoint(ctx); err != nil {
 			return err
 		}

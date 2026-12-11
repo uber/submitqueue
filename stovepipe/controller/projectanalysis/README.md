@@ -6,7 +6,7 @@ The controller materializes both directions of each issue/project association an
 
 Only terminal build analysis that confirms complete validation runs the attribution and status providers. Incomplete or unknown coverage skips both providers and their result events, but still completes project analysis and queues repository recording.
 
-Attribution reports checkpoints through a controller-supplied callback that renews message visibility, at most once per third of the configured visibility window.
+Attribution reports checkpoints through a per-delivery reporter supplied by service wiring.
 
 Retries adopt immutable facts and repair missing lookup entries. A completed request skips provider calls, repairs its summary if needed, and retries hook publication followed by the recording handoff. Empty results still record completion. Cancelled requests bypass project analysis; superseded requests require no work.
 

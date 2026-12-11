@@ -21,7 +21,6 @@ import (
 	"math"
 	"sort"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -31,10 +30,10 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
-	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/platform/progress"
+	projectanalysismock "github.com/uber/submitqueue/stovepipe/controller/projectanalysis/mock"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	requestlogmock "github.com/uber/submitqueue/stovepipe/core/requestlog/mock"
@@ -52,29 +51,28 @@ import (
 const testQueue = "validation/main"
 
 type fixture struct {
-	controller           *Controller
-	dlq                  *DLQController
-	ctrl                 *gomock.Controller
-	request              entity.Request
-	projectStatuses      []projectstatus.Result
-	attributions         []projectissues.Attribution
-	facts                map[string]entity.ValidationFact
-	indexes              map[entity.ProjectFactByDegree]bool
-	source               map[entity.ProjectIssueAttribution]bool
-	reverse              map[entity.ProjectIssueAttribution]bool
-	logs                 map[string]entity.RequestLog
-	failures             map[string]error
-	records              []entityqueue.Message
-	publishAttempts      []entityqueue.Message
-	hookAttempts         []entityqueue.Message
-	resolverCalls        int
-	attributerCalls      int
-	factBatchCalls       int
-	indexBatchCalls      int
-	factListCalls        int
-	factGetCalls         int
-	visibilityExtensions []int64
-	attributionProgress  func(context.Context, progress.Reporter) error
+	controller          *Controller
+	dlq                 *DLQController
+	ctrl                *gomock.Controller
+	request             entity.Request
+	projectStatuses     []projectstatus.Result
+	attributions        []projectissues.Attribution
+	facts               map[string]entity.ValidationFact
+	indexes             map[entity.ProjectFactByDegree]bool
+	source              map[entity.ProjectIssueAttribution]bool
+	reverse             map[entity.ProjectIssueAttribution]bool
+	logs                map[string]entity.RequestLog
+	failures            map[string]error
+	records             []entityqueue.Message
+	publishAttempts     []entityqueue.Message
+	hookAttempts        []entityqueue.Message
+	resolverCalls       int
+	attributerCalls     int
+	factBatchCalls      int
+	indexBatchCalls     int
+	factListCalls       int
+	factGetCalls        int
+	attributionProgress func(context.Context, progress.Reporter) error
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -279,16 +277,13 @@ func newFixture(t *testing.T) *fixture {
 	}).AnyTimes()
 	queue := queuemock.NewMockQueue(ctrl)
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
-	subscription := extqueue.ExtendedSubscriptionConfig("test", "stovepipe-projectanalysis")
-	subscription.VisibilityTimeoutMs = 60000
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
-		{Key: stovepipemq.TopicKeyProjectAnalysis, Name: "projectanalysis", Queue: queue,
-			Subscription: subscription},
+		{Key: stovepipemq.TopicKeyProjectAnalysis, Name: "projectanalysis", Queue: queue},
 		{Key: stovepipemq.TopicKeyRecord, Name: "record", Queue: queue},
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
-	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
+	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis", nil)
 	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
 	return f
 }
@@ -328,71 +323,98 @@ func (f *fixture) message(t *testing.T) entityqueue.Message {
 func (f *fixture) deliver(ctx context.Context, msg entityqueue.Message) error {
 	delivery := consumermock.NewMockDelivery(f.ctrl)
 	delivery.EXPECT().Message().Return(msg)
-	delivery.EXPECT().ExtendVisibilityTimeout(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, timeoutMs int64) error {
-		f.visibilityExtensions = append(f.visibilityExtensions, timeoutMs)
-		return f.fail("visibility/extend")
-	}).AnyTimes()
 	return f.controller.Process(ctx, delivery)
 }
 
-func TestProcessExtendsVisibilityFromAttributionProgress(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.attributionProgress = func(ctx context.Context, reporter progress.Reporter) error {
-			if err := reporter.Checkpoint(ctx); err != nil {
-				return err
-			}
-			<-time.After(20 * time.Second)
-			return reporter.Checkpoint(ctx)
+func TestProcessWithoutReporterFactory(t *testing.T) {
+	for _, canceled := range []bool{false, true} {
+		name := "active"
+		if canceled {
+			name = "canceled"
 		}
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if canceled {
+				cancel()
+			}
+			f.attributionProgress = func(ctx context.Context, reporter progress.Reporter) error {
+				return reporter.Checkpoint(ctx)
+			}
 
-		require.NoError(t, f.deliver(context.Background(), f.message(t)))
-
-		require.Equal(t, []int64{60000, 60000}, f.visibilityExtensions)
-		require.Contains(t, f.logs, f.completion().ID)
-		require.Len(t, f.records, 1)
-	})
-}
-
-func TestProcessStopsWhenProgressRenewalFails(t *testing.T) {
-	for _, tt := range []struct {
-		name    string
-		initial bool
-	}{
-		{name: "initial checkpoint", initial: true},
-		{name: "attribution checkpoint"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				f := newFixture(t)
-				renewalErr := errors.New("renewal failed")
-				if tt.initial {
-					f.failures["visibility/extend"] = renewalErr
-				}
-				f.attributionProgress = func(ctx context.Context, reporter progress.Reporter) error {
-					f.failures["visibility/extend"] = renewalErr
-					<-time.After(20 * time.Second)
-					return reporter.Checkpoint(ctx)
-				}
-
-				require.ErrorIs(t, f.deliver(context.Background(), f.message(t)), renewalErr)
-
-				require.Empty(t, f.source)
-				require.Empty(t, f.facts)
+			err := f.deliver(ctx, f.message(t))
+			if canceled {
+				require.ErrorIs(t, err, context.Canceled)
 				require.Empty(t, f.records)
-				require.NotContains(t, f.logs, f.completion().ID)
-			})
+			} else {
+				require.NoError(t, err)
+				require.Len(t, f.records, 1)
+			}
 		})
 	}
 }
 
-func projectStatusReporter(t *testing.T, ctrl *gomock.Controller) progress.Reporter {
-	t.Helper()
-	delivery := consumermock.NewMockDelivery(ctrl)
-	delivery.EXPECT().ExtendVisibilityTimeout(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-	return progress.Func(func(ctx context.Context) error {
-		return delivery.ExtendVisibilityTimeout(ctx, 60000)
+func TestProcessReportsAttributionProgress(t *testing.T) {
+	f := newFixture(t)
+	factory := projectanalysismock.NewMockReporterFactory(f.ctrl)
+	f.controller.reporters = factory
+	reports := 0
+	reporter := progress.Func(func(context.Context) error {
+		reports++
+		return nil
 	})
+	delivery := consumermock.NewMockDelivery(f.ctrl)
+	delivery.EXPECT().Message().Return(f.message(t))
+	factory.EXPECT().ForDelivery(delivery).Return(reporter)
+	f.attributionProgress = func(ctx context.Context, reporter progress.Reporter) error {
+		before := reports
+		if err := reporter.Checkpoint(ctx); err != nil {
+			return err
+		}
+		require.Equal(t, before+1, reports)
+		return nil
+	}
+
+	require.NoError(t, f.controller.Process(context.Background(), delivery))
+	require.Contains(t, f.logs, f.completion().ID)
+	require.Len(t, f.records, 1)
+}
+
+func TestProcessStopsWhenProgressReportingFails(t *testing.T) {
+	for _, initial := range []bool{true, false} {
+		name := "attribution checkpoint"
+		if initial {
+			name = "initial checkpoint"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			factory := projectanalysismock.NewMockReporterFactory(f.ctrl)
+			f.controller.reporters = factory
+			reportErr := errors.New("reporting failed")
+			fail := initial
+			factory.EXPECT().ForDelivery(gomock.Any()).Return(progress.Func(func(context.Context) error {
+				if fail {
+					return reportErr
+				}
+				return nil
+			}))
+			f.attributionProgress = func(ctx context.Context, reporter progress.Reporter) error {
+				fail = true
+				return reporter.Checkpoint(ctx)
+			}
+
+			require.ErrorIs(t, f.deliver(context.Background(), f.message(t)), reportErr)
+			require.Empty(t, f.source)
+			require.Empty(t, f.facts)
+			require.Empty(t, f.records)
+			require.NotContains(t, f.logs, f.completion().ID)
+		})
+	}
+}
+
+func projectStatusReporter() progress.Reporter {
+	return progress.Func(func(ctx context.Context) error { return ctx.Err() })
 }
 
 func TestProcessRecordsProjectStatuses(t *testing.T) {
@@ -890,7 +912,7 @@ func TestRecordProjectStatusesPassesRequestBuildContext(t *testing.T) {
 				resolvers:              factory,
 				requestLogMaterializer: requestLogMaterializer,
 			}
-			err := c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter(t, ctrl))
+			err := c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter())
 
 			require.NoError(t, err)
 		})
@@ -952,7 +974,7 @@ func TestRecordProjectStatusesResolverMetrics(t *testing.T) {
 				resolvers:              factory,
 				requestLogMaterializer: requestLogMaterializer,
 			}
-			err := c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter(t, ctrl))
+			err := c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter())
 
 			switch {
 			case tt.factoryErr != nil:
@@ -1048,7 +1070,7 @@ func TestRecordProjectStatusesPersistenceMetrics(t *testing.T) {
 					})
 			}
 
-			err := c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter(t, ctrl))
+			err := c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter())
 
 			switch {
 			case tt.factErr != nil:
@@ -1094,8 +1116,8 @@ func TestRecordProjectStatusesRepairsIndexOnRetry(t *testing.T) {
 		m.indexStore.EXPECT().CreateBatch(gomock.Any(), []entity.ProjectFactByDegree{entry}).Return(nil),
 		requestLogMaterializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(nil),
 	)
-	require.ErrorIs(t, c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter(t, ctrl)), writeErr)
-	require.NoError(t, c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter(t, ctrl)))
+	require.ErrorIs(t, c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter()), writeErr)
+	require.NoError(t, c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter()))
 	snapshot := m.metricsScope.Snapshot()
 	assert.EqualValues(t, 2, snapshot.Counters()["projectanalysis_controller.record_project_statuses.start+queue="+projectStatusTestQueue].Value())
 	for _, status := range []string{"success", "error"} {
@@ -1145,7 +1167,7 @@ func TestRecordProjectStatusesCountsPersistedOutcomes(t *testing.T) {
 				}, log.Metadata)
 				return nil
 			})
-			require.NoError(t, c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter(t, ctrl)))
+			require.NoError(t, c.recordProjectStatuses(projectStatusContext(), m.store, request, projectStatusReporter()))
 		})
 	}
 }
@@ -1185,7 +1207,7 @@ func TestRecordProjectStatusesReadsUnmatchedIdentities(t *testing.T) {
 				materializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(nil)
 			}
 			c := &Controller{logger: zap.NewNop().Sugar(), scope: tally.NoopScope, resolvers: factory, requestLogMaterializer: materializer}
-			err := c.recordProjectStatuses(context.Background(), m.store, request, projectStatusReporter(t, ctrl))
+			err := c.recordProjectStatuses(context.Background(), m.store, request, projectStatusReporter())
 			if tt.wantErr {
 				require.ErrorIs(t, err, tt.getErr)
 			} else {
