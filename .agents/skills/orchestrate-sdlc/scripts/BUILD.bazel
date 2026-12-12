@@ -3,6 +3,8 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 filegroup(
     name = "control-source",
     srcs = [
+        "agent_control.py",
+        "agent_model.py",
         "pew.py",
         "watch_control.py",
         "worktree_control.py",
@@ -11,6 +13,51 @@ filegroup(
         "//.agents/skills/orchestrate-sdlc:__pkg__",
         "//.claude/skills/orchestrate-sdlc:__pkg__",
     ],
+)
+
+py_binary(
+    name = "agent-control",
+    srcs = [
+        "agent_control.py",
+        "watch_control.py",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+    main = "agent_control.py",
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "agent-control-test",
+    size = "small",
+    srcs = [
+        "agent_control.py",
+        "agent_control_test.py",
+        "watch_control.py",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+    main = "agent_control_test.py",
+)
+
+py_binary(
+    name = "agent-model",
+    srcs = ["agent_model.py"],
+    legacy_create_init = 0,
+    main = "agent_model.py",
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "agent-model-test",
+    size = "small",
+    srcs = [
+        "agent_model.py",
+        "agent_model_test.py",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+    main = "agent_model_test.py",
 )
 
 py_binary(
