@@ -53,6 +53,8 @@ type client struct {
 
 // New returns a ChangedTargetsClient that asks the Tango service behind
 // tangoClient. It serves one repository, the one named by config.Remote.
+// The server must map each response-local target ID to a consistent label
+// across all metadata frames.
 func New(tangoClient tangopb.TangoYARPCClient, config Config) tango.ChangedTargetsClient {
 	scope := config.MetricsScope
 	if scope == nil {
@@ -90,6 +92,7 @@ func (c *client) ChangedTargets(ctx context.Context, request tango.ChangedTarget
 	// millions of targets is not buffered whole.
 	var changed []changedTarget
 	labels := map[int32]string{}
+	sawMetadata := false
 	for {
 		response, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -99,10 +102,14 @@ func (c *client) ChangedTargets(ctx context.Context, request tango.ChangedTarget
 			return nil, fmt.Errorf("failed to receive changed targets: %w", err)
 		}
 		for _, target := range response.GetChangedTargets().GetChangedTargets() {
-			// A deleted target exists only in the first revision.
-			node := target.GetNewTarget()
-			if target.GetChangeType() == tangopb.CHANGE_TYPE_DELETED {
+			var node *tangopb.OptimizedTarget
+			switch target.GetChangeType() {
+			case tangopb.CHANGE_TYPE_NEW, tangopb.CHANGE_TYPE_CHANGED:
+				node = target.GetNewTarget()
+			case tangopb.CHANGE_TYPE_DELETED:
 				node = target.GetOldTarget()
+			default:
+				return nil, fmt.Errorf("unsupported changed target type %s", target.GetChangeType())
 			}
 			if node == nil {
 				return nil, fmt.Errorf("changed target of type %s has no target", target.GetChangeType())
@@ -110,14 +117,18 @@ func (c *client) ChangedTargets(ctx context.Context, request tango.ChangedTarget
 			changed = append(changed, changedTarget{localID: node.GetId(), distance: target.GetDistance()})
 		}
 		if metadata := response.GetMetadata(); metadata != nil {
+			sawMetadata = true
 			maps.Copy(labels, metadata.GetTargetIdMapping())
 		}
 	}
 
+	if !sawMetadata {
+		return nil, errors.New("changed targets response has no metadata")
+	}
 	targets = make([]tango.LabelDistance, 0, len(changed))
 	for _, target := range changed {
-		label, ok := labels[target.localID]
-		if !ok {
+		label := labels[target.localID]
+		if label == "" {
 			return nil, fmt.Errorf("no label for changed target %d", target.localID)
 		}
 		targets = append(targets, tango.LabelDistance{Label: label, Distance: target.distance})
