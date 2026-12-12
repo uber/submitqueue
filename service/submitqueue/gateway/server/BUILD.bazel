@@ -21,6 +21,7 @@ go_library(
     deps = [
         "//api/base/hook:go_default_library",
         "//api/submitqueue/gateway/protopb:go_default_library",
+        "//platform/base/change/reviewuri:go_default_library",
         "//platform/consumer:go_default_library",
         "//platform/errs:go_default_library",
         "//platform/errs/generic:go_default_library",
@@ -93,11 +94,14 @@ go_test(
         "log_consumer_test.go",
         "main_test.go",
         "queue_status_test.go",
+        "review_requests_test.go",
     ],
     embed = [":gateway_lib"],  # keep
     deps = [
         "//api/base/hook:go_default_library",
         "//api/submitqueue/gateway/protopb:go_default_library",
+        "//platform/base/change:go_default_library",
+        "//platform/base/change/reviewuri:go_default_library",
         "//platform/base/failure:go_default_library",
         "//platform/base/messagequeue:go_default_library",
         "//platform/consumer:go_default_library",
@@ -113,6 +117,7 @@ go_test(
         "//submitqueue/extension/queueconfig:go_default_library",
         "//submitqueue/extension/queueconfig/mock:go_default_library",
         "//submitqueue/extension/queuepause/mock:go_default_library",
+        "//submitqueue/extension/storage/mock:go_default_library",
         "//submitqueue/gateway/controller:go_default_library",
         "//submitqueue/gateway/core/request:go_default_library",
         "//submitqueue/gateway/extension/storage:go_default_library",

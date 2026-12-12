@@ -1676,6 +1676,152 @@ func (x *RequestNotFoundError) GetChangeUri() string {
 	return ""
 }
 
+// ListReviewRequestsRequest selects indexed submissions for one review.
+type ListReviewRequestsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exact queue to search.
+	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
+	// Provider-scoped Review URI derived by the change provider.
+	ReviewUri string `protobuf:"bytes,2,opt,name=review_uri,json=reviewUri,proto3" json:"review_uri,omitempty"`
+	// Optional exact submitted Change URI, including query decorations; empty includes all indexed submissions.
+	ChangeUri string `protobuf:"bytes,3,opt,name=change_uri,json=changeUri,proto3" json:"change_uri,omitempty"`
+	// Maximum results; zero uses the server default, and values above 200 are invalid.
+	PageSize int32 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// Opaque continuation bound to queue, review identity, exact Change URI and receipt-time range.
+	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListReviewRequestsRequest) Reset() {
+	*x = ListReviewRequestsRequest{}
+	mi := &file_gateway_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListReviewRequestsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListReviewRequestsRequest) ProtoMessage() {}
+
+func (x *ListReviewRequestsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListReviewRequestsRequest.ProtoReflect.Descriptor instead.
+func (*ListReviewRequestsRequest) Descriptor() ([]byte, []int) {
+	return file_gateway_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *ListReviewRequestsRequest) GetQueue() string {
+	if x != nil {
+		return x.Queue
+	}
+	return ""
+}
+
+func (x *ListReviewRequestsRequest) GetReviewUri() string {
+	if x != nil {
+		return x.ReviewUri
+	}
+	return ""
+}
+
+func (x *ListReviewRequestsRequest) GetChangeUri() string {
+	if x != nil {
+		return x.ChangeUri
+	}
+	return ""
+}
+
+func (x *ListReviewRequestsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListReviewRequestsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+// ListReviewRequestsResponse is one bounded page of indexed public summaries.
+type ListReviewRequestsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Requests ordered by descending receipt time, then bytewise request ID.
+	Requests []*RequestSummary `protobuf:"bytes,1,rep,name=requests,proto3" json:"requests,omitempty"`
+	// Empty when the indexed range is exhausted, not a claim of complete retained history.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// Always true: retained requests without a review mapping may be absent, including on empty pages.
+	IndexedOnly   bool `protobuf:"varint,3,opt,name=indexed_only,json=indexedOnly,proto3" json:"indexed_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListReviewRequestsResponse) Reset() {
+	*x = ListReviewRequestsResponse{}
+	mi := &file_gateway_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListReviewRequestsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListReviewRequestsResponse) ProtoMessage() {}
+
+func (x *ListReviewRequestsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListReviewRequestsResponse.ProtoReflect.Descriptor instead.
+func (*ListReviewRequestsResponse) Descriptor() ([]byte, []int) {
+	return file_gateway_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ListReviewRequestsResponse) GetRequests() []*RequestSummary {
+	if x != nil {
+		return x.Requests
+	}
+	return nil
+}
+
+func (x *ListReviewRequestsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *ListReviewRequestsResponse) GetIndexedOnly() bool {
+	if x != nil {
+		return x.IndexedOnly
+	}
+	return false
+}
+
 var File_gateway_proto protoreflect.FileDescriptor
 
 const file_gateway_proto_rawDesc = "" +
@@ -1786,7 +1932,21 @@ const file_gateway_proto_rawDesc = "" +
 	"\x05error\x18\x01 \x01(\v2\x1f.uber.submitqueue.gateway.ErrorR\x05error\x12\x12\n" +
 	"\x04sqid\x18\x02 \x01(\tR\x04sqid\x12\x1d\n" +
 	"\n" +
-	"change_uri\x18\x03 \x01(\tR\tchangeUri2\xbe\t\n" +
+	"change_uri\x18\x03 \x01(\tR\tchangeUri\"\xab\x01\n" +
+	"\x19ListReviewRequestsRequest\x12\x14\n" +
+	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
+	"\n" +
+	"review_uri\x18\x02 \x01(\tR\treviewUri\x12\x1d\n" +
+	"\n" +
+	"change_uri\x18\x03 \x01(\tR\tchangeUri\x12\x1b\n" +
+	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\"\xad\x01\n" +
+	"\x1aListReviewRequestsResponse\x12D\n" +
+	"\brequests\x18\x01 \x03(\v2(.uber.submitqueue.gateway.RequestSummaryR\brequests\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12!\n" +
+	"\findexed_only\x18\x03 \x01(\bR\vindexedOnly2\xbf\n" +
+	"\n" +
 	"\x12SubmitQueueGateway\x12W\n" +
 	"\x04Ping\x12%.uber.submitqueue.gateway.PingRequest\x1a&.uber.submitqueue.gateway.PingResponse\"\x00\x12i\n" +
 	"\n" +
@@ -1798,7 +1958,8 @@ const file_gateway_proto_rawDesc = "" +
 	"\x1cGetRequestSummaryByChangeURI\x12=.uber.submitqueue.gateway.GetRequestSummaryByChangeURIRequest\x1a>.uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse\"\x00\x12W\n" +
 	"\x04List\x12%.uber.submitqueue.gateway.ListRequest\x1a&.uber.submitqueue.gateway.ListResponse\"\x00\x12\x8a\x01\n" +
 	"\x15GetRequestHistoryByID\x126.uber.submitqueue.gateway.GetRequestHistoryByIDRequest\x1a7.uber.submitqueue.gateway.GetRequestHistoryByIDResponse\"\x00\x12\x9f\x01\n" +
-	"\x1cGetRequestHistoryByChangeURI\x12=.uber.submitqueue.gateway.GetRequestHistoryByChangeURIRequest\x1a>.uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse\"\x00Bk\n" +
+	"\x1cGetRequestHistoryByChangeURI\x12=.uber.submitqueue.gateway.GetRequestHistoryByChangeURIRequest\x1a>.uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse\"\x00\x12\x7f\n" +
+	"\x12ListReviewRequests\x123.uber.submitqueue.gateway.ListReviewRequestsRequest\x1a4.uber.submitqueue.gateway.ListReviewRequestsResponseBk\n" +
 	"\x1ccom.uber.submitqueue.gatewayB\fGatewayProtoP\x01Z;github.com/uber/submitqueue/api/submitqueue/gateway/protopbb\x06proto3"
 
 var (
@@ -1813,7 +1974,7 @@ func file_gateway_proto_rawDescGZIP() []byte {
 	return file_gateway_proto_rawDescData
 }
 
-var file_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_gateway_proto_goTypes = []any{
 	(*PingRequest)(nil),                          // 0: uber.submitqueue.gateway.PingRequest
 	(*PingResponse)(nil),                         // 1: uber.submitqueue.gateway.PingResponse
@@ -1842,50 +2003,55 @@ var file_gateway_proto_goTypes = []any{
 	(*Error)(nil),                                // 24: uber.submitqueue.gateway.Error
 	(*UnrecognizedQueueError)(nil),               // 25: uber.submitqueue.gateway.UnrecognizedQueueError
 	(*RequestNotFoundError)(nil),                 // 26: uber.submitqueue.gateway.RequestNotFoundError
-	nil,                                          // 27: uber.submitqueue.gateway.RequestSummary.MetadataEntry
-	nil,                                          // 28: uber.submitqueue.gateway.HistoryEvent.MetadataEntry
-	(*protopb.Change)(nil),                       // 29: uber.base.change.Change
-	(protopb1.Strategy)(0),                       // 30: uber.base.mergestrategy.Strategy
+	(*ListReviewRequestsRequest)(nil),            // 27: uber.submitqueue.gateway.ListReviewRequestsRequest
+	(*ListReviewRequestsResponse)(nil),           // 28: uber.submitqueue.gateway.ListReviewRequestsResponse
+	nil,                                          // 29: uber.submitqueue.gateway.RequestSummary.MetadataEntry
+	nil,                                          // 30: uber.submitqueue.gateway.HistoryEvent.MetadataEntry
+	(*protopb.Change)(nil),                       // 31: uber.base.change.Change
+	(protopb1.Strategy)(0),                       // 32: uber.base.mergestrategy.Strategy
 }
 var file_gateway_proto_depIdxs = []int32{
-	29, // 0: uber.submitqueue.gateway.LandRequest.change:type_name -> uber.base.change.Change
-	30, // 1: uber.submitqueue.gateway.LandRequest.strategy:type_name -> uber.base.mergestrategy.Strategy
-	27, // 2: uber.submitqueue.gateway.RequestSummary.metadata:type_name -> uber.submitqueue.gateway.RequestSummary.MetadataEntry
+	31, // 0: uber.submitqueue.gateway.LandRequest.change:type_name -> uber.base.change.Change
+	32, // 1: uber.submitqueue.gateway.LandRequest.strategy:type_name -> uber.base.mergestrategy.Strategy
+	29, // 2: uber.submitqueue.gateway.RequestSummary.metadata:type_name -> uber.submitqueue.gateway.RequestSummary.MetadataEntry
 	6,  // 3: uber.submitqueue.gateway.GetRequestSummaryByIDResponse.request:type_name -> uber.submitqueue.gateway.RequestSummary
 	6,  // 4: uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse.requests:type_name -> uber.submitqueue.gateway.RequestSummary
 	6,  // 5: uber.submitqueue.gateway.ListResponse.requests:type_name -> uber.submitqueue.gateway.RequestSummary
 	13, // 6: uber.submitqueue.gateway.ListQueuesResponse.queues:type_name -> uber.submitqueue.gateway.Queue
-	28, // 7: uber.submitqueue.gateway.HistoryEvent.metadata:type_name -> uber.submitqueue.gateway.HistoryEvent.MetadataEntry
+	30, // 7: uber.submitqueue.gateway.HistoryEvent.metadata:type_name -> uber.submitqueue.gateway.HistoryEvent.MetadataEntry
 	19, // 8: uber.submitqueue.gateway.GetRequestHistoryByIDResponse.events:type_name -> uber.submitqueue.gateway.HistoryEvent
 	19, // 9: uber.submitqueue.gateway.RequestHistory.events:type_name -> uber.submitqueue.gateway.HistoryEvent
 	22, // 10: uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse.histories:type_name -> uber.submitqueue.gateway.RequestHistory
 	24, // 11: uber.submitqueue.gateway.UnrecognizedQueueError.error:type_name -> uber.submitqueue.gateway.Error
 	24, // 12: uber.submitqueue.gateway.RequestNotFoundError.error:type_name -> uber.submitqueue.gateway.Error
-	0,  // 13: uber.submitqueue.gateway.SubmitQueueGateway.Ping:input_type -> uber.submitqueue.gateway.PingRequest
-	14, // 14: uber.submitqueue.gateway.SubmitQueueGateway.ListQueues:input_type -> uber.submitqueue.gateway.ListQueuesRequest
-	16, // 15: uber.submitqueue.gateway.SubmitQueueGateway.GetQueueStatus:input_type -> uber.submitqueue.gateway.GetQueueStatusRequest
-	2,  // 16: uber.submitqueue.gateway.SubmitQueueGateway.Land:input_type -> uber.submitqueue.gateway.LandRequest
-	4,  // 17: uber.submitqueue.gateway.SubmitQueueGateway.Cancel:input_type -> uber.submitqueue.gateway.CancelRequest
-	7,  // 18: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByID:input_type -> uber.submitqueue.gateway.GetRequestSummaryByIDRequest
-	9,  // 19: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByChangeURI:input_type -> uber.submitqueue.gateway.GetRequestSummaryByChangeURIRequest
-	11, // 20: uber.submitqueue.gateway.SubmitQueueGateway.List:input_type -> uber.submitqueue.gateway.ListRequest
-	18, // 21: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByID:input_type -> uber.submitqueue.gateway.GetRequestHistoryByIDRequest
-	21, // 22: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByChangeURI:input_type -> uber.submitqueue.gateway.GetRequestHistoryByChangeURIRequest
-	1,  // 23: uber.submitqueue.gateway.SubmitQueueGateway.Ping:output_type -> uber.submitqueue.gateway.PingResponse
-	15, // 24: uber.submitqueue.gateway.SubmitQueueGateway.ListQueues:output_type -> uber.submitqueue.gateway.ListQueuesResponse
-	17, // 25: uber.submitqueue.gateway.SubmitQueueGateway.GetQueueStatus:output_type -> uber.submitqueue.gateway.GetQueueStatusResponse
-	3,  // 26: uber.submitqueue.gateway.SubmitQueueGateway.Land:output_type -> uber.submitqueue.gateway.LandResponse
-	5,  // 27: uber.submitqueue.gateway.SubmitQueueGateway.Cancel:output_type -> uber.submitqueue.gateway.CancelResponse
-	8,  // 28: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByID:output_type -> uber.submitqueue.gateway.GetRequestSummaryByIDResponse
-	10, // 29: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByChangeURI:output_type -> uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse
-	12, // 30: uber.submitqueue.gateway.SubmitQueueGateway.List:output_type -> uber.submitqueue.gateway.ListResponse
-	20, // 31: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByID:output_type -> uber.submitqueue.gateway.GetRequestHistoryByIDResponse
-	23, // 32: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByChangeURI:output_type -> uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse
-	23, // [23:33] is the sub-list for method output_type
-	13, // [13:23] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	6,  // 13: uber.submitqueue.gateway.ListReviewRequestsResponse.requests:type_name -> uber.submitqueue.gateway.RequestSummary
+	0,  // 14: uber.submitqueue.gateway.SubmitQueueGateway.Ping:input_type -> uber.submitqueue.gateway.PingRequest
+	14, // 15: uber.submitqueue.gateway.SubmitQueueGateway.ListQueues:input_type -> uber.submitqueue.gateway.ListQueuesRequest
+	16, // 16: uber.submitqueue.gateway.SubmitQueueGateway.GetQueueStatus:input_type -> uber.submitqueue.gateway.GetQueueStatusRequest
+	2,  // 17: uber.submitqueue.gateway.SubmitQueueGateway.Land:input_type -> uber.submitqueue.gateway.LandRequest
+	4,  // 18: uber.submitqueue.gateway.SubmitQueueGateway.Cancel:input_type -> uber.submitqueue.gateway.CancelRequest
+	7,  // 19: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByID:input_type -> uber.submitqueue.gateway.GetRequestSummaryByIDRequest
+	9,  // 20: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByChangeURI:input_type -> uber.submitqueue.gateway.GetRequestSummaryByChangeURIRequest
+	11, // 21: uber.submitqueue.gateway.SubmitQueueGateway.List:input_type -> uber.submitqueue.gateway.ListRequest
+	18, // 22: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByID:input_type -> uber.submitqueue.gateway.GetRequestHistoryByIDRequest
+	21, // 23: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByChangeURI:input_type -> uber.submitqueue.gateway.GetRequestHistoryByChangeURIRequest
+	27, // 24: uber.submitqueue.gateway.SubmitQueueGateway.ListReviewRequests:input_type -> uber.submitqueue.gateway.ListReviewRequestsRequest
+	1,  // 25: uber.submitqueue.gateway.SubmitQueueGateway.Ping:output_type -> uber.submitqueue.gateway.PingResponse
+	15, // 26: uber.submitqueue.gateway.SubmitQueueGateway.ListQueues:output_type -> uber.submitqueue.gateway.ListQueuesResponse
+	17, // 27: uber.submitqueue.gateway.SubmitQueueGateway.GetQueueStatus:output_type -> uber.submitqueue.gateway.GetQueueStatusResponse
+	3,  // 28: uber.submitqueue.gateway.SubmitQueueGateway.Land:output_type -> uber.submitqueue.gateway.LandResponse
+	5,  // 29: uber.submitqueue.gateway.SubmitQueueGateway.Cancel:output_type -> uber.submitqueue.gateway.CancelResponse
+	8,  // 30: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByID:output_type -> uber.submitqueue.gateway.GetRequestSummaryByIDResponse
+	10, // 31: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestSummaryByChangeURI:output_type -> uber.submitqueue.gateway.GetRequestSummaryByChangeURIResponse
+	12, // 32: uber.submitqueue.gateway.SubmitQueueGateway.List:output_type -> uber.submitqueue.gateway.ListResponse
+	20, // 33: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByID:output_type -> uber.submitqueue.gateway.GetRequestHistoryByIDResponse
+	23, // 34: uber.submitqueue.gateway.SubmitQueueGateway.GetRequestHistoryByChangeURI:output_type -> uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse
+	28, // 35: uber.submitqueue.gateway.SubmitQueueGateway.ListReviewRequests:output_type -> uber.submitqueue.gateway.ListReviewRequestsResponse
+	25, // [25:36] is the sub-list for method output_type
+	14, // [14:25] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_gateway_proto_init() }
@@ -1903,7 +2069,7 @@ func file_gateway_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gateway_proto_rawDesc), len(file_gateway_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   29,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

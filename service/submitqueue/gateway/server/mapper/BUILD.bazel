@@ -9,6 +9,7 @@ go_library(
         "list_queues.go",
         "request_history.go",
         "request_summary.go",
+        "review_requests.go",
     ],
     importpath = "github.com/uber/submitqueue/service/submitqueue/gateway/server/mapper",
     visibility = ["//visibility:public"],
