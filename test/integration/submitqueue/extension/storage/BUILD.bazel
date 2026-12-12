@@ -3,8 +3,8 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "go_default_library",
     srcs = [
-        "change_request.go",
         "request_receipt.go",
+        "review_request.go",
         "suite.go",
     ],
     importpath = "github.com/uber/submitqueue/test/integration/submitqueue/extension/storage",

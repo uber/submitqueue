@@ -125,7 +125,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 			wantUpdate: true,
 		},
 		{
-			name:   "identical terminal redelivery leaves the summary and the metrics alone",
+			name:   "identical terminal redelivery leaves the summary and lifecycle metrics alone",
 			before: landed,
 			log:    statusLog(entity.RequestStatusLanded, 2, 20),
 		},
@@ -154,10 +154,12 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 			for key, counter := range snapshot.Counters() {
 				counters[key] = counter.Value()
 			}
-			if tt.wantCounters == nil {
-				tt.wantCounters = map[string]int64{}
+			// The fixture's two malformed URI strings skip only the optional review projection.
+			wantCounters := map[string]int64{"review_request_mapping.skipped+reason=invalid_identity": 2}
+			for key, value := range tt.wantCounters {
+				wantCounters[key] = value
 			}
-			assert.Equal(t, tt.wantCounters, counters)
+			assert.Equal(t, wantCounters, counters)
 			histograms := []string{}
 			for key := range snapshot.Histograms() {
 				histograms = append(histograms, key)

@@ -24,6 +24,8 @@ import (
 
 // ChangeProvider fetches change metadata from external systems
 // Each implementation is configured for a specific provider (GitHub, GitLab, Phabricator).
+// Review identity is a separate, pure change.ReviewURIParser owned by the URI grammar,
+// not this metadata transport. Integrators register additional grammars in gateway wiring.
 //
 // The change value types it produces — entity.ChangeInfo, entity.ChangeDetails,
 // entity.Author, entity.ChangedFile — live in the entity package so the same typed

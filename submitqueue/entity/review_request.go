@@ -14,14 +14,20 @@
 
 package entity
 
-// ChangeRequest is one immutable logical-change lookup key in a queue.
-type ChangeRequest struct {
-	// Queue is the queue-scoped identity of the request.
+import "github.com/uber/submitqueue/platform/base/change"
+
+// ReviewRequest is an immutable association between a code review and a request in one queue.
+// A review is one proposed change across revisions, such as pull request 17 in a
+// GitHub repository or revision D42 at a Phabricator instance. Its ReviewURI
+// includes the provider instance and, where applicable, repository scope.
+// A commit-only Git change identifies one exact commit, not a branch-wide review.
+type ReviewRequest struct {
+	// Queue is the queue containing RequestID.
 	Queue string
-	// ChangeURI is the canonical provider URI without its final version segment.
+	// ReviewURI is the provider-scoped review identity.
+	ReviewURI change.ReviewURI
+	// ChangeURI is the exact original Change URI; empty denotes a review-level association.
 	ChangeURI string
-	// ChangeVersion selects an exact version; empty is the all-versions keyspace.
-	ChangeVersion string
 	// ReceivedAtMs is the positive immutable receipt time in Unix milliseconds.
 	ReceivedAtMs int64
 	// RequestID is the opaque request identity within Queue.

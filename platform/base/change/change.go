@@ -14,7 +14,8 @@
 
 // Package change holds the shared code-change identity used across SubmitQueue,
 // Stovepipe, and other repo-local domains. A Change names code to act on via
-// provider URIs; the URI parsers live in the github, phabricator, and git subpackages.
+// provider URIs. ReviewURI is the review-scoped identity; URI grammars and pure
+// derivation live with each provider, separately from remote metadata clients.
 package change
 
 // Change represents a code change identified by URIs from a code change provider (e.g., GitHub Pull Request, Phabricator Diff).

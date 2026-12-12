@@ -80,20 +80,6 @@ func (m *MockStorage) EXPECT() *MockStorageMockRecorder {
 	return m.recorder
 }
 
-// GetChangeRequestStore mocks base method.
-func (m *MockStorage) GetChangeRequestStore() storage.ChangeRequestStore {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetChangeRequestStore")
-	ret0, _ := ret[0].(storage.ChangeRequestStore)
-	return ret0
-}
-
-// GetChangeRequestStore indicates an expected call of GetChangeRequestStore.
-func (mr *MockStorageMockRecorder) GetChangeRequestStore() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChangeRequestStore", reflect.TypeOf((*MockStorage)(nil).GetChangeRequestStore))
-}
-
 // GetRequestLogStore mocks base method.
 func (m *MockStorage) GetRequestLogStore() storage.RequestLogStore {
 	m.ctrl.T.Helper()
@@ -148,4 +134,18 @@ func (m *MockStorage) GetRequestURIStore() storage.RequestURIStore {
 func (mr *MockStorageMockRecorder) GetRequestURIStore() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetRequestURIStore", reflect.TypeOf((*MockStorage)(nil).GetRequestURIStore))
+}
+
+// GetReviewRequestStore mocks base method.
+func (m *MockStorage) GetReviewRequestStore() storage.ReviewRequestStore {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetReviewRequestStore")
+	ret0, _ := ret[0].(storage.ReviewRequestStore)
+	return ret0
+}
+
+// GetReviewRequestStore indicates an expected call of GetReviewRequestStore.
+func (mr *MockStorageMockRecorder) GetReviewRequestStore() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetReviewRequestStore", reflect.TypeOf((*MockStorage)(nil).GetReviewRequestStore))
 }

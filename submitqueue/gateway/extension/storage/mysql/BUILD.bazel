@@ -3,11 +3,11 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
-        "change_request_store.go",
         "request_log_store.go",
         "request_receipt_store.go",
         "request_summary_store.go",
         "request_uri_store.go",
+        "review_request_store.go",
         "storage.go",
     ],
     importpath = "github.com/uber/submitqueue/submitqueue/gateway/extension/storage/mysql",
@@ -25,11 +25,11 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
-        "change_request_store_test.go",
         "request_log_store_test.go",
         "request_receipt_store_test.go",
         "request_summary_store_test.go",
         "request_uri_store_test.go",
+        "review_request_store_test.go",
         "storage_test.go",
     ],
     embed = [":go_default_library"],

@@ -14,32 +14,34 @@
 
 package storage
 
-//go:generate mockgen -source=change_request_store.go -destination=mock/change_request_store_mock.go -package=mock
+//go:generate mockgen -source=review_request_store.go -destination=mock/review_request_store_mock.go -package=mock
 
 import (
 	"context"
 
+	"github.com/uber/submitqueue/platform/base/change"
+
 	"github.com/uber/submitqueue/submitqueue/entity"
 )
 
-// ChangeRequestRange selects one primary-key prefix and a descending receipt range.
-type ChangeRequestRange struct {
-	// ChangeURI is the exact canonical logical-change identity.
+// ReviewRequestQuery specifies review identity filters, receipt bounds, and a result limit.
+type ReviewRequestQuery struct {
+	// ReviewURI is the provider-scoped review identity.
+	ReviewURI change.ReviewURI
+	// ChangeURI is the exact original Change URI; empty selects review-level associations.
 	ChangeURI string
-	// ChangeVersion selects an exact version, or the all-versions keyspace when empty.
-	ChangeVersion string
-	// ReceivedBeforeMs is the positive exclusive receipt-time upper bound.
+	// ReceivedBeforeMs is the positive exclusive receipt-time upper bound in Unix milliseconds.
 	ReceivedBeforeMs int64
-	// Before is the exclusive receipt tuple; zero starts the prefix.
+	// Before is the exclusive receipt cursor, whose timestamp is in Unix milliseconds; zero starts the prefix.
 	Before RequestReceiptCursor
 	// Limit is the positive maximum number of mappings to return.
 	Limit int
 }
 
-// ChangeRequestStore retains immutable request keys for one logical change and queue.
-type ChangeRequestStore interface {
+// ReviewRequestStore retains immutable request keys for one review and queue.
+type ReviewRequestStore interface {
 	// Create rejects queue mismatches and invalid key fields; duplicate keys return ErrAlreadyExists.
-	Create(ctx context.Context, mapping entity.ChangeRequest) error
+	Create(ctx context.Context, mapping entity.ReviewRequest) error
 	// List reads one key prefix newest first, then bytewise request ID descending.
-	List(ctx context.Context, bounds ChangeRequestRange) ([]entity.ChangeRequest, error)
+	List(ctx context.Context, bounds ReviewRequestQuery) ([]entity.ReviewRequest, error)
 }
