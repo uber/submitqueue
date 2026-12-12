@@ -19,27 +19,27 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/uber/submitqueue/platform/base/change"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/storage"
-	"github.com/uber/submitqueue/submitqueue/gateway/core/changeidentity"
 )
 
-func ensureChangeRequestMappings(ctx context.Context, store storage.ChangeRequestStore, summary entity.RequestSummary) error {
+func ensureReviewRequestMappings(ctx context.Context, store storage.ReviewRequestStore, parser change.ReviewURIParser, summary entity.RequestSummary) error {
 	seen := make(map[string]struct{})
 	for _, uri := range summary.ChangeURIs {
-		logical, version, err := changeidentity.ParsePinned(uri)
+		reviewURI, err := parser.ParseReviewURI(uri)
 		if err != nil {
 			continue
 		}
-		for _, scopeVersion := range []string{"", version} {
-			key := logical + "\x00" + scopeVersion
+		for _, exactURI := range []string{"", uri} {
+			key := string(reviewURI) + "\x00" + exactURI
 			if _, ok := seen[key]; ok {
 				continue
 			}
 			seen[key] = struct{}{}
-			mapping := entity.ChangeRequest{Queue: summary.Queue, ChangeURI: logical, ChangeVersion: scopeVersion, ReceivedAtMs: summary.ReceivedAtMs, RequestID: summary.RequestID}
+			mapping := entity.ReviewRequest{Queue: summary.Queue, ReviewURI: reviewURI, ChangeURI: exactURI, ReceivedAtMs: summary.ReceivedAtMs, RequestID: summary.RequestID}
 			if err := store.Create(ctx, mapping); err != nil && !errors.Is(err, storage.ErrAlreadyExists) {
-				return fmt.Errorf("failed to ensure logical-change mapping request_id=%q: %w", summary.RequestID, err)
+				return fmt.Errorf("failed to ensure review mapping request_id=%q: %w", summary.RequestID, err)
 			}
 		}
 	}

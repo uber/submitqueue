@@ -53,8 +53,8 @@ func newControllerStorageFixture(ctrl *gomock.Controller) *controllerStorageFixt
 	fixture.storage.EXPECT().GetRequestSummaryStore().Return(fixture.summaryStore).AnyTimes()
 	fixture.storage.EXPECT().GetRequestLogStore().Return(fixture.logStore).AnyTimes()
 	fixture.storage.EXPECT().GetRequestURIStore().Return(fixture.uriStore).AnyTimes()
-	changes := storagemock.NewMockChangeRequestStore(ctrl)
-	fixture.storage.EXPECT().GetChangeRequestStore().Return(changes).AnyTimes()
+	changes := storagemock.NewMockReviewRequestStore(ctrl)
+	fixture.storage.EXPECT().GetReviewRequestStore().Return(changes).AnyTimes()
 	changes.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
 	fixture.summaryStore.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, summary entity.RequestSummary) error {

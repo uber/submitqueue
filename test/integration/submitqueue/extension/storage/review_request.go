@@ -17,6 +17,8 @@ package storage
 import (
 	"strings"
 
+	"github.com/uber/submitqueue/platform/base/change"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -27,34 +29,34 @@ import (
 	requestcore "github.com/uber/submitqueue/submitqueue/gateway/core/request"
 )
 
-func (s *StorageContractSuite) TestStorage_ChangeRequestByteExactKeys() {
+func (s *StorageContractSuite) TestStorage_ReviewRequestByteExactKeys() {
 	queue := "logical-byte-keys"
-	store := s.forGatewayQueue(queue).GetChangeRequestStore()
-	upper := entity.ChangeRequest{Queue: queue, ChangeURI: "github://github.example.com/Team/Repo/pull/1", ReceivedAtMs: 200, RequestID: "9"}
+	store := s.forGatewayQueue(queue).GetReviewRequestStore()
+	upper := entity.ReviewRequest{Queue: queue, ReviewURI: "github://github.example.com/Team/Repo/pull/1", ReceivedAtMs: 200, RequestID: "9"}
 	ten := upper
 	ten.RequestID = "10"
 	lower := upper
-	lower.ChangeURI = "github://github.example.com/team/repo/pull/1"
+	lower.ReviewURI = "github://github.example.com/team/repo/pull/1"
 	pin := upper
-	pin.ChangeVersion = strings.Repeat("a", 40)
-	for _, mapping := range []entity.ChangeRequest{upper, ten, lower, pin} {
+	pin.ChangeURI = string(pin.ReviewURI) + "/" + strings.Repeat("a", 40)
+	for _, mapping := range []entity.ReviewRequest{upper, ten, lower, pin} {
 		require.NoError(s.T(), store.Create(s.ctx, mapping))
 		require.ErrorIs(s.T(), store.Create(s.ctx, mapping), storage.ErrAlreadyExists)
 	}
-	bounds := storage.ChangeRequestRange{ChangeURI: upper.ChangeURI, ReceivedBeforeMs: 300, Limit: 10}
+	bounds := storage.ReviewRequestRange{ReviewURI: upper.ReviewURI, ReceivedBeforeMs: 300, Limit: 10}
 	got, err := store.List(s.ctx, bounds)
 	require.NoError(s.T(), err)
-	assert.Equal(s.T(), []entity.ChangeRequest{upper, ten}, got)
+	assert.Equal(s.T(), []entity.ReviewRequest{upper, ten}, got)
 	bounds.Before = storage.RequestReceiptCursor{ReceivedAtMs: 200, RequestID: "9"}
 	got, err = store.List(s.ctx, bounds)
 	require.NoError(s.T(), err)
-	assert.Equal(s.T(), []entity.ChangeRequest{ten}, got)
+	assert.Equal(s.T(), []entity.ReviewRequest{ten}, got)
 	bounds.Before = storage.RequestReceiptCursor{}
-	bounds.ChangeVersion = pin.ChangeVersion
+	bounds.ChangeURI = pin.ChangeURI
 	got, err = store.List(s.ctx, bounds)
 	require.NoError(s.T(), err)
-	assert.Equal(s.T(), []entity.ChangeRequest{pin}, got)
-	foreign := s.forGatewayQueue("logical-byte-keys-other").GetChangeRequestStore()
+	assert.Equal(s.T(), []entity.ReviewRequest{pin}, got)
+	foreign := s.forGatewayQueue("logical-byte-keys-other").GetReviewRequestStore()
 	require.Error(s.T(), foreign.Create(s.ctx, upper))
 	got, err = foreign.List(s.ctx, bounds)
 	require.NoError(s.T(), err)
@@ -71,9 +73,9 @@ func (s *StorageContractSuite) TestStorage_LogicalChangeMappingMaterialization()
 	log := entity.RequestLog{Queue: queue, RequestID: "7", TimestampMs: 200, Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusAccepted}
 	require.NoError(s.T(), materializer.PersistLog(s.ctx, log))
 	require.NoError(s.T(), materializer.PersistLog(s.ctx, log))
-	for _, version := range []string{"", "1", "2"} {
-		got, err := stores.GetChangeRequestStore().List(s.ctx, storage.ChangeRequestRange{ChangeURI: logical, ChangeVersion: version, ReceivedBeforeMs: 300, Limit: 10})
+	for _, version := range []string{"", logical + "/1", logical + "/1?sq-fake=example", logical + "/2"} {
+		got, err := stores.GetReviewRequestStore().List(s.ctx, storage.ReviewRequestRange{ReviewURI: change.ReviewURI(logical), ChangeURI: version, ReceivedBeforeMs: 300, Limit: 10})
 		require.NoError(s.T(), err)
-		assert.Equal(s.T(), []entity.ChangeRequest{{Queue: queue, ChangeURI: logical, ChangeVersion: version, ReceivedAtMs: 100, RequestID: "7"}}, got)
+		assert.Equal(s.T(), []entity.ReviewRequest{{Queue: queue, ReviewURI: change.ReviewURI(logical), ChangeURI: version, ReceivedAtMs: 100, RequestID: "7"}}, got)
 	}
 }

@@ -14,20 +14,22 @@
 
 package storage
 
-//go:generate mockgen -source=change_request_store.go -destination=mock/change_request_store_mock.go -package=mock
+//go:generate mockgen -source=review_request_store.go -destination=mock/review_request_store_mock.go -package=mock
 
 import (
 	"context"
 
+	"github.com/uber/submitqueue/platform/base/change"
+
 	"github.com/uber/submitqueue/submitqueue/entity"
 )
 
-// ChangeRequestRange selects one primary-key prefix and a descending receipt range.
-type ChangeRequestRange struct {
-	// ChangeURI is the exact canonical logical-change identity.
+// ReviewRequestRange selects one primary-key prefix and a descending receipt range.
+type ReviewRequestRange struct {
+	// ReviewURI is the provider-scoped review identity.
+	ReviewURI change.ReviewURI
+	// ChangeURI selects an exact submitted Change URI; empty includes all indexed submissions.
 	ChangeURI string
-	// ChangeVersion selects an exact version, or the all-versions keyspace when empty.
-	ChangeVersion string
 	// ReceivedBeforeMs is the positive exclusive receipt-time upper bound.
 	ReceivedBeforeMs int64
 	// Before is the exclusive receipt tuple; zero starts the prefix.
@@ -36,10 +38,10 @@ type ChangeRequestRange struct {
 	Limit int
 }
 
-// ChangeRequestStore retains immutable request keys for one logical change and queue.
-type ChangeRequestStore interface {
+// ReviewRequestStore retains immutable request keys for one review and queue.
+type ReviewRequestStore interface {
 	// Create rejects queue mismatches and invalid key fields; duplicate keys return ErrAlreadyExists.
-	Create(ctx context.Context, mapping entity.ChangeRequest) error
+	Create(ctx context.Context, mapping entity.ReviewRequest) error
 	// List reads one key prefix newest first, then bytewise request ID descending.
-	List(ctx context.Context, bounds ChangeRequestRange) ([]entity.ChangeRequest, error)
+	List(ctx context.Context, bounds ReviewRequestRange) ([]entity.ReviewRequest, error)
 }

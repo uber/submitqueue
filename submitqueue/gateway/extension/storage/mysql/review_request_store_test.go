@@ -28,14 +28,14 @@ import (
 	"github.com/uber/submitqueue/submitqueue/extension/storage"
 )
 
-func TestChangeRequestStore(t *testing.T) {
-	mapping := entity.ChangeRequest{Queue: "q", ChangeURI: "phab://review.example.com/D1", ChangeVersion: "", ReceivedAtMs: 100, RequestID: "9"}
+func TestReviewRequestStore(t *testing.T) {
+	mapping := entity.ReviewRequest{Queue: "q", ReviewURI: "phab://review.example.com/D1", ChangeURI: "", ReceivedAtMs: 100, RequestID: "9"}
 	t.Run("duplicate insert is immutable", func(t *testing.T) {
 		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
 		require.NoError(t, err)
 		defer db.Close()
-		store := NewChangeRequestStore(db, tally.NoopScope, "q")
-		mock.ExpectExec(`INSERT INTO change_request (queue, change_uri, change_version, received_at_ms, request_id) VALUES (?, ?, ?, ?, ?)`).WithArgs("q", mapping.ChangeURI, "", int64(100), "9").WillReturnError(&mysql.MySQLError{Number: 1062})
+		store := NewReviewRequestStore(db, tally.NoopScope, "q")
+		mock.ExpectExec(`INSERT INTO review_request (queue, review_uri, change_uri, received_at_ms, request_id) VALUES (?, ?, ?, ?, ?)`).WithArgs("q", mapping.ReviewURI, "", int64(100), "9").WillReturnError(&mysql.MySQLError{Number: 1062})
 		require.ErrorIs(t, store.Create(context.Background(), mapping), storage.ErrAlreadyExists)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
@@ -44,12 +44,12 @@ func TestChangeRequestStore(t *testing.T) {
 			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
 			require.NoError(t, err)
 			defer db.Close()
-			store := NewChangeRequestStore(db, tally.NoopScope, "q")
-			bounds := storage.ChangeRequestRange{ChangeURI: mapping.ChangeURI, ReceivedBeforeMs: 200, Limit: 2}
-			query := listChangeRequestsQuery
-			args := []any{"q", mapping.ChangeURI, "", int64(200)}
+			store := NewReviewRequestStore(db, tally.NoopScope, "q")
+			bounds := storage.ReviewRequestRange{ReviewURI: mapping.ReviewURI, ReceivedBeforeMs: 200, Limit: 2}
+			query := listReviewRequestsQuery
+			args := []any{"q", mapping.ReviewURI, "", int64(200)}
 			if continuation {
-				query = listChangeRequestsBeforeQuery
+				query = listReviewRequestsBeforeQuery
 				bounds.Before = storage.RequestReceiptCursor{ReceivedAtMs: 100, RequestID: "9"}
 				args = append(args, int64(100), int64(100), "9")
 			}
@@ -60,10 +60,10 @@ func TestChangeRequestStore(t *testing.T) {
 			} else {
 				expected.WithArgs(args[0], args[1], args[2], args[3], args[4])
 			}
-			expected.WillReturnRows(sqlmock.NewRows([]string{"queue", "change_uri", "change_version", "received_at_ms", "request_id"}).AddRow(mapping.Queue, mapping.ChangeURI, mapping.ChangeVersion, mapping.ReceivedAtMs, mapping.RequestID))
+			expected.WillReturnRows(sqlmock.NewRows([]string{"queue", "review_uri", "change_uri", "received_at_ms", "request_id"}).AddRow(mapping.Queue, mapping.ReviewURI, mapping.ChangeURI, mapping.ReceivedAtMs, mapping.RequestID))
 			got, err := store.List(context.Background(), bounds)
 			require.NoError(t, err)
-			assert.Equal(t, []entity.ChangeRequest{mapping}, got)
+			assert.Equal(t, []entity.ReviewRequest{mapping}, got)
 			require.NoError(t, mock.ExpectationsWereMet())
 		})
 	}
@@ -71,9 +71,9 @@ func TestChangeRequestStore(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		require.NoError(t, err)
 		defer db.Close()
-		store := NewChangeRequestStore(db, tally.NoopScope, "other")
+		store := NewReviewRequestStore(db, tally.NoopScope, "other")
 		require.Error(t, store.Create(context.Background(), mapping))
-		_, err = store.List(context.Background(), storage.ChangeRequestRange{})
+		_, err = store.List(context.Background(), storage.ReviewRequestRange{})
 		require.Error(t, err)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
@@ -81,10 +81,10 @@ func TestChangeRequestStore(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		require.NoError(t, err)
 		defer db.Close()
-		store := NewChangeRequestStore(db, tally.NoopScope, "q")
+		store := NewReviewRequestStore(db, tally.NoopScope, "q")
 		failure := errors.New("read failed")
 		mock.ExpectQuery("SELECT").WillReturnError(failure)
-		_, err = store.List(context.Background(), storage.ChangeRequestRange{ChangeURI: mapping.ChangeURI, ReceivedBeforeMs: 200, Limit: 2})
+		_, err = store.List(context.Background(), storage.ReviewRequestRange{ReviewURI: mapping.ReviewURI, ReceivedBeforeMs: 200, Limit: 2})
 		require.ErrorIs(t, err, failure)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})

@@ -23,6 +23,8 @@ import (
 
 	"github.com/uber-go/tally"
 	basehook "github.com/uber/submitqueue/api/base/hook"
+	"github.com/uber/submitqueue/platform/base/change"
+	"github.com/uber/submitqueue/platform/base/change/reviewuri"
 	"github.com/uber/submitqueue/platform/consumer"
 	platformhook "github.com/uber/submitqueue/platform/hook"
 	"github.com/uber/submitqueue/platform/metrics"
@@ -37,6 +39,7 @@ import (
 // Every store it touches is queue-scoped, so each call resolves the aggregate once
 // from the queue carried on the log being persisted.
 type Materializer struct {
+	reviewURIs     change.ReviewURIParser
 	stores         gwstorage.Factory
 	metricsScope   tally.Scope
 	hookRegistry   consumer.TopicRegistry
@@ -45,6 +48,12 @@ type Materializer struct {
 
 // MaterializerOption configures a Materializer.
 type MaterializerOption func(*Materializer)
+
+// WithReviewURIParser supplies provider-owned local identity grammars.
+// Use the same parser in the review-history reader. The default supports built-in providers.
+func WithReviewURIParser(parser change.ReviewURIParser) MaterializerOption {
+	return func(m *Materializer) { m.reviewURIs = parser }
+}
 
 // WithMetricsScope emits request lifecycle metrics on scope. Without it the
 // materializer emits none.
@@ -65,7 +74,7 @@ func WithHookPublishing(registry consumer.TopicRegistry) MaterializerOption {
 
 // NewMaterializer creates a request read-model materializer.
 func NewMaterializer(stores gwstorage.Factory, opts ...MaterializerOption) *Materializer {
-	m := &Materializer{stores: stores, metricsScope: tally.NoopScope}
+	m := &Materializer{stores: stores, metricsScope: tally.NoopScope, reviewURIs: reviewuri.Builtins()}
 	for _, opt := range opts {
 		opt(m)
 	}
@@ -122,7 +131,7 @@ func (m *Materializer) PersistLog(ctx context.Context, log entity.RequestLog) er
 		if err := ensureRequestReceiptMapping(ctx, stores.GetRequestReceiptStore(), summary); err != nil {
 			return err
 		}
-		if err := ensureChangeRequestMappings(ctx, stores.GetChangeRequestStore(), summary); err != nil {
+		if err := ensureReviewRequestMappings(ctx, stores.GetReviewRequestStore(), m.reviewURIs, summary); err != nil {
 			return err
 		}
 		return m.announceFinish(ctx, log, summary)
@@ -265,7 +274,7 @@ func ensureRequestURIMappings(ctx context.Context, uris basestorage.RequestURISt
 			RequestID:    summary.RequestID,
 		}
 		if err := uris.Create(ctx, mapping); err != nil && !errors.Is(err, basestorage.ErrAlreadyExists) {
-			return fmt.Errorf("failed to create request URI mapping request_id=%s change_uri=%s: %w", summary.RequestID, changeURI, err)
+			return fmt.Errorf("failed to create request URI mapping request_id=%s review_uri=%s: %w", summary.RequestID, changeURI, err)
 		}
 	}
 	return nil

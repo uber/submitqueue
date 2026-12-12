@@ -3,22 +3,23 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
-        "change_request.go",
         "materializer.go",
         "request.go",
         "request_receipt.go",
+        "review_request.go",
     ],
     importpath = "github.com/uber/submitqueue/submitqueue/gateway/core/request",
     visibility = ["//visibility:public"],
     deps = [
         "//api/base/hook:go_default_library",
+        "//platform/base/change:go_default_library",
+        "//platform/base/change/reviewuri:go_default_library",
         "//platform/consumer:go_default_library",
         "//platform/hook:go_default_library",
         "//platform/metrics:go_default_library",
         "//submitqueue/core/hookevent:go_default_library",
         "//submitqueue/entity:go_default_library",
         "//submitqueue/extension/storage:go_default_library",
-        "//submitqueue/gateway/core/changeidentity:go_default_library",
         "//submitqueue/gateway/extension/storage:go_default_library",
         "@com_github_uber_go_tally//:go_default_library",
     ],
@@ -27,14 +28,16 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
-        "change_request_test.go",
         "materializer_test.go",
         "request_receipt_test.go",
         "request_test.go",
+        "review_request_test.go",
     ],
     embed = [":go_default_library"],
     deps = [
         "//api/base/hook:go_default_library",
+        "//platform/base/change:go_default_library",
+        "//platform/base/change/reviewuri:go_default_library",
         "//platform/base/messagequeue:go_default_library",
         "//platform/consumer:go_default_library",
         "//platform/extension/messagequeue/mock:go_default_library",

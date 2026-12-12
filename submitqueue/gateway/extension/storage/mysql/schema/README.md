@@ -4,11 +4,11 @@ The gateway's read model consists of an append-only request log, one authoritati
 
 ## Queue-leading primary keys
 
-Every table leads its primary key with `queue`: `request_summary` on `(queue, request_id)`, `request_log` on `(queue, request_id, timestamp_ms, salt)`, `change_uri_request_mapping` on `(queue, change_uri, received_at_ms, request_id)`, `request_receipt` on `(queue, received_at_ms, request_id)`, and `change_request` on `(queue, change_uri, change_version, received_at_ms, request_id)`. A queue-bound store instance prefixes every read and stamps every write with its bound queue, so one queue's rows are unreachable through another queue's binding and every table is shardable by queue. `//tool/linter/queueshard` enforces this, and also rejects any secondary index that does not itself lead with `queue`, since such an index would reintroduce a cross-queue access path.
+Every table leads its primary key with `queue`: `request_summary` on `(queue, request_id)`, `request_log` on `(queue, request_id, timestamp_ms, salt)`, `change_uri_request_mapping` on `(queue, change_uri, received_at_ms, request_id)`, `request_receipt` on `(queue, received_at_ms, request_id)`, and `review_request` on `(queue, review_uri, change_uri, received_at_ms, request_id)`. A queue-bound store instance prefixes every read and stamps every write with its bound queue, so one queue's rows are unreachable through another queue's binding and every table is shardable by queue. `//tool/linter/queueshard` enforces this, and also rejects any secondary index that does not itself lead with `queue`, since such an index would reintroduce a cross-queue access path.
 
 ## Read model
 
-`request_summary` holds the full projection. `request_receipt`, `change_uri_request_mapping`, and `change_request` contain only immutable lookup keys.
+`request_summary` holds the full projection. `request_receipt`, `change_uri_request_mapping`, and `review_request` contain only immutable lookup keys.
 
 ### `request_summary`
 
@@ -22,13 +22,11 @@ Every table leads its primary key with `queue`: `request_summary` on `(queue, re
 
 `change_uri_request_mapping` is keyed by `(queue, change_uri, received_at_ms, request_id)` and serves bounded newest-first request-summary lookup by change URI within one queue. The gateway reads at most 101 mappings to enforce the API maximum of 100 results without silently truncating. A change URI landed into several queues has independent mappings in each, so looking it up across queues is one call per queue.
 
-### `change_request`
+### `review_request`
 
-`change_request` is the immutable queue-local logical-change lookup. Byte-exact keys preserve repository/ref case and escaped identity segments independently of the legacy URI table's collation. The empty `change_version` keyspace includes every indexed version; each pinned version also has its own keyspace. Each read uses one primary-key prefix and a caller-bounded descending receipt cursor. The exact pinned lookup keeps its existing API and table.
+`review_request` is an immutable lookup keyed by `(queue, review_uri, change_uri, received_at_ms, request_id)`. The Review URI is a shared domain value derived locally by the provider's URI parser. GitHub and Phabricator group submitted versions of the same review; a commit-only Git URI is its own Review URI, byte-for-byte, and different commits on one ref never share a review. An empty `change_uri` selects all indexed submissions for a review; a nonempty value selects the exact submitted URI, including query decorations. Existing exact-URI APIs are unchanged.
 
-The public materializer repairs these keys idempotently for supported canonical GitHub, Phabricator and Git identities, including redelivered historical logs. URI query decorations are not part of logical identity. Unknown provider formats remain available through existing request reads but are not guessed into this lookup. A missing mapped summary is a consistency error, not proof of expiration; deployment retention must remove these lookup keys when retiring the corresponding summaries and receipts.
-
-Apply the additive schema before running a writer that populates it. Index coverage is partial: older writers and untouched retained requests may have no mapping, even when a prefix is empty. No implicit read-time scan, automatic backfill or complete-history cutover is supplied. An operator-approved bounded replay of retained request logs can populate existing receipts using the same idempotent materializer; until coverage is independently verified, clients must retain the indexed-only warning. Older binaries keep their exact pinned APIs and ignore this table on rollback.
+Apply the new table before deploying writers. Materialization idempotently repairs partial writes. Unsupported providers and malformed submitted URIs are omitted from this optional index, not rejected as submissions; existing summary, exact-URI and receipt projections remain intact. Index coverage is partial until supported records are replayed; there is no automatic backfill. Integrators using additional URI grammars inject the same pure `change.ReviewURIParser` into materialization and history reads, without fetching metadata or changing production configuration. There is no separately persisted Review object. Retention must remove these mappings with their summaries; a missing mapped summary remains a consistency error, not proof of expiration. Rollback binaries retain their original exact-URI lookups and ignore this table.
 
 ### `request_log`
 
