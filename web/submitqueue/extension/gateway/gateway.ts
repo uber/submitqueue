@@ -90,6 +90,11 @@ export interface GatewayQueueStatusReader {
 }
 
 export interface GatewayChangeReader {
+  /** Optional on older transports; an unimplemented server falls back to the bounded legacy read. */
+  listReviewRequests?(
+    input: { queue: string; reviewUri: string; changeUri: string; pageSize: number; pageToken: string },
+    options?: GatewayCallOptions,
+  ): Promise<{ requests: readonly GatewayRequestSummary[]; nextPageToken: string; indexedOnly: boolean }>;
   getRequestSummaryByChangeURI(
     input: { queue: string; changeUri: string },
     options?: GatewayCallOptions,

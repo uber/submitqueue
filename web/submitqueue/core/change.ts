@@ -6,7 +6,10 @@ export interface ChangeReference {
   host: string;
   repository: string;
   review: string;
-  logicalPath: string;
+  /** Shareable path for the provider-scoped review; includes the commit for Git. */
+  reviewPath: string;
+  /** Pure provider-derived review identity; a Git commit keeps its exact original URI. */
+  reviewUri: string;
   version: string | null;
   uri: string | null;
 }
@@ -35,26 +38,31 @@ export function parseChangePath(parts: readonly string[]): ChangeReference | nul
   if ((scheme !== "github" && scheme !== "phab" && scheme !== "git") || !host ||
     host !== host.toLowerCase() || !/^[a-z0-9.-]+(?::[0-9]+)?$/u.test(host) ||
     host === "." || host === ".." ||
-    path.some(value => !value || value === "." || value === ".." || /[?#]/u.test(value) ||
+    path.some((value, index) => !value || value === "." || value === ".." || value.includes("#") ||
+      (value.includes("?") && !(scheme === "git" && index === path.length - 1)) ||
       Array.from(value).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127))) {
     return null;
   }
   let repository: string;
   let review: string;
   let version: string | null;
-  let logicalParts: string[];
+  let reviewParts: string[];
+  let gitQuery = "";
   if (scheme === "git") {
-    const pinned = /^[a-f0-9]{40}$/u.test(path.at(-1) ?? "");
-    const refIndex = path.length - (pinned ? 2 : 1);
+    // A ref is not a review. Commit-only providers keep the entire original Change URI.
+    const commitPart = path.at(-1) ?? "";
+    const separator = commitPart.indexOf("?");
+    version = separator < 0 ? commitPart : commitPart.slice(0, separator);
+    gitQuery = separator < 0 ? "" : commitPart.slice(separator);
+    const refIndex = path.length - 2;
     const ref = path[refIndex];
-    if (refIndex < 1 || !ref?.startsWith("refs/") || ref === "refs/" ||
+    if (!/^[a-f0-9]{40}$/u.test(version) || refIndex < 1 || !ref?.startsWith("refs/") || ref === "refs/" ||
       path.slice(0, refIndex).some(value => value.includes("/"))) {
       return null;
     }
     repository = path.slice(0, refIndex).join("/");
     review = ref;
-    version = pinned ? path.at(-1)! : null;
-    logicalParts = path.slice(0, refIndex + 1);
+    reviewParts = path.slice(0, refIndex + 1);
   } else if (scheme === "github") {
     if (path.some(value => value.includes("/"))) {
       return null;
@@ -70,7 +78,7 @@ export function parseChangePath(parts: readonly string[]): ChangeReference | nul
     if (version !== null && !/^[a-f0-9]{40}$/u.test(version)) {
       return null;
     }
-    logicalParts = path.slice(0, separator + 2);
+    reviewParts = path.slice(0, separator + 2);
   } else {
     if ((path.length !== 1 && path.length !== 2) || !/^D[1-9][0-9]*$/u.test(path[0] ?? "") ||
       (path[1] !== undefined && !/^[1-9][0-9]*$/u.test(path[1]))) {
@@ -79,17 +87,20 @@ export function parseChangePath(parts: readonly string[]): ChangeReference | nul
     repository = "";
     review = path[0]!;
     version = path[1] ?? null;
-    logicalParts = [review];
+    reviewParts = [review];
   }
-  const logicalPath = [scheme, host, ...logicalParts.map(encodeUriSegment)].join("/");
+  const providerPath = [scheme, host, ...reviewParts.map(encodeUriSegment)].join("/");
   const uri = version === null ? null :
-    `${scheme}://${host}/${[...logicalParts, version].map(encodeUriSegment).join("/")}`;
-  return { scheme, host, repository, review, logicalPath, version, uri };
+    `${scheme}://${host}/${[...reviewParts, version].map(encodeUriSegment).join("/")}${gitQuery}`;
+  const reviewUri = scheme === "git" ? uri! : `${scheme}://${host}/${reviewParts.map(encodeUriSegment).join("/")}`;
+  // The raw query travels inside the commit's path segment, not the page's query string.
+  const reviewPath = scheme === "git" ? `${providerPath}/${encodeURIComponent(`${version}${gitQuery}`)}` : providerPath;
+  return { scheme, host, repository, review, reviewPath, reviewUri, version, uri };
 }
 
-/** Parses a submitted change URI; a query (test markers, for example) is not part of the change's identity and is ignored. */
+/** Derives review identity locally; commit-only Git preserves the byte-exact submitted URI. */
 export function parseChangeUri(uri: string): ChangeReference | null {
-  const match = /^(github|phab|git):\/\/([^/?#]+)\/([^?#]+)(?:\?[^#]*)?$/u.exec(uri);
+  const match = /^(github|phab|git):\/\/([^/?#]+)\/([^?#]+)(\?[^#]*)?$/u.exec(uri);
   if (!match) {
     return null;
   }
@@ -101,8 +112,11 @@ export function parseChangeUri(uri: string): ChangeReference | null {
     }
     path.push(decoded);
   }
+  if (match[1] === "git" && match[4]) {
+    path[path.length - 1] += match[4];
+  }
   const reference = parseChangePath([match[1]!, match[2]!, ...path]);
-  const canonicalUri = `${match[1]}://${match[2]}/${match[3]}`;
+  const canonicalUri = match[1] === "git" ? uri : `${match[1]}://${match[2]}/${match[3]}`;
   return reference?.uri === canonicalUri ? reference : null;
 }
 
@@ -118,7 +132,7 @@ export function requestChangeLabels(requests: readonly RequestSummaryModel[]): R
 }
 
 export function changeHref(queue: string, reference: ChangeReference, pinned = false, paths = new WebPaths()): string {
-  return `${paths.requests(queue)}/change/${reference.logicalPath}${pinned && reference.version ? `/${reference.version}` : ""}`;
+  return `${paths.requests(queue)}/change/${reference.reviewPath}${pinned && reference.scheme !== "git" && reference.version ? `/${reference.version}` : ""}`;
 }
 
 export function requestChangeLinks(queue: string, requests: readonly RequestSummaryModel[], paths = new WebPaths()): Record<string, string> {

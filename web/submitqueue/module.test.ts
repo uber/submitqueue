@@ -10,7 +10,7 @@ const now = 1_700_000_000_000;
 const paths = new WebPaths({ basePath: "/sq" });
 const sha = "0123456789abcdef0123456789abcdef01234567";
 const gitUri = `git://git.example.com/demo/refs%2Fheads%2Fmain/${sha}`;
-const changePath = "/sq/queue/demo-queue/change/git/git.example.com/demo/refs%2Fheads%2Fmain";
+const changePath = `/sq/queue/demo-queue/change/git/git.example.com/demo/refs%2Fheads%2Fmain/${sha}`;
 const githubPath = "/sq/queue/demo-queue/change/github/github.com/uber/submitqueue/pull/123";
 
 function newWeb(options: Partial<SubmitQueueWebOptions> = {}) {
@@ -158,7 +158,7 @@ describe("createSubmitQueueWeb", () => {
 
   it.each([
     ["a logical GitHub change, which scans the receipt window", githubPath, true],
-    ["a Git ref, which scans the receipt window", changePath, true],
+    ["a Git commit, which scans the receipt window", changePath, true],
     ["a pinned GitHub version, which is one exact lookup", `${githubPath}/${sha}`, false],
   ])("refresh policy for %s (terminal: %s)", async (_name, path, terminal) => {
     expect(await newWeb()(path)).toMatchObject({ kind: "render", model: { refresh: { terminal } } });
@@ -193,7 +193,7 @@ describe("createSubmitQueueWeb", () => {
     }
     const page = new URL(first.model.result.data.pagination!.nextHref!, "http://host.invalid").searchParams.get("page")!;
     expect(page).toBe("page-10");
-    expect(first.model.result.data.submissions[0]?.versionHref).toBe(`${changePath}/${sha}`);
+    expect(first.model.result.data.submissions[0]?.versionHref).toBe(changePath);
     expect(list).toHaveBeenCalledTimes(10);
     expect(await newWeb({ gateway, now: () => now + 10_000 })(changePath, { page })).toMatchObject({
       kind: "render",
@@ -300,4 +300,8 @@ describe("createSubmitQueueWeb", () => {
     await get("/sq");
     expect(listQueues).toHaveBeenCalledTimes(2);
   });
+});
+
+it("does not invent review identity for a legacy unversioned Git ref link", async () => {
+  expect(await newWeb()("/sq/queue/demo-queue/change/git/git.example.com/demo/refs%2Fheads%2Fmain")).toEqual({ kind: "not-found" });
 });
