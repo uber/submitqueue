@@ -55,4 +55,7 @@ type Storage interface {
 
 	// GetRequestURIStore returns the RequestURIStore instance.
 	GetRequestURIStore() basestorage.RequestURIStore
+
+	// GetReviewRequestStore returns the queue-scoped review lookup.
+	GetReviewRequestStore() basestorage.ReviewRequestStore
 }

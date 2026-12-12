@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_library")
 
 go_library(
     name = "go_default_library",
-    srcs = ["change.go"],
+    srcs = [
+        "change.go",
+        "review_uri.go",
+    ],
     importpath = "github.com/uber/submitqueue/platform/base/change",
     visibility = ["//visibility:public"],
 )
