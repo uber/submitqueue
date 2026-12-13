@@ -92,7 +92,7 @@ func TestProvisionCheckout_CreatesUsableWorkingTree(t *testing.T) {
 	runtime := testRuntime(t)
 	cfg := localCheckout(t, seedBareRepo(t, "main"))
 
-	require.NoError(t, provisionCheckout(ctx, zaptest.NewLogger(t).Sugar(), runtime, cfg))
+	require.NoError(t, provisionCheckout(ctx, zaptest.NewLogger(t).Sugar(), runtime, cfg, nil))
 
 	// The merger resets to refs/remotes/<remote>/<target> on every cycle, so
 	// that ref existing is what makes the checkout usable at all.
@@ -110,7 +110,7 @@ func TestProvisionCheckout_NonDefaultTargetBranch(t *testing.T) {
 	cfg := localCheckout(t, seedBareRepo(t, "trunk"))
 	cfg.Target = "trunk"
 
-	require.NoError(t, provisionCheckout(ctx, zaptest.NewLogger(t).Sugar(), runtime, cfg))
+	require.NoError(t, provisionCheckout(ctx, zaptest.NewLogger(t).Sugar(), runtime, cfg, nil))
 	assert.Equal(t, "trunk", mustRunGit(t, ctx, runtime, cfg.CheckoutPath, "rev-parse", "--abbrev-ref", "HEAD"))
 }
 
@@ -122,10 +122,10 @@ func TestProvisionCheckout_IsIdempotent(t *testing.T) {
 	logger := zaptest.NewLogger(t).Sugar()
 	cfg := localCheckout(t, seedBareRepo(t, "main"))
 
-	require.NoError(t, provisionCheckout(ctx, logger, runtime, cfg))
+	require.NoError(t, provisionCheckout(ctx, logger, runtime, cfg, nil))
 	first := mustRunGit(t, ctx, runtime, cfg.CheckoutPath, "rev-parse", "HEAD")
 
-	require.NoError(t, provisionCheckout(ctx, logger, runtime, cfg))
+	require.NoError(t, provisionCheckout(ctx, logger, runtime, cfg, nil))
 	assert.Equal(t, first, mustRunGit(t, ctx, runtime, cfg.CheckoutPath, "rev-parse", "HEAD"))
 }
 
@@ -135,11 +135,11 @@ func TestProvisionCheckout_CorrectsDriftedRemoteURL(t *testing.T) {
 	logger := zaptest.NewLogger(t).Sugar()
 
 	cfg := localCheckout(t, seedBareRepo(t, "main"))
-	require.NoError(t, provisionCheckout(ctx, logger, runtime, cfg))
+	require.NoError(t, provisionCheckout(ctx, logger, runtime, cfg, nil))
 
 	moved := cfg
 	moved.RemoteURL = "file://" + seedBareRepo(t, "main")
-	require.NoError(t, provisionCheckout(ctx, logger, runtime, moved))
+	require.NoError(t, provisionCheckout(ctx, logger, runtime, moved, nil))
 
 	got := mustRunGit(t, ctx, runtime, cfg.CheckoutPath, "remote", "get-url", "origin")
 	assert.Equal(t, moved.RemoteURL, got)
@@ -150,7 +150,7 @@ func TestProvisionCheckout_LocalRemoteCarriesNoCredential(t *testing.T) {
 	cfg := localCheckout(t, seedBareRepo(t, "main"))
 	cfg.TokenEnv = "" // a local path authenticates by nothing at all
 
-	require.NoError(t, provisionCheckout(ctx, zaptest.NewLogger(t).Sugar(), testRuntime(t), cfg))
+	require.NoError(t, provisionCheckout(ctx, zaptest.NewLogger(t).Sugar(), testRuntime(t), cfg, nil))
 
 	_, err := os.Stat(filepath.Join(cfg.CheckoutPath, ".git", credentialFile))
 	assert.True(t, os.IsNotExist(err))
@@ -170,13 +170,13 @@ func TestWriteCredential_KeepsTokenOutOfTheRemoteURL(t *testing.T) {
 	// Provision from a local remote first so there is a repository to write
 	// into, then point it at an HTTPS URL carrying a credential.
 	cfg := localCheckout(t, seedBareRepo(t, "main"))
-	require.NoError(t, provisionCheckout(ctx, logger, runtime, cfg))
+	require.NoError(t, provisionCheckout(ctx, logger, runtime, cfg, nil))
 
 	authed := cfg
 	authed.RemoteURL = "https://example.com/o/r.git"
 	authed.TokenEnv = "TEST_FORGE_TOKEN"
 	require.NoError(t, configureRemote(ctx, runtime, authed))
-	require.NoError(t, writeCredential(authed))
+	require.NoError(t, writeCredential(authed, authed.envCredential()))
 
 	url := mustRunGit(t, ctx, runtime, authed.CheckoutPath, "remote", "get-url", "origin")
 	assert.NotContains(t, url, token)
@@ -201,17 +201,17 @@ func TestWriteCredential_RemovesFragmentWhenNoLongerNeeded(t *testing.T) {
 	runtime := testRuntime(t)
 
 	cfg := localCheckout(t, seedBareRepo(t, "main"))
-	require.NoError(t, provisionCheckout(ctx, zaptest.NewLogger(t).Sugar(), runtime, cfg))
+	require.NoError(t, provisionCheckout(ctx, zaptest.NewLogger(t).Sugar(), runtime, cfg, nil))
 
 	authed := cfg
 	authed.RemoteURL = "https://example.com/o/r.git"
 	authed.TokenEnv = "TEST_FORGE_TOKEN"
-	require.NoError(t, writeCredential(authed))
+	require.NoError(t, writeCredential(authed, authed.envCredential()))
 	require.FileExists(t, filepath.Join(cfg.CheckoutPath, ".git", credentialFile))
 
 	// Switching the target back to one needing no credential must not leave the
 	// old secret lying in the checkout.
-	require.NoError(t, writeCredential(cfg))
+	require.NoError(t, writeCredential(cfg, cfg.envCredential()))
 	_, err := os.Stat(filepath.Join(cfg.CheckoutPath, ".git", credentialFile))
 	assert.True(t, os.IsNotExist(err))
 }
@@ -226,10 +226,10 @@ func TestWriteCredential_RejectsUnsetToken(t *testing.T) {
 		TokenEnv:     "TEST_TOKEN_DEFINITELY_NOT_SET",
 		TokenUser:    "x-access-token",
 	}
-	require.Error(t, writeCredential(cfg))
+	require.Error(t, writeCredential(cfg, cfg.envCredential()))
 
 	t.Setenv("TEST_TOKEN_DEFINITELY_NOT_SET", "")
-	require.Error(t, writeCredential(cfg), "an empty value is a deployment mistake, not a valid credential")
+	require.Error(t, writeCredential(cfg, cfg.envCredential()), "an empty value is a deployment mistake, not a valid credential")
 }
 
 func TestResolveGitRuntime_HonorsEnvironmentOverrides(t *testing.T) {

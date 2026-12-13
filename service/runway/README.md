@@ -51,9 +51,27 @@ A `github` target needs no checkout: it lands each step as one GitHub stack thro
 
 The file holds **no secret**: `tokenEnv` names the environment variable carrying the credential, so the file stays committable and rotating the token needs no edit. Omitting `remoteUrl` means the checkout is provisioned by something else and is used as it stands.
 
+Instead of `tokenEnv`, a `git` or `github` target can authenticate as an installation of a GitHub App, for organizations that do not allow long-lived personal tokens:
+
+```yaml
+    merger:
+      type: git
+      remoteUrl: https://github.com/uber/sq-sandbox.git
+      checkoutPath: /var/runway/checkouts/sq-sandbox
+      githubApp:
+        appId: Iv23liExampleClientID      # the app's client ID or numeric app ID
+        installationId: 12345678          # the app's installation on the repository's owner
+        privateKeyEnv: GITHUB_APP_PRIVATE_KEY
+        # apiBaseUrl: https://api.github.com   (default; set it for GitHub Enterprise Server)
+```
+
+`githubApp` and `tokenEnv` are mutually exclusive, and a `git` target with an app needs `remoteUrl`. `privateKeyEnv` names the variable carrying the app's PEM-encoded private key, so the file still holds no secret. The app needs the same repository permissions as a fine-grained token (see [the quickstart](../../doc/howto/QUICKSTART.md#what-you-need)). Targets naming the same installation share one token.
+
 ### Checkout provisioning
 
 A git merge target's checkout is created at startup if it is not already there: the repository is initialised, the remote configured, the credential written, and the target branch checked out. It is idempotent, so restarting against a persisted volume costs nothing and a rotated token takes effect.
+
+An installation token from `githubApp` expires after an hour, so for those targets the credential is rewritten every five minutes for as long as Runway runs, each time with a token that has at least five minutes left. The fragment is replaced by a rename, so a git process reading it mid-refresh sees the old token or the new one, never a partial file. A failed refresh is logged and retried on the next tick.
 
 The credential never goes into the remote URL. The merger folds git's stderr into the errors it returns, so a URL-embedded token would be reprinted into logs and dead-letter payloads by any failed fetch. Instead it is written as an HTTP `Authorization` header into a `0600` config fragment inside `.git/`, which the repository config includes — keeping it out of the command line too.
 

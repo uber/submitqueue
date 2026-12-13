@@ -36,6 +36,7 @@ import (
 	gitrepo "github.com/uber/submitqueue/platform/git/repo"
 	platformgithubactions "github.com/uber/submitqueue/platform/githubactions"
 	"github.com/uber/submitqueue/platform/http"
+	"github.com/uber/submitqueue/service/githubauth"
 	"github.com/uber/submitqueue/submitqueue/core/changeset"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/baserevision"
@@ -287,6 +288,10 @@ type profileBuilder struct {
 	// repos are the provisioned clones by directory, so the tango analyzer
 	// locks the same Repo as the git change provider that owns the clone.
 	repos map[string]*gitrepo.Repo
+	// appTokens are the installation token sources by GitHub App block, so
+	// every component authenticating as the same installation shares one
+	// cached token rather than each minting its own.
+	appTokens map[githubauth.AppConfig]oauth2.TokenSource
 }
 
 // tangoDeps are the process-level pieces the tango analyzer shares across
@@ -477,7 +482,11 @@ func (b *profileBuilder) newChangeProviderFactory(cfg changeProviderConfig, wher
 		// One copy per distinct configuration, provisioned now. Queues whose
 		// blocks are identical share it — and therefore share its lock — because
 		// reuse hands them the same factory.
-		repo, err := newChangeRepo(b.ctx, *cfg.Git)
+		credential, err := b.changeRepoCredential(*cfg.Git, where)
+		if err != nil {
+			return nil, err
+		}
+		repo, err := newChangeRepo(b.ctx, *cfg.Git, credential)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", where, err)
 		}
@@ -528,6 +537,10 @@ func (b *profileBuilder) newChangeProviderFactory(cfg changeProviderConfig, wher
 // failing: routing exists for a deployment that reaches several providers, and
 // requiring credentials for all of them to use any of them would make it
 // unusable partway through a migration.
+//
+// A GitHub App whose private key is missing still fails: a block names an app
+// only on purpose, so the gap is a deployment mistake rather than a provider
+// not yet in use.
 func (b *profileBuilder) newRoutingChangeProviderFactory(cfg changeProviderConfig, where string) (changeprovider.Factory, error) {
 	var (
 		makeGitHub, makePhab func(changeprovider.Config) changeprovider.ChangeProvider
@@ -572,11 +585,11 @@ func (b *profileBuilder) newRoutingChangeProviderFactory(cfg changeProviderConfi
 // for a given queue, or nil when its token is unset. The HTTP client and metrics
 // scope are built once here; only the per-queue wrapper is built per call.
 func (b *profileBuilder) newGitHubChangeProvider(cfg githubProviderConfig, where string) (func(changeprovider.Config) changeprovider.ChangeProvider, error) {
-	token, ok := tokenFrom(cfg.TokenEnv)
-	if !ok {
-		return nil, nil
+	source, ok, err := b.githubTokenSource(cfg.TokenEnv, cfg.GitHubApp, where)
+	if err != nil || !ok {
+		return nil, err
 	}
-	client, err := b.githubClient(cfg.BaseURL, cfg.Timeout, token, where)
+	client, err := b.githubClient(cfg.BaseURL, cfg.Timeout, source, where)
 	if err != nil {
 		return nil, err
 	}
@@ -624,11 +637,14 @@ func (b *profileBuilder) newValidatorFactory(cfg validatorConfig, where string) 
 		}), nil
 
 	case validatorTypeGitHub:
-		token, ok := tokenFrom(cfg.TokenEnv)
+		source, ok, err := b.githubTokenSource(cfg.TokenEnv, cfg.GitHubApp, where)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
 			return nil, fmt.Errorf("%s: github validator needs %s to be set", where, cfg.TokenEnv)
 		}
-		client, err := b.githubClient(cfg.BaseURL, cfg.Timeout, token, where)
+		client, err := b.githubClient(cfg.BaseURL, cfg.Timeout, source, where)
 		if err != nil {
 			return nil, err
 		}
@@ -658,11 +674,14 @@ func (b *profileBuilder) newBuildRunnerFactory(cfg buildRunnerConfig, where stri
 		}), nil
 
 	case buildRunnerTypeGitHubActions:
-		token, ok := tokenFrom(cfg.TokenEnv)
+		source, ok, err := b.githubTokenSource(cfg.TokenEnv, cfg.GitHubApp, where)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
 			return nil, fmt.Errorf("%s: githubactions build runner needs %s to be set", where, cfg.TokenEnv)
 		}
-		client, err := b.githubClient(cfg.BaseURL, cfg.Timeout, token, where)
+		client, err := b.githubClient(cfg.BaseURL, cfg.Timeout, source, where)
 		if err != nil {
 			return nil, err
 		}
@@ -800,11 +819,14 @@ func (b *profileBuilder) newBaseRevisions(key tangoAnalyzerKey, where string) (f
 	if branch == nil || branch.Owner == "" || branch.Repo == "" || branch.Branch == "" {
 		return nil, fmt.Errorf("%s: the tango analyzer on the github change provider needs tango.github with an owner, repo and branch", where)
 	}
-	token, ok := tokenFrom(key.GitHub.TokenEnv)
+	source, ok, err := b.githubTokenSource(key.GitHub.TokenEnv, key.GitHub.GitHubApp, where)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, fmt.Errorf("%s: the tango analyzer on the github change provider needs %s to be set", where, key.GitHub.TokenEnv)
 	}
-	client, err := b.githubClient(key.GitHub.BaseURL, key.GitHub.Timeout, token, where)
+	client, err := b.githubClient(key.GitHub.BaseURL, key.GitHub.Timeout, source, where)
 	if err != nil {
 		return nil, err
 	}
@@ -853,17 +875,51 @@ func pathOverlapKey(by string) pathoverlap.PathKey {
 	return pathoverlap.ByFile
 }
 
+// githubTokenSource returns the credential a GitHub block configures: the
+// installation tokens of its GitHub App, or the token its tokenEnv names. It
+// reports false, with no error, when the named token is unset, so a caller
+// decides whether that is fatal; an app whose key is missing is always an
+// error, since a block names one only on purpose.
+func (b *profileBuilder) githubTokenSource(tokenEnv string, app *githubauth.AppConfig, where string) (oauth2.TokenSource, bool, error) {
+	if app != nil {
+		source, err := b.githubAppTokenSource(*app, where)
+		return source, err == nil, err
+	}
+	token, ok := tokenFrom(tokenEnv)
+	if !ok {
+		return nil, false, nil
+	}
+	return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token}), true, nil
+}
+
+// githubAppTokenSource returns the installation token source for an app
+// block, building it on first use and sharing it after.
+func (b *profileBuilder) githubAppTokenSource(app githubauth.AppConfig, where string) (oauth2.TokenSource, error) {
+	if source, ok := b.appTokens[app]; ok {
+		return source, nil
+	}
+	source, err := app.TokenSource()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", where, err)
+	}
+	if b.appTokens == nil {
+		b.appTokens = make(map[githubauth.AppConfig]oauth2.TokenSource)
+	}
+	b.appTokens[app] = source
+	return source, nil
+}
+
 // githubClient builds an HTTP client rooted at a GitHub API and authenticated
-// with the given token. Shared by the change provider, the validator and the
-// Actions runner, which differ only in which endpoints they call.
-func (b *profileBuilder) githubClient(baseURL, timeout, token, where string) (*nethttp.Client, error) {
+// with the given credential. Shared by the change provider, the validator and
+// the Actions runner, which differ only in which endpoints they call.
+func (b *profileBuilder) githubClient(baseURL, timeout string, source oauth2.TokenSource, where string) (*nethttp.Client, error) {
 	client, err := http.NewClient(baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("%s: failed to build GitHub HTTP client: %w", where, err)
 	}
 	client.Timeout = timeoutOr(timeout, defaultHTTPTimeout)
 	client.Transport = &oauth2.Transport{
-		Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token}),
+		Source: source,
 		Base:   client.Transport,
 	}
 	return client, nil

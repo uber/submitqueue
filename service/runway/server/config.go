@@ -21,9 +21,11 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/oauth2"
 	yamlv3 "gopkg.in/yaml.v3"
 
 	mergestrategypb "github.com/uber/submitqueue/api/base/mergestrategy/protopb"
+	"github.com/uber/submitqueue/service/githubauth"
 )
 
 // Merger types selectable from configuration.
@@ -71,7 +73,7 @@ type queueMergeConfig struct {
 }
 
 // mergerConfig selects a merger implementation and configures it. Target,
-// DefaultStrategy and TokenEnv apply to the git and github mergers; every other
+// DefaultStrategy, TokenEnv and GitHubApp apply to the git and github mergers; every other
 // field applies only to the merger its comment names, git when it names none.
 type mergerConfig struct {
 	// Type selects the implementation: "noop", "git" or "github".
@@ -114,6 +116,11 @@ type mergerConfig struct {
 	// TokenUser is the username paired with the token in basic auth. Providers
 	// each have their own convention; defaults to "x-access-token".
 	TokenUser string `yaml:"tokenUser"`
+	// GitHubApp authenticates as a GitHub App installation instead of with the
+	// token TokenEnv names. Its installation tokens expire within the hour, so
+	// the git merger's checkout has its credential rewritten in the background
+	// for as long as the service runs. Mutually exclusive with TokenEnv.
+	GitHubApp *githubauth.AppConfig `yaml:"githubApp"`
 
 	// APIBaseURL is the github merger's REST API root. Defaults to
 	// "https://api.github.com".
@@ -245,6 +252,12 @@ func (m *mergerConfig) normalizeAndValidateGit(where string) error {
 	if m.TokenEnv != "" && m.RemoteURL == "" {
 		return fmt.Errorf("%s: tokenEnv is set but remoteUrl is not, so there is no remote to authenticate to", where)
 	}
+	if m.GitHubApp != nil && m.RemoteURL == "" {
+		return fmt.Errorf("%s: githubApp is set but remoteUrl is not, so there is no remote to authenticate to", where)
+	}
+	if err := m.validateCredential(where); err != nil {
+		return err
+	}
 	if m.Remote == "" {
 		m.Remote = "origin"
 	}
@@ -276,6 +289,9 @@ func (m *mergerConfig) normalizeAndValidateGitHub(where string) error {
 	}
 	if m.CheckoutPath != "" || m.RemoteURL != "" {
 		return fmt.Errorf("%s: github merger works through the API and takes no checkoutPath or remoteUrl", where)
+	}
+	if err := m.validateCredential(where); err != nil {
+		return err
 	}
 	if m.APIBaseURL == "" {
 		m.APIBaseURL = defaultGitHubAPIBaseURL
@@ -364,22 +380,44 @@ func (m mergerConfig) strategy() mergestrategypb.Strategy {
 	return s
 }
 
-// token reads the credential this target's TokenEnv names. Reporting whether
-// the variable was set (rather than just returning "") keeps "no credential
-// configured" distinct from "configured but empty", which is almost always a
-// deployment mistake worth failing on.
-func (m mergerConfig) token() (string, bool) {
-	if m.TokenEnv == "" {
-		return "", false
+// validateCredential checks the choice between a token named by TokenEnv and
+// a GitHub App installation: at most one may be set, and an app must be
+// complete.
+func (m *mergerConfig) validateCredential(where string) error {
+	if m.GitHubApp == nil {
+		return nil
 	}
-	return os.LookupEnv(m.TokenEnv)
+	if m.TokenEnv != "" {
+		return fmt.Errorf("%s: %s merger takes tokenEnv or githubApp, not both", where, m.Type)
+	}
+	if err := m.GitHubApp.NormalizeAndValidate(); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
+	return nil
+}
+
+// hasCredential reports whether this target is configured with a credential
+// at all, whichever kind.
+func (m mergerConfig) hasCredential() bool {
+	return m.TokenEnv != "" || m.GitHubApp != nil
+}
+
+// envCredential returns a source reading the token TokenEnv names, again on
+// every call, or nil when TokenEnv is empty. The source keeps "not set"
+// distinct from "set but empty", which is almost always a deployment mistake
+// worth failing on, and fails on both.
+func (m mergerConfig) envCredential() oauth2.TokenSource {
+	if m.TokenEnv == "" {
+		return nil
+	}
+	return githubauth.EnvTokenSource(m.TokenEnv)
 }
 
 // needsHTTPCredential reports whether this target is reached over HTTP(S) and
 // so can carry a token. A local path or an SSH remote authenticates by other
 // means, and writing an Authorization header for one would be inert at best.
 func (m mergerConfig) needsHTTPCredential() bool {
-	if m.TokenEnv == "" {
+	if !m.hasCredential() {
 		return false
 	}
 	lower := strings.ToLower(m.RemoteURL)

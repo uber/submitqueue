@@ -22,7 +22,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/oauth2"
+
 	gitrepo "github.com/uber/submitqueue/platform/git/repo"
+	"github.com/uber/submitqueue/service/githubauth"
 )
 
 // credentialFile holds the git configuration fragment carrying a token. It is
@@ -32,7 +35,8 @@ import (
 const credentialFile = "submitqueue-changeprovider-credentials.config"
 
 // tokenAuth is the default gitrepo.Auth: a credential read from an
-// environment variable and presented to git as an HTTP header.
+// environment variable, or minted for a GitHub App installation, and presented
+// to git as an HTTP header.
 //
 // It is deliberately here in the wiring rather than in gitrepo. gitrepo takes
 // an Auth and calls it; what a credential is and where it comes from is a
@@ -40,7 +44,7 @@ const credentialFile = "submitqueue-changeprovider-credentials.config"
 // reads a secrets manager supplies its own implementation instead of this one
 // and changes nothing else.
 type tokenAuth struct {
-	tokenEnv  string
+	source    oauth2.TokenSource
 	tokenUser string
 }
 
@@ -48,8 +52,9 @@ type tokenAuth struct {
 // none, so a repository that stops using a token stops carrying one.
 //
 // Called before every fetch rather than once, which is what lets a short-lived
-// credential be refreshed — reading the variable again each time is the whole
-// mechanism for that.
+// credential be refreshed: the source is asked again each time, and either
+// reads the variable again or hands back an installation token that is not
+// about to expire.
 func (a tokenAuth) Apply(ctx context.Context, repoPath, remoteURL string) error {
 	path := filepath.Join(repoPath, credentialFile)
 
@@ -60,12 +65,12 @@ func (a tokenAuth) Apply(ctx context.Context, repoPath, remoteURL string) error 
 		return nil
 	}
 
-	token, ok := os.LookupEnv(a.tokenEnv)
-	if !ok || token == "" {
-		return fmt.Errorf("environment variable %q named by tokenEnv is not set", a.tokenEnv)
+	token, err := a.source.Token()
+	if err != nil {
+		return fmt.Errorf("could not get a credential for %q: %w", remoteURL, err)
 	}
 
-	basic := base64.StdEncoding.EncodeToString([]byte(a.tokenUser + ":" + token))
+	basic := base64.StdEncoding.EncodeToString([]byte(a.tokenUser + ":" + token.AccessToken))
 	fragment := fmt.Sprintf("[http %q]\n\textraheader = Authorization: Basic %s\n", remoteURL, basic)
 	if err := os.WriteFile(path, []byte(fragment), 0o600); err != nil {
 		return fmt.Errorf("could not write credential %q: %w", path, err)
@@ -87,10 +92,12 @@ func isHTTPRemote(remoteURL string) bool {
 // provider is resolved once per message on the validate path, so a clone
 // started there would sit inside a retry loop and report an unreachable remote
 // as a queue processing failure instead of a service that is misconfigured.
-func newChangeRepo(ctx context.Context, cfg gitProviderConfig) (*gitrepo.Repo, error) {
+//
+// credential is nil when the remote needs none.
+func newChangeRepo(ctx context.Context, cfg gitProviderConfig, credential oauth2.TokenSource) (*gitrepo.Repo, error) {
 	var auth gitrepo.Auth
-	if cfg.TokenEnv != "" {
-		auth = tokenAuth{tokenEnv: cfg.TokenEnv, tokenUser: cfg.TokenUser}
+	if credential != nil {
+		auth = tokenAuth{source: credential, tokenUser: cfg.TokenUser}
 	}
 
 	repo, err := gitrepo.NewRepo(gitrepo.RepoConfig{
@@ -107,4 +114,18 @@ func newChangeRepo(ctx context.Context, cfg gitProviderConfig) (*gitrepo.Repo, e
 		return nil, fmt.Errorf("could not provision change repository %q: %w", cfg.RepoPath, err)
 	}
 	return repo, nil
+}
+
+// changeRepoCredential returns the credential a git change provider's copy
+// fetches with, or nil when its block configures none. A token named by
+// tokenEnv is read again on every fetch, as it always has been, so a missing
+// variable surfaces when the copy is provisioned.
+func (b *profileBuilder) changeRepoCredential(cfg gitProviderConfig, where string) (oauth2.TokenSource, error) {
+	if cfg.GitHubApp != nil {
+		return b.githubAppTokenSource(*cfg.GitHubApp, where)
+	}
+	if cfg.TokenEnv != "" {
+		return githubauth.EnvTokenSource(cfg.TokenEnv), nil
+	}
+	return nil, nil
 }
