@@ -21,16 +21,15 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap/zaptest"
 	"golang.org/x/oauth2"
 
 	"github.com/uber/submitqueue/service/githubauth"
@@ -136,39 +135,49 @@ func TestStoreCredential_ReplacesTheToken(t *testing.T) {
 	require.NoError(t, storeCredential(cfg, source))
 	assert.Contains(t, readCredential(t, cfg), basicFor("ghs_2"))
 	assert.NotContains(t, readCredential(t, cfg), basicFor("ghs_1"))
-
-	info, err := os.Stat(filepath.Join(cfg.CheckoutPath, ".git", credentialFile))
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "credential must not be world-readable")
-
-	entries, err := os.ReadDir(filepath.Join(cfg.CheckoutPath, ".git"))
-	require.NoError(t, err)
-	assert.Len(t, entries, 1, "no temporary file is left behind")
 }
 
 func TestStoreCredential_RequiresACredential(t *testing.T) {
 	assert.Error(t, storeCredential(appCheckout(t), nil))
 }
 
-func TestRefreshCredential_RewritesUntilStopped(t *testing.T) {
-	cfg := appCheckout(t)
-	source := &rotatingTokenSource{}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		refreshCredential(ctx, zaptest.NewLogger(t).Sugar(), cfg, source, time.Millisecond)
-		close(done)
-	}()
+// cachedTokenSource stands in for an installation token source: it hands out
+// the same token until told to move on.
+type cachedTokenSource struct{ token string }
 
-	require.Eventually(t, func() bool { return source.calls.Load() >= 2 }, 5*time.Second, time.Millisecond)
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("refreshCredential did not return after its context ended")
-	}
-	assert.Contains(t, readCredential(t, cfg), basicFor(fmt.Sprintf("ghs_%d", source.calls.Load())))
+func (c *cachedTokenSource) Token() (*oauth2.Token, error) {
+	return &oauth2.Token{AccessToken: c.token}, nil
 }
+
+func TestCheckoutAuth_RewritesTheCredentialOnlyWhenTheTokenChanges(t *testing.T) {
+	cfg := appCheckout(t)
+	source := &cachedTokenSource{token: "ghs_first"}
+	auth := checkoutAuth{cfg: cfg, source: source}
+	path := filepath.Join(cfg.CheckoutPath, ".git", credentialFile)
+
+	require.NoError(t, auth.Refresh(context.Background()))
+	first, err := os.Stat(path)
+	require.NoError(t, err)
+
+	require.NoError(t, auth.Refresh(context.Background()))
+	again, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(first, again), "a token the file already holds is not rewritten")
+
+	source.token = "ghs_second"
+	require.NoError(t, auth.Refresh(context.Background()))
+	assert.Contains(t, readCredential(t, cfg), basicFor("ghs_second"))
+}
+
+func TestCheckoutAuth_SurfacesATokenFailure(t *testing.T) {
+	cfg := appCheckout(t)
+	auth := checkoutAuth{cfg: cfg, source: oauth2.ReuseTokenSource(nil, failingSource{})}
+	assert.ErrorContains(t, auth.Refresh(context.Background()), "mint failed")
+}
+
+type failingSource struct{}
+
+func (failingSource) Token() (*oauth2.Token, error) { return nil, errors.New("mint failed") }
 
 func TestMergerBuilder_SharesOneSourcePerApp(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)

@@ -31,6 +31,7 @@ go_library(
         "//platform/extension/gitworkspace/local:go_default_library",
         "//platform/extension/messagequeue:go_default_library",
         "//platform/extension/messagequeue/mysql:go_default_library",
+        "//platform/git/credential:go_default_library",
         "//platform/git/exec:go_default_library",
         "//platform/http:go_default_library",
         "//runway/controller:go_default_library",

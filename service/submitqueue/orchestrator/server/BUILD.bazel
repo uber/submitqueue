@@ -35,6 +35,7 @@ go_library(
         "//platform/extension/hook:go_default_library",
         "//platform/extension/hook/noop:go_default_library",
         "//platform/extension/messagequeue/mysql:go_default_library",
+        "//platform/git/credential:go_default_library",
         "//platform/git/repo:go_default_library",
         "//platform/githubactions:go_default_library",
         "//platform/http:go_default_library",

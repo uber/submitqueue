@@ -71,7 +71,7 @@ Instead of `tokenEnv`, a `git` or `github` target can authenticate as an install
 
 A git merge target's checkout is created at startup if it is not already there: the repository is initialised, the remote configured, the credential written, and the target branch checked out. It is idempotent, so restarting against a persisted volume costs nothing and a rotated token takes effect.
 
-An installation token from `githubApp` expires after an hour, so for those targets the credential is rewritten every five minutes for as long as Runway runs, each time with a token that has at least five minutes left. The fragment is replaced by a rename, so a git process reading it mid-refresh sees the old token or the new one, never a partial file. A failed refresh is logged and retried on the next tick.
+The merger brings the credential up to date immediately before every command that reaches the remote (`fetch`, `push`, `ls-remote`), which is what keeps a `githubApp` installation token, valid for an hour, from expiring under it. The token is reused until ten minutes before it expires, and the fragment is rewritten only when the token changes, by a rename, so a git process reading it sees the old token or the new one, never a partial file. A token that cannot be obtained fails the request as retryable, never as a conflict.
 
 The credential never goes into the remote URL. The merger folds git's stderr into the errors it returns, so a URL-embedded token would be reprinted into logs and dead-letter payloads by any failed fetch. Instead it is written as an HTTP `Authorization` header into a `0600` config fragment inside `.git/`, which the repository config includes — keeping it out of the command line too.
 

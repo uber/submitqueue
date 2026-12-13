@@ -16,14 +16,12 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/oauth2"
 
+	"github.com/uber/submitqueue/platform/git/credential"
 	gitrepo "github.com/uber/submitqueue/platform/git/repo"
 	"github.com/uber/submitqueue/service/githubauth"
 )
@@ -58,11 +56,8 @@ type tokenAuth struct {
 func (a tokenAuth) Apply(ctx context.Context, repoPath, remoteURL string) error {
 	path := filepath.Join(repoPath, credentialFile)
 
-	if !isHTTPRemote(remoteURL) {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("could not remove stale credential %q: %w", path, err)
-		}
-		return nil
+	if !credential.IsHTTP(remoteURL) {
+		return credential.Remove(path)
 	}
 
 	token, err := a.source.Token()
@@ -70,19 +65,13 @@ func (a tokenAuth) Apply(ctx context.Context, repoPath, remoteURL string) error 
 		return fmt.Errorf("could not get a credential for %q: %w", remoteURL, err)
 	}
 
-	basic := base64.StdEncoding.EncodeToString([]byte(a.tokenUser + ":" + token.AccessToken))
-	fragment := fmt.Sprintf("[http %q]\n\textraheader = Authorization: Basic %s\n", remoteURL, basic)
-	if err := os.WriteFile(path, []byte(fragment), 0o600); err != nil {
-		return fmt.Errorf("could not write credential %q: %w", path, err)
+	if _, err := credential.Write(path, remoteURL, a.tokenUser, token.AccessToken); err != nil {
+		return err
 	}
 
 	// include.path resolves relative to the config file holding it, so the bare
 	// filename lands beside it. A bare repository's config is at its root.
 	return gitrepo.SetConfig(ctx, repoPath, "include.path", credentialFile)
-}
-
-func isHTTPRemote(remoteURL string) bool {
-	return strings.HasPrefix(remoteURL, "http://") || strings.HasPrefix(remoteURL, "https://")
 }
 
 // newChangeRepo builds the local copy a git change provider reads through, and
@@ -93,11 +82,11 @@ func isHTTPRemote(remoteURL string) bool {
 // started there would sit inside a retry loop and report an unreachable remote
 // as a queue processing failure instead of a service that is misconfigured.
 //
-// credential is nil when the remote needs none.
-func newChangeRepo(ctx context.Context, cfg gitProviderConfig, credential oauth2.TokenSource) (*gitrepo.Repo, error) {
+// source is nil when the remote needs no credential.
+func newChangeRepo(ctx context.Context, cfg gitProviderConfig, source oauth2.TokenSource) (*gitrepo.Repo, error) {
 	var auth gitrepo.Auth
-	if credential != nil {
-		auth = tokenAuth{source: credential, tokenUser: cfg.TokenUser}
+	if source != nil {
+		auth = tokenAuth{source: source, tokenUser: cfg.TokenUser}
 	}
 
 	repo, err := gitrepo.NewRepo(gitrepo.RepoConfig{

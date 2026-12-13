@@ -26,7 +26,10 @@ go_library(
 
 go_test(
     name = "go_default_test",
-    srcs = ["git_merger_test.go"],
+    srcs = [
+        "auth_test.go",
+        "git_merger_test.go",
+    ],
     data = [
         "@git",
         "@git//:git_receive_pack",

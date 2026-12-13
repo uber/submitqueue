@@ -540,18 +540,20 @@ func (b *mergerBuilder) build(cfg mergerConfig, where string) (merger.Factory, e
 		return existing, nil
 	}
 
+	var auth gitmerger.Auth
 	if cfg.provisions() {
-		credential, err := b.credential(cfg)
+		source, err := b.credential(cfg)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", where, err)
 		}
-		if err := provisionCheckout(b.ctx, b.logger.Sugar(), b.runtime, cfg, credential); err != nil {
+		if err := provisionCheckout(b.ctx, b.logger.Sugar(), b.runtime, cfg, source); err != nil {
 			return nil, fmt.Errorf("%s: failed to provision checkout: %w", where, err)
 		}
-		// A token read from the environment stays as provisioned, as it
-		// always has; an installation token expires, so it is kept fresh.
-		if cfg.GitHubApp != nil && cfg.needsHTTPCredential() {
-			go refreshCredential(b.ctx, b.logger.Sugar(), cfg, credential, credentialRefreshInterval)
+		// The merger refreshes the credential before each command reaching
+		// the remote, which is what keeps an expiring installation token
+		// current. A token from the environment rides the same path.
+		if cfg.needsHTTPCredential() {
+			auth = checkoutAuth{cfg: cfg, source: source}
 		}
 	}
 
@@ -576,6 +578,7 @@ func (b *mergerBuilder) build(cfg mergerConfig, where string) (merger.Factory, e
 		AllowUnrelatedHistories: cfg.AllowUnrelatedHistories,
 		Logger:                  b.logger.Sugar(),
 		MetricsScope:            b.scope,
+		Auth:                    auth,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%s: failed to build git merger: %w", where, err)

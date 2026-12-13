@@ -127,6 +127,25 @@ type Params struct {
 	Logger *zap.SugaredLogger
 	// MetricsScope is the metrics scope for instrumentation.
 	MetricsScope tally.Scope
+	// Auth refreshes the credential the remote is reached with before every
+	// command that contacts it. Nil when the remote needs none, or when its
+	// credential does not expire.
+	Auth Auth
+}
+
+// Auth keeps the credential git presents to the remote current.
+//
+// The merger never decides what a credential is, where it comes from, or how
+// it reaches git — a deployment's wiring knows where the checkout keeps it and
+// supplies an implementation bound to that. The merger only says when: Refresh
+// runs immediately before every fetch, push and ls-remote, so an
+// implementation backed by an expiring token renews it exactly when it is
+// about to be used. It must therefore be cheap and idempotent.
+//
+// A Refresh error is returned as a plain error, so the consumer retries the
+// request; it is never reported as a conflict or an invalid request.
+type Auth interface {
+	Refresh(ctx context.Context) error
 }
 
 // gitMerger implements merger.Merger by running `git` commands in a workspace.
@@ -144,6 +163,7 @@ type gitMerger struct {
 	allowUnrelatedHistories bool
 	logger                  *zap.SugaredLogger
 	metricsScope            tally.Scope
+	auth                    Auth
 
 	// mu serializes concurrent operations — the underlying checkout cannot be
 	// safely shared between operations.
@@ -193,6 +213,7 @@ func NewMerger(params Params) (merger.Merger, error) {
 		allowUnrelatedHistories: params.AllowUnrelatedHistories,
 		logger:                  params.Logger.Named("git_merger"),
 		metricsScope:            params.MetricsScope.SubScope("git_merger"),
+		auth:                    params.Auth,
 	}, nil
 }
 
@@ -661,7 +682,7 @@ func (m *gitMerger) promote(ctx context.Context, req *runwaymq.MergeRequest, rs 
 		}
 
 		refspec := sha + ":refs/heads/" + m.target
-		if _, err := m.run(ctx, "push", m.remote, refspec); err != nil {
+		if _, err := m.runRemote(ctx, "push", m.remote, refspec); err != nil {
 			// The target may have moved under us; re-fetch and re-classify.
 			coremetrics.NamedCounter(m.metricsScope, "promote", "push_retries", 1)
 			m.logger.Warnw("promote push failed, re-classifying",
@@ -851,14 +872,14 @@ func (m *gitMerger) revList(ctx context.Context, from, to string) ([]string, err
 // HEAD to refs/remotes/<remote>/<target>, producing a clean working tree pinned
 // to the latest remote tip.
 func (m *gitMerger) resetToRemote(ctx context.Context) error {
-	if _, err := m.run(ctx, "fetch", m.remote); err != nil {
+	if _, err := m.runRemote(ctx, "fetch", m.remote); err != nil {
 		return fmt.Errorf("git fetch %s: %w", m.remote, err)
 	}
 	// Deployment-supplied refspecs, for a server that refuses a fetch for an
 	// unadvertised object and so cannot satisfy the by-SHA fetch in
 	// ensureObject. Normally empty.
 	for _, refspec := range m.fetchRefspecs {
-		if _, err := m.run(ctx, "fetch", m.remote, refspec); err != nil {
+		if _, err := m.runRemote(ctx, "fetch", m.remote, refspec); err != nil {
 			return fmt.Errorf("git fetch %s %s: %w", m.remote, refspec, err)
 		}
 	}
@@ -885,7 +906,7 @@ func (m *gitMerger) headSHA(ctx context.Context) (string, error) {
 // refs/remotes/<remote>/<target>. Used after a push failure to detect whether
 // the remote tip moved under us.
 func (m *gitMerger) refetchTipSHA(ctx context.Context) (string, error) {
-	if _, err := m.run(ctx, "fetch", m.remote); err != nil {
+	if _, err := m.runRemote(ctx, "fetch", m.remote); err != nil {
 		return "", fmt.Errorf("git fetch %s: %w", m.remote, err)
 	}
 	remoteRef := m.remote + "/" + m.target
@@ -926,7 +947,7 @@ func (m *gitMerger) commitTreeSHA(ctx context.Context, ref string) (string, erro
 // push pushes the current HEAD to refs/heads/<target> on the remote.
 func (m *gitMerger) push(ctx context.Context) error {
 	refspec := "HEAD:refs/heads/" + m.target
-	if _, err := m.run(ctx, "push", m.remote, refspec); err != nil {
+	if _, err := m.runRemote(ctx, "push", m.remote, refspec); err != nil {
 		return fmt.Errorf("git push %s %s: %w", m.remote, refspec, err)
 	}
 	return nil
@@ -954,6 +975,17 @@ func (m *gitMerger) run(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, gitworkspace.CommandFailure(ctx, cmd, out)
 	}
 	return []byte(out.Stdout), nil
+}
+
+// runRemote is like run, for a command that contacts the remote: it refreshes
+// the credential first, so the command never runs on an expired one.
+func (m *gitMerger) runRemote(ctx context.Context, args ...string) ([]byte, error) {
+	if m.auth != nil {
+		if err := m.auth.Refresh(ctx); err != nil {
+			return nil, fmt.Errorf("refresh credential before git %s: %w", args[0], err)
+		}
+	}
+	return m.run(ctx, args...)
 }
 
 // runCombined is like run but returns stdout and stderr together, on success

@@ -18,13 +18,13 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
 	yamlv3 "gopkg.in/yaml.v3"
 
 	mergestrategypb "github.com/uber/submitqueue/api/base/mergestrategy/protopb"
+	"github.com/uber/submitqueue/platform/git/credential"
 	"github.com/uber/submitqueue/service/githubauth"
 )
 
@@ -118,8 +118,8 @@ type mergerConfig struct {
 	TokenUser string `yaml:"tokenUser"`
 	// GitHubApp authenticates as a GitHub App installation instead of with the
 	// token TokenEnv names. Its installation tokens expire within the hour, so
-	// the git merger's checkout has its credential rewritten in the background
-	// for as long as the service runs. Mutually exclusive with TokenEnv.
+	// the git merger brings its checkout's credential up to date before every
+	// command that reaches the remote. Mutually exclusive with TokenEnv.
 	GitHubApp *githubauth.AppConfig `yaml:"githubApp"`
 
 	// APIBaseURL is the github merger's REST API root. Defaults to
@@ -420,6 +420,5 @@ func (m mergerConfig) needsHTTPCredential() bool {
 	if !m.hasCredential() {
 		return false
 	}
-	lower := strings.ToLower(m.RemoteURL)
-	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+	return credential.IsHTTP(m.RemoteURL)
 }
