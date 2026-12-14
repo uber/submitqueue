@@ -7,6 +7,7 @@ exports_files(
         "issuetrack.proto",
         "periodicmetrics.proto",
         "process.proto",
+        "greenprojectindex.proto",
         "projectanalysis.proto",
         "projecttrack.proto",
         "record.proto",

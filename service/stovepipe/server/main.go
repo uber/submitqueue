@@ -57,6 +57,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
 	"github.com/uber/submitqueue/stovepipe/controller/fix"
 	"github.com/uber/submitqueue/stovepipe/controller/fixtrack"
+	"github.com/uber/submitqueue/stovepipe/controller/greenprojectindex"
 	"github.com/uber/submitqueue/stovepipe/controller/issuetrack"
 	"github.com/uber/submitqueue/stovepipe/controller/openissuemetrics"
 	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
@@ -602,6 +603,12 @@ func registerPrimaryControllers(
 	}
 	count++
 
+	greenIndexController := greenprojectindex.NewController(scope, store, sourceControl, materializer, "stovepipe-greenprojectindex")
+	if err := c.Register(greenIndexController); err != nil {
+		return count, fmt.Errorf("failed to register green project index controller: %w", err)
+	}
+	count++
+
 	recordController := record.NewController(logger, scope, store, materializer, sourceControl, registry, stovepipemq.TopicKeyRecord, "stovepipe-record")
 	if err := c.Register(recordController); err != nil {
 		return count, fmt.Errorf("failed to register record controller: %w", err)
@@ -672,7 +679,7 @@ func registerDLQControllers(
 	}
 	count++
 
-	projectDLQController := projectanalysis.NewDLQController(logger, scope, store, historyOnly, dlq.TopicKey(stovepipemq.TopicKeyProjectAnalysis), "stovepipe-projectanalysis-dlq")
+	projectDLQController := projectanalysis.NewDLQController(logger, scope, store, historyOnly, registry, dlq.TopicKey(stovepipemq.TopicKeyProjectAnalysis), "stovepipe-projectanalysis-dlq")
 	if err := c.Register(projectDLQController); err != nil {
 		return count, fmt.Errorf("failed to register projectanalysis dlq controller: %w", err)
 	}
@@ -725,6 +732,11 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 	brokenProjectSubscription.DLQ.Enabled = false
 
 	fixTrackingSubscription := extqueue.SingleMessageSubscriptionConfig(subscriberName, "stovepipe-fixtrack")
+	// Read-model retries must not exhaust during a dependency outage. The
+	// controller rejects malformed/unrecoverable messages instead of retrying them.
+	greenIndexSubscription := extqueue.ExtendedSubscriptionConfig(subscriberName, "stovepipe-greenprojectindex")
+	greenIndexSubscription.Retry.MaxAttempts = 0
+	greenIndexSubscription.DLQ.Enabled = false
 	return consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{
 			Key:          stovepipemq.TopicKeyQueueHealthMetrics,
@@ -774,6 +786,7 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 				subscriberName, "stovepipe-buildsignal",
 			),
 		},
+		{Key: stovepipemq.TopicKeyGreenProjectIndex, Name: "greenprojectindex", Queue: q, Subscription: greenIndexSubscription},
 		{Key: stovepipemq.TopicKeyProjectAnalysis, Name: "projectanalysis", Queue: q,
 			Subscription: extqueue.ExtendedSubscriptionConfig(subscriberName, "stovepipe-projectanalysis")},
 		{Key: dlq.TopicKey(stovepipemq.TopicKeyProjectAnalysis), Name: "projectanalysis_dlq", Queue: q,

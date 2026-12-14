@@ -325,6 +325,24 @@ func TestHistoryMetadataToProto(t *testing.T) {
 			wantData: `{"projectFactsRecorded":{"projectFactCount":"51","brokenProjectFactCount":"2"}}`,
 		},
 		{
+			name:     "green projection recorded for a lineage",
+			event:    entity.RequestEventGreenProjectIndexFinished,
+			metadata: map[string]string{"green_project_index_outcome": "indexed", "green_project_index_lineage": "trunk/one", "green_project_index_covered_count": "9007199254740993"},
+			wantData: `{"greenProjectIndexFinished":{"outcome":"indexed","lineage":"trunk/one","coveredProjectCount":"9007199254740993"}}`,
+		},
+		{
+			name:     "green projection had no project passes",
+			event:    entity.RequestEventGreenProjectIndexFinished,
+			metadata: map[string]string{"green_project_index_outcome": "no_green_facts"},
+			wantData: `{"greenProjectIndexFinished":{"outcome":"no_green_facts"}}`,
+		},
+		{
+			name:     "green projection skipped an off-trunk change",
+			event:    entity.RequestEventGreenProjectIndexFinished,
+			metadata: map[string]string{"green_project_index_outcome": "off_trunk"},
+			wantData: `{"greenProjectIndexFinished":{"outcome":"off_trunk"}}`,
+		},
+		{
 			name:     "green project facts retain known zero broken count",
 			event:    entity.RequestEventProjectFactsRecorded,
 			metadata: map[string]string{"project_fact_count": "51", "broken_project_fact_count": "0"},

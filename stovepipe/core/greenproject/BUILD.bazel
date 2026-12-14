@@ -4,7 +4,7 @@ go_library(
     name = "go_default_library",
     srcs = ["projection.go"],
     importpath = "github.com/uber/submitqueue/stovepipe/core/greenproject",
-    visibility = ["//visibility:public"],
+    visibility = ["//stovepipe/controller/greenprojectindex:__pkg__"],
     deps = ["//stovepipe/extension/sourcecontrol:go_default_library"],
 )
 

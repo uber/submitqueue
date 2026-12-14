@@ -43,6 +43,16 @@ function mapHistoryDetails(
         { label: "Project facts", value: payload.value.projectFactCount.toString() },
         { label: "Broken project facts", value: payload.value.brokenProjectFactCount.toString() },
       ];
+    case "greenProjectIndexFinished": {
+      const { outcome, lineage, coveredProjectCount } = payload.value;
+      return [
+        { label: "Index outcome", value: outcome },
+        ...(lineage ? [
+          { label: "Trunk lineage", value: lineage },
+          { label: "Green projects covered", value: coveredProjectCount.toString() },
+        ] : []),
+      ];
+    }
     case "buildAnalysisCompleted":
       return [
         ...mapHistoryBuildDetails(payload.value.buildId, queue, resolveBuildUrl),

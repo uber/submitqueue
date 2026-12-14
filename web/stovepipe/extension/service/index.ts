@@ -24,6 +24,7 @@ export interface HistoryEvent {
       | { case: "requestState" | "buildTriggered" | "buildFinished" | "buildAnalysisAbandoned" | "issueTrackingAbandoned"; value: { buildId: string } }
       | { case: "validationFactRecorded"; value: { factDegree: number } }
       | { case: "projectFactsRecorded"; value: { projectFactCount: bigint; brokenProjectFactCount: bigint } }
+      | { case: "greenProjectIndexFinished"; value: { outcome: string; lineage: string; coveredProjectCount: bigint } }
       | { case: "buildAnalysisCompleted"; value: { buildId: string; issueCount: bigint } }
       | { case: "issuesReconciled"; value: { buildId: string; closureMode: string } }
       | { case: "fixAvailable"; value: { executorId: string; fixId: string; changeUrl: string; reused: boolean } }

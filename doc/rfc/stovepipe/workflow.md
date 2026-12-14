@@ -134,7 +134,7 @@ Each request has one build. Terminal build analysis finishes collecting issues b
 3. **build** — runs the build-runner for the chosen scope. A flag derived from `process` decides whether to build relative to the last-green **baseline URI** (incremental) or from scratch (full). It records a build and publishes the BuildID.
 4. **buildsignal** — polls until terminal, records the status, releases the build slot, persists the winning Request outcome, and advances a successful-build baseline before requesting terminal build analysis. Cancelled requests bypass project analysis and go directly to `record`. Slot release and baseline advancement are separate updates, so the next admission may still select the previous baseline.
 5. **buildanalysis** — persists final build issues and completion history before queuing project analysis.
-6. **projectanalysis** — resolves project status and issue attribution, persists their results, and queues repository recording. Recovery retains incomplete analysis and still hands off.
+6. **projectanalysis** — resolves project status and issue attribution, persists their results, and queues repository recording before handing off the independent nearest-green projection. Recovery can repair the projection handoff for a completed analysis but does not resume repository recording.
 7. **record** — uses the persisted project count and records repository degree `0` for success, `0.5` for failure with project results, or `1` for failure without results. Project facts preserve their resolved degrees. Once facts and history are durable, a green fact holding the current baseline promotes in Git; the recorded hook follows. A cancelled Request writes no fact and publishes `validation.repository.cancelled`.
 
 ### Future project-scoped revalidation
@@ -152,7 +152,8 @@ targets. That second pass and per-project hook events are not implemented.
 | **build** | RequestID | buildsignal | Run the build-runner for the chosen scope; baseline = last-green URI iff incremental |
 | **buildsignal** | BuildID | record, buildanalysis | Poll until terminal, release capacity, persist the outcome, advance a successful baseline, and publish downstream work |
 | **buildanalysis** | BuildID | projectanalysis | Persist final build issues before handing off |
-| **projectanalysis** | RequestID | record | Record project facts and issue attribution, or retain abandonment |
+| **projectanalysis** | RequestID | record, greenprojectindex | Record project facts and issue attribution, or retain abandonment |
+| **greenprojectindex** | RequestID | — | Index retained project passes independently of repository recording |
 | **record** | RequestID | hook topic | Use persisted project results, record the repository fact, promote a green baseline holder, and publish the repository hook |
 | **hook** | HookEvent | — | Invoke the hooks the resolver returns. The example server resolves every event to noop |
 
