@@ -47,6 +47,12 @@ const (
 	MetadataKeyProjectFactCount = "project_fact_count"
 	// MetadataKeyBrokenProjectFactCount records how many persisted project facts have a nonzero degree.
 	MetadataKeyBrokenProjectFactCount = "broken_project_fact_count"
+	// MetadataKeyGreenProjectIndexOutcome records the result of a finished green-project indexing pass.
+	MetadataKeyGreenProjectIndexOutcome = "green_project_index_outcome"
+	// MetadataKeyGreenProjectIndexLineage identifies the lineage indexed by the pass, when applicable.
+	MetadataKeyGreenProjectIndexLineage = "green_project_index_lineage"
+	// MetadataKeyGreenProjectIndexCoveredCount counts covered passes, including existing rows.
+	MetadataKeyGreenProjectIndexCoveredCount = "green_project_index_covered_count"
 	// MetadataKeyBaseURI records the selected build baseline; an empty value means a full build.
 	MetadataKeyBaseURI = "base_uri"
 	// MetadataKeyProjectAnalysisEnabled records the request's retained analysis decision.

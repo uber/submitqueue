@@ -35,6 +35,7 @@ go_library(
         "//stovepipe/controller/dlq:go_default_library",
         "//stovepipe/controller/fix:go_default_library",
         "//stovepipe/controller/fixtrack:go_default_library",
+        "//stovepipe/controller/greenprojectindex:go_default_library",
         "//stovepipe/controller/issuetrack:go_default_library",
         "//stovepipe/controller/openissuemetrics:go_default_library",
         "//stovepipe/controller/periodicmetrics:go_default_library",

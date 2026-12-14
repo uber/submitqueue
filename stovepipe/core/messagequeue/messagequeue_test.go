@@ -80,7 +80,7 @@ func TestWireFormat(t *testing.T) {
 // no topic_keys option names an unknown key.
 func TestTopicKeysBindEveryTopicKey(t *testing.T) {
 	bound := map[string]int{}
-	for _, m := range []proto.Message{&ProcessRequest{}, &BuildRequest{}, &BuildSignal{}, &BuildAnalysis{}, &IssueTrack{}, &FixRequest{}, &FixTrack{}, &ProjectAnalysis{}, &ProjectTrack{}, &Record{}, &PeriodicMetrics{}} {
+	for _, m := range []proto.Message{&ProcessRequest{}, &BuildRequest{}, &BuildSignal{}, &BuildAnalysis{}, &IssueTrack{}, &FixRequest{}, &FixTrack{}, &ProjectAnalysis{}, &ProjectTrack{}, &GreenProjectIndex{}, &Record{}, &PeriodicMetrics{}} {
 		keys := TopicKeys(m)
 		require.NotEmpty(t, keys, "message must declare a non-empty topic_keys option")
 		for _, key := range keys {
@@ -102,6 +102,7 @@ func TestTopicKeysBindEveryTopicKey(t *testing.T) {
 		TopicKeyFixTrack,
 		TopicKeyProjectAnalysis,
 		TopicKeyProjectTrack,
+		TopicKeyGreenProjectIndex,
 		TopicKeyRecord,
 	}
 
@@ -125,6 +126,16 @@ func TestProjectAnalysisRoundTrip(t *testing.T) {
 
 	assert.True(t, proto.Equal(request, got))
 	assert.JSONEq(t, `{"id":"42","queue_name":"validation/main"}`, string(data))
+}
+
+func TestGreenProjectIndexRoundTrip(t *testing.T) {
+	job := &GreenProjectIndex{RequestId: "42", QueueName: "validation/main"}
+	data, err := Marshal(job)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"request_id":"42","queue_name":"validation/main"}`, string(data))
+	got := &GreenProjectIndex{}
+	require.NoError(t, Unmarshal(data, got))
+	assert.True(t, proto.Equal(job, got))
 }
 
 func TestBuildAnalysisRoundTrip(t *testing.T) {
