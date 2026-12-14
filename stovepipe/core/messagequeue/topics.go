@@ -71,6 +71,9 @@ const (
 	// TopicKeyProjectTrack carries request-scoped project tracking jobs, partitioned by queue.
 	TopicKeyProjectTrack TopicKey = "projecttrack"
 
+	// TopicKeyGreenProjectIndex carries requests whose recorded green project facts need indexing.
+	TopicKeyGreenProjectIndex TopicKey = "greenprojectindex"
+
 	// TopicKeyRecord carries requests after project analysis, or directly after cancellation.
 	// Partitioned by request ID.
 	TopicKeyRecord TopicKey = "record"

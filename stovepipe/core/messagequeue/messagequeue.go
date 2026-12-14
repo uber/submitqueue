@@ -71,6 +71,9 @@ type (
 	// ProjectTrack identifies a request whose retained project results update current state.
 	ProjectTrack = protopb.ProjectTrack
 
+	// GreenProjectIndex identifies a request whose durable project facts can be indexed.
+	GreenProjectIndex = protopb.GreenProjectIndex
+
 	// Record identifies a terminal request whose repository outcome can be recorded.
 	Record = protopb.Record
 )

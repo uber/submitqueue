@@ -174,7 +174,11 @@ func (c *Controller) publishCompletion(ctx context.Context, request entity.Reque
 	if err := hook.Publish(ctx, c.registry, request.Queue, event, request.ID); err != nil {
 		return fmt.Errorf("publish project analysis completion: %w", err)
 	}
-	return publishRecord(ctx, c.registry, request)
+	if err := publishRecord(ctx, c.registry, request); err != nil {
+		return err
+	}
+	// The repository handoff is already durable if this secondary handoff fails.
+	return publishGreenProjectIndex(ctx, c.registry, request)
 }
 
 func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.Storage, request entity.Request) (retErr error) {
@@ -347,6 +351,19 @@ func publishRecord(ctx context.Context, registry consumer.TopicRegistry, request
 		Payload:      payload,
 		PartitionKey: request.ID,
 	})
+}
+
+func publishGreenProjectIndex(ctx context.Context, registry consumer.TopicRegistry, request entity.Request) error {
+	payload, err := stovepipemq.Marshal(&stovepipemq.GreenProjectIndex{RequestId: request.ID, QueueName: request.Queue})
+	if err != nil {
+		return fmt.Errorf("serialize green project index request: %w", err)
+	}
+	if err := publish.Message(ctx, registry, stovepipemq.TopicKeyGreenProjectIndex, publish.MessageParams{
+		Tenant: request.Queue, ID: publish.IntentID(request.ID), Payload: payload, PartitionKey: request.ID,
+	}); err != nil {
+		return fmt.Errorf("publish green project index request %q: %w", request.ID, err)
+	}
+	return nil
 }
 
 func (c *Controller) Name() string                { return "projectanalysis" }

@@ -37,6 +37,7 @@ type DLQController struct {
 	scope                  tally.Scope
 	stores                 storage.Factory
 	requestLogMaterializer requestlog.Materializer
+	registry               consumer.TopicRegistry
 	topicKey               consumer.TopicKey
 	consumerGroup          string
 }
@@ -46,6 +47,7 @@ func NewDLQController(
 	scope tally.Scope,
 	stores storage.Factory,
 	requestLogMaterializer requestlog.Materializer,
+	registry consumer.TopicRegistry,
 	topicKey consumer.TopicKey,
 	consumerGroup string,
 ) *DLQController {
@@ -55,6 +57,7 @@ func NewDLQController(
 		scope:                  scope.SubScope(name),
 		stores:                 stores,
 		requestLogMaterializer: requestLogMaterializer,
+		registry:               registry,
 		topicKey:               topicKey,
 		consumerGroup:          consumerGroup,
 	}
@@ -119,7 +122,11 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		projectAnalysisCompletedLog := requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisCompleted, request.TerminalBuildID, nil)
 		retained, err := store.GetRequestLogStore().Get(ctx, request.ID, projectAnalysisCompletedLog.ID)
 		if err == nil {
-			return c.requestLogMaterializer.PersistLog(ctx, store, retained)
+			if err := c.requestLogMaterializer.PersistLog(ctx, store, retained); err != nil {
+				return err
+			}
+			// Repair the read-model handoff only; do not reopen project analysis or Record.
+			return publishGreenProjectIndex(ctx, c.registry, request)
 		}
 		if !errors.Is(err, storage.ErrNotFound) {
 			return fmt.Errorf("read completed project analysis during recovery: %w", err)
