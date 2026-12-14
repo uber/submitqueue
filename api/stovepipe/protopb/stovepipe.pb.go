@@ -4751,6 +4751,197 @@ func (x *ListFixAttemptsByRequestIDResponse) GetNextPageToken() string {
 	return ""
 }
 
+// GetNearestGreenChangeRequest selects where to start looking for a project pass.
+type GetNearestGreenChangeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Logical queue whose trunk is searched.
+	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
+	// Immutable source-control change URI on the queue's ordered trunk. The change
+	// need not have been ingested.
+	ChangeUri string `protobuf:"bytes,2,opt,name=change_uri,json=changeUri,proto3" json:"change_uri,omitempty"`
+	// Stable project ID as used by the project status APIs.
+	Project       string `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetNearestGreenChangeRequest) Reset() {
+	*x = GetNearestGreenChangeRequest{}
+	mi := &file_stovepipe_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetNearestGreenChangeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetNearestGreenChangeRequest) ProtoMessage() {}
+
+func (x *GetNearestGreenChangeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_stovepipe_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetNearestGreenChangeRequest.ProtoReflect.Descriptor instead.
+func (*GetNearestGreenChangeRequest) Descriptor() ([]byte, []int) {
+	return file_stovepipe_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *GetNearestGreenChangeRequest) GetQueue() string {
+	if x != nil {
+		return x.Queue
+	}
+	return ""
+}
+
+func (x *GetNearestGreenChangeRequest) GetChangeUri() string {
+	if x != nil {
+		return x.ChangeUri
+	}
+	return ""
+}
+
+func (x *GetNearestGreenChangeRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+// NearestGreenChange identifies an indexed project pass.
+type NearestGreenChange struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// URI of the first indexed change at or after the requested change with an
+	// explicit project pass. Can be passed to GetProjectStatusByURI.
+	ChangeUri string `protobuf:"bytes,1,opt,name=change_uri,json=changeUri,proto3" json:"change_uri,omitempty"`
+	// Validation request for the matching head.
+	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NearestGreenChange) Reset() {
+	*x = NearestGreenChange{}
+	mi := &file_stovepipe_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NearestGreenChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NearestGreenChange) ProtoMessage() {}
+
+func (x *NearestGreenChange) ProtoReflect() protoreflect.Message {
+	mi := &file_stovepipe_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NearestGreenChange.ProtoReflect.Descriptor instead.
+func (*NearestGreenChange) Descriptor() ([]byte, []int) {
+	return file_stovepipe_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *NearestGreenChange) GetChangeUri() string {
+	if x != nil {
+		return x.ChangeUri
+	}
+	return ""
+}
+
+func (x *NearestGreenChange) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// GetNearestGreenChangeResponse reports the first indexed project pass, if any.
+type GetNearestGreenChangeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Absent when the requested change is on trunk but no matching pass is indexed yet.
+	// The index fills as new results arrive, so a later match can appear.
+	//
+	// Types that are valid to be assigned to Result:
+	//
+	//	*GetNearestGreenChangeResponse_Match
+	Result        isGetNearestGreenChangeResponse_Result `protobuf_oneof:"result"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetNearestGreenChangeResponse) Reset() {
+	*x = GetNearestGreenChangeResponse{}
+	mi := &file_stovepipe_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetNearestGreenChangeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetNearestGreenChangeResponse) ProtoMessage() {}
+
+func (x *GetNearestGreenChangeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_stovepipe_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetNearestGreenChangeResponse.ProtoReflect.Descriptor instead.
+func (*GetNearestGreenChangeResponse) Descriptor() ([]byte, []int) {
+	return file_stovepipe_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *GetNearestGreenChangeResponse) GetResult() isGetNearestGreenChangeResponse_Result {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *GetNearestGreenChangeResponse) GetMatch() *NearestGreenChange {
+	if x != nil {
+		if x, ok := x.Result.(*GetNearestGreenChangeResponse_Match); ok {
+			return x.Match
+		}
+	}
+	return nil
+}
+
+type isGetNearestGreenChangeResponse_Result interface {
+	isGetNearestGreenChangeResponse_Result()
+}
+
+type GetNearestGreenChangeResponse_Match struct {
+	Match *NearestGreenChange `protobuf:"bytes,1,opt,name=match,proto3,oneof"`
+}
+
+func (*GetNearestGreenChangeResponse_Match) isGetNearestGreenChangeResponse_Result() {}
+
 var File_stovepipe_proto protoreflect.FileDescriptor
 
 const file_stovepipe_proto_rawDesc = "" +
@@ -5109,7 +5300,20 @@ const file_stovepipe_proto_rawDesc = "" +
 	"page_token\x18\x04 \x01(\tR\tpageToken\"\x97\x01\n" +
 	"\"ListFixAttemptsByRequestIDResponse\x12I\n" +
 	"\ffix_attempts\x18\x01 \x03(\v2&.uber.submitqueue.stovepipe.FixAttemptR\vfixAttempts\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*\x8f\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"m\n" +
+	"\x1cGetNearestGreenChangeRequest\x12\x14\n" +
+	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
+	"\n" +
+	"change_uri\x18\x02 \x01(\tR\tchangeUri\x12\x18\n" +
+	"\aproject\x18\x03 \x01(\tR\aproject\"R\n" +
+	"\x12NearestGreenChange\x12\x1d\n" +
+	"\n" +
+	"change_uri\x18\x01 \x01(\tR\tchangeUri\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"q\n" +
+	"\x1dGetNearestGreenChangeResponse\x12F\n" +
+	"\x05match\x18\x01 \x01(\v2..uber.submitqueue.stovepipe.NearestGreenChangeH\x00R\x05matchB\b\n" +
+	"\x06result*\x8f\x01\n" +
 	"\x17ProjectAnalysisDecision\x12%\n" +
 	"!PROJECT_ANALYSIS_DECISION_UNKNOWN\x10\x00\x12%\n" +
 	"!PROJECT_ANALYSIS_DECISION_ENABLED\x10\x01\x12&\n" +
@@ -5117,7 +5321,7 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\x0fQueueEnablement\x12\x1c\n" +
 	"\x18QUEUE_ENABLEMENT_UNKNOWN\x10\x00\x12\x1c\n" +
 	"\x18QUEUE_ENABLEMENT_ENABLED\x10\x01\x12\x1d\n" +
-	"\x19QUEUE_ENABLEMENT_DISABLED\x10\x022\xd0\x12\n" +
+	"\x19QUEUE_ENABLEMENT_DISABLED\x10\x022\xe1\x13\n" +
 	"\tStovepipe\x12[\n" +
 	"\x04Ping\x12'.uber.submitqueue.stovepipe.PingRequest\x1a(.uber.submitqueue.stovepipe.PingResponse\"\x00\x12a\n" +
 	"\x06Ingest\x12).uber.submitqueue.stovepipe.IngestRequest\x1a*.uber.submitqueue.stovepipe.IngestResponse\"\x00\x12|\n" +
@@ -5136,7 +5340,8 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\fListProjects\x12/.uber.submitqueue.stovepipe.ListProjectsRequest\x1a0.uber.submitqueue.stovepipe.ListProjectsResponse\"\x00\x12\x85\x01\n" +
 	"\x12ListBrokenProjects\x125.uber.submitqueue.stovepipe.ListBrokenProjectsRequest\x1a6.uber.submitqueue.stovepipe.ListBrokenProjectsResponse\"\x00\x12\x85\x01\n" +
 	"\x12ListProjectHistory\x125.uber.submitqueue.stovepipe.ListProjectHistoryRequest\x1a6.uber.submitqueue.stovepipe.ListProjectHistoryResponse\"\x00\x12\x9d\x01\n" +
-	"\x1aListFixAttemptsByRequestID\x12=.uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDRequest\x1a>.uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDResponse\"\x00Be\n" +
+	"\x1aListFixAttemptsByRequestID\x12=.uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDRequest\x1a>.uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDResponse\"\x00\x12\x8e\x01\n" +
+	"\x15GetNearestGreenChange\x128.uber.submitqueue.stovepipe.GetNearestGreenChangeRequest\x1a9.uber.submitqueue.stovepipe.GetNearestGreenChangeResponse\"\x00Be\n" +
 	"\x1ecom.uber.submitqueue.stovepipeB\x0eStovepipeProtoP\x01Z1github.com/uber/submitqueue/api/stovepipe/protopbb\x06proto3"
 
 var (
@@ -5152,7 +5357,7 @@ func file_stovepipe_proto_rawDescGZIP() []byte {
 }
 
 var file_stovepipe_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_stovepipe_proto_msgTypes = make([]protoimpl.MessageInfo, 57)
+var file_stovepipe_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
 var file_stovepipe_proto_goTypes = []any{
 	(ProjectAnalysisDecision)(0),               // 0: uber.submitqueue.stovepipe.ProjectAnalysisDecision
 	(QueueEnablement)(0),                       // 1: uber.submitqueue.stovepipe.QueueEnablement
@@ -5213,6 +5418,9 @@ var file_stovepipe_proto_goTypes = []any{
 	(*FixAttempt)(nil),                         // 56: uber.submitqueue.stovepipe.FixAttempt
 	(*ListFixAttemptsByRequestIDRequest)(nil),  // 57: uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDRequest
 	(*ListFixAttemptsByRequestIDResponse)(nil), // 58: uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDResponse
+	(*GetNearestGreenChangeRequest)(nil),       // 59: uber.submitqueue.stovepipe.GetNearestGreenChangeRequest
+	(*NearestGreenChange)(nil),                 // 60: uber.submitqueue.stovepipe.NearestGreenChange
+	(*GetNearestGreenChangeResponse)(nil),      // 61: uber.submitqueue.stovepipe.GetNearestGreenChangeResponse
 }
 var file_stovepipe_proto_depIdxs = []int32{
 	1,  // 0: uber.submitqueue.stovepipe.IngestRequest.enablement:type_name -> uber.submitqueue.stovepipe.QueueEnablement
@@ -5251,47 +5459,50 @@ var file_stovepipe_proto_depIdxs = []int32{
 	48, // 33: uber.submitqueue.stovepipe.ListBrokenProjectsResponse.projects:type_name -> uber.submitqueue.stovepipe.ProjectSummary
 	53, // 34: uber.submitqueue.stovepipe.ListProjectHistoryResponse.entries:type_name -> uber.submitqueue.stovepipe.ProjectHistoryEntry
 	56, // 35: uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDResponse.fix_attempts:type_name -> uber.submitqueue.stovepipe.FixAttempt
-	2,  // 36: uber.submitqueue.stovepipe.Stovepipe.Ping:input_type -> uber.submitqueue.stovepipe.PingRequest
-	4,  // 37: uber.submitqueue.stovepipe.Stovepipe.Ingest:input_type -> uber.submitqueue.stovepipe.IngestRequest
-	46, // 38: uber.submitqueue.stovepipe.Stovepipe.RecordFixReport:input_type -> uber.submitqueue.stovepipe.RecordFixReportRequest
-	6,  // 39: uber.submitqueue.stovepipe.Stovepipe.GetRequestHistoryByID:input_type -> uber.submitqueue.stovepipe.GetRequestHistoryByIDRequest
-	7,  // 40: uber.submitqueue.stovepipe.Stovepipe.GetRequestHistoryByURI:input_type -> uber.submitqueue.stovepipe.GetRequestHistoryByURIRequest
-	22, // 41: uber.submitqueue.stovepipe.Stovepipe.GetProjectStatusByID:input_type -> uber.submitqueue.stovepipe.GetProjectStatusByIDRequest
-	23, // 42: uber.submitqueue.stovepipe.Stovepipe.GetProjectStatusByURI:input_type -> uber.submitqueue.stovepipe.GetProjectStatusByURIRequest
-	28, // 43: uber.submitqueue.stovepipe.Stovepipe.List:input_type -> uber.submitqueue.stovepipe.ListRequest
-	30, // 44: uber.submitqueue.stovepipe.Stovepipe.GetQueueStatus:input_type -> uber.submitqueue.stovepipe.GetQueueStatusRequest
-	34, // 45: uber.submitqueue.stovepipe.Stovepipe.ListOpenIssues:input_type -> uber.submitqueue.stovepipe.ListOpenIssuesRequest
-	37, // 46: uber.submitqueue.stovepipe.Stovepipe.ListIssueHistory:input_type -> uber.submitqueue.stovepipe.ListIssueHistoryRequest
-	40, // 47: uber.submitqueue.stovepipe.Stovepipe.GetIssuesByRequestID:input_type -> uber.submitqueue.stovepipe.GetIssuesByRequestIDRequest
-	43, // 48: uber.submitqueue.stovepipe.Stovepipe.ListRequestProjectsByIssue:input_type -> uber.submitqueue.stovepipe.ListRequestProjectsByIssueRequest
-	44, // 49: uber.submitqueue.stovepipe.Stovepipe.ListRequestIssuesByProject:input_type -> uber.submitqueue.stovepipe.ListRequestIssuesByProjectRequest
-	49, // 50: uber.submitqueue.stovepipe.Stovepipe.ListProjects:input_type -> uber.submitqueue.stovepipe.ListProjectsRequest
-	51, // 51: uber.submitqueue.stovepipe.Stovepipe.ListBrokenProjects:input_type -> uber.submitqueue.stovepipe.ListBrokenProjectsRequest
-	54, // 52: uber.submitqueue.stovepipe.Stovepipe.ListProjectHistory:input_type -> uber.submitqueue.stovepipe.ListProjectHistoryRequest
-	57, // 53: uber.submitqueue.stovepipe.Stovepipe.ListFixAttemptsByRequestID:input_type -> uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDRequest
-	3,  // 54: uber.submitqueue.stovepipe.Stovepipe.Ping:output_type -> uber.submitqueue.stovepipe.PingResponse
-	5,  // 55: uber.submitqueue.stovepipe.Stovepipe.Ingest:output_type -> uber.submitqueue.stovepipe.IngestResponse
-	47, // 56: uber.submitqueue.stovepipe.Stovepipe.RecordFixReport:output_type -> uber.submitqueue.stovepipe.RecordFixReportResponse
-	20, // 57: uber.submitqueue.stovepipe.Stovepipe.GetRequestHistoryByID:output_type -> uber.submitqueue.stovepipe.GetRequestHistoryByIDResponse
-	21, // 58: uber.submitqueue.stovepipe.Stovepipe.GetRequestHistoryByURI:output_type -> uber.submitqueue.stovepipe.GetRequestHistoryByURIResponse
-	25, // 59: uber.submitqueue.stovepipe.Stovepipe.GetProjectStatusByID:output_type -> uber.submitqueue.stovepipe.GetProjectStatusByIDResponse
-	26, // 60: uber.submitqueue.stovepipe.Stovepipe.GetProjectStatusByURI:output_type -> uber.submitqueue.stovepipe.GetProjectStatusByURIResponse
-	29, // 61: uber.submitqueue.stovepipe.Stovepipe.List:output_type -> uber.submitqueue.stovepipe.ListResponse
-	32, // 62: uber.submitqueue.stovepipe.Stovepipe.GetQueueStatus:output_type -> uber.submitqueue.stovepipe.GetQueueStatusResponse
-	35, // 63: uber.submitqueue.stovepipe.Stovepipe.ListOpenIssues:output_type -> uber.submitqueue.stovepipe.ListOpenIssuesResponse
-	38, // 64: uber.submitqueue.stovepipe.Stovepipe.ListIssueHistory:output_type -> uber.submitqueue.stovepipe.ListIssueHistoryResponse
-	41, // 65: uber.submitqueue.stovepipe.Stovepipe.GetIssuesByRequestID:output_type -> uber.submitqueue.stovepipe.GetIssuesByRequestIDResponse
-	45, // 66: uber.submitqueue.stovepipe.Stovepipe.ListRequestProjectsByIssue:output_type -> uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse
-	45, // 67: uber.submitqueue.stovepipe.Stovepipe.ListRequestIssuesByProject:output_type -> uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse
-	50, // 68: uber.submitqueue.stovepipe.Stovepipe.ListProjects:output_type -> uber.submitqueue.stovepipe.ListProjectsResponse
-	52, // 69: uber.submitqueue.stovepipe.Stovepipe.ListBrokenProjects:output_type -> uber.submitqueue.stovepipe.ListBrokenProjectsResponse
-	55, // 70: uber.submitqueue.stovepipe.Stovepipe.ListProjectHistory:output_type -> uber.submitqueue.stovepipe.ListProjectHistoryResponse
-	58, // 71: uber.submitqueue.stovepipe.Stovepipe.ListFixAttemptsByRequestID:output_type -> uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDResponse
-	54, // [54:72] is the sub-list for method output_type
-	36, // [36:54] is the sub-list for method input_type
-	36, // [36:36] is the sub-list for extension type_name
-	36, // [36:36] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	60, // 36: uber.submitqueue.stovepipe.GetNearestGreenChangeResponse.match:type_name -> uber.submitqueue.stovepipe.NearestGreenChange
+	2,  // 37: uber.submitqueue.stovepipe.Stovepipe.Ping:input_type -> uber.submitqueue.stovepipe.PingRequest
+	4,  // 38: uber.submitqueue.stovepipe.Stovepipe.Ingest:input_type -> uber.submitqueue.stovepipe.IngestRequest
+	46, // 39: uber.submitqueue.stovepipe.Stovepipe.RecordFixReport:input_type -> uber.submitqueue.stovepipe.RecordFixReportRequest
+	6,  // 40: uber.submitqueue.stovepipe.Stovepipe.GetRequestHistoryByID:input_type -> uber.submitqueue.stovepipe.GetRequestHistoryByIDRequest
+	7,  // 41: uber.submitqueue.stovepipe.Stovepipe.GetRequestHistoryByURI:input_type -> uber.submitqueue.stovepipe.GetRequestHistoryByURIRequest
+	22, // 42: uber.submitqueue.stovepipe.Stovepipe.GetProjectStatusByID:input_type -> uber.submitqueue.stovepipe.GetProjectStatusByIDRequest
+	23, // 43: uber.submitqueue.stovepipe.Stovepipe.GetProjectStatusByURI:input_type -> uber.submitqueue.stovepipe.GetProjectStatusByURIRequest
+	28, // 44: uber.submitqueue.stovepipe.Stovepipe.List:input_type -> uber.submitqueue.stovepipe.ListRequest
+	30, // 45: uber.submitqueue.stovepipe.Stovepipe.GetQueueStatus:input_type -> uber.submitqueue.stovepipe.GetQueueStatusRequest
+	34, // 46: uber.submitqueue.stovepipe.Stovepipe.ListOpenIssues:input_type -> uber.submitqueue.stovepipe.ListOpenIssuesRequest
+	37, // 47: uber.submitqueue.stovepipe.Stovepipe.ListIssueHistory:input_type -> uber.submitqueue.stovepipe.ListIssueHistoryRequest
+	40, // 48: uber.submitqueue.stovepipe.Stovepipe.GetIssuesByRequestID:input_type -> uber.submitqueue.stovepipe.GetIssuesByRequestIDRequest
+	43, // 49: uber.submitqueue.stovepipe.Stovepipe.ListRequestProjectsByIssue:input_type -> uber.submitqueue.stovepipe.ListRequestProjectsByIssueRequest
+	44, // 50: uber.submitqueue.stovepipe.Stovepipe.ListRequestIssuesByProject:input_type -> uber.submitqueue.stovepipe.ListRequestIssuesByProjectRequest
+	49, // 51: uber.submitqueue.stovepipe.Stovepipe.ListProjects:input_type -> uber.submitqueue.stovepipe.ListProjectsRequest
+	51, // 52: uber.submitqueue.stovepipe.Stovepipe.ListBrokenProjects:input_type -> uber.submitqueue.stovepipe.ListBrokenProjectsRequest
+	54, // 53: uber.submitqueue.stovepipe.Stovepipe.ListProjectHistory:input_type -> uber.submitqueue.stovepipe.ListProjectHistoryRequest
+	57, // 54: uber.submitqueue.stovepipe.Stovepipe.ListFixAttemptsByRequestID:input_type -> uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDRequest
+	59, // 55: uber.submitqueue.stovepipe.Stovepipe.GetNearestGreenChange:input_type -> uber.submitqueue.stovepipe.GetNearestGreenChangeRequest
+	3,  // 56: uber.submitqueue.stovepipe.Stovepipe.Ping:output_type -> uber.submitqueue.stovepipe.PingResponse
+	5,  // 57: uber.submitqueue.stovepipe.Stovepipe.Ingest:output_type -> uber.submitqueue.stovepipe.IngestResponse
+	47, // 58: uber.submitqueue.stovepipe.Stovepipe.RecordFixReport:output_type -> uber.submitqueue.stovepipe.RecordFixReportResponse
+	20, // 59: uber.submitqueue.stovepipe.Stovepipe.GetRequestHistoryByID:output_type -> uber.submitqueue.stovepipe.GetRequestHistoryByIDResponse
+	21, // 60: uber.submitqueue.stovepipe.Stovepipe.GetRequestHistoryByURI:output_type -> uber.submitqueue.stovepipe.GetRequestHistoryByURIResponse
+	25, // 61: uber.submitqueue.stovepipe.Stovepipe.GetProjectStatusByID:output_type -> uber.submitqueue.stovepipe.GetProjectStatusByIDResponse
+	26, // 62: uber.submitqueue.stovepipe.Stovepipe.GetProjectStatusByURI:output_type -> uber.submitqueue.stovepipe.GetProjectStatusByURIResponse
+	29, // 63: uber.submitqueue.stovepipe.Stovepipe.List:output_type -> uber.submitqueue.stovepipe.ListResponse
+	32, // 64: uber.submitqueue.stovepipe.Stovepipe.GetQueueStatus:output_type -> uber.submitqueue.stovepipe.GetQueueStatusResponse
+	35, // 65: uber.submitqueue.stovepipe.Stovepipe.ListOpenIssues:output_type -> uber.submitqueue.stovepipe.ListOpenIssuesResponse
+	38, // 66: uber.submitqueue.stovepipe.Stovepipe.ListIssueHistory:output_type -> uber.submitqueue.stovepipe.ListIssueHistoryResponse
+	41, // 67: uber.submitqueue.stovepipe.Stovepipe.GetIssuesByRequestID:output_type -> uber.submitqueue.stovepipe.GetIssuesByRequestIDResponse
+	45, // 68: uber.submitqueue.stovepipe.Stovepipe.ListRequestProjectsByIssue:output_type -> uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse
+	45, // 69: uber.submitqueue.stovepipe.Stovepipe.ListRequestIssuesByProject:output_type -> uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse
+	50, // 70: uber.submitqueue.stovepipe.Stovepipe.ListProjects:output_type -> uber.submitqueue.stovepipe.ListProjectsResponse
+	52, // 71: uber.submitqueue.stovepipe.Stovepipe.ListBrokenProjects:output_type -> uber.submitqueue.stovepipe.ListBrokenProjectsResponse
+	55, // 72: uber.submitqueue.stovepipe.Stovepipe.ListProjectHistory:output_type -> uber.submitqueue.stovepipe.ListProjectHistoryResponse
+	58, // 73: uber.submitqueue.stovepipe.Stovepipe.ListFixAttemptsByRequestID:output_type -> uber.submitqueue.stovepipe.ListFixAttemptsByRequestIDResponse
+	61, // 74: uber.submitqueue.stovepipe.Stovepipe.GetNearestGreenChange:output_type -> uber.submitqueue.stovepipe.GetNearestGreenChangeResponse
+	56, // [56:75] is the sub-list for method output_type
+	37, // [37:56] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_stovepipe_proto_init() }
@@ -5345,13 +5556,16 @@ func file_stovepipe_proto_init() {
 		(*FixAttempt_ReportRecordedAtMs)(nil),
 		(*FixAttempt_AvailableAtMs)(nil),
 	}
+	file_stovepipe_proto_msgTypes[59].OneofWrappers = []any{
+		(*GetNearestGreenChangeResponse_Match)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_stovepipe_proto_rawDesc), len(file_stovepipe_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   57,
+			NumMessages:   60,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
