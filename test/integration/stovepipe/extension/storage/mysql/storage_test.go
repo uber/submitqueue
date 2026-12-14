@@ -65,6 +65,42 @@ func TestMySQLStorage(t *testing.T) {
 		return backend.For(config.QueueName)
 	}).AnyTimes()
 
+	t.Run("FixSummaryConditionalWrites", func(t *testing.T) {
+		ctx := t.Context()
+		bound, err := backend.For("fix-summary/main")
+		require.NoError(t, err)
+		store := bound.GetFixSummaryStore()
+		summary := entity.FixSummary{RequestID: "request", ExecutorID: "repair", FixID: "Fix",
+			SubmittedAtMs: 1_000, Version: 1}
+		_, err = store.Get(ctx, summary.RequestID, summary.ExecutorID, summary.FixID)
+		require.ErrorIs(t, err, storage.ErrNotFound)
+		require.NoError(t, store.Create(ctx, summary))
+		require.ErrorIs(t, store.Create(ctx, summary), storage.ErrAlreadyExists)
+
+		replacement := summary
+		replacement.DispatchedAtMs = 2_000
+		replacement.AvailableAtMs = 3_000
+		replacement.ChangeURL = "https://example.org/pull/1"
+		require.NoError(t, store.Update(ctx, replacement, 1, 2))
+		require.ErrorIs(t, store.Update(ctx, summary, 1, 2), storage.ErrVersionMismatch)
+		got, err := store.Get(ctx, summary.RequestID, summary.ExecutorID, summary.FixID)
+		require.NoError(t, err)
+		replacement.Version = 2
+		require.Equal(t, replacement, got)
+
+		other, err := backend.For("fix-summary/other")
+		require.NoError(t, err)
+		_, err = other.GetFixSummaryStore().Get(ctx, summary.RequestID, summary.ExecutorID, summary.FixID)
+		require.ErrorIs(t, err, storage.ErrNotFound)
+
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err = store.Get(cancelled, summary.RequestID, summary.ExecutorID, summary.FixID)
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, store.Create(cancelled, summary), context.Canceled)
+		require.ErrorIs(t, store.Update(cancelled, replacement, 2, 3), context.Canceled)
+	})
+
 	t.Run("FixAvailableHistory", func(t *testing.T) { testFixAvailableHistory(t, factory) })
 	t.Run("MultiPhaseFixReports", func(t *testing.T) { testMultiPhaseFixReports(t, factory) })
 

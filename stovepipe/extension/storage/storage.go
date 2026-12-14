@@ -78,6 +78,9 @@ type Storage interface {
 	// GetFixReportStore returns immutable executor reports.
 	GetFixReportStore() FixReportStore
 
+	// GetFixSummaryStore returns the per-request fix milestone projection store.
+	GetFixSummaryStore() FixSummaryStore
+
 	// GetRequestStore returns the RequestStore instance.
 	GetRequestStore() RequestStore
 

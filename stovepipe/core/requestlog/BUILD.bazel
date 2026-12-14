@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "go_default_library",
     srcs = [
+        "fix_summary.go",
         "materializer.go",
         "request_acceptance.go",
         "request_summary.go",
@@ -24,6 +25,7 @@ go_library(
 go_test(
     name = "go_default_test",
     srcs = [
+        "fix_summary_test.go",
         "hooks_test.go",
         "materializer_test.go",
         "request_acceptance_test.go",

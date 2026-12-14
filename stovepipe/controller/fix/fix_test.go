@@ -90,6 +90,25 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 	m.store.EXPECT().GetIssueStateStore().Return(m.issues).AnyTimes()
 	m.store.EXPECT().GetBuildIssueStore().Return(m.observations).AnyTimes()
 
+	fixSummaries := storagemock.NewMockFixSummaryStore(ctrl)
+	m.store.EXPECT().GetFixSummaryStore().Return(fixSummaries).AnyTimes()
+	summaries := make(map[[3]string]entity.FixSummary)
+	fixSummaries.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, requestID, executorID, fixID string) (entity.FixSummary, error) {
+		if summary, ok := summaries[[3]string{requestID, executorID, fixID}]; ok {
+			return summary, nil
+		}
+		return entity.FixSummary{}, storage.ErrNotFound
+	}).AnyTimes()
+	fixSummaries.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, summary entity.FixSummary) error {
+		summaries[[3]string{summary.RequestID, summary.ExecutorID, summary.FixID}] = summary
+		return nil
+	}).AnyTimes()
+	fixSummaries.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, summary entity.FixSummary, _, newVersion int32) error {
+		summary.Version = newVersion
+		summaries[[3]string{summary.RequestID, summary.ExecutorID, summary.FixID}] = summary
+		return nil
+	}).AnyTimes()
+
 	m.repairs = map[entity.OpenIssue]map[string]entity.IssueRepair{}
 	m.repairFailure = new(error)
 	m.results = storagemock.NewMockIssueRepairStore(ctrl)

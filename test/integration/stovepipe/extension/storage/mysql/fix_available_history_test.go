@@ -190,14 +190,20 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 				history, err := scoped.GetRequestLogStore().List(ctx, id)
 				require.NoError(t, err)
 				var accepted, fixDispatched int
+				var submittedAt, dispatchedAt, availableAt int64
+				var firstURL string
 				found := map[string]bool{}
 				for _, event := range history {
 					switch event.Event {
 					case entity.RequestEventFixSubmitted:
 						accepted++
+						if submittedAt == 0 || event.TimestampMs < submittedAt {
+							submittedAt = event.TimestampMs
+						}
 						continue
 					case entity.RequestEventFixDispatched:
 						fixDispatched++
+						dispatchedAt = event.TimestampMs
 						require.Equal(t, backendID, event.Metadata[requestlog.MetadataKeyExecutorID])
 						require.Equal(t, fixID, event.Metadata[requestlog.MetadataKeyFixID])
 						continue
@@ -206,12 +212,21 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 					require.Equal(t, backendID, event.Metadata[requestlog.MetadataKeyExecutorID])
 					require.Equal(t, fixID, event.Metadata[requestlog.MetadataKeyFixID])
 					link := event.Metadata[requestlog.MetadataKeyChangeURL]
+					if availableAt == 0 || event.TimestampMs < availableAt || (event.TimestampMs == availableAt && link < firstURL) {
+						availableAt, firstURL = event.TimestampMs, link
+					}
 					_, duplicate := found[link]
 					require.False(t, duplicate)
 					found[link] = event.Metadata[requestlog.MetadataKeyChangeReused] == "true"
 					require.Positive(t, event.TimestampMs)
 				}
 				require.Equal(t, 1, fixDispatched)
+				summary, err := scoped.GetFixSummaryStore().Get(ctx, id, backendID, fixID)
+				require.NoError(t, err)
+				require.Equal(t, submittedAt, summary.SubmittedAtMs)
+				require.Equal(t, dispatchedAt, summary.DispatchedAtMs)
+				require.Equal(t, availableAt, summary.AvailableAtMs)
+				require.Equal(t, firstURL, summary.ChangeURL)
 				if id == "1" {
 					require.Equal(t, 2, accepted)
 				} else {
