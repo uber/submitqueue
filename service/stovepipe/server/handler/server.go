@@ -22,6 +22,7 @@ import (
 
 	"github.com/uber/submitqueue/stovepipe/core/queuelog"
 	"github.com/uber/submitqueue/stovepipe/core/queuestate"
+	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/peer"
@@ -39,6 +40,7 @@ type StovepipeServer struct {
 	ingestController         *controller.IngestController
 	requestHistoryController controller.RequestHistoryController
 	projectStatusController  controller.ProjectStatusController
+	nearestGreenController   controller.NearestGreenChangeController
 	listController           controller.ListController
 	openIssuesController     controller.ListOpenIssuesController
 	projectsController       controller.ListProjectsController
@@ -67,12 +69,14 @@ func NewStovepipeServer(
 	projectsController controller.ListProjectsController,
 	brokenProjectsController controller.ListBrokenProjectsController,
 	projectHistoryController controller.ListProjectHistoryController,
+	nearestGreenController controller.NearestGreenChangeController,
 ) *StovepipeServer {
 	return &StovepipeServer{
 		pingController:           pingController,
 		ingestController:         ingestController,
 		requestHistoryController: requestHistoryController,
 		projectStatusController:  projectStatusController,
+		nearestGreenController:   nearestGreenController,
 		listController:           listController,
 		openIssuesController:     openIssuesController,
 		projectsController:       projectsController,
@@ -144,6 +148,24 @@ func (s *StovepipeServer) GetRequestHistoryByURI(ctx context.Context, req *pb.Ge
 		return nil, err
 	}
 	return &pb.GetRequestHistoryByURIResponse{Histories: mapper.RequestHistoriesToProto(histories)}, nil
+}
+
+// GetNearestGreenChange finds the first indexed change with a green project fact at or after the requested change.
+func (s *StovepipeServer) GetNearestGreenChange(ctx context.Context, req *pb.GetNearestGreenChangeRequest) (*pb.GetNearestGreenChangeResponse, error) {
+	result, err := s.nearestGreenController.GetNearestGreenChange(ctx, mapper.ProtoToNearestGreenChangeRequest(req))
+	if err != nil {
+		switch {
+		case controller.IsInvalidRequest(err):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case sourcecontrol.IsNotFound(err):
+			return nil, status.Error(codes.NotFound, err.Error())
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			return nil, status.FromContextError(err).Err()
+		default:
+			return nil, status.Error(codes.Internal, "nearest green change lookup failed")
+		}
+	}
+	return mapper.NearestGreenChangeResultToProto(result), nil
 }
 
 // GetProjectStatusByID returns the current validation status for a request ID.

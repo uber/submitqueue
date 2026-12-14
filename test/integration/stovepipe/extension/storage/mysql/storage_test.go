@@ -101,6 +101,8 @@ func TestMySQLStorage(t *testing.T) {
 		require.ErrorIs(t, store.Update(cancelled, replacement, 2, 3), context.Canceled)
 	})
 
+	t.Run("NearestGreenProject", func(t *testing.T) { testNearestGreenProject(t, t.Context(), factory) })
+
 	t.Run("GreenProjectProjection", func(t *testing.T) { testGreenProjectProjection(t, factory) })
 
 	t.Run("FixAvailableHistory", func(t *testing.T) { testFixAvailableHistory(t, factory) })

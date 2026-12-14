@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
@@ -47,6 +48,7 @@ const (
 	projectAnalysisQueue         = "e2e-stovepipe/project-analysis"
 	projectAnalysisDLQQueue      = "e2e-stovepipe/project-analysis-dlq"
 	projectAnalysisDisabledQueue = "e2e-stovepipe/project-analysis-disabled"
+	projectAnalysisBatchQueue    = "e2e-stovepipe/project-analysis-batches"
 )
 
 func (s *StovepipeE2ESuite) TestDisabledProjectAnalysisStillRecordsRepositoryOutcome() {
@@ -76,7 +78,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	t := s.T()
 	ctrl := gomock.NewController(t)
 	request := entity.Request{
-		ID: "902", Queue: "e2e-stovepipe/project-analysis-batches", URI: "git://repository/batch/commit",
+		ID: "902", Queue: projectAnalysisBatchQueue, URI: "git://" + projectAnalysisBatchQueue + "/HEAD",
 		State: entity.RequestStateFailed, TerminalBuildID: "build/902", Version: 1,
 	}
 	stores, err := s.appStorage.For(request.Queue)
@@ -84,6 +86,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	require.NoError(t, stores.GetRequestStore().Create(s.ctx, request))
 	require.NoError(t, stores.GetRequestStore().Update(s.ctx, request, request.Version, request.Version+1))
 	request.Version++
+	require.NoError(t, stores.GetRequestURIStore().Create(s.ctx, request.URI, request.ID))
 	history := requestlog.NewMaterializer(tally.NoopScope)
 	require.NoError(t, history.PersistLog(s.ctx, stores, requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonBuildFailed)))
 	require.NoError(t, history.PersistLog(s.ctx, stores, requestlog.NewRequestEventLog(request, entity.RequestEventBuildAnalysisCompleted, request.TerminalBuildID,
@@ -96,7 +99,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	original := entity.ValidationFact{URI: request.URI, Project: "Project-000", ProjectType: "original", Degree: 0, RequestID: request.ID, CreatedAt: 10}
 	require.NoError(t, stores.GetValidationFactStore().Create(s.ctx, original))
 	require.NoError(t, stores.GetValidationFactStore().Create(s.ctx, entity.ValidationFact{
-		URI: request.URI, Project: "unrelated", Degree: 1, RequestID: "another-request", CreatedAt: 5,
+		URI: request.URI, Project: "unrelated", Degree: entity.DegreeGreen, RequestID: "another-request", CreatedAt: 5,
 	}))
 
 	aggregate := storagemock.NewMockStorage(ctrl)
@@ -128,18 +131,21 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 		return statuses, nil
 	}).AnyTimes()
 
+	mq, err := queuemysql.NewQueue(queuemysql.Params{DB: s.queueDB, Logger: zap.NewNop(), MetricsScope: tally.NoopScope, Tenants: []string{request.Queue}})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, mq.Close()) }()
 	publisher := queuemock.NewMockPublisher(ctrl)
 	publications := 0
-	publisher.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string, entityqueue.Message) error {
+	publisher.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, topic string, message entityqueue.Message) error {
 		publications++
-		return nil
+		return mq.Publisher().Publish(ctx, topic, message)
 	}).AnyTimes()
 	queue := queuemock.NewMockQueue(ctrl)
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{Key: stovepipemq.TopicKeyRecord, Name: "record", Queue: queue},
+		{Key: basehook.TopicKeyHook, Name: "stovepipe-hook", Queue: queue},
 		{Key: stovepipemq.TopicKeyGreenProjectIndex, Name: "greenprojectindex", Queue: queue},
-		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
 	controller := projectanalysis.NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, history, resolvers, projectissuesnoop.New(), registry, stovepipemq.TopicKeyProjectAnalysis, "batch-test")
@@ -166,6 +172,54 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	retained, err := stores.GetValidationFactStore().Get(s.ctx, request.URI, original.Project)
 	require.NoError(t, err)
 	require.Equal(t, original, retained)
+	findGreen := func(project string) (*pb.GetNearestGreenChangeResponse, error) {
+		ctx, cancel := context.WithTimeout(s.ctx, time.Second)
+		defer cancel()
+		return s.client.GetNearestGreenChange(ctx, &pb.GetNearestGreenChangeRequest{
+			Queue: request.Queue, ChangeUri: request.URI, Project: project,
+		})
+	}
+	require.Eventually(t, func() bool {
+		result, err := findGreen(original.Project)
+		return err == nil && result.GetChangeUri() == request.URI && result.GetRequestId() == request.ID
+	}, 20*time.Second, convergencePollInterval, "the recorded pass should be visible through gRPC")
+	require.Eventually(t, func() bool {
+		fact, err := stores.GetValidationFactStore().Get(s.ctx, request.URI, "")
+		return err == nil && fact.Degree == entity.DegreePartial && fact.RequestID == request.ID
+	}, 20*time.Second, convergencePollInterval, "the failed batch should still record its repository verdict")
+	match, err := findGreen(original.Project)
+	require.NoError(t, err)
+	status, err := s.client.GetProjectStatusByURI(s.ctx, &pb.GetProjectStatusByURIRequest{
+		Queue: request.Queue, ChangeUri: match.GetChangeUri(), Projects: []string{original.Project},
+	})
+	require.NoError(t, err)
+	require.Equal(t, match.GetRequestId(), status.GetRequestId())
+	require.Equal(t, match.GetChangeUri(), status.GetChangeUri())
+	require.Len(t, status.GetProjects(), 1)
+	require.IsType(t, &pb.ProjectValidation_BreakageDegree{}, status.GetProjects()[0].GetResult())
+	require.Zero(t, status.GetProjects()[0].GetBreakageDegree())
+	require.Eventually(t, func() bool {
+		ctx, cancel := context.WithTimeout(s.ctx, time.Second)
+		defer cancel()
+		history, err := s.client.GetRequestHistoryByID(ctx, &pb.GetRequestHistoryByIDRequest{Queue: request.Queue, RequestId: request.ID})
+		if err != nil {
+			return false
+		}
+		for _, event := range history.GetEvents() {
+			if event.GetEvent() != string(entity.RequestEventGreenProjectIndexFinished) {
+				continue
+			}
+			data := event.GetData().GetGreenProjectIndexFinished()
+			return data.GetOutcome() == "indexed" && data.GetLineage() != "" && data.GetCoveredProjectCount() == 1
+		}
+		return false
+	}, 20*time.Second, convergencePollInterval, "request history should show that the green index finished")
+	for _, project := range []string{statuses[1].ProjectInfo.Name, "unrelated"} {
+		result, err := findGreen(project)
+		require.NoError(t, err)
+		require.Empty(t, result.GetChangeUri())
+		require.Empty(t, result.GetRequestId())
+	}
 	entries, err := stores.GetProjectFactByDegreeStore().List(s.ctx, request.URI, entity.ProjectFactByDegree{}, 1000)
 	require.NoError(t, err)
 	require.Len(t, entries, len(statuses))

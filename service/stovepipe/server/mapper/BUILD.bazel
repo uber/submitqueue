@@ -10,6 +10,7 @@ go_library(
         "list_broken_projects.go",
         "list_open_issues.go",
         "list_projects.go",
+        "nearest_green_change.go",
         "project_history.go",
         "project_issues.go",
         "project_status.go",
