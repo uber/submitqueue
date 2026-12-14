@@ -78,8 +78,6 @@ A dedicated ordering mapping makes listing a bounded primary-key range read, not
 
 ## Nearest Green Change
 
-The protobuf defines the contract below. Until the read controller is wired, the server returns `Unimplemented` for this RPC.
-
 `GetNearestGreenChange` accepts `queue`, `change_uri`, and `project`. It returns the first indexed change at or after the requested change on the queue's ordered trunk with an explicit zero-degree fact for that project. Its `change_uri` can be passed directly to `GetProjectStatusByURI`; `request_id` identifies the validation. Both URIs are opaque identifiers of immutable source-control changes, not branch names or pending reviews. The input need not have been ingested. A project can pass in a failed batch, and a missing project result is not a pass. The lookup does not carry forward earlier results or translate off-trunk changes, such as pre-squash Git commits.
 
 For example, if changes `B` and `C` both come after `A`, and `payments` passes at `B` while `search` first passes at `C`, a lookup from `A` returns `B` for `payments` and `C` for `search`. `A` need not have its own request.
