@@ -57,6 +57,19 @@ func WrapNotFound(err error) error {
 	return fmt.Errorf("%w: %w", ErrNotFound, err)
 }
 
+// MaxTrunkLineageBytes is the byte limit for an opaque trunk lineage token.
+const MaxTrunkLineageBytes = 255
+
+// TrunkPosition identifies a change's place on a queue's ordered trunk.
+type TrunkPosition struct {
+	// Lineage is a 1–255 byte token identifying one order preserved by fast-forwards.
+	// An incompatible rewrite starts a new, never-reused lineage, including for
+	// the retained prefix.
+	Lineage string
+	// Position is positive and strictly increases along trunk within Lineage.
+	Position int64
+}
+
 // SourceControl resolves, compares, and promotes commit URIs for the single
 // queue it is bound to. Implementations interpret URIs; callers treat them as
 // opaque tokens.
@@ -90,6 +103,11 @@ type SourceControl interface {
 	// the greenness/status of each commit. Returns ErrNotFound if the cursor does
 	// not refer to a position on the ref.
 	History(ctx context.Context, cursor string, limit int) (page.Page[string], error)
+
+	// TrunkPosition resolves a change on the current trunk, even if it has never
+	// been ingested. It returns ErrNotFound for URIs outside the ordered trunk
+	// (including off-trunk merge parents). Positions never change within a lineage.
+	TrunkPosition(ctx context.Context, uri string) (TrunkPosition, error)
 
 	// ChangeInfo returns immutable metadata for uri. The returned CreatedAt must
 	// be positive. Returns ErrNotFound when uri cannot be resolved.
