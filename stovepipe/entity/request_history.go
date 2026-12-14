@@ -22,9 +22,9 @@ type GetRequestHistoryByIDRequest struct {
 	Queue string
 }
 
-// GetRequestHistoryByURIRequest identifies retained histories by an exact commit URI.
+// GetRequestHistoryByURIRequest identifies retained histories by an exact change URI.
 type GetRequestHistoryByURIRequest struct {
-	// URI is the exact VCS-agnostic commit URI associated with the request.
+	// URI is the opaque change URI associated with the request.
 	URI string
 	// Queue is the logical queue containing the request and scopes the lookup.
 	Queue string

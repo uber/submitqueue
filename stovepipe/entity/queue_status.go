@@ -17,7 +17,7 @@ package entity
 type GetQueueStatusRequest struct {
 	// Queue is the stable repo-and-ref namespace.
 	Queue string
-	// ChangeURI is an immutable commit URI; empty selects current enablement.
+	// ChangeURI is an immutable change URI; empty selects current enablement.
 	ChangeURI string
 }
 

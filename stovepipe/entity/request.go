@@ -96,7 +96,7 @@ type Request struct {
 	// Queue is the name of the queue (a named repo+ref) being validated. Together with ID it
 	// identifies the request and is the stable handle the ingest caller supplies.
 	Queue string `json:"queue"`
-	// URI is the opaque, VCS-agnostic locator of the commit under validation, as produced by the
+	// URI is the opaque, VCS-agnostic locator of the source-control change under validation, as produced by the
 	// SourceControl extension.
 	URI string `json:"uri"`
 

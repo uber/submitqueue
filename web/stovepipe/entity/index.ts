@@ -10,7 +10,7 @@ export interface RequestSummaryModel {
   id: string;
   /** In-app URL of this request. */
   href: string;
-  /** Exact URI of the ingested commit. */
+  /** Opaque URI of the ingested source-control change. */
   changeUri: string;
   /** Baseline URI, empty when none is selected. */
   baseUri: string;

@@ -31,7 +31,7 @@ Pause can use the same internal-state, summary and history pattern described bel
 | Field | Meaning |
 |---|---|
 | `state` | `ENABLED` or `DISABLED`. |
-| `effective_from_commit_uri` | First covered commit, inclusive. |
+| `effective_from_commit_uri` | Change URI of the first covered source-control change, inclusive. |
 | `version` | Sequence number that increases for each enablement change. |
 | `changed_at_ms` | Recorded change timestamp in Unix milliseconds, distinct from commit time. |
 

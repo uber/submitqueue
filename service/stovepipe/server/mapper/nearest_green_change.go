@@ -19,12 +19,12 @@ import (
 	"github.com/uber/submitqueue/stovepipe/entity"
 )
 
-// ProtoToNearestGreenCommitRequest maps the wire selectors to the domain.
-func ProtoToNearestGreenCommitRequest(req *pb.NearestGreenCommitThatIncludesRequest) entity.NearestGreenCommitRequest {
-	return entity.NearestGreenCommitRequest{Queue: req.GetQueue(), DesiredCommitURI: req.GetDesiredCommitUri(), Project: req.GetProject()}
+// ProtoToNearestGreenChangeRequest maps the wire selectors to the domain.
+func ProtoToNearestGreenChangeRequest(req *pb.GetNearestGreenChangeRequest) entity.NearestGreenChangeRequest {
+	return entity.NearestGreenChangeRequest{Queue: req.GetQueue(), ChangeURI: req.GetChangeUri(), Project: req.GetProject()}
 }
 
-// NearestGreenCommitResultToProto maps the optional match to the wire response.
-func NearestGreenCommitResultToProto(result entity.NearestGreenCommitResult) *pb.NearestGreenCommitThatIncludesResponse {
-	return &pb.NearestGreenCommitThatIncludesResponse{ClosestContainingCommitUri: result.CommitURI, RequestId: result.RequestID}
+// NearestGreenChangeResultToProto maps the optional match to the wire response.
+func NearestGreenChangeResultToProto(result entity.NearestGreenChangeResult) *pb.GetNearestGreenChangeResponse {
+	return &pb.GetNearestGreenChangeResponse{ChangeUri: result.ChangeURI, RequestId: result.RequestID}
 }

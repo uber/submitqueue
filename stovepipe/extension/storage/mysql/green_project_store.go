@@ -39,8 +39,8 @@ func NewGreenProjectStore(db *sql.DB, scope tally.Scope, queue string) storage.G
 	return &greenProjectStore{db: db, scope: scope, queue: queue}
 }
 
-func (s *greenProjectStore) CreateForCommit(ctx context.Context, lineage string, position int64, uri string, projects []string) (retErr error) {
-	op := metrics.Begin(s.scope, "create_for_commit", metrics.StorageLatencyBuckets)
+func (s *greenProjectStore) CreateForChange(ctx context.Context, lineage string, position int64, uri string, projects []string) (retErr error) {
+	op := metrics.Begin(s.scope, "create_for_change", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 	for start := 0; start < len(projects); start += greenProjectWriteSize {
 		batch := projects[start:min(start+greenProjectWriteSize, len(projects))]

@@ -14,13 +14,13 @@
 
 package entity
 
-// GetProjectStatusRequest selects a validation request by queue and exactly one of request ID or commit URI.
+// GetProjectStatusRequest selects a validation request by queue and exactly one of request ID or change URI.
 type GetProjectStatusRequest struct {
 	// Queue identifies the queue containing the validation request.
 	Queue string
 	// RequestID is the queue-scoped decimal identifier, empty when selecting by URI.
 	RequestID string
-	// ChangeURI identifies the exact commit under validation, empty when selecting by request ID.
+	// ChangeURI identifies the immutable source-control change under validation, empty when selecting by request ID.
 	ChangeURI string
 	// Projects limits results to the supplied consumer-defined project IDs; empty selects all recorded projects.
 	Projects []string

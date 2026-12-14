@@ -34,19 +34,19 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Stovepipe_Ping_FullMethodName                           = "/uber.submitqueue.stovepipe.Stovepipe/Ping"
-	Stovepipe_Ingest_FullMethodName                         = "/uber.submitqueue.stovepipe.Stovepipe/Ingest"
-	Stovepipe_GetRequestHistoryByID_FullMethodName          = "/uber.submitqueue.stovepipe.Stovepipe/GetRequestHistoryByID"
-	Stovepipe_GetRequestHistoryByURI_FullMethodName         = "/uber.submitqueue.stovepipe.Stovepipe/GetRequestHistoryByURI"
-	Stovepipe_GetProjectStatusByID_FullMethodName           = "/uber.submitqueue.stovepipe.Stovepipe/GetProjectStatusByID"
-	Stovepipe_GetProjectStatusByURI_FullMethodName          = "/uber.submitqueue.stovepipe.Stovepipe/GetProjectStatusByURI"
-	Stovepipe_List_FullMethodName                           = "/uber.submitqueue.stovepipe.Stovepipe/List"
-	Stovepipe_GetQueueStatus_FullMethodName                 = "/uber.submitqueue.stovepipe.Stovepipe/GetQueueStatus"
-	Stovepipe_ListOpenIssues_FullMethodName                 = "/uber.submitqueue.stovepipe.Stovepipe/ListOpenIssues"
-	Stovepipe_GetIssuesByRequestID_FullMethodName           = "/uber.submitqueue.stovepipe.Stovepipe/GetIssuesByRequestID"
-	Stovepipe_ListRequestProjectsByIssue_FullMethodName     = "/uber.submitqueue.stovepipe.Stovepipe/ListRequestProjectsByIssue"
-	Stovepipe_ListRequestIssuesByProject_FullMethodName     = "/uber.submitqueue.stovepipe.Stovepipe/ListRequestIssuesByProject"
-	Stovepipe_NearestGreenCommitThatIncludes_FullMethodName = "/uber.submitqueue.stovepipe.Stovepipe/NearestGreenCommitThatIncludes"
+	Stovepipe_Ping_FullMethodName                       = "/uber.submitqueue.stovepipe.Stovepipe/Ping"
+	Stovepipe_Ingest_FullMethodName                     = "/uber.submitqueue.stovepipe.Stovepipe/Ingest"
+	Stovepipe_GetRequestHistoryByID_FullMethodName      = "/uber.submitqueue.stovepipe.Stovepipe/GetRequestHistoryByID"
+	Stovepipe_GetRequestHistoryByURI_FullMethodName     = "/uber.submitqueue.stovepipe.Stovepipe/GetRequestHistoryByURI"
+	Stovepipe_GetProjectStatusByID_FullMethodName       = "/uber.submitqueue.stovepipe.Stovepipe/GetProjectStatusByID"
+	Stovepipe_GetProjectStatusByURI_FullMethodName      = "/uber.submitqueue.stovepipe.Stovepipe/GetProjectStatusByURI"
+	Stovepipe_List_FullMethodName                       = "/uber.submitqueue.stovepipe.Stovepipe/List"
+	Stovepipe_GetQueueStatus_FullMethodName             = "/uber.submitqueue.stovepipe.Stovepipe/GetQueueStatus"
+	Stovepipe_ListOpenIssues_FullMethodName             = "/uber.submitqueue.stovepipe.Stovepipe/ListOpenIssues"
+	Stovepipe_GetIssuesByRequestID_FullMethodName       = "/uber.submitqueue.stovepipe.Stovepipe/GetIssuesByRequestID"
+	Stovepipe_ListRequestProjectsByIssue_FullMethodName = "/uber.submitqueue.stovepipe.Stovepipe/ListRequestProjectsByIssue"
+	Stovepipe_ListRequestIssuesByProject_FullMethodName = "/uber.submitqueue.stovepipe.Stovepipe/ListRequestIssuesByProject"
+	Stovepipe_GetNearestGreenChange_FullMethodName      = "/uber.submitqueue.stovepipe.Stovepipe/GetNearestGreenChange"
 )
 
 // StovepipeClient is the client API for Stovepipe service.
@@ -57,20 +57,20 @@ const (
 type StovepipeClient interface {
 	// Ping returns a response indicating the service is alive
 	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (*PingResponse, error)
-	// Ingest admits a queue's newly observed commit into the validation pipeline and returns
+	// Ingest admits a queue's newly observed head into the validation pipeline and returns
 	// the minted request ID. The caller hands off asynchronously; validation happens later.
 	Ingest(ctx context.Context, in *IngestRequest, opts ...grpc.CallOption) (*IngestResponse, error)
 	// GetRequestHistoryByID returns retained history for one request ID.
 	GetRequestHistoryByID(ctx context.Context, in *GetRequestHistoryByIDRequest, opts ...grpc.CallOption) (*GetRequestHistoryByIDResponse, error)
-	// GetRequestHistoryByURI returns retained histories for an exact commit URI.
+	// GetRequestHistoryByURI returns retained histories for an exact change URI.
 	GetRequestHistoryByURI(ctx context.Context, in *GetRequestHistoryByURIRequest, opts ...grpc.CallOption) (*GetRequestHistoryByURIResponse, error)
 	// GetProjectStatusByID returns the current validation status for one request ID.
 	GetProjectStatusByID(ctx context.Context, in *GetProjectStatusByIDRequest, opts ...grpc.CallOption) (*GetProjectStatusByIDResponse, error)
-	// GetProjectStatusByURI returns the current validation status for an exact commit URI.
+	// GetProjectStatusByURI returns the current validation status for an exact change URI.
 	GetProjectStatusByURI(ctx context.Context, in *GetProjectStatusByURIRequest, opts ...grpc.CallOption) (*GetProjectStatusByURIResponse, error)
 	// List returns a queue-scoped page of current request summaries.
 	List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListResponse, error)
-	// GetQueueStatus returns current enablement or enablement for a supplied commit.
+	// GetQueueStatus returns current enablement or enablement for a supplied change.
 	GetQueueStatus(ctx context.Context, in *GetQueueStatusRequest, opts ...grpc.CallOption) (*GetQueueStatusResponse, error)
 	// ListOpenIssues returns current open issues validated against their summaries.
 	ListOpenIssues(ctx context.Context, in *ListOpenIssuesRequest, opts ...grpc.CallOption) (*ListOpenIssuesResponse, error)
@@ -80,9 +80,9 @@ type StovepipeClient interface {
 	ListRequestProjectsByIssue(ctx context.Context, in *ListRequestProjectsByIssueRequest, opts ...grpc.CallOption) (*ListRequestProjectIssuesResponse, error)
 	// ListRequestIssuesByProject returns the issues affecting one request's project.
 	ListRequestIssuesByProject(ctx context.Context, in *ListRequestIssuesByProjectRequest, opts ...grpc.CallOption) (*ListRequestProjectIssuesResponse, error)
-	// NearestGreenCommitThatIncludes finds the first validated head containing the desired
-	// commit with a recorded green result for the requested project, regardless of repository verdict.
-	NearestGreenCommitThatIncludes(ctx context.Context, in *NearestGreenCommitThatIncludesRequest, opts ...grpc.CallOption) (*NearestGreenCommitThatIncludesResponse, error)
+	// GetNearestGreenChange finds the first indexed change at or after the requested
+	// change on the queue's trunk with a recorded pass for the project, regardless of the repository verdict.
+	GetNearestGreenChange(ctx context.Context, in *GetNearestGreenChangeRequest, opts ...grpc.CallOption) (*GetNearestGreenChangeResponse, error)
 }
 
 type stovepipeClient struct {
@@ -213,10 +213,10 @@ func (c *stovepipeClient) ListRequestIssuesByProject(ctx context.Context, in *Li
 	return out, nil
 }
 
-func (c *stovepipeClient) NearestGreenCommitThatIncludes(ctx context.Context, in *NearestGreenCommitThatIncludesRequest, opts ...grpc.CallOption) (*NearestGreenCommitThatIncludesResponse, error) {
+func (c *stovepipeClient) GetNearestGreenChange(ctx context.Context, in *GetNearestGreenChangeRequest, opts ...grpc.CallOption) (*GetNearestGreenChangeResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(NearestGreenCommitThatIncludesResponse)
-	err := c.cc.Invoke(ctx, Stovepipe_NearestGreenCommitThatIncludes_FullMethodName, in, out, cOpts...)
+	out := new(GetNearestGreenChangeResponse)
+	err := c.cc.Invoke(ctx, Stovepipe_GetNearestGreenChange_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -231,20 +231,20 @@ func (c *stovepipeClient) NearestGreenCommitThatIncludes(ctx context.Context, in
 type StovepipeServer interface {
 	// Ping returns a response indicating the service is alive
 	Ping(context.Context, *PingRequest) (*PingResponse, error)
-	// Ingest admits a queue's newly observed commit into the validation pipeline and returns
+	// Ingest admits a queue's newly observed head into the validation pipeline and returns
 	// the minted request ID. The caller hands off asynchronously; validation happens later.
 	Ingest(context.Context, *IngestRequest) (*IngestResponse, error)
 	// GetRequestHistoryByID returns retained history for one request ID.
 	GetRequestHistoryByID(context.Context, *GetRequestHistoryByIDRequest) (*GetRequestHistoryByIDResponse, error)
-	// GetRequestHistoryByURI returns retained histories for an exact commit URI.
+	// GetRequestHistoryByURI returns retained histories for an exact change URI.
 	GetRequestHistoryByURI(context.Context, *GetRequestHistoryByURIRequest) (*GetRequestHistoryByURIResponse, error)
 	// GetProjectStatusByID returns the current validation status for one request ID.
 	GetProjectStatusByID(context.Context, *GetProjectStatusByIDRequest) (*GetProjectStatusByIDResponse, error)
-	// GetProjectStatusByURI returns the current validation status for an exact commit URI.
+	// GetProjectStatusByURI returns the current validation status for an exact change URI.
 	GetProjectStatusByURI(context.Context, *GetProjectStatusByURIRequest) (*GetProjectStatusByURIResponse, error)
 	// List returns a queue-scoped page of current request summaries.
 	List(context.Context, *ListRequest) (*ListResponse, error)
-	// GetQueueStatus returns current enablement or enablement for a supplied commit.
+	// GetQueueStatus returns current enablement or enablement for a supplied change.
 	GetQueueStatus(context.Context, *GetQueueStatusRequest) (*GetQueueStatusResponse, error)
 	// ListOpenIssues returns current open issues validated against their summaries.
 	ListOpenIssues(context.Context, *ListOpenIssuesRequest) (*ListOpenIssuesResponse, error)
@@ -254,9 +254,9 @@ type StovepipeServer interface {
 	ListRequestProjectsByIssue(context.Context, *ListRequestProjectsByIssueRequest) (*ListRequestProjectIssuesResponse, error)
 	// ListRequestIssuesByProject returns the issues affecting one request's project.
 	ListRequestIssuesByProject(context.Context, *ListRequestIssuesByProjectRequest) (*ListRequestProjectIssuesResponse, error)
-	// NearestGreenCommitThatIncludes finds the first validated head containing the desired
-	// commit with a recorded green result for the requested project, regardless of repository verdict.
-	NearestGreenCommitThatIncludes(context.Context, *NearestGreenCommitThatIncludesRequest) (*NearestGreenCommitThatIncludesResponse, error)
+	// GetNearestGreenChange finds the first indexed change at or after the requested
+	// change on the queue's trunk with a recorded pass for the project, regardless of the repository verdict.
+	GetNearestGreenChange(context.Context, *GetNearestGreenChangeRequest) (*GetNearestGreenChangeResponse, error)
 	mustEmbedUnimplementedStovepipeServer()
 }
 
@@ -303,8 +303,8 @@ func (UnimplementedStovepipeServer) ListRequestProjectsByIssue(context.Context, 
 func (UnimplementedStovepipeServer) ListRequestIssuesByProject(context.Context, *ListRequestIssuesByProjectRequest) (*ListRequestProjectIssuesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListRequestIssuesByProject not implemented")
 }
-func (UnimplementedStovepipeServer) NearestGreenCommitThatIncludes(context.Context, *NearestGreenCommitThatIncludesRequest) (*NearestGreenCommitThatIncludesResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method NearestGreenCommitThatIncludes not implemented")
+func (UnimplementedStovepipeServer) GetNearestGreenChange(context.Context, *GetNearestGreenChangeRequest) (*GetNearestGreenChangeResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetNearestGreenChange not implemented")
 }
 func (UnimplementedStovepipeServer) mustEmbedUnimplementedStovepipeServer() {}
 func (UnimplementedStovepipeServer) testEmbeddedByValue()                   {}
@@ -543,20 +543,20 @@ func _Stovepipe_ListRequestIssuesByProject_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Stovepipe_NearestGreenCommitThatIncludes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(NearestGreenCommitThatIncludesRequest)
+func _Stovepipe_GetNearestGreenChange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetNearestGreenChangeRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(StovepipeServer).NearestGreenCommitThatIncludes(ctx, in)
+		return srv.(StovepipeServer).GetNearestGreenChange(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Stovepipe_NearestGreenCommitThatIncludes_FullMethodName,
+		FullMethod: Stovepipe_GetNearestGreenChange_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(StovepipeServer).NearestGreenCommitThatIncludes(ctx, req.(*NearestGreenCommitThatIncludesRequest))
+		return srv.(StovepipeServer).GetNearestGreenChange(ctx, req.(*GetNearestGreenChangeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -617,8 +617,8 @@ var Stovepipe_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Stovepipe_ListRequestIssuesByProject_Handler,
 		},
 		{
-			MethodName: "NearestGreenCommitThatIncludes",
-			Handler:    _Stovepipe_NearestGreenCommitThatIncludes_Handler,
+			MethodName: "GetNearestGreenChange",
+			Handler:    _Stovepipe_GetNearestGreenChange_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

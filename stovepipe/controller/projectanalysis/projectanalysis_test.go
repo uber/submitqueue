@@ -203,7 +203,7 @@ func newFixture(t *testing.T) *fixture {
 	}).AnyTimes()
 	green := storagemock.NewMockGreenProjectStore(ctrl)
 	store.EXPECT().GetGreenProjectStore().Return(green).AnyTimes()
-	green.EXPECT().CreateForCommit(gomock.Any(), "lineage", int64(2), f.request.URI, gomock.Any()).DoAndReturn(func(_ context.Context, _ string, _ int64, _ string, projects []string) error {
+	green.EXPECT().CreateForChange(gomock.Any(), "lineage", int64(2), f.request.URI, gomock.Any()).DoAndReturn(func(_ context.Context, _ string, _ int64, _ string, projects []string) error {
 		if err := f.fail("green/create"); err != nil {
 			return err
 		}

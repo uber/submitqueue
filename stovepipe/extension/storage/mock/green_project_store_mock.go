@@ -40,18 +40,18 @@ func (m *MockGreenProjectStore) EXPECT() *MockGreenProjectStoreMockRecorder {
 	return m.recorder
 }
 
-// CreateForCommit mocks base method.
-func (m *MockGreenProjectStore) CreateForCommit(ctx context.Context, lineage string, position int64, uri string, projects []string) error {
+// CreateForChange mocks base method.
+func (m *MockGreenProjectStore) CreateForChange(ctx context.Context, lineage string, position int64, uri string, projects []string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateForCommit", ctx, lineage, position, uri, projects)
+	ret := m.ctrl.Call(m, "CreateForChange", ctx, lineage, position, uri, projects)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// CreateForCommit indicates an expected call of CreateForCommit.
-func (mr *MockGreenProjectStoreMockRecorder) CreateForCommit(ctx, lineage, position, uri, projects any) *gomock.Call {
+// CreateForChange indicates an expected call of CreateForChange.
+func (mr *MockGreenProjectStoreMockRecorder) CreateForChange(ctx, lineage, position, uri, projects any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateForCommit", reflect.TypeOf((*MockGreenProjectStore)(nil).CreateForCommit), ctx, lineage, position, uri, projects)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateForChange", reflect.TypeOf((*MockGreenProjectStore)(nil).CreateForChange), ctx, lineage, position, uri, projects)
 }
 
 // FindAtOrAfter mocks base method.

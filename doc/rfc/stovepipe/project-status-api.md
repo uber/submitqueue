@@ -2,7 +2,7 @@
 
 ## Summary
 
-`GetProjectStatusByID` and `GetProjectStatusByURI` expose the current validation status for one request ID or exact commit URI in a queue. The response identifies the validation request, its baseline and lifecycle state, its whole-repository result when one has been recorded, and any project results the implementation exposes.
+`GetProjectStatusByID` and `GetProjectStatusByURI` expose the current validation status for one request ID or exact change URI in a queue. The response identifies the validation request, its baseline and lifecycle state, its whole-repository result when one has been recorded, and any project results the implementation exposes.
 
 A project is a consumer-defined deployable or consumable unit in the repository. The API does not define how projects are discovered, how validation work is selected, or how a project result is derived. Those are integration responsibilities outside this contract.
 
@@ -16,7 +16,7 @@ The request and response fields have the following API-level meaning. The publis
 | --- | --- | --- |
 | `queue` | Yes | Identifies the queue in which to find the validation request. |
 | `request_id` | ID lookup | Canonical positive decimal request ID returned by `Ingest`. |
-| `change_uri` | URI lookup | Identifies the exact commit URI under validation. |
+| `change_uri` | URI lookup | Identifies the exact change URI under validation. |
 | `projects` | No | Consumer-defined project IDs whose results are requested. When omitted or empty, returns recorded project results, most broken first. |
 | `page_size` | No | Limits one page of results for the requested projects. |
 | `page_token` | No | Continues a previous page of results for the requested projects. |
@@ -66,7 +66,7 @@ When project IDs are supplied, the response includes only results for those IDs,
 
 With no project IDs supplied, the response lists recorded project results by descending breakage degree, then ascending project ID, excluding the repository fact. If the result for the cursor project is missing, the API returns an error. Results are a live view; restart pagination to discover facts recorded before the cursor.
 
-Each project result is an immutable validation fact keyed by queue, commit URI, and project ID. A result must identify the selected request. `project_results_complete` is false until the implementation has durably finished producing results for the supplied project IDs; a completed empty set is valid. Abandoned recording also completes result production; missing project results remain unknown, and `record_abandoned` history explains the abandonment.
+Each project result is an immutable validation fact keyed by queue, change URI, and project ID. A result must identify the selected request. `project_results_complete` is false until the implementation has durably finished producing results for the supplied project IDs; a completed empty set is valid. Abandoned recording also completes result production; missing project results remain unknown, and `record_abandoned` history explains the abandonment.
 
 Callers use `project_results_complete`, rather than the presence or absence of an individual project result, to determine whether the implementation has finished producing results for the requested projects. `next_page_token` is empty only on the final page. A terminal lifecycle notification is emitted only after the repository result and any applicable project completion record are durable. If notification delivery fails, consumers can recover the same result through either endpoint.
 
@@ -76,23 +76,23 @@ Both endpoints return durable lifecycle summaries, the whole-repository fact whe
 
 A dedicated ordering mapping makes listing a bounded primary-key range read, not a sort over all facts. Listing reads at most `page_size + 1` ordering mappings and hydrates only the returned facts, plus the cursor fact on continuations. The continuation token identifies the last project; its immutable fact supplies the degree needed to resume this ordering.
 
-## Nearest Green Commit
+## Nearest Green Change
 
-`NearestGreenCommitThatIncludes` accepts `queue`, `desired_commit_uri`, and `project`. It returns the earliest indexed head at or after that commit on the queue's ordered trunk with an explicit zero-degree fact for the named project, plus its validation `request_id`. The desired commit need not have been ingested. The repository verdict is independent: a project can be green in a failed batch. A project without a fact is unknown, not green. The API does not carry forward a previous result or translate off-trunk commits such as pre-squash SHAs.
+`GetNearestGreenChange` accepts `queue`, `change_uri`, and `project`. It returns the first indexed change at or after the requested change on the queue's ordered trunk with an explicit zero-degree fact for that project. Its `change_uri` can be passed directly to `GetProjectStatusByURI`; `request_id` identifies the validation. Both URIs are opaque identifiers of immutable source-control changes, not branch names or pending reviews. The input need not have been ingested. A project can pass in a failed batch, and a missing project result is not a pass. The lookup does not carry forward earlier results or translate off-trunk changes, such as pre-squash Git commits.
 
 Project analysis publishes an index job after project completion and the repository-recording handoff. The worker reads the request’s durable project facts and indexes explicit passes in `green_project_by_position`, keyed by `(queue, lineage, project, position)`. Replay repairs partial writes without re-running project analysis. Projection outages delay the lookup, not repository recording. The lookup resolves the desired URI through source control, seeks to the first row at or above its position, and reads that row’s fact. Unknown or off-trunk URIs return `NotFound`.
 
-The index starts empty at rollout and on each incompatible trunk rewrite. It fills as new validations record explicit project passes; historical facts remain queryable by exact commit, but are not backfilled into this index. An empty successful response means there is no indexed match yet, not that the project failed or has never passed. A later indexed head can become visible before a nearer one.
+The index starts empty at rollout and on each incompatible trunk rewrite. It fills as new validations record explicit project passes; historical facts remain queryable by exact change URI, but are not backfilled into this index. An empty successful response means there is no indexed match yet, not that the project failed or has never passed. A later indexed head can become visible before a nearer one.
 
-Before enabling the API on a production queue, measure trunk-position resolution for old and un-ingested commits as well as the tip. Monitor projection queue age, write latency, and row growth; a wide validation writes one index row per passing project. Inactive lineages are excluded from lookups but are not automatically pruned.
+Before enabling the API on a production queue, measure trunk-position resolution for old and un-ingested changes as well as the tip. Monitor projection queue age, write latency, and row growth; a wide validation writes one index row per passing project. Inactive lineages are excluded from lookups but are not automatically pruned.
 
 ## Errors and Authorization
 
 - Invalid selectors, an invalid project ID, duplicate project IDs, or malformed page tokens are user errors.
-- An unknown queue-scoped request ID or commit URI is not found.
+- An unknown queue-scoped request ID or change URI is not found.
 - A request-URI mapping whose summary is not visible is retryable.
 - A selector and summary that disagree, a result belonging to another request, or a completion record with a missing project result is an internal consistency error.
-- Authorization follows the queue policy applied to other Stovepipe reads. A commit URI or request ID does not bypass queue access control.
+- Authorization follows the queue policy applied to other Stovepipe reads. A change URI or request ID does not bypass queue access control.
 
 ## Testing
 

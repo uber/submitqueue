@@ -12,15 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package sourcecontrol defines the contract through which Stovepipe talks to a
-// version control system. It is the sole owner of URI semantics: a URI is an
-// opaque, VCS-agnostic locator of a commit (e.g. "git://remote/repo/ref/.../<sha>"
-// for the reference git backend, but a Mercurial or Perforce backend would mint
-// its own scheme). Nothing outside an implementation parses a URI — it is a token
-// handed back to ask questions ("what is the latest commit of this ref?", "is A an
-// ancestor of B?") or to name the commit to act on ("point the promotion ref at
-// this one"). A SourceControl is bound to a single queue (a repo+ref) at
-// construction by its Factory, so its methods take no queue argument.
+// Package sourcecontrol defines Stovepipe's contract with a version control
+// system. It is the sole owner of URI semantics: a change URI is an opaque
+// locator for an immutable source-control change, such as a Git commit or a
+// submitted changelist. Nothing outside an implementation parses the URI.
+// A SourceControl is bound to a single queue (a repository and ref or equivalent)
+// at construction by its Factory, so its methods take no queue argument.
 package sourcecontrol
 
 //go:generate mockgen -source=sourcecontrol.go -destination=mock/sourcecontrol_mock.go -package=mock
@@ -60,7 +57,7 @@ func WrapNotFound(err error) error {
 // MaxTrunkLineageBytes is the byte limit for an opaque trunk lineage token.
 const MaxTrunkLineageBytes = 255
 
-// TrunkPosition identifies a commit's place on a queue's ordered trunk.
+// TrunkPosition identifies a change's place on a queue's ordered trunk.
 type TrunkPosition struct {
 	// Lineage is a 1–255 byte token identifying one order preserved by fast-forwards.
 	// An incompatible rewrite starts a new, never-reused lineage, including for
@@ -70,18 +67,17 @@ type TrunkPosition struct {
 	Position int64
 }
 
-// SourceControl resolves, compares, and promotes commit URIs for the single
+// SourceControl resolves, compares, and promotes change URIs for the single
 // queue it is bound to. Implementations interpret URIs; callers treat them as
 // opaque tokens.
 type SourceControl interface {
-	// Latest returns the URI of the latest commit on the queue's ref — the
-	// commit a new validation Request is minted against. Returns ErrNotFound if
-	// the queue or ref cannot be resolved.
+	// Latest returns the URI of the latest change on the queue's ref. Returns
+	// ErrNotFound if the queue or ref cannot be resolved.
 	Latest(ctx context.Context) (string, error)
 
 	// IsAncestor reports whether ancestor is an ancestor of descendant in the
 	// queue's history. Stovepipe uses it to decide the build strategy: when the
-	// last-green URI is no longer an ancestor of the latest commit (false),
+	// last-green URI is no longer an ancestor of the latest change (false),
 	// history was rewritten and a full build is required instead of an
 	// incremental one. Returns ErrNotFound if either URI is unknown to the ref.
 	IsAncestor(ctx context.Context, ancestor, descendant string) (bool, error)
@@ -94,17 +90,17 @@ type SourceControl interface {
 	// Disabled promotion succeeds without a write.
 	Promote(ctx context.Context, uri, expectedURI string) (bool, error)
 
-	// History returns a bounded page of the queue's commit URIs, newest first.
+	// History returns a bounded page of the queue's change URIs, newest first.
 	// It is paginated with an opaque cursor so a remote backend stays cheap:
 	// callers pass an empty cursor for the first (newest) page and the page's
 	// NextCursor to walk further back, stopping when NextCursor is empty. limit
 	// caps the page size; a limit of zero or less lets the implementation choose a
 	// default. Callers join the returned URIs against the request store to render
-	// the greenness/status of each commit. Returns ErrNotFound if the cursor does
+	// the greenness/status of each change. Returns ErrNotFound if the cursor does
 	// not refer to a position on the ref.
 	History(ctx context.Context, cursor string, limit int) (page.Page[string], error)
 
-	// TrunkPosition resolves a commit on the current trunk, even if it has never
+	// TrunkPosition resolves a change on the current trunk, even if it has never
 	// been ingested. It returns ErrNotFound for URIs outside the ordered trunk
 	// (including off-trunk merge parents). Positions never change within a lineage.
 	TrunkPosition(ctx context.Context, uri string) (TrunkPosition, error)

@@ -65,7 +65,7 @@ func (e *RequestHistoryByIDNotFoundError) Error() string {
 
 // RequestHistoryByURINotFoundError indicates that no retained history exists for a URI.
 type RequestHistoryByURINotFoundError struct {
-	// URI is the selected commit URI.
+	// URI is the selected change URI.
 	URI string
 }
 

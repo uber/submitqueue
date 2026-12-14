@@ -92,7 +92,7 @@ func (c *requestHistoryController) readHistoryByID(ctx context.Context, req enti
 	return history, nil
 }
 
-// GetRequestHistoryByURI returns the retained history mapped to an exact commit URI.
+// GetRequestHistoryByURI returns the retained history mapped to an exact change URI.
 func (c *requestHistoryController) GetRequestHistoryByURI(ctx context.Context, req entity.GetRequestHistoryByURIRequest) (histories []entity.RequestHistory, retErr error) {
 	op := metrics.Begin(c.metricsScope, "get_by_uri", metrics.StorageLatencyBuckets, metrics.TagsFromContext(ctx)...)
 	defer func() { op.Complete(retErr) }()

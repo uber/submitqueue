@@ -38,7 +38,7 @@ type StovepipeServer struct {
 	ingestController         *controller.IngestController
 	requestHistoryController controller.RequestHistoryController
 	projectStatusController  controller.ProjectStatusController
-	nearestGreenController   controller.NearestGreenCommitController
+	nearestGreenController   controller.NearestGreenChangeController
 	listController           controller.ListController
 	openIssuesController     controller.ListOpenIssuesController
 	requestIssuesController  controller.GetIssuesByRequestIDController
@@ -57,7 +57,7 @@ func NewStovepipeServer(
 	openIssuesController controller.ListOpenIssuesController,
 	requestIssuesController controller.GetIssuesByRequestIDController,
 	projectIssuesController controller.ProjectIssuesController,
-	nearestGreenController controller.NearestGreenCommitController,
+	nearestGreenController controller.NearestGreenChangeController,
 ) *StovepipeServer {
 	return &StovepipeServer{
 		pingController:           pingController,
@@ -101,7 +101,7 @@ func (s *StovepipeServer) GetRequestHistoryByID(ctx context.Context, req *pb.Get
 	return mapper.RequestHistoryByIDToProto(history), nil
 }
 
-// GetRequestHistoryByURI returns retained histories for one commit URI.
+// GetRequestHistoryByURI returns retained histories for one change URI.
 func (s *StovepipeServer) GetRequestHistoryByURI(ctx context.Context, req *pb.GetRequestHistoryByURIRequest) (*pb.GetRequestHistoryByURIResponse, error) {
 	histories, err := s.requestHistoryController.GetRequestHistoryByURI(ctx, mapper.ProtoToGetRequestHistoryByURIRequest(req))
 	if err != nil {
@@ -110,9 +110,9 @@ func (s *StovepipeServer) GetRequestHistoryByURI(ctx context.Context, req *pb.Ge
 	return &pb.GetRequestHistoryByURIResponse{Histories: mapper.RequestHistoriesToProto(histories)}, nil
 }
 
-// NearestGreenCommitThatIncludes finds the first head with a green project fact.
-func (s *StovepipeServer) NearestGreenCommitThatIncludes(ctx context.Context, req *pb.NearestGreenCommitThatIncludesRequest) (*pb.NearestGreenCommitThatIncludesResponse, error) {
-	result, err := s.nearestGreenController.NearestGreenCommitThatIncludes(ctx, mapper.ProtoToNearestGreenCommitRequest(req))
+// GetNearestGreenChange finds the first indexed change with a green project fact at or after the requested change.
+func (s *StovepipeServer) GetNearestGreenChange(ctx context.Context, req *pb.GetNearestGreenChangeRequest) (*pb.GetNearestGreenChangeResponse, error) {
+	result, err := s.nearestGreenController.GetNearestGreenChange(ctx, mapper.ProtoToNearestGreenChangeRequest(req))
 	if err != nil {
 		switch {
 		case controller.IsInvalidRequest(err):
@@ -122,10 +122,10 @@ func (s *StovepipeServer) NearestGreenCommitThatIncludes(ctx context.Context, re
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			return nil, status.FromContextError(err).Err()
 		default:
-			return nil, status.Error(codes.Internal, "nearest green commit lookup failed")
+			return nil, status.Error(codes.Internal, "nearest green change lookup failed")
 		}
 	}
-	return mapper.NearestGreenCommitResultToProto(result), nil
+	return mapper.NearestGreenChangeResultToProto(result), nil
 }
 
 // GetProjectStatusByID returns the current validation status for a request ID.
@@ -137,7 +137,7 @@ func (s *StovepipeServer) GetProjectStatusByID(ctx context.Context, req *pb.GetP
 	return mapper.GetProjectStatusByIDResultToProto(result), nil
 }
 
-// GetProjectStatusByURI returns the current validation status for a commit.
+// GetProjectStatusByURI returns the current validation status for a change.
 func (s *StovepipeServer) GetProjectStatusByURI(ctx context.Context, req *pb.GetProjectStatusByURIRequest) (*pb.GetProjectStatusByURIResponse, error) {
 	result, err := s.projectStatusController.GetProjectStatus(ctx, mapper.ProtoToGetProjectStatusByURIRequest(req))
 	if err != nil {

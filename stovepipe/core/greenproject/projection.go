@@ -26,11 +26,11 @@ import (
 // ErrInvalidTrunkPosition indicates a provider violated the position contract.
 var ErrInvalidTrunkPosition = errors.New("invalid trunk position")
 
-// LocateTrunkCommit resolves and checks the ordering metadata returned by a provider.
-func LocateTrunkCommit(ctx context.Context, source sourcecontrol.SourceControl, uri string) (sourcecontrol.TrunkPosition, error) {
+// LocateTrunkChange resolves and checks the ordering metadata returned by a provider.
+func LocateTrunkChange(ctx context.Context, source sourcecontrol.SourceControl, uri string) (sourcecontrol.TrunkPosition, error) {
 	position, err := source.TrunkPosition(ctx, uri)
 	if err != nil {
-		return sourcecontrol.TrunkPosition{}, fmt.Errorf("locate trunk commit %q: %w", uri, err)
+		return sourcecontrol.TrunkPosition{}, fmt.Errorf("locate trunk change %q: %w", uri, err)
 	}
 	if len(position.Lineage) == 0 || len(position.Lineage) > sourcecontrol.MaxTrunkLineageBytes || position.Position <= 0 {
 		return sourcecontrol.TrunkPosition{}, fmt.Errorf("source control position for %q: %w", uri, ErrInvalidTrunkPosition)

@@ -207,7 +207,7 @@ func (x *PingResponse) GetHostname() string {
 }
 
 // IngestRequest is the request for the Ingest method. The poller reports that a queue
-// (a named repo+ref) has a new commit to validate.
+// (a named repo+ref) has a new head to validate.
 type IngestRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Logical queue name to validate (e.g. "monorepo/main"). Together with the minted
@@ -385,12 +385,12 @@ func (x *GetRequestHistoryByIDRequest) GetRequestId() string {
 	return ""
 }
 
-// GetRequestHistoryByURIRequest selects retained request histories for an exact commit URI.
+// GetRequestHistoryByURIRequest selects retained request histories for an exact change URI.
 type GetRequestHistoryByURIRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Logical queue containing the request.
 	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
-	// Exact VCS-agnostic commit URI whose request histories are selected.
+	// Opaque change URI whose request histories are selected.
 	Uri           string `protobuf:"bytes,2,opt,name=uri,proto3" json:"uri,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1461,12 +1461,12 @@ func (x *GetProjectStatusByIDRequest) GetPageToken() string {
 	return ""
 }
 
-// GetProjectStatusByURIRequest selects the validation status for an exact commit URI.
+// GetProjectStatusByURIRequest selects the validation status for an exact change URI.
 type GetProjectStatusByURIRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Logical queue containing the validation request.
 	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
-	// Exact VCS-agnostic URI of the commit under validation.
+	// Opaque URI of the immutable source-control change under validation.
 	ChangeUri string `protobuf:"bytes,2,opt,name=change_uri,json=changeUri,proto3" json:"change_uri,omitempty"`
 	// Optional consumer-defined project IDs. Empty returns all recorded project results.
 	Projects []string `protobuf:"bytes,3,rep,name=projects,proto3" json:"projects,omitempty"`
@@ -1637,7 +1637,7 @@ type GetProjectStatusByIDResponse struct {
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Logical queue containing the validation request.
 	Queue string `protobuf:"bytes,2,opt,name=queue,proto3" json:"queue,omitempty"`
-	// VCS-agnostic URI of the commit under validation.
+	// Opaque URI of the immutable source-control change under validation.
 	ChangeUri string `protobuf:"bytes,3,opt,name=change_uri,json=changeUri,proto3" json:"change_uri,omitempty"`
 	// Baseline URI for incremental validation. Empty for a full build.
 	BaseUri string `protobuf:"bytes,4,opt,name=base_uri,json=baseUri,proto3" json:"base_uri,omitempty"`
@@ -1788,7 +1788,7 @@ type GetProjectStatusByURIResponse struct {
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Logical queue containing the validation request.
 	Queue string `protobuf:"bytes,2,opt,name=queue,proto3" json:"queue,omitempty"`
-	// VCS-agnostic URI of the commit under validation.
+	// Opaque URI of the immutable source-control change under validation.
 	ChangeUri string `protobuf:"bytes,3,opt,name=change_uri,json=changeUri,proto3" json:"change_uri,omitempty"`
 	// Baseline URI for incremental validation. Empty for a full build.
 	BaseUri string `protobuf:"bytes,4,opt,name=base_uri,json=baseUri,proto3" json:"base_uri,omitempty"`
@@ -1939,7 +1939,7 @@ type RequestSummary struct {
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Queue containing the request.
 	Queue string `protobuf:"bytes,2,opt,name=queue,proto3" json:"queue,omitempty"`
-	// Exact VCS-agnostic URI of the ingested commit.
+	// Opaque URI of the ingested source-control change.
 	ChangeUri string `protobuf:"bytes,3,opt,name=change_uri,json=changeUri,proto3" json:"change_uri,omitempty"`
 	// Selected baseline URI. Empty before selection or for a full build.
 	BaseUri string `protobuf:"bytes,4,opt,name=base_uri,json=baseUri,proto3" json:"base_uri,omitempty"`
@@ -2245,7 +2245,7 @@ type GetQueueStatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Required stable repo-and-ref queue name.
 	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
-	// Optional immutable commit URI. Empty selects the latest materialized state.
+	// Optional immutable change URI. Empty selects the latest materialized state.
 	ChangeUri     string `protobuf:"bytes,2,opt,name=change_uri,json=changeUri,proto3" json:"change_uri,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2302,9 +2302,9 @@ type QueueEnablementStatus struct {
 	Version int64 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
 	// Applied enablement. Successful lookups never return UNKNOWN.
 	State QueueEnablement `protobuf:"varint,2,opt,name=state,proto3,enum=uber.submitqueue.stovepipe.QueueEnablement" json:"state,omitempty"`
-	// Inclusive first covered commit. Empty only for initial DISABLED version 1.
+	// URI of the first covered change, inclusive. Empty only for initial DISABLED version 1.
 	EffectiveFromCommitUri string `protobuf:"bytes,3,opt,name=effective_from_commit_uri,json=effectiveFromCommitUri,proto3" json:"effective_from_commit_uri,omitempty"`
-	// Application timestamp in Unix milliseconds, not source-control commit time.
+	// Application timestamp in Unix milliseconds, not the source-control change timestamp.
 	ChangedAtMs   int64 `protobuf:"varint,4,opt,name=changed_at_ms,json=changedAtMs,proto3" json:"changed_at_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3163,33 +3163,34 @@ func (x *ListRequestProjectIssuesResponse) GetNextPageToken() string {
 	return ""
 }
 
-// NearestGreenCommitThatIncludesRequest searches one queue's trunk for a project green.
-type NearestGreenCommitThatIncludesRequest struct {
+// GetNearestGreenChangeRequest selects where to start looking for a project pass.
+type GetNearestGreenChangeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Logical queue whose trunk is searched.
 	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
-	// Commit URI on the queue's trunk. The commit need not have been ingested.
-	DesiredCommitUri string `protobuf:"bytes,2,opt,name=desired_commit_uri,json=desiredCommitUri,proto3" json:"desired_commit_uri,omitempty"`
+	// Immutable source-control change URI on the queue's ordered trunk. The change
+	// need not have been ingested.
+	ChangeUri string `protobuf:"bytes,2,opt,name=change_uri,json=changeUri,proto3" json:"change_uri,omitempty"`
 	// Stable project ID as used by the project status APIs.
 	Project       string `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *NearestGreenCommitThatIncludesRequest) Reset() {
-	*x = NearestGreenCommitThatIncludesRequest{}
+func (x *GetNearestGreenChangeRequest) Reset() {
+	*x = GetNearestGreenChangeRequest{}
 	mi := &file_stovepipe_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *NearestGreenCommitThatIncludesRequest) String() string {
+func (x *GetNearestGreenChangeRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*NearestGreenCommitThatIncludesRequest) ProtoMessage() {}
+func (*GetNearestGreenChangeRequest) ProtoMessage() {}
 
-func (x *NearestGreenCommitThatIncludesRequest) ProtoReflect() protoreflect.Message {
+func (x *GetNearestGreenChangeRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_stovepipe_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -3201,58 +3202,58 @@ func (x *NearestGreenCommitThatIncludesRequest) ProtoReflect() protoreflect.Mess
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use NearestGreenCommitThatIncludesRequest.ProtoReflect.Descriptor instead.
-func (*NearestGreenCommitThatIncludesRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use GetNearestGreenChangeRequest.ProtoReflect.Descriptor instead.
+func (*GetNearestGreenChangeRequest) Descriptor() ([]byte, []int) {
 	return file_stovepipe_proto_rawDescGZIP(), []int{39}
 }
 
-func (x *NearestGreenCommitThatIncludesRequest) GetQueue() string {
+func (x *GetNearestGreenChangeRequest) GetQueue() string {
 	if x != nil {
 		return x.Queue
 	}
 	return ""
 }
 
-func (x *NearestGreenCommitThatIncludesRequest) GetDesiredCommitUri() string {
+func (x *GetNearestGreenChangeRequest) GetChangeUri() string {
 	if x != nil {
-		return x.DesiredCommitUri
+		return x.ChangeUri
 	}
 	return ""
 }
 
-func (x *NearestGreenCommitThatIncludesRequest) GetProject() string {
+func (x *GetNearestGreenChangeRequest) GetProject() string {
 	if x != nil {
 		return x.Project
 	}
 	return ""
 }
 
-// NearestGreenCommitThatIncludesResponse contains the first known green head, if any.
-type NearestGreenCommitThatIncludesResponse struct {
+// GetNearestGreenChangeResponse identifies the first indexed passing change, if any.
+type GetNearestGreenChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Earliest indexed head at or after the desired commit with an explicit project pass.
-	// Empty if none match. The index is populated by new validations, not by scanning history.
-	ClosestContainingCommitUri string `protobuf:"bytes,1,opt,name=closest_containing_commit_uri,json=closestContainingCommitUri,proto3" json:"closest_containing_commit_uri,omitempty"`
+	// URI of the first indexed change at or after the requested change with an
+	// explicit project pass. Empty if none match. The index fills as new results arrive.
+	ChangeUri string `protobuf:"bytes,1,opt,name=change_uri,json=changeUri,proto3" json:"change_uri,omitempty"`
 	// Validation request for the matching head. Empty when there is no match.
 	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *NearestGreenCommitThatIncludesResponse) Reset() {
-	*x = NearestGreenCommitThatIncludesResponse{}
+func (x *GetNearestGreenChangeResponse) Reset() {
+	*x = GetNearestGreenChangeResponse{}
 	mi := &file_stovepipe_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *NearestGreenCommitThatIncludesResponse) String() string {
+func (x *GetNearestGreenChangeResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*NearestGreenCommitThatIncludesResponse) ProtoMessage() {}
+func (*GetNearestGreenChangeResponse) ProtoMessage() {}
 
-func (x *NearestGreenCommitThatIncludesResponse) ProtoReflect() protoreflect.Message {
+func (x *GetNearestGreenChangeResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_stovepipe_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -3264,19 +3265,19 @@ func (x *NearestGreenCommitThatIncludesResponse) ProtoReflect() protoreflect.Mes
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use NearestGreenCommitThatIncludesResponse.ProtoReflect.Descriptor instead.
-func (*NearestGreenCommitThatIncludesResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use GetNearestGreenChangeResponse.ProtoReflect.Descriptor instead.
+func (*GetNearestGreenChangeResponse) Descriptor() ([]byte, []int) {
 	return file_stovepipe_proto_rawDescGZIP(), []int{40}
 }
 
-func (x *NearestGreenCommitThatIncludesResponse) GetClosestContainingCommitUri() string {
+func (x *GetNearestGreenChangeResponse) GetChangeUri() string {
 	if x != nil {
-		return x.ClosestContainingCommitUri
+		return x.ChangeUri
 	}
 	return ""
 }
 
-func (x *NearestGreenCommitThatIncludesResponse) GetRequestId() string {
+func (x *GetNearestGreenChangeResponse) GetRequestId() string {
 	if x != nil {
 		return x.RequestId
 	}
@@ -3522,19 +3523,21 @@ const file_stovepipe_proto_rawDesc = "" +
 	" ListRequestProjectIssuesResponse\x12W\n" +
 	"\fattributions\x18\x01 \x03(\v23.uber.submitqueue.stovepipe.ProjectIssueAttributionR\fattributions\x121\n" +
 	"\x14attribution_complete\x18\x02 \x01(\bR\x13attributionComplete\x12&\n" +
-	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken\"\x85\x01\n" +
-	"%NearestGreenCommitThatIncludesRequest\x12\x14\n" +
-	"\x05queue\x18\x01 \x01(\tR\x05queue\x12,\n" +
-	"\x12desired_commit_uri\x18\x02 \x01(\tR\x10desiredCommitUri\x12\x18\n" +
-	"\aproject\x18\x03 \x01(\tR\aproject\"\x8a\x01\n" +
-	"&NearestGreenCommitThatIncludesResponse\x12A\n" +
-	"\x1dclosest_containing_commit_uri\x18\x01 \x01(\tR\x1aclosestContainingCommitUri\x12\x1d\n" +
+	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken\"m\n" +
+	"\x1cGetNearestGreenChangeRequest\x12\x14\n" +
+	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
+	"\n" +
+	"change_uri\x18\x02 \x01(\tR\tchangeUri\x12\x18\n" +
+	"\aproject\x18\x03 \x01(\tR\aproject\"]\n" +
+	"\x1dGetNearestGreenChangeResponse\x12\x1d\n" +
+	"\n" +
+	"change_uri\x18\x01 \x01(\tR\tchangeUri\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId*l\n" +
 	"\x0fQueueEnablement\x12\x1c\n" +
 	"\x18QUEUE_ENABLEMENT_UNKNOWN\x10\x00\x12\x1c\n" +
 	"\x18QUEUE_ENABLEMENT_ENABLED\x10\x01\x12\x1d\n" +
-	"\x19QUEUE_ENABLEMENT_DISABLED\x10\x022\xd8\r\n" +
+	"\x19QUEUE_ENABLEMENT_DISABLED\x10\x022\xbd\r\n" +
 	"\tStovepipe\x12[\n" +
 	"\x04Ping\x12'.uber.submitqueue.stovepipe.PingRequest\x1a(.uber.submitqueue.stovepipe.PingResponse\"\x00\x12a\n" +
 	"\x06Ingest\x12).uber.submitqueue.stovepipe.IngestRequest\x1a*.uber.submitqueue.stovepipe.IngestResponse\"\x00\x12\x8e\x01\n" +
@@ -3547,8 +3550,8 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\x0eListOpenIssues\x121.uber.submitqueue.stovepipe.ListOpenIssuesRequest\x1a2.uber.submitqueue.stovepipe.ListOpenIssuesResponse\"\x00\x12\x8b\x01\n" +
 	"\x14GetIssuesByRequestID\x127.uber.submitqueue.stovepipe.GetIssuesByRequestIDRequest\x1a8.uber.submitqueue.stovepipe.GetIssuesByRequestIDResponse\"\x00\x12\x9b\x01\n" +
 	"\x1aListRequestProjectsByIssue\x12=.uber.submitqueue.stovepipe.ListRequestProjectsByIssueRequest\x1a<.uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse\"\x00\x12\x9b\x01\n" +
-	"\x1aListRequestIssuesByProject\x12=.uber.submitqueue.stovepipe.ListRequestIssuesByProjectRequest\x1a<.uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse\"\x00\x12\xa9\x01\n" +
-	"\x1eNearestGreenCommitThatIncludes\x12A.uber.submitqueue.stovepipe.NearestGreenCommitThatIncludesRequest\x1aB.uber.submitqueue.stovepipe.NearestGreenCommitThatIncludesResponse\"\x00Be\n" +
+	"\x1aListRequestIssuesByProject\x12=.uber.submitqueue.stovepipe.ListRequestIssuesByProjectRequest\x1a<.uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse\"\x00\x12\x8e\x01\n" +
+	"\x15GetNearestGreenChange\x128.uber.submitqueue.stovepipe.GetNearestGreenChangeRequest\x1a9.uber.submitqueue.stovepipe.GetNearestGreenChangeResponse\"\x00Be\n" +
 	"\x1ecom.uber.submitqueue.stovepipeB\x0eStovepipeProtoP\x01Z1github.com/uber/submitqueue/api/stovepipe/protopbb\x06proto3"
 
 var (
@@ -3566,48 +3569,48 @@ func file_stovepipe_proto_rawDescGZIP() []byte {
 var file_stovepipe_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_stovepipe_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
 var file_stovepipe_proto_goTypes = []any{
-	(QueueEnablement)(0),                           // 0: uber.submitqueue.stovepipe.QueueEnablement
-	(*PingRequest)(nil),                            // 1: uber.submitqueue.stovepipe.PingRequest
-	(*PingResponse)(nil),                           // 2: uber.submitqueue.stovepipe.PingResponse
-	(*IngestRequest)(nil),                          // 3: uber.submitqueue.stovepipe.IngestRequest
-	(*IngestResponse)(nil),                         // 4: uber.submitqueue.stovepipe.IngestResponse
-	(*GetRequestHistoryByIDRequest)(nil),           // 5: uber.submitqueue.stovepipe.GetRequestHistoryByIDRequest
-	(*GetRequestHistoryByURIRequest)(nil),          // 6: uber.submitqueue.stovepipe.GetRequestHistoryByURIRequest
-	(*HistoryEvent)(nil),                           // 7: uber.submitqueue.stovepipe.HistoryEvent
-	(*HistoryEventData)(nil),                       // 8: uber.submitqueue.stovepipe.HistoryEventData
-	(*HistoryRequestStateData)(nil),                // 9: uber.submitqueue.stovepipe.HistoryRequestStateData
-	(*HistoryBuildData)(nil),                       // 10: uber.submitqueue.stovepipe.HistoryBuildData
-	(*HistoryValidationFactData)(nil),              // 11: uber.submitqueue.stovepipe.HistoryValidationFactData
-	(*HistoryProjectFactsData)(nil),                // 12: uber.submitqueue.stovepipe.HistoryProjectFactsData
-	(*HistoryBuildAnalysisData)(nil),               // 13: uber.submitqueue.stovepipe.HistoryBuildAnalysisData
-	(*HistoryIssuesReconciledData)(nil),            // 14: uber.submitqueue.stovepipe.HistoryIssuesReconciledData
-	(*HistoryFixData)(nil),                         // 15: uber.submitqueue.stovepipe.HistoryFixData
-	(*RequestHistory)(nil),                         // 16: uber.submitqueue.stovepipe.RequestHistory
-	(*GetRequestHistoryByIDResponse)(nil),          // 17: uber.submitqueue.stovepipe.GetRequestHistoryByIDResponse
-	(*GetRequestHistoryByURIResponse)(nil),         // 18: uber.submitqueue.stovepipe.GetRequestHistoryByURIResponse
-	(*GetProjectStatusByIDRequest)(nil),            // 19: uber.submitqueue.stovepipe.GetProjectStatusByIDRequest
-	(*GetProjectStatusByURIRequest)(nil),           // 20: uber.submitqueue.stovepipe.GetProjectStatusByURIRequest
-	(*ProjectValidation)(nil),                      // 21: uber.submitqueue.stovepipe.ProjectValidation
-	(*GetProjectStatusByIDResponse)(nil),           // 22: uber.submitqueue.stovepipe.GetProjectStatusByIDResponse
-	(*GetProjectStatusByURIResponse)(nil),          // 23: uber.submitqueue.stovepipe.GetProjectStatusByURIResponse
-	(*RequestSummary)(nil),                         // 24: uber.submitqueue.stovepipe.RequestSummary
-	(*ListRequest)(nil),                            // 25: uber.submitqueue.stovepipe.ListRequest
-	(*ListResponse)(nil),                           // 26: uber.submitqueue.stovepipe.ListResponse
-	(*GetQueueStatusRequest)(nil),                  // 27: uber.submitqueue.stovepipe.GetQueueStatusRequest
-	(*QueueEnablementStatus)(nil),                  // 28: uber.submitqueue.stovepipe.QueueEnablementStatus
-	(*GetQueueStatusResponse)(nil),                 // 29: uber.submitqueue.stovepipe.GetQueueStatusResponse
-	(*IssueSummary)(nil),                           // 30: uber.submitqueue.stovepipe.IssueSummary
-	(*ListOpenIssuesRequest)(nil),                  // 31: uber.submitqueue.stovepipe.ListOpenIssuesRequest
-	(*ListOpenIssuesResponse)(nil),                 // 32: uber.submitqueue.stovepipe.ListOpenIssuesResponse
-	(*RequestIssueSummary)(nil),                    // 33: uber.submitqueue.stovepipe.RequestIssueSummary
-	(*GetIssuesByRequestIDRequest)(nil),            // 34: uber.submitqueue.stovepipe.GetIssuesByRequestIDRequest
-	(*GetIssuesByRequestIDResponse)(nil),           // 35: uber.submitqueue.stovepipe.GetIssuesByRequestIDResponse
-	(*ProjectIssueAttribution)(nil),                // 36: uber.submitqueue.stovepipe.ProjectIssueAttribution
-	(*ListRequestProjectsByIssueRequest)(nil),      // 37: uber.submitqueue.stovepipe.ListRequestProjectsByIssueRequest
-	(*ListRequestIssuesByProjectRequest)(nil),      // 38: uber.submitqueue.stovepipe.ListRequestIssuesByProjectRequest
-	(*ListRequestProjectIssuesResponse)(nil),       // 39: uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse
-	(*NearestGreenCommitThatIncludesRequest)(nil),  // 40: uber.submitqueue.stovepipe.NearestGreenCommitThatIncludesRequest
-	(*NearestGreenCommitThatIncludesResponse)(nil), // 41: uber.submitqueue.stovepipe.NearestGreenCommitThatIncludesResponse
+	(QueueEnablement)(0),                      // 0: uber.submitqueue.stovepipe.QueueEnablement
+	(*PingRequest)(nil),                       // 1: uber.submitqueue.stovepipe.PingRequest
+	(*PingResponse)(nil),                      // 2: uber.submitqueue.stovepipe.PingResponse
+	(*IngestRequest)(nil),                     // 3: uber.submitqueue.stovepipe.IngestRequest
+	(*IngestResponse)(nil),                    // 4: uber.submitqueue.stovepipe.IngestResponse
+	(*GetRequestHistoryByIDRequest)(nil),      // 5: uber.submitqueue.stovepipe.GetRequestHistoryByIDRequest
+	(*GetRequestHistoryByURIRequest)(nil),     // 6: uber.submitqueue.stovepipe.GetRequestHistoryByURIRequest
+	(*HistoryEvent)(nil),                      // 7: uber.submitqueue.stovepipe.HistoryEvent
+	(*HistoryEventData)(nil),                  // 8: uber.submitqueue.stovepipe.HistoryEventData
+	(*HistoryRequestStateData)(nil),           // 9: uber.submitqueue.stovepipe.HistoryRequestStateData
+	(*HistoryBuildData)(nil),                  // 10: uber.submitqueue.stovepipe.HistoryBuildData
+	(*HistoryValidationFactData)(nil),         // 11: uber.submitqueue.stovepipe.HistoryValidationFactData
+	(*HistoryProjectFactsData)(nil),           // 12: uber.submitqueue.stovepipe.HistoryProjectFactsData
+	(*HistoryBuildAnalysisData)(nil),          // 13: uber.submitqueue.stovepipe.HistoryBuildAnalysisData
+	(*HistoryIssuesReconciledData)(nil),       // 14: uber.submitqueue.stovepipe.HistoryIssuesReconciledData
+	(*HistoryFixData)(nil),                    // 15: uber.submitqueue.stovepipe.HistoryFixData
+	(*RequestHistory)(nil),                    // 16: uber.submitqueue.stovepipe.RequestHistory
+	(*GetRequestHistoryByIDResponse)(nil),     // 17: uber.submitqueue.stovepipe.GetRequestHistoryByIDResponse
+	(*GetRequestHistoryByURIResponse)(nil),    // 18: uber.submitqueue.stovepipe.GetRequestHistoryByURIResponse
+	(*GetProjectStatusByIDRequest)(nil),       // 19: uber.submitqueue.stovepipe.GetProjectStatusByIDRequest
+	(*GetProjectStatusByURIRequest)(nil),      // 20: uber.submitqueue.stovepipe.GetProjectStatusByURIRequest
+	(*ProjectValidation)(nil),                 // 21: uber.submitqueue.stovepipe.ProjectValidation
+	(*GetProjectStatusByIDResponse)(nil),      // 22: uber.submitqueue.stovepipe.GetProjectStatusByIDResponse
+	(*GetProjectStatusByURIResponse)(nil),     // 23: uber.submitqueue.stovepipe.GetProjectStatusByURIResponse
+	(*RequestSummary)(nil),                    // 24: uber.submitqueue.stovepipe.RequestSummary
+	(*ListRequest)(nil),                       // 25: uber.submitqueue.stovepipe.ListRequest
+	(*ListResponse)(nil),                      // 26: uber.submitqueue.stovepipe.ListResponse
+	(*GetQueueStatusRequest)(nil),             // 27: uber.submitqueue.stovepipe.GetQueueStatusRequest
+	(*QueueEnablementStatus)(nil),             // 28: uber.submitqueue.stovepipe.QueueEnablementStatus
+	(*GetQueueStatusResponse)(nil),            // 29: uber.submitqueue.stovepipe.GetQueueStatusResponse
+	(*IssueSummary)(nil),                      // 30: uber.submitqueue.stovepipe.IssueSummary
+	(*ListOpenIssuesRequest)(nil),             // 31: uber.submitqueue.stovepipe.ListOpenIssuesRequest
+	(*ListOpenIssuesResponse)(nil),            // 32: uber.submitqueue.stovepipe.ListOpenIssuesResponse
+	(*RequestIssueSummary)(nil),               // 33: uber.submitqueue.stovepipe.RequestIssueSummary
+	(*GetIssuesByRequestIDRequest)(nil),       // 34: uber.submitqueue.stovepipe.GetIssuesByRequestIDRequest
+	(*GetIssuesByRequestIDResponse)(nil),      // 35: uber.submitqueue.stovepipe.GetIssuesByRequestIDResponse
+	(*ProjectIssueAttribution)(nil),           // 36: uber.submitqueue.stovepipe.ProjectIssueAttribution
+	(*ListRequestProjectsByIssueRequest)(nil), // 37: uber.submitqueue.stovepipe.ListRequestProjectsByIssueRequest
+	(*ListRequestIssuesByProjectRequest)(nil), // 38: uber.submitqueue.stovepipe.ListRequestIssuesByProjectRequest
+	(*ListRequestProjectIssuesResponse)(nil),  // 39: uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse
+	(*GetNearestGreenChangeRequest)(nil),      // 40: uber.submitqueue.stovepipe.GetNearestGreenChangeRequest
+	(*GetNearestGreenChangeResponse)(nil),     // 41: uber.submitqueue.stovepipe.GetNearestGreenChangeResponse
 }
 var file_stovepipe_proto_depIdxs = []int32{
 	0,  // 0: uber.submitqueue.stovepipe.IngestRequest.enablement:type_name -> uber.submitqueue.stovepipe.QueueEnablement
@@ -3650,7 +3653,7 @@ var file_stovepipe_proto_depIdxs = []int32{
 	34, // 37: uber.submitqueue.stovepipe.Stovepipe.GetIssuesByRequestID:input_type -> uber.submitqueue.stovepipe.GetIssuesByRequestIDRequest
 	37, // 38: uber.submitqueue.stovepipe.Stovepipe.ListRequestProjectsByIssue:input_type -> uber.submitqueue.stovepipe.ListRequestProjectsByIssueRequest
 	38, // 39: uber.submitqueue.stovepipe.Stovepipe.ListRequestIssuesByProject:input_type -> uber.submitqueue.stovepipe.ListRequestIssuesByProjectRequest
-	40, // 40: uber.submitqueue.stovepipe.Stovepipe.NearestGreenCommitThatIncludes:input_type -> uber.submitqueue.stovepipe.NearestGreenCommitThatIncludesRequest
+	40, // 40: uber.submitqueue.stovepipe.Stovepipe.GetNearestGreenChange:input_type -> uber.submitqueue.stovepipe.GetNearestGreenChangeRequest
 	2,  // 41: uber.submitqueue.stovepipe.Stovepipe.Ping:output_type -> uber.submitqueue.stovepipe.PingResponse
 	4,  // 42: uber.submitqueue.stovepipe.Stovepipe.Ingest:output_type -> uber.submitqueue.stovepipe.IngestResponse
 	17, // 43: uber.submitqueue.stovepipe.Stovepipe.GetRequestHistoryByID:output_type -> uber.submitqueue.stovepipe.GetRequestHistoryByIDResponse
@@ -3663,7 +3666,7 @@ var file_stovepipe_proto_depIdxs = []int32{
 	35, // 50: uber.submitqueue.stovepipe.Stovepipe.GetIssuesByRequestID:output_type -> uber.submitqueue.stovepipe.GetIssuesByRequestIDResponse
 	39, // 51: uber.submitqueue.stovepipe.Stovepipe.ListRequestProjectsByIssue:output_type -> uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse
 	39, // 52: uber.submitqueue.stovepipe.Stovepipe.ListRequestIssuesByProject:output_type -> uber.submitqueue.stovepipe.ListRequestProjectIssuesResponse
-	41, // 53: uber.submitqueue.stovepipe.Stovepipe.NearestGreenCommitThatIncludes:output_type -> uber.submitqueue.stovepipe.NearestGreenCommitThatIncludesResponse
+	41, // 53: uber.submitqueue.stovepipe.Stovepipe.GetNearestGreenChange:output_type -> uber.submitqueue.stovepipe.GetNearestGreenChangeResponse
 	41, // [41:54] is the sub-list for method output_type
 	28, // [28:41] is the sub-list for method input_type
 	28, // [28:28] is the sub-list for extension type_name

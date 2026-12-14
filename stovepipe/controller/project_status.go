@@ -52,7 +52,7 @@ type ProjectStatusNotFoundError struct {
 	Queue string
 	// RequestID is the request identifier in an ID selector, empty for a URI selector.
 	RequestID string
-	// ChangeURI is the commit URI in the selector.
+	// ChangeURI is the change URI in the selector.
 	ChangeURI string
 }
 

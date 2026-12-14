@@ -33,22 +33,22 @@ func TestNearestGreenLookupLogsUnexpectedCause(t *testing.T) {
 	ctx := context.Background()
 	core, observed := observer.New(zap.ErrorLevel)
 	sources := sourcemock.NewMockFactory(gomock.NewController(t))
-	controller := NewNearestGreenCommitController(zap.New(core).Sugar(), tally.NoopScope, nil, sources)
-	req := entity.NearestGreenCommitRequest{Queue: "repo/main", DesiredCommitURI: "A", Project: "payments"}
+	controller := NewNearestGreenChangeController(zap.New(core).Sugar(), tally.NoopScope, nil, sources)
+	req := entity.NearestGreenChangeRequest{Queue: "repo/main", ChangeURI: "A", Project: "payments"}
 	outage := errors.New("source provider unavailable")
 	gomock.InOrder(
 		sources.EXPECT().For(sourcecontrol.Config{QueueName: req.Queue}).Return(nil, sourcecontrol.ErrNotFound),
 		sources.EXPECT().For(sourcecontrol.Config{QueueName: req.Queue}).Return(nil, outage),
 	)
-	_, err := controller.NearestGreenCommitThatIncludes(ctx, req)
+	_, err := controller.GetNearestGreenChange(ctx, req)
 	require.ErrorIs(t, err, sourcecontrol.ErrNotFound)
 	require.Zero(t, observed.Len())
-	_, err = controller.NearestGreenCommitThatIncludes(ctx, req)
+	_, err = controller.GetNearestGreenChange(ctx, req)
 	require.ErrorIs(t, err, outage)
 	require.Equal(t, 1, observed.Len())
 	fields := observed.All()[0].ContextMap()
 	require.Equal(t, req.Queue, fields["queue"])
-	require.Equal(t, req.DesiredCommitURI, fields["desired_commit_uri"])
+	require.Equal(t, req.ChangeURI, fields["change_uri"])
 	require.Equal(t, req.Project, fields["project"])
 	require.Contains(t, fields["error"], outage.Error())
 }

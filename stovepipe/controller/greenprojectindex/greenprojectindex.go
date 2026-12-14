@@ -106,7 +106,7 @@ func (c *Controller) indexRequestGreenFacts(ctx context.Context, store storage.S
 				if err != nil {
 					return errs.NewRetryableDependencyError(fmt.Errorf("resolve green project index source control: %w", err))
 				}
-				position, err = greenproject.LocateTrunkCommit(ctx, source, request.URI)
+				position, err = greenproject.LocateTrunkChange(ctx, source, request.URI)
 				switch {
 				case sourcecontrol.IsNotFound(err):
 					// Off-trunk facts are still available by exact commit URI.
@@ -117,7 +117,7 @@ func (c *Controller) indexRequestGreenFacts(ctx context.Context, store storage.S
 					return errs.NewRetryableDependencyError(err)
 				}
 			}
-			if err := store.GetGreenProjectStore().CreateForCommit(ctx, position.Lineage, position.Position, request.URI, projects); err != nil {
+			if err := store.GetGreenProjectStore().CreateForChange(ctx, position.Lineage, position.Position, request.URI, projects); err != nil {
 				return errs.NewRetryableError(fmt.Errorf("index green project facts for request %q: %w", request.ID, err))
 			}
 		}

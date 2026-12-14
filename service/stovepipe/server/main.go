@@ -326,7 +326,7 @@ func run() error {
 	openIssuesController := controller.NewListOpenIssuesController(logger.Sugar(), scope, storageFty, tenants)
 	requestIssuesController := controller.NewGetIssuesByRequestIDController(logger.Sugar(), scope, storageFty, tenants)
 	projectIssuesController := controller.NewProjectIssuesController(logger.Sugar(), scope, storageFty, tenants)
-	nearestGreenController := controller.NewNearestGreenCommitController(logger.Sugar(), scope, storageFty, sourceControl)
+	nearestGreenController := controller.NewNearestGreenChangeController(logger.Sugar(), scope, storageFty, sourceControl)
 	srv := handler.NewStovepipeServer(
 		pingController, ingestController, requestHistoryController, projectStatusController,
 		listController, queueStatusController, openIssuesController,

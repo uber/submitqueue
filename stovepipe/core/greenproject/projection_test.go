@@ -25,15 +25,15 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-func TestLocateTrunkCommitEnforcesStorageKeyBounds(t *testing.T) {
+func TestLocateTrunkChangeEnforcesStorageKeyBounds(t *testing.T) {
 	ctx := context.Background()
 	provider := sourcemock.NewMockSourceControl(gomock.NewController(t))
 	valid := sourcecontrol.TrunkPosition{Lineage: strings.Repeat("a", sourcecontrol.MaxTrunkLineageBytes), Position: 1}
 	provider.EXPECT().TrunkPosition(ctx, "valid").Return(valid, nil)
 	provider.EXPECT().TrunkPosition(ctx, "oversized").Return(sourcecontrol.TrunkPosition{Lineage: valid.Lineage + "a", Position: 1}, nil)
-	got, err := LocateTrunkCommit(ctx, provider, "valid")
+	got, err := LocateTrunkChange(ctx, provider, "valid")
 	require.NoError(t, err)
 	require.Equal(t, valid, got)
-	_, err = LocateTrunkCommit(ctx, provider, "oversized")
+	_, err = LocateTrunkChange(ctx, provider, "oversized")
 	require.ErrorIs(t, err, ErrInvalidTrunkPosition)
 }

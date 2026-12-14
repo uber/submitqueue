@@ -62,6 +62,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	require.NoError(t, stores.GetRequestStore().Create(s.ctx, request))
 	require.NoError(t, stores.GetRequestStore().Update(s.ctx, request, request.Version, request.Version+1))
 	request.Version++
+	require.NoError(t, stores.GetRequestURIStore().Create(s.ctx, request.URI, request.ID))
 	history := requestlog.NewMaterializer(tally.NoopScope)
 	require.NoError(t, history.PersistLog(s.ctx, stores, requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonBuildFailed)))
 	require.NoError(t, history.PersistLog(s.ctx, stores, requestlog.NewRequestEventLog(request, entity.RequestEventBuildAnalysisCompleted, request.TerminalBuildID, nil)))
@@ -146,25 +147,36 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	retained, err := stores.GetValidationFactStore().Get(s.ctx, request.URI, original.Project)
 	require.NoError(t, err)
 	require.Equal(t, original, retained)
-	findGreen := func(project string) (*pb.NearestGreenCommitThatIncludesResponse, error) {
+	findGreen := func(project string) (*pb.GetNearestGreenChangeResponse, error) {
 		ctx, cancel := context.WithTimeout(s.ctx, time.Second)
 		defer cancel()
-		return s.client.NearestGreenCommitThatIncludes(ctx, &pb.NearestGreenCommitThatIncludesRequest{
-			Queue: request.Queue, DesiredCommitUri: request.URI, Project: project,
+		return s.client.GetNearestGreenChange(ctx, &pb.GetNearestGreenChangeRequest{
+			Queue: request.Queue, ChangeUri: request.URI, Project: project,
 		})
 	}
 	require.Eventually(t, func() bool {
 		result, err := findGreen(original.Project)
-		return err == nil && result.GetClosestContainingCommitUri() == request.URI && result.GetRequestId() == request.ID
+		return err == nil && result.GetChangeUri() == request.URI && result.GetRequestId() == request.ID
 	}, 20*time.Second, convergencePollInterval, "the recorded pass should be visible through gRPC")
 	require.Eventually(t, func() bool {
 		fact, err := stores.GetValidationFactStore().Get(s.ctx, request.URI, "")
 		return err == nil && fact.Degree == entity.DegreePartial && fact.RequestID == request.ID
 	}, 20*time.Second, convergencePollInterval, "the failed batch should still record its repository verdict")
+	match, err := findGreen(original.Project)
+	require.NoError(t, err)
+	status, err := s.client.GetProjectStatusByURI(s.ctx, &pb.GetProjectStatusByURIRequest{
+		Queue: request.Queue, ChangeUri: match.GetChangeUri(), Projects: []string{original.Project},
+	})
+	require.NoError(t, err)
+	require.Equal(t, match.GetRequestId(), status.GetRequestId())
+	require.Equal(t, match.GetChangeUri(), status.GetChangeUri())
+	require.Len(t, status.GetProjects(), 1)
+	require.IsType(t, &pb.ProjectValidation_BreakageDegree{}, status.GetProjects()[0].GetResult())
+	require.Zero(t, status.GetProjects()[0].GetBreakageDegree())
 	for _, project := range []string{statuses[1].ProjectInfo.Name, "unrelated"} {
 		result, err := findGreen(project)
 		require.NoError(t, err)
-		require.Empty(t, result.GetClosestContainingCommitUri())
+		require.Empty(t, result.GetChangeUri())
 		require.Empty(t, result.GetRequestId())
 	}
 	entries, err := stores.GetProjectFactByDegreeStore().List(s.ctx, request.URI, entity.ProjectFactByDegree{}, 1000)

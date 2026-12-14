@@ -20,18 +20,18 @@ import (
 	"context"
 )
 
-// RequestURIStore is the reverse index from a validated commit to the request that owns it,
-// keyed by (queue, commit URI). It is a separate store from RequestStore because it is a separate
+// RequestURIStore is the reverse index from a validated change to the request that owns it,
+// keyed by (queue, change URI). It is a separate store from RequestStore because it is a separate
 // table — the two are written independently (no cross-table transaction), keeping the contract
 // satisfiable by key/value backends. The caller orchestrates "create request, then map URI".
 type RequestURIStore interface {
-	// Create records that request id validates the commit uri for the bound
+	// Create records that request id validates the change URI for the bound
 	// queue. Returns ErrAlreadyExists if the queue already maps the uri — the
-	// signal a caller uses to detect that the commit is already being validated
+	// signal a caller uses to detect that the change is already being validated
 	// by another request.
 	Create(ctx context.Context, uri, id string) error
 
 	// GetIDByURI returns the id of the request validating the bound queue's uri.
-	// Returns ErrNotFound if no request is mapped to that commit.
+	// Returns ErrNotFound if no request is mapped to that change.
 	GetIDByURI(ctx context.Context, uri string) (string, error)
 }

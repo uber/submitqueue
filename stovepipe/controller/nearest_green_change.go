@@ -29,38 +29,38 @@ import (
 	"go.uber.org/zap"
 )
 
-// NearestGreenCommitController finds a recorded green project result on trunk.
-type NearestGreenCommitController interface {
-	NearestGreenCommitThatIncludes(ctx context.Context, req entity.NearestGreenCommitRequest) (entity.NearestGreenCommitResult, error)
+// NearestGreenChangeController finds a recorded green project result on trunk.
+type NearestGreenChangeController interface {
+	GetNearestGreenChange(ctx context.Context, req entity.NearestGreenChangeRequest) (entity.NearestGreenChangeResult, error)
 }
 
-type nearestGreenCommitController struct {
+type nearestGreenChangeController struct {
 	logger  *zap.SugaredLogger
 	scope   tally.Scope
 	stores  storage.Factory
 	sources sourcecontrol.Factory
 }
 
-// NewNearestGreenCommitController constructs the project green lookup.
-func NewNearestGreenCommitController(logger *zap.SugaredLogger, scope tally.Scope, stores storage.Factory, sources sourcecontrol.Factory) NearestGreenCommitController {
-	return &nearestGreenCommitController{logger: logger, scope: scope, stores: stores, sources: sources}
+// NewNearestGreenChangeController constructs the project green lookup.
+func NewNearestGreenChangeController(logger *zap.SugaredLogger, scope tally.Scope, stores storage.Factory, sources sourcecontrol.Factory) NearestGreenChangeController {
+	return &nearestGreenChangeController{logger: logger, scope: scope, stores: stores, sources: sources}
 }
 
-func (c *nearestGreenCommitController) NearestGreenCommitThatIncludes(ctx context.Context, req entity.NearestGreenCommitRequest) (result entity.NearestGreenCommitResult, retErr error) {
-	op := metrics.Begin(c.scope, "nearest_green_commit", metrics.StorageLatencyBuckets, metrics.TagsFromContext(ctx)...)
+func (c *nearestGreenChangeController) GetNearestGreenChange(ctx context.Context, req entity.NearestGreenChangeRequest) (result entity.NearestGreenChangeResult, retErr error) {
+	op := metrics.Begin(c.scope, "nearest_green_change", metrics.StorageLatencyBuckets, metrics.TagsFromContext(ctx)...)
 	defer func() {
 		op.Complete(retErr)
 		if retErr != nil && !IsInvalidRequest(retErr) && !sourcecontrol.IsNotFound(retErr) &&
 			!errors.Is(retErr, context.Canceled) && !errors.Is(retErr, context.DeadlineExceeded) {
-			c.logger.Errorw("nearest green commit lookup failed", "queue", req.Queue,
-				"desired_commit_uri", req.DesiredCommitURI, "project", req.Project, "error", retErr)
+			c.logger.Errorw("nearest green change lookup failed", "queue", req.Queue,
+				"change_uri", req.ChangeURI, "project", req.Project, "error", retErr)
 		}
 	}()
 
 	if err := validateHistoryIdentifier("queue", req.Queue); err != nil {
 		return result, err
 	}
-	if err := validateHistoryIdentifier("desired commit URI", req.DesiredCommitURI); err != nil {
+	if err := validateHistoryIdentifier("change URI", req.ChangeURI); err != nil {
 		return result, err
 	}
 	if err := validateHistoryIdentifier("project", req.Project); err != nil {
@@ -70,7 +70,7 @@ func (c *nearestGreenCommitController) NearestGreenCommitThatIncludes(ctx contex
 	if err != nil {
 		return result, fmt.Errorf("resolve source control for queue %q: %w", req.Queue, err)
 	}
-	position, err := greenproject.LocateTrunkCommit(ctx, source, req.DesiredCommitURI)
+	position, err := greenproject.LocateTrunkChange(ctx, source, req.ChangeURI)
 	if err != nil {
 		return result, err
 	}
@@ -84,10 +84,10 @@ func (c *nearestGreenCommitController) NearestGreenCommitThatIncludes(ctx contex
 	}
 	fact, err := store.GetValidationFactStore().Get(ctx, uri, req.Project)
 	if err != nil {
-		return result, fmt.Errorf("load projected green fact for commit %q and project %q: %w", uri, req.Project, err)
+		return result, fmt.Errorf("load projected green fact for change %q and project %q: %w", uri, req.Project, err)
 	}
 	if fact.URI != uri || fact.Project != req.Project || !fact.IsGreen() || id.Validate(fact.RequestID) != nil {
-		return result, fmt.Errorf("projected green disagrees with the validation fact for commit %q and project %q", uri, req.Project)
+		return result, fmt.Errorf("projected green disagrees with the validation fact for change %q and project %q", uri, req.Project)
 	}
-	return entity.NearestGreenCommitResult{CommitURI: uri, RequestID: fact.RequestID}, nil
+	return entity.NearestGreenChangeResult{ChangeURI: uri, RequestID: fact.RequestID}, nil
 }

@@ -21,9 +21,9 @@ import "context"
 // GreenProjectStore is the queue-scoped, rebuildable projection of explicit
 // project greens onto an ordered trunk. All writes are create-only.
 type GreenProjectStore interface {
-	// CreateForCommit adds the green projects for one commit. Existing keys are
+	// CreateForChange adds the green projects for one change. Existing keys are
 	// unchanged. On error some entries may already be durable; replay is safe.
-	CreateForCommit(ctx context.Context, lineage string, position int64, uri string, projects []string) error
+	CreateForChange(ctx context.Context, lineage string, position int64, uri string, projects []string) error
 
 	// FindAtOrAfter seeks to the first entry at or above position in the
 	// (lineage, project) primary-key range. An empty URI means no match.

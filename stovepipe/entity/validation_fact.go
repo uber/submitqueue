@@ -36,8 +36,8 @@ const (
 // Absence is distinct from DegreeGreen: a URI with no fact has not been
 // validated, which is not the same as having been validated and found healthy.
 type ValidationFact struct {
-	// URI is the commit the fact describes, in the queue's VCS-agnostic locator
-	// form. Unique per (queue, URI, project).
+	// URI is the opaque identifier of the immutable source-control change.
+	// The fact is unique per (queue, URI, project).
 	URI string `json:"uri"`
 	// Project is the scope the degree applies to. Empty means the whole
 	// repository; named projects narrow the fact to part of it.

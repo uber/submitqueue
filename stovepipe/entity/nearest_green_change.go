@@ -14,20 +14,21 @@
 
 package entity
 
-// NearestGreenCommitRequest identifies a commit and project in a queue.
-type NearestGreenCommitRequest struct {
+// NearestGreenChangeRequest identifies a change and project in a queue.
+type NearestGreenChangeRequest struct {
 	// Queue names the ordered repository ref.
 	Queue string
-	// DesiredCommitURI is the inclusive lower bound, even if never validated.
-	DesiredCommitURI string
+	// ChangeURI is the immutable change URI used as the inclusive lower bound.
+	// It need not have been validated.
+	ChangeURI string
 	// Project is the stable project identifier used by validation facts.
 	Project string
 }
 
-// NearestGreenCommitResult identifies the first matching validated head, if any.
-type NearestGreenCommitResult struct {
-	// CommitURI is the first matching head; empty when there is no match.
-	CommitURI string
-	// RequestID is the validation request for CommitURI; empty when there is no match.
+// NearestGreenChangeResult identifies the first matching validated head, if any.
+type NearestGreenChangeResult struct {
+	// ChangeURI identifies the first matching indexed change; empty when there is no match.
+	ChangeURI string
+	// RequestID is the validation request for ChangeURI; empty when there is no match.
 	RequestID string
 }
