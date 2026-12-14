@@ -176,7 +176,7 @@ func TestValidationStagesHaveRecovery(t *testing.T) {
 	recoveryKeys := topicKeys(deadLetter)
 	for _, controller := range primary {
 		switch controller.TopicKey() {
-		case stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyOpenIssueMetrics, stovepipemq.TopicKeySchedulingMetrics, stovepipemq.TopicKeyBrokenProjectMetrics:
+		case stovepipemq.TopicKeyQueueHealthMetrics, stovepipemq.TopicKeyOpenIssueMetrics, stovepipemq.TopicKeySchedulingMetrics, stovepipemq.TopicKeyBrokenProjectMetrics, stovepipemq.TopicKeyGreenProjectIndex:
 			continue
 		}
 		t.Run(controller.Name(), func(t *testing.T) {
@@ -861,4 +861,14 @@ func TestSeedPeriodicMetricsSchedulesAllTasksForEveryQueue(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, seedPeriodicMetrics(context.Background(), registry, []string{"first-queue", "second-queue"}))
+}
+
+func TestGreenProjectIndexRetriesIndependently(t *testing.T) {
+	registry, primary, deadLetter := registeredControllers(t)
+	assert.Contains(t, topicKeys(primary), stovepipemq.TopicKeyGreenProjectIndex)
+	assert.NotContains(t, topicKeys(deadLetter), dlq.TopicKey(stovepipemq.TopicKeyGreenProjectIndex))
+	cfg, ok := registry.SubscriptionConfig(stovepipemq.TopicKeyGreenProjectIndex, "stovepipe-greenprojectindex")
+	require.True(t, ok)
+	assert.Zero(t, cfg.Retry.MaxAttempts)
+	assert.False(t, cfg.DLQ.Enabled)
 }

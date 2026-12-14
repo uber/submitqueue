@@ -30,8 +30,10 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
+	"github.com/uber/submitqueue/platform/errs"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/stovepipe/controller/greenprojectindex"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	requestlogmock "github.com/uber/submitqueue/stovepipe/core/requestlog/mock"
@@ -40,6 +42,8 @@ import (
 	projectissuesmock "github.com/uber/submitqueue/stovepipe/extension/projectissues/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/projectstatus"
 	projectstatusmock "github.com/uber/submitqueue/stovepipe/extension/projectstatus/mock"
+	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
+	sourcemock "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	storagemock "github.com/uber/submitqueue/stovepipe/extension/storage/mock"
 	"go.uber.org/mock/gomock"
@@ -57,6 +61,9 @@ type fixture struct {
 	attributions    []projectissues.Attribution
 	facts           map[string]entity.ValidationFact
 	indexes         map[entity.ProjectFactByDegree]bool
+	greenProjects   map[string]bool
+	greenJobs       []entityqueue.Message
+	greenController *greenprojectindex.Controller
 	source          map[entity.ProjectIssueAttribution]bool
 	reverse         map[entity.ProjectIssueAttribution]bool
 	logs            map[string]entity.RequestLog
@@ -82,13 +89,14 @@ func newFixture(t *testing.T) *fixture {
 			{ProjectInfo: projectstatus.ProjectInfo{Name: "a", ProjectType: "service"}, Degree: entity.DegreeBroken},
 			{ProjectInfo: projectstatus.ProjectInfo{Name: "b", ProjectType: "service"}, Degree: entity.DegreeGreen},
 		},
-		attributions: []projectissues.Attribution{{TaskID: "test", UnitID: "unit", Projects: []string{"a", "b"}}},
-		facts:        map[string]entity.ValidationFact{},
-		indexes:      map[entity.ProjectFactByDegree]bool{},
-		source:       map[entity.ProjectIssueAttribution]bool{},
-		reverse:      map[entity.ProjectIssueAttribution]bool{},
-		logs:         map[string]entity.RequestLog{},
-		failures:     map[string]error{},
+		attributions:  []projectissues.Attribution{{TaskID: "test", UnitID: "unit", Projects: []string{"a", "b"}}},
+		facts:         map[string]entity.ValidationFact{},
+		indexes:       map[entity.ProjectFactByDegree]bool{},
+		greenProjects: map[string]bool{},
+		source:        map[entity.ProjectIssueAttribution]bool{},
+		reverse:       map[entity.ProjectIssueAttribution]bool{},
+		logs:          map[string]entity.RequestLog{},
+		failures:      map[string]error{},
 	}
 	analysis := requestlog.NewRequestEventLog(f.request, entity.RequestEventBuildAnalysisCompleted, f.request.TerminalBuildID,
 		map[string]string{requestlog.MetadataKeyValidationComplete: "true"})
@@ -188,6 +196,23 @@ func newFixture(t *testing.T) *fixture {
 		}
 		return nil
 	}).AnyTimes()
+	trunkFactory := sourcemock.NewMockFactory(ctrl)
+	trunk := sourcemock.NewMockSourceControl(ctrl)
+	trunkFactory.EXPECT().For(sourcecontrol.Config{QueueName: testQueue}).Return(trunk, nil).AnyTimes()
+	trunk.EXPECT().TrunkPosition(gomock.Any(), f.request.URI).DoAndReturn(func(context.Context, string) (sourcecontrol.TrunkPosition, error) {
+		return sourcecontrol.TrunkPosition{Lineage: "lineage", Position: 2}, f.fail("trunk/position")
+	}).AnyTimes()
+	green := storagemock.NewMockGreenProjectStore(ctrl)
+	store.EXPECT().GetGreenProjectStore().Return(green).AnyTimes()
+	green.EXPECT().CreateForChange(gomock.Any(), "lineage", int64(2), f.request.URI, gomock.Any()).DoAndReturn(func(_ context.Context, _ string, _ int64, _ string, projects []string) error {
+		if err := f.fail("green/create"); err != nil {
+			return err
+		}
+		for _, project := range projects {
+			f.greenProjects[project] = true
+		}
+		return nil
+	}).AnyTimes()
 	source.EXPECT().Create(gomock.Any(), "7", gomock.Any()).DoAndReturn(f.retainAttribution(f.source, "source/create")).AnyTimes()
 	reverse.EXPECT().Create(gomock.Any(), "7", gomock.Any()).DoAndReturn(f.retainAttribution(f.reverse, "reverse/create")).AnyTimes()
 	requestLogMaterializer := requestlogmock.NewMockMaterializer(ctrl)
@@ -267,16 +292,87 @@ func newFixture(t *testing.T) *fixture {
 		f.records = append(f.records, msg)
 		return nil
 	}).AnyTimes()
+	publisher.EXPECT().Publish(gomock.Any(), "greenprojectindex", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
+		require.Contains(t, f.logs, f.completion().ID)
+		if err := f.fail("green/publish"); err != nil {
+			return err
+		}
+		f.greenJobs = append(f.greenJobs, msg)
+		return nil
+	}).AnyTimes()
 	queue := queuemock.NewMockQueue(ctrl)
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{Key: stovepipemq.TopicKeyRecord, Name: "record", Queue: queue},
+		{Key: stovepipemq.TopicKeyGreenProjectIndex, Name: "greenprojectindex", Queue: queue},
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
 	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
-	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
+	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, registry, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
+	f.greenController = greenprojectindex.NewController(tally.NoopScope, stores, trunkFactory, "green-test")
 	return f
+}
+
+func TestProjectAnalysisCompletesBeforeGreenProjectionRetries(t *testing.T) {
+	for _, operation := range []string{"green/create", "trunk/position"} {
+		t.Run(operation, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			writeErr := errors.New("green projection temporarily unavailable")
+			f.failures[operation] = writeErr
+			require.NoError(t, f.deliver(ctx, f.message(t)))
+			require.Len(t, f.facts, 2)
+			require.Empty(t, f.greenProjects)
+			require.Contains(t, f.logs, f.completion().ID)
+			require.Len(t, f.records, 1)
+			require.Len(t, f.greenJobs, 1)
+			delivery := consumermock.NewMockDelivery(f.ctrl)
+			delivery.EXPECT().Message().Return(f.greenJobs[0]).Times(2)
+			err := f.greenController.Process(ctx, delivery)
+			require.ErrorIs(t, err, writeErr)
+			require.True(t, errs.IsRetryable(err))
+			require.Empty(t, f.greenProjects)
+			delete(f.failures, operation)
+			f.projectStatuses = nil // No fresh resolver response is needed on redelivery.
+			require.NoError(t, f.greenController.Process(ctx, delivery))
+			require.Equal(t, map[string]bool{"b": true}, f.greenProjects)
+			require.Equal(t, 1, f.resolverCalls)
+			require.Equal(t, 1, f.attributerCalls)
+		})
+	}
+}
+
+func TestProjectAnalysisKeepsOffTrunkVerdicts(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.failures["trunk/position"] = sourcecontrol.ErrNotFound
+	require.NoError(t, f.deliver(ctx, f.message(t)))
+	require.Len(t, f.greenJobs, 1)
+	delivery := consumermock.NewMockDelivery(f.ctrl)
+	delivery.EXPECT().Message().Return(f.greenJobs[0])
+	require.NoError(t, f.greenController.Process(ctx, delivery))
+	require.Contains(t, f.logs, f.completion().ID)
+	require.Len(t, f.records, 1)
+	require.True(t, f.facts["b"].IsGreen())
+	require.Empty(t, f.greenProjects)
+}
+
+func TestProjectAnalysisDLQRepairsOnlyTheGreenHandoff(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	msg := f.message(t)
+	f.failures["green/publish"] = assert.AnError
+	require.ErrorIs(t, f.deliver(ctx, msg), assert.AnError)
+	require.Len(t, f.records, 1)
+	require.Len(t, f.hookAttempts, 1)
+	require.Empty(t, f.greenJobs)
+	delete(f.failures, "green/publish")
+	require.NoError(t, f.recover(ctx, msg))
+	require.Len(t, f.greenJobs, 1)
+	require.Len(t, f.records, 1)
+	require.Len(t, f.hookAttempts, 1)
+	require.Equal(t, 1, f.resolverCalls)
 }
 
 func (f *fixture) completion() entity.RequestLog {

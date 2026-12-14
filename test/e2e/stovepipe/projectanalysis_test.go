@@ -138,6 +138,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{Key: stovepipemq.TopicKeyRecord, Name: "record", Queue: queue},
+		{Key: stovepipemq.TopicKeyGreenProjectIndex, Name: "greenprojectindex", Queue: queue},
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
@@ -161,7 +162,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 		statuses[i].Degree = 0
 	}
 	require.NoError(t, controller.Process(s.ctx, delivery))
-	require.Equal(t, 2, publications)
+	require.Equal(t, 3, publications)
 	retained, err := stores.GetValidationFactStore().Get(s.ctx, request.URI, original.Project)
 	require.NoError(t, err)
 	require.Equal(t, original, retained)
