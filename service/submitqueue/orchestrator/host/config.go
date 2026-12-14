@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package host
 
 import (
 	"fmt"
@@ -157,7 +157,7 @@ type namedQueueProfileConfig struct {
 type queueProfileConfig struct {
 	ChangeProvider changeProviderConfig `yaml:"changeProvider"`
 	Validator      validatorConfig      `yaml:"validator"`
-	BuildRunner    buildRunnerConfig    `yaml:"buildRunner"`
+	BuildRunner    *buildRunnerConfig   `yaml:"buildRunner"`
 	Analyzer       analyzerConfig       `yaml:"analyzer"`
 	Scorer         scorerConfig         `yaml:"scorer"`
 	Speculator     speculatorConfig     `yaml:"speculator"`
@@ -484,7 +484,7 @@ func (c profilesConfig) resolve(q namedQueueProfileConfig) queueProfileConfig {
 		profile.Validator = *q.Validator
 	}
 	if q.BuildRunner != nil {
-		profile.BuildRunner = *q.BuildRunner
+		profile.BuildRunner = q.BuildRunner
 	}
 	if q.Analyzer != nil {
 		profile.Analyzer = *q.Analyzer
@@ -527,8 +527,10 @@ func (p *queueProfileConfig) normalizeAndValidate(where string) error {
 	if err := p.Validator.normalizeAndValidate(where); err != nil {
 		return err
 	}
-	if err := p.BuildRunner.normalizeAndValidate(where); err != nil {
-		return err
+	if p.BuildRunner != nil {
+		if err := p.BuildRunner.normalizeAndValidate(where); err != nil {
+			return err
+		}
 	}
 	if err := p.Analyzer.normalizeAndValidate(where); err != nil {
 		return err

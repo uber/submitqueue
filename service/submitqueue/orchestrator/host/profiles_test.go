@@ -12,25 +12,29 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package host
 
 import (
+	"context"
 	"errors"
 	"testing"
 
-	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
-	"go.uber.org/mock/gomock"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/submitqueue/core/changeset"
+	changesetmock "github.com/uber/submitqueue/submitqueue/core/changeset/mock"
 	"github.com/uber/submitqueue/submitqueue/extension/buildrunner"
+	runnermock "github.com/uber/submitqueue/submitqueue/extension/buildrunner/mock"
 	"github.com/uber/submitqueue/submitqueue/extension/changeprovider"
 	"github.com/uber/submitqueue/submitqueue/extension/conflict"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/scorer"
 	scorermock "github.com/uber/submitqueue/submitqueue/extension/speculation/scorer/mock"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/speculator"
 	"github.com/uber/submitqueue/submitqueue/extension/validator"
+	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
+	"go.uber.org/mock/gomock"
+	"go.uber.org/zap/zaptest"
 )
 
 // recorder captures the queue name each seam's factory was handed, so a test
@@ -44,14 +48,14 @@ type recorder struct {
 	scorer         string
 }
 
-// profileRecording returns a Profile whose every factory records the queue name
+// profileRecording returns a queueProfile whose every factory records the queue name
 // it receives into rec and returns a nil implementation. Nil is fine: these
 // tests are about what reaches the factory, not what it builds.
-func profileRecording(t *testing.T, rec *recorder) Profile {
+func profileRecording(t *testing.T, rec *recorder) queueProfile {
 	t.Helper()
 	price := scorermock.NewMockScorer(gomock.NewController(t))
 	price.EXPECT().Score(gomock.Any(), gomock.Any(), gomock.Any()).Return(0.5, nil).AnyTimes()
-	return Profile{
+	return queueProfile{
 		ChangeProvider: changeProviderFunc(func(c changeprovider.Config) (changeprovider.ChangeProvider, error) {
 			rec.changeProvider = c.QueueName
 			return nil, nil
@@ -100,9 +104,9 @@ func TestProfilesForwardQueueNameToFactories(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var rec recorder
 			profile := profileRecording(t, &rec)
-			profiles := Profiles{
+			profiles := profiles{
 				defaultProfile: profile,
-				byQueue:        map[string]Profile{"listed-queue": profile},
+				byQueue:        map[string]queueProfile{"listed-queue": profile},
 			}
 
 			_, err := profiles.ChangeProviderFactory().For(changeprovider.Config{QueueName: tt.queue})
@@ -134,7 +138,7 @@ func TestProfilesForwardQueueNameToFactories(t *testing.T) {
 func TestWithSpeculatorResolvesScorerAtSameQueue(t *testing.T) {
 	var rec recorder
 	profile := withSpeculator(profileRecording(t, &rec), defaultBuildBudget)
-	profiles := Profiles{defaultProfile: profile}
+	profiles := profiles{defaultProfile: profile}
 
 	spec, err := profiles.SpeculatorFactory().For(speculator.Config{QueueName: "unlisted-queue"})
 	require.NoError(t, err)
@@ -144,11 +148,51 @@ func TestWithSpeculatorResolvesScorerAtSameQueue(t *testing.T) {
 
 func TestWithSpeculatorPropagatesScorerError(t *testing.T) {
 	sentinel := errors.New("scorer unavailable")
-	profile := withSpeculator(Profile{
+	profile := withSpeculator(queueProfile{
 		Scorer: scorerFunc(func(scorer.Config) (scorer.Scorer, error) { return nil, sentinel }),
 	}, defaultBuildBudget)
 
 	spec, err := profile.Speculator.For(speculator.Config{QueueName: "any-queue"})
 	require.ErrorIs(t, err, sentinel)
 	assert.Nil(t, spec)
+}
+
+func TestCustomDefaultBuildRunner(t *testing.T) {
+	cfg, err := loadProfilesConfig(writeProfiles(t, `
+queues:
+  - name: inherited
+  - name: explicit
+    buildRunner: {type: fake}
+`))
+	require.NoError(t, err)
+	ctrl := gomock.NewController(t)
+	resolver := changesetmock.NewMockResolver(ctrl)
+	factory := runnermock.NewMockFactory(ctrl)
+	runner := runnermock.NewMockBuildRunner(ctrl)
+	calls := 0
+	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, resolver, nil, tangoDeps{}, cfg, func(r changeset.Resolver) (buildrunner.Factory, error) {
+		require.Same(t, resolver, r)
+		calls++
+		return factory, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+	for _, queue := range []string{"inherited", "unlisted"} {
+		binding := buildrunner.Config{QueueName: queue}
+		factory.EXPECT().For(binding).Return(runner, nil)
+		got, err := profiles.BuildRunnerFactory().For(binding)
+		require.NoError(t, err)
+		assert.Same(t, runner, got)
+	}
+	got, err := profiles.BuildRunnerFactory().For(buildrunner.Config{QueueName: "explicit"})
+	require.NoError(t, err)
+	require.NotNil(t, got)
+}
+
+func TestCustomDefaultBuildRunnerStartupFailure(t *testing.T) {
+	cause := errors.New("invalid pipeline configuration")
+	_, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, defaultProfilesConfig(), func(changeset.Resolver) (buildrunner.Factory, error) {
+		return nil, cause
+	})
+	require.ErrorIs(t, err, cause)
 }

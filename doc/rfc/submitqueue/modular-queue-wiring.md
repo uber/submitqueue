@@ -4,7 +4,7 @@ Design notes for making the orchestrator's per-queue extension wiring and topic-
 
 ## Status
 
-Implemented for the SubmitQueue orchestrator. `submitqueue/orchestrator/pipeline.go` declares `Deps` and `Stages`. `service/submitqueue/orchestrator/server/main.go` fills `Deps` from `profiles.go` and calls `pipeline.Construct`. Stovepipe remains hand-wired in `service/stovepipe/server/main.go`. The gateway and Runway servers also register their consumers directly. This document is the design that orchestrator wiring follows. It is not a claim that every service in the repo uses the engine.
+Implemented for the SubmitQueue orchestrator. `submitqueue/orchestrator/pipeline.go` declares `Deps` and `Stages`. `service/submitqueue/orchestrator/host/run.go` fills `Deps` from `profiles.go` and calls `pipeline.Construct`. Stovepipe remains hand-wired in `service/stovepipe/server/main.go`. The gateway and Runway servers also register their consumers directly. This document is the design that orchestrator wiring follows. It is not a claim that every service in the repo uses the engine.
 
 ## Problem
 
@@ -16,7 +16,7 @@ Before `pipeline.Construct`, the orchestrator host (`service/submitqueue/orchest
 
 Adding a new queue required changes in **three places**: YAML config (`queues.yaml`), Go code (`newQueueRegistry`), and a recompile. Adding a new pipeline stage required **two coordinated edits** (topic list + controller registration). The topic → subscription → DLQ subscription → DLQ controller linkage was maintained by copy-paste across the stages, where forgetting any half creates a silent failure.
 
-For the orchestrator, that assembly now lives in `pipeline.Construct` and the stage table. Per-queue implementation choice lives in `service/submitqueue/orchestrator/server/profiles.go`. Stovepipe's server still registers each controller by hand.
+For the orchestrator, that assembly now lives in `pipeline.Construct` and the stage table. Per-queue implementation choice lives in `service/submitqueue/orchestrator/host/profiles.go`. Stovepipe's server still registers each controller by hand.
 
 ## Vocabulary
 
@@ -645,7 +645,7 @@ Profile selection (which scorer/conflict/build-runner a queue uses) deserves sep
 
 ### Current role of QueueConfig
 
-`QueueConfig` is a single-field entity (`Name string`). The gateway's `Land` and `List` controllers call `queueconfig.Store.Get` to reject unknown queues — a pure name-validation gate. The orchestrator host does not read that store. `service/submitqueue/orchestrator/server/profiles.go` chooses each queue's implementations, and the server passes the resulting factories into `orchestrator.Deps`.
+`QueueConfig` is a single-field entity (`Name string`). The gateway's `Land` and `List` controllers call `queueconfig.Store.Get` to reject unknown queues — a pure name-validation gate. The orchestrator host does not read that store. `service/submitqueue/orchestrator/host/profiles.go` chooses each queue's implementations, and the server passes the resulting factories into `orchestrator.Deps`.
 
 ### Three options for per-queue extension selection
 

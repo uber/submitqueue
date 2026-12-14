@@ -18,5 +18,5 @@ filegroup(
 # mounts is checked against the loader that will read it.
 exports_files(
     ["profiles.tango.yaml"],
-    visibility = ["//service/submitqueue/orchestrator/server:__pkg__"],
+    visibility = ["//service/submitqueue/orchestrator/host:__pkg__"],
 )
