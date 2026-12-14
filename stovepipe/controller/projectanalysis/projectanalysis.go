@@ -30,7 +30,6 @@ import (
 	"github.com/uber/submitqueue/platform/hook"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/platform/publish"
-	"github.com/uber/submitqueue/stovepipe/core/greenproject"
 	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	"github.com/uber/submitqueue/stovepipe/core/loader"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
@@ -39,7 +38,6 @@ import (
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/projectissues"
 	"github.com/uber/submitqueue/stovepipe/extension/projectstatus"
-	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	"go.uber.org/zap"
 )
@@ -53,7 +51,6 @@ type Controller struct {
 	requestLogMaterializer   requestlog.Materializer
 	projectIssueMaterializer projectissuescore.Materializer
 	resolvers                projectstatus.ResolverFactory
-	sourceControl            sourcecontrol.Factory
 	attributers              projectissues.AttributerFactory
 	registry                 consumer.TopicRegistry
 	topicKey                 consumer.TopicKey
@@ -67,7 +64,6 @@ func NewController(
 	requestLogMaterializer requestlog.Materializer,
 	resolvers projectstatus.ResolverFactory,
 	attributers projectissues.AttributerFactory,
-	sourceControl sourcecontrol.Factory,
 	registry consumer.TopicRegistry,
 	topicKey consumer.TopicKey,
 	consumerGroup string,
@@ -79,7 +75,6 @@ func NewController(
 		requestLogMaterializer:   requestLogMaterializer,
 		projectIssueMaterializer: projectissuescore.NewMaterializer(scope),
 		resolvers:                resolvers,
-		sourceControl:            sourceControl,
 		attributers:              attributers,
 		registry:                 registry,
 		topicKey:                 topicKey,
@@ -175,7 +170,11 @@ func (c *Controller) publishCompletion(ctx context.Context, request entity.Reque
 	if err := hook.Publish(ctx, c.registry, request.Queue, event, request.ID); err != nil {
 		return fmt.Errorf("publish project analysis completion: %w", err)
 	}
-	return publishRecord(ctx, c.registry, request)
+	if err := publishRecord(ctx, c.registry, request); err != nil {
+		return err
+	}
+	// The repository handoff is already durable if this secondary handoff fails.
+	return publishGreenProjectIndex(ctx, c.registry, request)
 }
 
 func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.Storage, request entity.Request) (retErr error) {
@@ -240,7 +239,6 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 		}
 
 		entries := make([]entity.ProjectFactByDegree, 0, len(facts))
-		var greenProjects []string
 		for _, candidate := range facts {
 			fact, found := retained[candidate.Project]
 			if !found {
@@ -256,9 +254,7 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 				return fmt.Errorf("project fact %q is owned by request %q, not %q", fact.Project, fact.RequestID, request.ID)
 			}
 
-			if fact.IsGreen() {
-				greenProjects = append(greenProjects, fact.Project)
-			} else {
+			if !fact.IsGreen() {
 				brokenCount++
 			}
 
@@ -271,9 +267,6 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 
 		if err := store.GetProjectFactByDegreeStore().CreateBatch(ctx, entries); err != nil {
 			return fmt.Errorf("index project facts for request %q: %w", request.ID, err)
-		}
-		if err := greenproject.IndexGreenProjectsForCommit(ctx, c.sourceControl, store, request.Queue, request.URI, greenProjects); err != nil {
-			return fmt.Errorf("index project greens for request %q: %w", request.ID, err)
 		}
 	}
 
@@ -354,6 +347,19 @@ func publishRecord(ctx context.Context, registry consumer.TopicRegistry, request
 		Payload:      payload,
 		PartitionKey: request.ID,
 	})
+}
+
+func publishGreenProjectIndex(ctx context.Context, registry consumer.TopicRegistry, request entity.Request) error {
+	payload, err := stovepipemq.Marshal(&stovepipemq.GreenProjectIndex{RequestId: request.ID, QueueName: request.Queue})
+	if err != nil {
+		return fmt.Errorf("serialize green project index request: %w", err)
+	}
+	if err := publish.Message(ctx, registry, stovepipemq.TopicKeyGreenProjectIndex, publish.MessageParams{
+		Tenant: request.Queue, ID: publish.IntentID(request.ID), Payload: payload, PartitionKey: request.ID,
+	}); err != nil {
+		return fmt.Errorf("publish green project index request %q: %w", request.ID, err)
+	}
+	return nil
 }
 
 func (c *Controller) Name() string                { return "projectanalysis" }

@@ -52,6 +52,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/controller/buildsignal"
 	"github.com/uber/submitqueue/stovepipe/controller/dlq"
 	"github.com/uber/submitqueue/stovepipe/controller/fix"
+	"github.com/uber/submitqueue/stovepipe/controller/greenprojectindex"
 	"github.com/uber/submitqueue/stovepipe/controller/issuetrack"
 	"github.com/uber/submitqueue/stovepipe/controller/process"
 	"github.com/uber/submitqueue/stovepipe/controller/projectanalysis"
@@ -78,16 +79,25 @@ import (
 
 // fakeSourceControlFactory shares a single-commit history and promotion state per queue.
 type fakeSourceControlFactory struct {
+	queues  map[string]struct{}
 	mu      sync.Mutex
 	sources map[string]sourcecontrol.SourceControl
 }
 
+func newFakeSourceControlFactory(tenants []string) *fakeSourceControlFactory {
+	queues := make(map[string]struct{}, len(tenants))
+	for _, tenant := range tenants {
+		queues[tenant] = struct{}{}
+	}
+	return &fakeSourceControlFactory{queues: queues, sources: make(map[string]sourcecontrol.SourceControl)}
+}
+
 func (f *fakeSourceControlFactory) For(cfg sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
+	if _, ok := f.queues[cfg.QueueName]; !ok {
+		return nil, sourcecontrol.ErrNotFound
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.sources == nil {
-		f.sources = make(map[string]sourcecontrol.SourceControl)
-	}
 	if source, ok := f.sources[cfg.QueueName]; ok {
 		return source, nil
 	}
@@ -265,7 +275,7 @@ func run() error {
 	// Each factory is constructed once and threaded through every consumer of
 	// it, so a real (stateful) backend introduced later is shared rather than
 	// silently duplicated across controllers.
-	sourceControl := &fakeSourceControlFactory{}
+	sourceControl := newFakeSourceControlFactory(tenants)
 	brf := fakeBuildRunnerFactory{}
 	repairExecutors := noopRepairExecutorFactory{}
 
@@ -316,7 +326,7 @@ func run() error {
 	openIssuesController := controller.NewListOpenIssuesController(logger.Sugar(), scope, storageFty, tenants)
 	requestIssuesController := controller.NewGetIssuesByRequestIDController(logger.Sugar(), scope, storageFty, tenants)
 	projectIssuesController := controller.NewProjectIssuesController(logger.Sugar(), scope, storageFty, tenants)
-	nearestGreenController := controller.NewNearestGreenCommitController(scope, storageFty, sourceControl)
+	nearestGreenController := controller.NewNearestGreenCommitController(logger.Sugar(), scope, storageFty, sourceControl)
 	srv := handler.NewStovepipeServer(
 		pingController, ingestController, requestHistoryController, projectStatusController,
 		listController, queueStatusController, openIssuesController,
@@ -449,9 +459,15 @@ func registerPrimaryControllers(
 	}
 	count++
 
-	projectController := projectanalysis.NewController(logger, scope, store, materializer, projectstatusnoop.New(), projectissuesnoop.New(), sourceControl, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
+	projectController := projectanalysis.NewController(logger, scope, store, materializer, projectstatusnoop.New(), projectissuesnoop.New(), registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	if err := c.Register(projectController); err != nil {
 		return count, fmt.Errorf("failed to register projectanalysis controller: %w", err)
+	}
+	count++
+
+	greenIndexController := greenprojectindex.NewController(scope, store, sourceControl, "stovepipe-greenprojectindex")
+	if err := c.Register(greenIndexController); err != nil {
+		return count, fmt.Errorf("failed to register green project index controller: %w", err)
 	}
 	count++
 
@@ -519,7 +535,7 @@ func registerDLQControllers(
 	}
 	count++
 
-	projectDLQController := projectanalysis.NewDLQController(logger, scope, store, materializer, dlq.TopicKey(stovepipemq.TopicKeyProjectAnalysis), "stovepipe-projectanalysis-dlq")
+	projectDLQController := projectanalysis.NewDLQController(logger, scope, store, materializer, registry, dlq.TopicKey(stovepipemq.TopicKeyProjectAnalysis), "stovepipe-projectanalysis-dlq")
 	if err := c.Register(projectDLQController); err != nil {
 		return count, fmt.Errorf("failed to register projectanalysis dlq controller: %w", err)
 	}
@@ -542,6 +558,11 @@ func registerDLQControllers(
 
 // Hook topics are domain-qualified because several domains share the logical hook key.
 func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRegistry, error) {
+	// Read-model retries must not exhaust during a dependency outage. The
+	// controller rejects malformed/unrecoverable messages instead of retrying them.
+	greenIndexSubscription := extqueue.ExtendedSubscriptionConfig(subscriberName, "stovepipe-greenprojectindex")
+	greenIndexSubscription.Retry.MaxAttempts = 0
+	greenIndexSubscription.DLQ.Enabled = false
 	return consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{
 			Key:   stovepipemq.TopicKeyProcess,
@@ -567,6 +588,7 @@ func newTopicRegistry(q extqueue.Queue, subscriberName string) (consumer.TopicRe
 				subscriberName, "stovepipe-buildsignal",
 			),
 		},
+		{Key: stovepipemq.TopicKeyGreenProjectIndex, Name: "greenprojectindex", Queue: q, Subscription: greenIndexSubscription},
 		{Key: stovepipemq.TopicKeyProjectAnalysis, Name: "projectanalysis", Queue: q,
 			Subscription: extqueue.ExtendedSubscriptionConfig(subscriberName, "stovepipe-projectanalysis")},
 		{Key: dlq.TopicKey(stovepipemq.TopicKeyProjectAnalysis), Name: "projectanalysis_dlq", Queue: q,

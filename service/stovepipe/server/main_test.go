@@ -123,6 +123,9 @@ func TestValidationStagesHaveRecovery(t *testing.T) {
 	_, primary, deadLetter := registeredControllers(t)
 	recoveryKeys := topicKeys(deadLetter)
 	for _, controller := range primary {
+		if controller.TopicKey() == stovepipemq.TopicKeyGreenProjectIndex {
+			continue // The independent read-model consumer retries dependency failures without a DLQ.
+		}
 		t.Run(controller.Name(), func(t *testing.T) {
 			assert.Contains(t, recoveryKeys, dlq.TopicKey(controller.TopicKey()))
 		})
@@ -328,7 +331,7 @@ func TestBuildAnalysisRegistration(t *testing.T) {
 
 func TestFakeSourceControlFactorySharesPromotionPerQueue(t *testing.T) {
 	ctx := context.Background()
-	factory := &fakeSourceControlFactory{}
+	factory := newFakeSourceControlFactory([]string{"repo/main", "repo/release"})
 	first, err := factory.For(sourcecontrol.Config{QueueName: "repo/main"})
 	require.NoError(t, err)
 	uri, err := first.Latest(ctx)
@@ -347,4 +350,26 @@ func TestFakeSourceControlFactorySharesPromotionPerQueue(t *testing.T) {
 	current, err = other.PromotionRef(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, current)
+}
+
+func TestGreenProjectIndexRetriesIndependently(t *testing.T) {
+	registry, primary, deadLetter := registeredControllers(t)
+	assert.Contains(t, topicKeys(primary), stovepipemq.TopicKeyGreenProjectIndex)
+	assert.NotContains(t, topicKeys(deadLetter), dlq.TopicKey(stovepipemq.TopicKeyGreenProjectIndex))
+	cfg, ok := registry.SubscriptionConfig(stovepipemq.TopicKeyGreenProjectIndex, "stovepipe-greenprojectindex")
+	require.True(t, ok)
+	assert.Zero(t, cfg.Retry.MaxAttempts)
+	assert.False(t, cfg.DLQ.Enabled)
+}
+
+func TestFakeSourceControlFactoryRejectsUnknownQueuesWithoutCaching(t *testing.T) {
+	factory := newFakeSourceControlFactory([]string{"repo/main"})
+	for _, queue := range []string{"", "unknown", "unknown/other"} {
+		_, err := factory.For(sourcecontrol.Config{QueueName: queue})
+		require.ErrorIs(t, err, sourcecontrol.ErrNotFound)
+	}
+	require.Empty(t, factory.sources)
+	_, err := factory.For(sourcecontrol.Config{QueueName: "repo/main"})
+	require.NoError(t, err)
+	require.Len(t, factory.sources, 1)
 }

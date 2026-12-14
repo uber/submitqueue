@@ -10,7 +10,8 @@ Payloads are defined in proto3 (`proto/`, generated into `protopb/`) and seriali
 - **build** (`TopicKeyBuild`, `BuildRequest`) — process publishes the request id here once its build scope (`BuildStrategy`/`BaseURI`) is decided; the build controller reloads the `Request`, triggers the build, and persists the resulting `Build`. Partitioned by request id.
 - **buildsignal** (`TopicKeyBuildSignal`, `BuildSignal`) — build publishes the build id here after triggering; buildsignal holds the delivery between polls until the build reaches a terminal status. Partitioned by build id, so each build's poll loop is an independent partition.
 - **buildanalysis** (`TopicKeyBuildAnalysis`, `BuildAnalysis`) — identifies a persisted build for issue detection, partitioned by build id. Build publishes a start notice and buildsignal publishes a completion notice with a distinct message id. See [build analysis](../../controller/buildanalysis/README.md) for polling and persistence behavior.
-- **record** (`TopicKeyRecord`, `Record`) — buildsignal publishes the request id after persisting the terminal outcome; record reloads the request and records its validation fact. Partitioned by request id.
+- **record** (`TopicKeyRecord`, `Record`) — project analysis publishes the request ID after recording project results, or buildsignal publishes directly after cancellation. Record reloads the request and records its repository fact. Partitioned by request ID.
+- **greenprojectindex** (`TopicKeyGreenProjectIndex`, `GreenProjectIndex`) — project analysis publishes the request ID after the repository-recording handoff. A separate consumer indexes the retained green project facts; it does not repeat analysis or repository recording. Partitioned by request ID.
 
 ## Issue tracking handoff
 

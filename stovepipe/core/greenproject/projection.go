@@ -17,11 +17,14 @@ package greenproject
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
-	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
+
+// ErrInvalidTrunkPosition indicates a provider violated the position contract.
+var ErrInvalidTrunkPosition = errors.New("invalid trunk position")
 
 // LocateTrunkCommit resolves and checks the ordering metadata returned by a provider.
 func LocateTrunkCommit(ctx context.Context, source sourcecontrol.SourceControl, uri string) (sourcecontrol.TrunkPosition, error) {
@@ -29,28 +32,8 @@ func LocateTrunkCommit(ctx context.Context, source sourcecontrol.SourceControl, 
 	if err != nil {
 		return sourcecontrol.TrunkPosition{}, fmt.Errorf("locate trunk commit %q: %w", uri, err)
 	}
-	if len(position.Lineage) == 0 || len(position.Lineage) > 255 || position.Position <= 0 {
-		return sourcecontrol.TrunkPosition{}, fmt.Errorf("source control returned an invalid trunk position for %q", uri)
+	if len(position.Lineage) == 0 || len(position.Lineage) > sourcecontrol.MaxTrunkLineageBytes || position.Position <= 0 {
+		return sourcecontrol.TrunkPosition{}, fmt.Errorf("source control position for %q: %w", uri, ErrInvalidTrunkPosition)
 	}
 	return position, nil
-}
-
-// IndexGreenProjectsForCommit adds the supplied persisted green project IDs to the projection.
-// An off-trunk verdict remains a valid fact, but is not a candidate for the current trunk.
-func IndexGreenProjectsForCommit(ctx context.Context, sources sourcecontrol.Factory, store storage.Storage, queue, uri string, projects []string) error {
-	if len(projects) == 0 {
-		return nil
-	}
-	source, err := sources.For(sourcecontrol.Config{QueueName: queue})
-	if err != nil {
-		return fmt.Errorf("resolve source control for queue %q: %w", queue, err)
-	}
-	position, err := LocateTrunkCommit(ctx, source, uri)
-	if sourcecontrol.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return store.GetGreenProjectStore().CreateForCommit(ctx, position.Lineage, position.Position, uri, projects)
 }

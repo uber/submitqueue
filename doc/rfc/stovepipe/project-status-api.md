@@ -80,9 +80,11 @@ A dedicated ordering mapping makes listing a bounded primary-key range read, not
 
 `NearestGreenCommitThatIncludes` accepts `queue`, `desired_commit_uri`, and `project`. It returns the earliest indexed head at or after that commit on the queue's ordered trunk with an explicit zero-degree fact for the named project, plus its validation `request_id`. The desired commit need not have been ingested. The repository verdict is independent: a project can be green in a failed batch. A project without a fact is unknown, not green. The API does not carry forward a previous result or translate off-trunk commits such as pre-squash SHAs.
 
-After persisting the immutable project fact, `projectanalysis` indexes its green result in `green_project_by_position`, keyed by `(queue, lineage, project, position)`. Replay repairs missing rows before project completion, even when the underlying fact already exists. The lookup resolves the desired URI through source control, seeks to the first row at or above its position, and reads that row's fact. Unknown or off-trunk URIs return `NotFound`.
+Project analysis publishes an index job after project completion and the repository-recording handoff. The worker reads the request’s durable project facts and indexes explicit passes in `green_project_by_position`, keyed by `(queue, lineage, project, position)`. Replay repairs partial writes without re-running project analysis. Projection outages delay the lookup, not repository recording. The lookup resolves the desired URI through source control, seeks to the first row at or above its position, and reads that row’s fact. Unknown or off-trunk URIs return `NotFound`.
 
-The index starts empty at rollout and on each incompatible trunk rewrite. It fills as new validations record explicit project passes; historical facts remain queryable by exact commit, but are not backfilled into this index. An empty successful response means there is no indexed match yet, not that the project failed or has never passed.
+The index starts empty at rollout and on each incompatible trunk rewrite. It fills as new validations record explicit project passes; historical facts remain queryable by exact commit, but are not backfilled into this index. An empty successful response means there is no indexed match yet, not that the project failed or has never passed. A later indexed head can become visible before a nearer one.
+
+Before enabling the API on a production queue, measure trunk-position resolution for old and un-ingested commits as well as the tip. Monitor projection queue age, write latency, and row growth; a wide validation writes one index row per passing project. Inactive lineages are excluded from lookups but are not automatically pruned.
 
 ## Errors and Authorization
 

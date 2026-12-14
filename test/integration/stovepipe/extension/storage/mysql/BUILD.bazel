@@ -33,9 +33,12 @@ go_test(
         "requires-network",
     ],
     deps = [
+        "//platform/base/messagequeue:go_default_library",
+        "//platform/consumer/mock:go_default_library",
         "//stovepipe/controller:go_default_library",
-        "//stovepipe/core/greenproject:go_default_library",
+        "//stovepipe/controller/greenprojectindex:go_default_library",
         "//stovepipe/core/issuelog:go_default_library",
+        "//stovepipe/core/messagequeue:go_default_library",
         "//stovepipe/core/queuelog:go_default_library",
         "//stovepipe/core/queuestate:go_default_library",
         "//stovepipe/core/requestlog:go_default_library",
@@ -53,5 +56,6 @@ go_test(
         "@com_github_stretchr_testify//suite:go_default_library",
         "@com_github_uber_go_tally//:go_default_library",
         "@org_uber_go_mock//gomock:go_default_library",
+        "@org_uber_go_zap//:go_default_library",
     ],
 )

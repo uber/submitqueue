@@ -50,6 +50,7 @@ go_test(
         "list_open_issues_test.go",
         "list_pagination_test.go",
         "list_test.go",
+        "nearest_green_commit_test.go",
         "ping_test.go",
         "project_issues_test.go",
         "project_status_test.go",

@@ -30,6 +30,7 @@ go_library(
         "//stovepipe/controller/buildsignal:go_default_library",
         "//stovepipe/controller/dlq:go_default_library",
         "//stovepipe/controller/fix:go_default_library",
+        "//stovepipe/controller/greenprojectindex:go_default_library",
         "//stovepipe/controller/issuetrack:go_default_library",
         "//stovepipe/controller/process:go_default_library",
         "//stovepipe/controller/projectanalysis:go_default_library",

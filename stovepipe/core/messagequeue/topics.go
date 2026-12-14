@@ -54,6 +54,9 @@ const (
 	// TopicKeyProjectAnalysis queues requests for project-status resolution and issue attribution.
 	TopicKeyProjectAnalysis TopicKey = "projectanalysis"
 
+	// TopicKeyGreenProjectIndex carries requests whose recorded green project facts need indexing.
+	TopicKeyGreenProjectIndex TopicKey = "greenprojectindex"
+
 	// TopicKeyRecord carries requests after project analysis, or directly after cancellation.
 	// Partitioned by request ID.
 	TopicKeyRecord TopicKey = "record"

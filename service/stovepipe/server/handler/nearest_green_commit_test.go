@@ -16,6 +16,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -44,6 +45,7 @@ func TestNearestGreenCommitThatIncludes(t *testing.T) {
 		{name: "no match"},
 		{name: "invalid selectors", err: controller.ErrInvalidRequest, code: codes.InvalidArgument},
 		{name: "off trunk", err: sourcecontrol.ErrNotFound, code: codes.NotFound},
+		{name: "unexpected error is sanitized", err: errors.New("backend diagnostic"), code: codes.Internal},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := &StovepipeServer{nearestGreenController: nearestGreenLookupFunc(func(_ context.Context, req entity.NearestGreenCommitRequest) (entity.NearestGreenCommitResult, error) {
@@ -52,6 +54,9 @@ func TestNearestGreenCommitThatIncludes(t *testing.T) {
 			})}
 			got, err := srv.NearestGreenCommitThatIncludes(context.Background(), &pb.NearestGreenCommitThatIncludesRequest{Queue: "queue", DesiredCommitUri: "A", Project: "payments"})
 			require.Equal(t, tt.code, status.Code(err))
+			if tt.code == codes.Internal {
+				require.Equal(t, "nearest green commit lookup failed", status.Convert(err).Message())
+			}
 			if tt.err == nil {
 				require.Equal(t, tt.result.CommitURI, got.GetClosestContainingCommitUri())
 				require.Equal(t, tt.result.RequestID, got.GetRequestId())

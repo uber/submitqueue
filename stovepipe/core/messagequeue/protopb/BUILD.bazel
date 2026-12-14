@@ -7,6 +7,7 @@ go_library(
         "buildanalysis.pb.go",
         "buildsignal.pb.go",
         "fix.pb.go",
+        "greenprojectindex.pb.go",
         "issuetrack.pb.go",
         "process.pb.go",
         "projectanalysis.pb.go",

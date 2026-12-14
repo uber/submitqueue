@@ -6,6 +6,7 @@ exports_files(
         "fix.proto",
         "issuetrack.proto",
         "process.proto",
+        "greenprojectindex.proto",
         "projectanalysis.proto",
         "record.proto",
     ],

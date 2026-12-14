@@ -20,27 +20,54 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
+	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	"github.com/uber/submitqueue/stovepipe/controller"
-	"github.com/uber/submitqueue/stovepipe/core/greenproject"
+	"github.com/uber/submitqueue/stovepipe/controller/greenprojectindex"
+	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
-	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/fake"
 	sourcemock "github.com/uber/submitqueue/stovepipe/extension/sourcecontrol/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 	"go.uber.org/mock/gomock"
+	"go.uber.org/zap"
 )
 
 func testNearestGreenProject(t *testing.T, ctx context.Context, factory mysqlFactory) {
 	t.Helper()
 	const queue = "monorepo/main"
 	config := sourcecontrol.Config{QueueName: queue}
-	trunk := fake.New(config, []string{"C", "B", "A"})
-	active := trunk
-	sources := sourcemock.NewMockFactory(gomock.NewController(t))
-	sources.EXPECT().For(config).DoAndReturn(func(sourcecontrol.Config) (sourcecontrol.SourceControl, error) { return active, nil }).AnyTimes()
-	lookup := controller.NewNearestGreenCommitController(tally.NoopScope, factory, sources)
+	ctrl := gomock.NewController(t)
+	trunk := sourcemock.NewMockSourceControl(ctrl)
+	lineage := "initial"
+	positions := map[string]int64{"A": 1, "B": 2, "C": 3}
+	trunk.EXPECT().TrunkPosition(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, uri string) (sourcecontrol.TrunkPosition, error) {
+		if position, ok := positions[uri]; ok {
+			return sourcecontrol.TrunkPosition{Lineage: lineage, Position: position}, nil
+		}
+		return sourcecontrol.TrunkPosition{}, sourcecontrol.ErrNotFound
+	}).AnyTimes()
+	sources := sourcemock.NewMockFactory(ctrl)
+	sources.EXPECT().For(config).Return(trunk, nil).AnyTimes()
+	lookup := controller.NewNearestGreenCommitController(zap.NewNop().Sugar(), tally.NoopScope, factory, sources)
+	index := greenprojectindex.NewController(tally.NoopScope, factory, sources, "test")
 	bound, err := factory.For(storage.Config{QueueName: queue})
 	require.NoError(t, err)
+	for _, request := range []entity.Request{
+		{ID: "1", Queue: queue, URI: "B", State: entity.RequestStateFailed, Version: 1},
+		{ID: "2", Queue: queue, URI: "C", State: entity.RequestStateSucceeded, Version: 1},
+		{ID: "3", Queue: queue, URI: "D", State: entity.RequestStateSucceeded, Version: 1},
+	} {
+		require.NoError(t, bound.GetRequestStore().Create(ctx, request))
+	}
+	indexRequest := func(requestID string) {
+		t.Helper()
+		payload, err := stovepipemq.Marshal(&stovepipemq.GreenProjectIndex{QueueName: queue, RequestId: requestID})
+		require.NoError(t, err)
+		delivery := consumermock.NewMockDelivery(ctrl)
+		delivery.EXPECT().Message().Return(entityqueue.Message{Tenant: queue, PartitionKey: requestID, Payload: payload})
+		require.NoError(t, index.Process(ctx, delivery))
+	}
 	for _, fact := range []entity.ValidationFact{
 		{URI: "B", Project: "payments", Degree: entity.DegreeGreen, RequestID: "1", CreatedAt: 1},
 		{URI: "B", Project: "search", Degree: entity.DegreeBroken, RequestID: "1", CreatedAt: 1},
@@ -58,9 +85,9 @@ func testNearestGreenProject(t *testing.T, ctx context.Context, factory mysqlFac
 	require.NoError(t, err)
 	require.Empty(t, result)
 	// Index later heads first to exercise trunk order rather than write order.
-	require.NoError(t, greenproject.IndexGreenProjectsForCommit(ctx, sources, bound, queue, "C", []string{"payments", "search"}))
-	require.NoError(t, greenproject.IndexGreenProjectsForCommit(ctx, sources, bound, queue, "B", []string{"payments"}))
-	require.NoError(t, greenproject.IndexGreenProjectsForCommit(ctx, sources, bound, queue, "B", []string{"payments"}))
+	indexRequest("2")
+	indexRequest("1")
+	indexRequest("1")
 
 	for _, tc := range []struct{ desired, project, head, requestID string }{
 		{"A", "payments", "B", "1"},
@@ -82,8 +109,15 @@ func testNearestGreenProject(t *testing.T, ctx context.Context, factory mysqlFac
 	require.NoError(t, err)
 	require.Empty(t, uri)
 
+	// A fast-forward preserves all previously indexed matches.
+	positions["E"] = 4
+	result, err = find("A", "payments")
+	require.NoError(t, err)
+	require.Equal(t, entity.NearestGreenCommitResult{CommitURI: "B", RequestID: "1"}, result)
+
 	// A rewrite starts an empty index, even for commits in the retained prefix.
-	active = fake.New(config, []string{"D", "B", "A"})
+	lineage = "rewrite"
+	positions = map[string]int64{"A": 1, "B": 2, "D": 3}
 	for _, project := range []string{"payments", "search"} {
 		result, err := find("A", project)
 		require.NoError(t, err)
@@ -96,8 +130,14 @@ func testNearestGreenProject(t *testing.T, ctx context.Context, factory mysqlFac
 	require.NoError(t, bound.GetValidationFactStore().Create(ctx, entity.ValidationFact{
 		URI: "D", Project: "search", Degree: entity.DegreeGreen, RequestID: "3", CreatedAt: 2,
 	}))
-	require.NoError(t, greenproject.IndexGreenProjectsForCommit(ctx, sources, bound, queue, "D", []string{"search"}))
+	indexRequest("3")
 	result, err = find("A", "search")
 	require.NoError(t, err)
 	require.Equal(t, entity.NearestGreenCommitResult{CommitURI: "D", RequestID: "3"}, result)
+	// Restoring the original history must not restore the original lineage's rows.
+	lineage = "restored"
+	positions = map[string]int64{"A": 1, "B": 2, "C": 3}
+	result, err = find("A", "payments")
+	require.NoError(t, err)
+	require.Empty(t, result)
 }

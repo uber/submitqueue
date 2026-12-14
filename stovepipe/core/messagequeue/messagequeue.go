@@ -62,6 +62,9 @@ type (
 	// ProjectAnalysis requests project-status resolution and issue attribution.
 	ProjectAnalysis = protopb.ProjectAnalysis
 
+	// GreenProjectIndex identifies a request whose durable project facts can be indexed.
+	GreenProjectIndex = protopb.GreenProjectIndex
+
 	// Record identifies a terminal request whose repository outcome can be recorded.
 	Record = protopb.Record
 )

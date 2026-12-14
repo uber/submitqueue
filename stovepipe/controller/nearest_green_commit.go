@@ -16,6 +16,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/uber-go/tally"
@@ -25,6 +26,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/sourcecontrol"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
+	"go.uber.org/zap"
 )
 
 // NearestGreenCommitController finds a recorded green project result on trunk.
@@ -33,19 +35,27 @@ type NearestGreenCommitController interface {
 }
 
 type nearestGreenCommitController struct {
+	logger  *zap.SugaredLogger
 	scope   tally.Scope
 	stores  storage.Factory
 	sources sourcecontrol.Factory
 }
 
 // NewNearestGreenCommitController constructs the project green lookup.
-func NewNearestGreenCommitController(scope tally.Scope, stores storage.Factory, sources sourcecontrol.Factory) NearestGreenCommitController {
-	return &nearestGreenCommitController{scope: scope, stores: stores, sources: sources}
+func NewNearestGreenCommitController(logger *zap.SugaredLogger, scope tally.Scope, stores storage.Factory, sources sourcecontrol.Factory) NearestGreenCommitController {
+	return &nearestGreenCommitController{logger: logger, scope: scope, stores: stores, sources: sources}
 }
 
 func (c *nearestGreenCommitController) NearestGreenCommitThatIncludes(ctx context.Context, req entity.NearestGreenCommitRequest) (result entity.NearestGreenCommitResult, retErr error) {
 	op := metrics.Begin(c.scope, "nearest_green_commit", metrics.StorageLatencyBuckets, metrics.TagsFromContext(ctx)...)
-	defer func() { op.Complete(retErr) }()
+	defer func() {
+		op.Complete(retErr)
+		if retErr != nil && !IsInvalidRequest(retErr) && !sourcecontrol.IsNotFound(retErr) &&
+			!errors.Is(retErr, context.Canceled) && !errors.Is(retErr, context.DeadlineExceeded) {
+			c.logger.Errorw("nearest green commit lookup failed", "queue", req.Queue,
+				"desired_commit_uri", req.DesiredCommitURI, "project", req.Project, "error", retErr)
+		}
+	}()
 
 	if err := validateHistoryIdentifier("queue", req.Queue); err != nil {
 		return result, err

@@ -30,8 +30,10 @@ import (
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
+	"github.com/uber/submitqueue/platform/errs"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/stovepipe/controller/greenprojectindex"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	requestlogmock "github.com/uber/submitqueue/stovepipe/core/requestlog/mock"
@@ -60,6 +62,8 @@ type fixture struct {
 	facts           map[string]entity.ValidationFact
 	indexes         map[entity.ProjectFactByDegree]bool
 	greenProjects   map[string]bool
+	greenJobs       []entityqueue.Message
+	greenController *greenprojectindex.Controller
 	source          map[entity.ProjectIssueAttribution]bool
 	reverse         map[entity.ProjectIssueAttribution]bool
 	logs            map[string]entity.RequestLog
@@ -194,7 +198,9 @@ func newFixture(t *testing.T) *fixture {
 	trunkFactory := sourcemock.NewMockFactory(ctrl)
 	trunk := sourcemock.NewMockSourceControl(ctrl)
 	trunkFactory.EXPECT().For(sourcecontrol.Config{QueueName: testQueue}).Return(trunk, nil).AnyTimes()
-	trunk.EXPECT().TrunkPosition(gomock.Any(), f.request.URI).Return(sourcecontrol.TrunkPosition{Lineage: "lineage", Position: 2}, nil).AnyTimes()
+	trunk.EXPECT().TrunkPosition(gomock.Any(), f.request.URI).DoAndReturn(func(context.Context, string) (sourcecontrol.TrunkPosition, error) {
+		return sourcecontrol.TrunkPosition{Lineage: "lineage", Position: 2}, f.fail("trunk/position")
+	}).AnyTimes()
 	green := storagemock.NewMockGreenProjectStore(ctrl)
 	store.EXPECT().GetGreenProjectStore().Return(green).AnyTimes()
 	green.EXPECT().CreateForCommit(gomock.Any(), "lineage", int64(2), f.request.URI, gomock.Any()).DoAndReturn(func(_ context.Context, _ string, _ int64, _ string, projects []string) error {
@@ -284,34 +290,87 @@ func newFixture(t *testing.T) *fixture {
 		f.records = append(f.records, msg)
 		return nil
 	}).AnyTimes()
+	publisher.EXPECT().Publish(gomock.Any(), "greenprojectindex", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
+		require.Contains(t, f.logs, f.completion().ID)
+		if err := f.fail("green/publish"); err != nil {
+			return err
+		}
+		f.greenJobs = append(f.greenJobs, msg)
+		return nil
+	}).AnyTimes()
 	queue := queuemock.NewMockQueue(ctrl)
 	queue.EXPECT().Publisher().Return(publisher).AnyTimes()
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
 		{Key: stovepipemq.TopicKeyRecord, Name: "record", Queue: queue},
+		{Key: stovepipemq.TopicKeyGreenProjectIndex, Name: "greenprojectindex", Queue: queue},
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
-	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, trunkFactory, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
-	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
+	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
+	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, registry, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
+	f.greenController = greenprojectindex.NewController(tally.NoopScope, stores, trunkFactory, "green-test")
 	return f
 }
 
-func TestProjectAnalysisRepairsGreenProjectionBeforeCompletion(t *testing.T) {
+func TestProjectAnalysisCompletesBeforeGreenProjectionRetries(t *testing.T) {
+	for _, operation := range []string{"green/create", "trunk/position"} {
+		t.Run(operation, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			writeErr := errors.New("green projection temporarily unavailable")
+			f.failures[operation] = writeErr
+			require.NoError(t, f.deliver(ctx, f.message(t)))
+			require.Len(t, f.facts, 2)
+			require.Empty(t, f.greenProjects)
+			require.Contains(t, f.logs, f.completion().ID)
+			require.Len(t, f.records, 1)
+			require.Len(t, f.greenJobs, 1)
+			delivery := consumermock.NewMockDelivery(f.ctrl)
+			delivery.EXPECT().Message().Return(f.greenJobs[0]).Times(2)
+			err := f.greenController.Process(ctx, delivery)
+			require.ErrorIs(t, err, writeErr)
+			require.True(t, errs.IsRetryable(err))
+			require.Empty(t, f.greenProjects)
+			delete(f.failures, operation)
+			f.projectStatuses = nil // No fresh resolver response is needed on redelivery.
+			require.NoError(t, f.greenController.Process(ctx, delivery))
+			require.Equal(t, map[string]bool{"b": true}, f.greenProjects)
+			require.Equal(t, 1, f.resolverCalls)
+			require.Equal(t, 1, f.attributerCalls)
+		})
+	}
+}
+
+func TestProjectAnalysisKeepsOffTrunkVerdicts(t *testing.T) {
 	f := newFixture(t)
-	writeErr := errors.New("green projection temporarily unavailable")
-	f.failures["green/create"] = writeErr
-	require.ErrorIs(t, f.deliver(context.Background(), f.message(t)), writeErr)
-	require.Len(t, f.facts, 2)
-	require.Empty(t, f.greenProjects)
-	require.Empty(t, f.publishAttempts)
-	require.NotContains(t, f.logs, f.completion().ID)
-	delete(f.failures, "green/create")
-	// The durable fact wins over a different result returned on redelivery.
-	f.projectStatuses[1].Degree = entity.DegreeBroken
-	require.NoError(t, f.deliver(context.Background(), f.message(t)))
-	require.Equal(t, map[string]bool{"b": true}, f.greenProjects)
+	ctx := context.Background()
+	f.failures["trunk/position"] = sourcecontrol.ErrNotFound
+	require.NoError(t, f.deliver(ctx, f.message(t)))
+	require.Len(t, f.greenJobs, 1)
+	delivery := consumermock.NewMockDelivery(f.ctrl)
+	delivery.EXPECT().Message().Return(f.greenJobs[0])
+	require.NoError(t, f.greenController.Process(ctx, delivery))
 	require.Contains(t, f.logs, f.completion().ID)
 	require.Len(t, f.records, 1)
+	require.True(t, f.facts["b"].IsGreen())
+	require.Empty(t, f.greenProjects)
+}
+
+func TestProjectAnalysisDLQRepairsOnlyTheGreenHandoff(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	msg := f.message(t)
+	f.failures["green/publish"] = assert.AnError
+	require.ErrorIs(t, f.deliver(ctx, msg), assert.AnError)
+	require.Len(t, f.records, 1)
+	require.Len(t, f.hookAttempts, 1)
+	require.Empty(t, f.greenJobs)
+	delete(f.failures, "green/publish")
+	require.NoError(t, f.recover(ctx, msg))
+	require.Len(t, f.greenJobs, 1)
+	require.Len(t, f.records, 1)
+	require.Len(t, f.hookAttempts, 1)
+	require.Equal(t, 1, f.resolverCalls)
 }
 
 func (f *fixture) completion() entity.RequestLog {
@@ -723,7 +782,6 @@ type projectStatusFixture struct {
 	store        *storagemock.MockStorage
 	factStore    *storagemock.MockValidationFactStore
 	indexStore   *storagemock.MockProjectFactByDegreeStore
-	trunkFactory *sourcemock.MockFactory
 	metricsScope tally.TestScope
 }
 
@@ -732,17 +790,10 @@ func newProjectStatusFixture(ctrl *gomock.Controller) projectStatusFixture {
 		store:        storagemock.NewMockStorage(ctrl),
 		factStore:    storagemock.NewMockValidationFactStore(ctrl),
 		indexStore:   storagemock.NewMockProjectFactByDegreeStore(ctrl),
-		trunkFactory: sourcemock.NewMockFactory(ctrl),
 		metricsScope: tally.NewTestScope("", nil),
 	}
 	f.store.EXPECT().GetValidationFactStore().Return(f.factStore).AnyTimes()
 	f.store.EXPECT().GetProjectFactByDegreeStore().Return(f.indexStore).AnyTimes()
-	trunk := sourcemock.NewMockSourceControl(ctrl)
-	f.trunkFactory.EXPECT().For(sourcecontrol.Config{QueueName: projectStatusTestQueue}).Return(trunk, nil).AnyTimes()
-	trunk.EXPECT().TrunkPosition(gomock.Any(), projectStatusTestRequest().URI).Return(sourcecontrol.TrunkPosition{Lineage: "lineage", Position: 2}, nil).AnyTimes()
-	green := storagemock.NewMockGreenProjectStore(ctrl)
-	f.store.EXPECT().GetGreenProjectStore().Return(green).AnyTimes()
-	green.EXPECT().CreateForCommit(gomock.Any(), "lineage", int64(2), projectStatusTestRequest().URI, gomock.Any()).Return(nil).AnyTimes()
 	return f
 }
 
@@ -794,7 +845,6 @@ func TestRecordProjectStatusesPassesRequestBuildContext(t *testing.T) {
 				logger:                 zap.NewNop().Sugar(),
 				scope:                  m.metricsScope.SubScope("projectanalysis_controller"),
 				resolvers:              factory,
-				sourceControl:          m.trunkFactory,
 				requestLogMaterializer: requestLogMaterializer,
 			}
 			err := c.recordProjectStatuses(projectStatusContext(), m.store, request)
@@ -857,7 +907,6 @@ func TestRecordProjectStatusesResolverMetrics(t *testing.T) {
 				logger:                 zap.NewNop().Sugar(),
 				scope:                  m.metricsScope.SubScope("projectanalysis_controller"),
 				resolvers:              factory,
-				sourceControl:          m.trunkFactory,
 				requestLogMaterializer: requestLogMaterializer,
 			}
 			err := c.recordProjectStatuses(projectStatusContext(), m.store, request)
@@ -934,7 +983,6 @@ func TestRecordProjectStatusesPersistenceMetrics(t *testing.T) {
 				scope:                  m.metricsScope.SubScope("projectanalysis_controller"),
 				requestLogMaterializer: requestLogMaterializer,
 				resolvers:              factory,
-				sourceControl:          m.trunkFactory,
 			}
 			if len(projectStatuses) > 0 {
 				m.factStore.EXPECT().CreateBatch(gomock.Any(), gomock.Any()).Return(tt.factErr)
@@ -1046,7 +1094,6 @@ func TestRecordProjectStatusesCountsPersistedOutcomes(t *testing.T) {
 				scope:                  m.metricsScope.SubScope("projectanalysis_controller"),
 				requestLogMaterializer: requestLogMaterializer,
 				resolvers:              factory,
-				sourceControl:          m.trunkFactory,
 			}
 			requestLogMaterializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).DoAndReturn(func(_ context.Context, _ storage.Storage, log entity.RequestLog) error {
 				assert.Equal(t, map[string]string{

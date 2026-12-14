@@ -2,9 +2,9 @@
 
 Project analysis consumes request IDs after terminal build analysis has retained all final build issues. A missing terminal-analysis completion is an invalid handoff, not a reason to poll.
 
-The controller materializes both directions of each issue/project association and records attribution completion before resolving project statuses and recording their facts and lookup entries. Each step retains its own event after its writes. Once both steps finish, the controller records `project_analysis_completed`, updates the request-summary completion timestamp, publishes `project.analysis.completed`, and queues repository recording. Project-fact and attribution events do not set that timestamp; attribution queries still require the successful attribution event.
+The controller materializes both directions of each issue/project association and records attribution completion before resolving project statuses and recording their facts and degree-ordered lookup entries. Each step retains its own event after its writes. Once both steps finish, the controller records `project_analysis_completed`, updates the request-summary completion timestamp, publishes `project.analysis.completed`, and queues repository recording before queuing the independent nearest-green projection. Project-fact and attribution events do not set that timestamp; attribution queries still require the successful attribution event.
 
-Retries adopt immutable facts and repair missing lookup entries. A completed request skips provider calls, repairs its summary if needed, and retries hook publication followed by the recording handoff. Empty results still record completion. Cancelled requests bypass project analysis; superseded requests require no work.
+Retries adopt immutable facts and repair missing lookup entries. A completed request skips provider calls, repairs its summary if needed, and retries the completion hook and both handoffs. Empty results still record completion. Cancelled requests bypass project analysis; superseded requests require no work.
 
 ## Completion hook
 
@@ -14,6 +14,6 @@ Publication follows the durable completion log and its summary projection, and p
 
 ## Recovery
 
-DLQ recovery leaves existing facts and association rows untouched. If `project_analysis_completed` was already recorded, it repairs the summary. Otherwise it records `project_analysis_abandoned`, without calling either provider or marking attribution complete. Recovery never publishes hooks or queues repository recording. If normal publication exhausts retries, the completion notification may be lost. History and summary repairs are safe to retry.
+DLQ recovery leaves existing facts and association rows untouched. If `project_analysis_completed` was already recorded, it repairs the summary and the nearest-green projection handoff. Otherwise it records `project_analysis_abandoned`, without calling either provider or marking attribution complete. Recovery never publishes hooks or queues repository recording. If normal publication exhausts retries, the completion notification may be lost. History and summary repairs are safe to retry.
 
 Normal redeliveries also recognize abandonment, repair its summary, and stop. An already-running delivery may still finish immutable writes; abandonment does not roll them back or make a partial association set complete.

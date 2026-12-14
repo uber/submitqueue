@@ -57,10 +57,14 @@ func WrapNotFound(err error) error {
 	return fmt.Errorf("%w: %w", ErrNotFound, err)
 }
 
+// MaxTrunkLineageBytes is the byte limit for an opaque trunk lineage token.
+const MaxTrunkLineageBytes = 255
+
 // TrunkPosition identifies a commit's place on a queue's ordered trunk.
 type TrunkPosition struct {
-	// Lineage identifies one order preserved by fast-forwards. An incompatible
-	// rewrite starts a new, never-reused lineage, including for the retained prefix.
+	// Lineage is a 1–255 byte token identifying one order preserved by fast-forwards.
+	// An incompatible rewrite starts a new, never-reused lineage, including for
+	// the retained prefix.
 	Lineage string
 	// Position is positive and strictly increases along trunk within Lineage.
 	Position int64
