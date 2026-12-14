@@ -331,10 +331,11 @@ func run(configPath string) error {
 	projectIssuesController := controller.NewProjectIssuesController(logger.Sugar(), scope, storageFty, tenants)
 	issueHistoryController := controller.NewListIssueHistoryController(logger.Sugar(), scope, storageFty, tenants)
 	fixReportController := controller.NewRecordFixReportController(storageFty, tenants, registry)
+	nearestGreenController := controller.NewNearestGreenChangeController(logger.Sugar(), scope, storageFty, sourceControl, tenants)
 	srv := handler.NewStovepipeServer(
 		pingController, ingestController, requestHistoryController, projectStatusController,
 		listController, queueStatusController, openIssuesController,
-		requestIssuesController, projectIssuesController, issueHistoryController, fixReportController, projectsController, brokenProjectsController, projectHistoryController,
+		requestIssuesController, projectIssuesController, issueHistoryController, fixReportController, projectsController, brokenProjectsController, projectHistoryController, nearestGreenController,
 	)
 	pb.RegisterStovepipeServer(grpcServer, srv)
 
