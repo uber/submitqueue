@@ -713,6 +713,26 @@ message ListProjectHistoryResponse {
     int64 accepted_before_ms = 4;
 }
 
+// GetNearestGreenChangeRequest selects where to start looking for a project pass.
+message GetNearestGreenChangeRequest {
+    // Logical queue whose trunk is searched.
+    string queue = 1;
+    // Immutable source-control change URI on the queue's ordered trunk. The change
+    // need not have been ingested.
+    string change_uri = 2;
+    // Stable project ID as used by the project status APIs.
+    string project = 3;
+}
+
+// GetNearestGreenChangeResponse identifies the first indexed passing change, if any.
+message GetNearestGreenChangeResponse {
+    // URI of the first indexed change at or after the requested change with an
+    // explicit project pass. Empty if none match. The index fills as new results arrive.
+    string change_uri = 1;
+    // Validation request for the matching head. Empty when there is no match.
+    string request_id = 2;
+}
+
 // Stovepipe provides the Stovepipe API.
 service Stovepipe {
     // Ping returns a response indicating the service is alive
@@ -752,4 +772,7 @@ service Stovepipe {
     rpc ListBrokenProjects(ListBrokenProjectsRequest) returns (ListBrokenProjectsResponse) {}
     // ListProjectHistory returns retained observations across accepted requests, optionally filtered to one project.
     rpc ListProjectHistory(ListProjectHistoryRequest) returns (ListProjectHistoryResponse) {}
+    // GetNearestGreenChange finds the first indexed change at or after the requested
+    // change on the queue's trunk with a recorded pass for the project, regardless of the repository verdict.
+    rpc GetNearestGreenChange(GetNearestGreenChangeRequest) returns (GetNearestGreenChangeResponse) {}
 }
