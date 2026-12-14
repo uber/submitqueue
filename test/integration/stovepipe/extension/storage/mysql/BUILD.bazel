@@ -9,6 +9,7 @@ go_test(
         "build_issue_update_test.go",
         "fix_available_history_test.go",
         "fix_tracking_test.go",
+        "green_project_projection_test.go",
         "issue_history_test.go",
         "issue_log_by_acceptance_test.go",
         "issue_log_test.go",
