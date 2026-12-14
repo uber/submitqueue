@@ -51,6 +51,7 @@ const (
 	Stovepipe_ListProjects_FullMethodName               = "/uber.submitqueue.stovepipe.Stovepipe/ListProjects"
 	Stovepipe_ListBrokenProjects_FullMethodName         = "/uber.submitqueue.stovepipe.Stovepipe/ListBrokenProjects"
 	Stovepipe_ListProjectHistory_FullMethodName         = "/uber.submitqueue.stovepipe.Stovepipe/ListProjectHistory"
+	Stovepipe_GetNearestGreenChange_FullMethodName      = "/uber.submitqueue.stovepipe.Stovepipe/GetNearestGreenChange"
 )
 
 // StovepipeClient is the client API for Stovepipe service.
@@ -96,6 +97,9 @@ type StovepipeClient interface {
 	ListBrokenProjects(ctx context.Context, in *ListBrokenProjectsRequest, opts ...grpc.CallOption) (*ListBrokenProjectsResponse, error)
 	// ListProjectHistory returns retained observations across accepted requests, optionally filtered to one project.
 	ListProjectHistory(ctx context.Context, in *ListProjectHistoryRequest, opts ...grpc.CallOption) (*ListProjectHistoryResponse, error)
+	// GetNearestGreenChange finds the first indexed change at or after the requested
+	// change on the queue's trunk with a recorded pass for the project, regardless of the repository verdict.
+	GetNearestGreenChange(ctx context.Context, in *GetNearestGreenChangeRequest, opts ...grpc.CallOption) (*GetNearestGreenChangeResponse, error)
 }
 
 type stovepipeClient struct {
@@ -276,6 +280,16 @@ func (c *stovepipeClient) ListProjectHistory(ctx context.Context, in *ListProjec
 	return out, nil
 }
 
+func (c *stovepipeClient) GetNearestGreenChange(ctx context.Context, in *GetNearestGreenChangeRequest, opts ...grpc.CallOption) (*GetNearestGreenChangeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetNearestGreenChangeResponse)
+	err := c.cc.Invoke(ctx, Stovepipe_GetNearestGreenChange_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // StovepipeServer is the server API for Stovepipe service.
 // All implementations must embed UnimplementedStovepipeServer
 // for forward compatibility.
@@ -319,6 +333,9 @@ type StovepipeServer interface {
 	ListBrokenProjects(context.Context, *ListBrokenProjectsRequest) (*ListBrokenProjectsResponse, error)
 	// ListProjectHistory returns retained observations across accepted requests, optionally filtered to one project.
 	ListProjectHistory(context.Context, *ListProjectHistoryRequest) (*ListProjectHistoryResponse, error)
+	// GetNearestGreenChange finds the first indexed change at or after the requested
+	// change on the queue's trunk with a recorded pass for the project, regardless of the repository verdict.
+	GetNearestGreenChange(context.Context, *GetNearestGreenChangeRequest) (*GetNearestGreenChangeResponse, error)
 	mustEmbedUnimplementedStovepipeServer()
 }
 
@@ -379,6 +396,9 @@ func (UnimplementedStovepipeServer) ListBrokenProjects(context.Context, *ListBro
 }
 func (UnimplementedStovepipeServer) ListProjectHistory(context.Context, *ListProjectHistoryRequest) (*ListProjectHistoryResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListProjectHistory not implemented")
+}
+func (UnimplementedStovepipeServer) GetNearestGreenChange(context.Context, *GetNearestGreenChangeRequest) (*GetNearestGreenChangeResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetNearestGreenChange not implemented")
 }
 func (UnimplementedStovepipeServer) mustEmbedUnimplementedStovepipeServer() {}
 func (UnimplementedStovepipeServer) testEmbeddedByValue()                   {}
@@ -707,6 +727,24 @@ func _Stovepipe_ListProjectHistory_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Stovepipe_GetNearestGreenChange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetNearestGreenChangeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StovepipeServer).GetNearestGreenChange(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Stovepipe_GetNearestGreenChange_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StovepipeServer).GetNearestGreenChange(ctx, req.(*GetNearestGreenChangeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Stovepipe_ServiceDesc is the grpc.ServiceDesc for Stovepipe service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -781,6 +819,10 @@ var Stovepipe_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListProjectHistory",
 			Handler:    _Stovepipe_ListProjectHistory_Handler,
+		},
+		{
+			MethodName: "GetNearestGreenChange",
+			Handler:    _Stovepipe_GetNearestGreenChange_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

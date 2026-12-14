@@ -76,6 +76,20 @@ Both endpoints return durable lifecycle summaries, the whole-repository fact whe
 
 A dedicated ordering mapping makes listing a bounded primary-key range read, not a sort over all facts. Listing reads at most `page_size + 1` ordering mappings and hydrates only the returned facts, plus the cursor fact on continuations. The continuation token identifies the last project; its immutable fact supplies the degree needed to resume this ordering.
 
+## Nearest Green Change
+
+The protobuf defines the contract below. Until the read controller is wired, the server returns `Unimplemented` for this RPC.
+
+`GetNearestGreenChange` accepts `queue`, `change_uri`, and `project`. It returns the first indexed change at or after the requested change on the queue's ordered trunk with an explicit zero-degree fact for that project. Its `change_uri` can be passed directly to `GetProjectStatusByURI`; `request_id` identifies the validation. Both URIs are opaque identifiers of immutable source-control changes, not branch names or pending reviews. The input need not have been ingested. A project can pass in a failed batch, and a missing project result is not a pass. The lookup does not carry forward earlier results or translate off-trunk changes, such as pre-squash Git commits.
+
+For example, if changes `B` and `C` both come after `A`, and `payments` passes at `B` while `search` first passes at `C`, a lookup from `A` returns `B` for `payments` and `C` for `search`. `A` need not have its own request.
+
+Project analysis publishes an index job after project completion and the repository-recording handoff. The worker reads the request’s durable project facts and indexes explicit passes in `green_project_by_position`, keyed by `(queue, lineage, project, position)`. Replay repairs partial writes without re-running project analysis. Projection outages delay the lookup, not repository recording. The lookup resolves the desired URI through source control, seeks to the first row at or above its position, and reads that row’s fact. Unknown or off-trunk URIs return `NotFound`.
+
+The index starts empty at rollout and on each incompatible trunk rewrite. It fills as new validations record explicit project passes; historical facts remain queryable by exact change URI, but are not backfilled into this index. An empty successful response means there is no indexed match yet, not that the project failed or has never passed. A later indexed head can become visible before a nearer one.
+
+Before enabling the API on a production queue, measure trunk-position resolution for old and un-ingested changes as well as the tip. Monitor projection queue age, write latency, and row growth; a wide validation writes one index row per passing project. Inactive lineages are excluded from lookups but are not automatically pruned.
+
 ## Errors and Authorization
 
 - Invalid selectors, an invalid project ID, duplicate project IDs, or malformed page tokens are user errors.
