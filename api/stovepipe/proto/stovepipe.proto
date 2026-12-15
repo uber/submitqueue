@@ -127,6 +127,8 @@ message HistoryEventData {
         HistoryFixData fix_submission_abandoned = 12;
         // Verified change for an accepted repair. Once per request, executor, fix and URL.
         HistoryFixAvailableData fix_available = 13;
+        // Tracking information recorded for an accepted repair. Once per request, executor and fix.
+        HistoryFixDispatchedData fix_dispatched = 14;
     }
 }
 
@@ -194,6 +196,15 @@ message HistoryFixAvailableData {
     string change_url = 3;
     // True for a change explicitly identified as reused rather than published by this run.
     bool reused = 4;
+}
+
+// HistoryFixDispatchedData identifies a fix whose tracking report was recorded for the request.
+// The event timestamp is not the callback arrival time or evidence that execution started.
+message HistoryFixDispatchedData {
+    // Queue-local repair executor identity.
+    string executor_id = 1;
+    // Opaque repair identifier within the executor.
+    string fix_id = 2;
 }
 
 // RequestHistory identifies one request and contains its ordered events and current summary.

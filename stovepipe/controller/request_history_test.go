@@ -48,6 +48,11 @@ func TestGetRequestHistoryByID(t *testing.T) {
 		{ID: "event/a", RequestID: requestID, TimestampMs: 20, Event: entity.RequestEventBuildTriggered},
 		{ID: "event/b", RequestID: requestID, TimestampMs: 20, Event: entity.RequestEventBuildFinished},
 	}
+	fixLifecycle := []entity.RequestLog{
+		{ID: "submission", RequestID: requestID, TimestampMs: 10, Event: entity.RequestEventFixSubmitted},
+		{ID: "dispatch", RequestID: requestID, TimestampMs: 20, Event: entity.RequestEventFixDispatched},
+		{ID: "available", RequestID: requestID, TimestampMs: 30, Event: entity.RequestEventFixAvailable},
+	}
 	duplicate := entity.RequestLog{ID: "event/a", RequestID: requestID, TimestampMs: 20, Event: entity.RequestEventBuildTriggered}
 
 	tests := []struct {
@@ -64,15 +69,7 @@ func TestGetRequestHistoryByID(t *testing.T) {
 		wantLog      bool
 	}{
 		{name: "ordered passthrough", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID}, logs: ordered, wantLogs: ordered, wantLog: true},
-		{name: "per-issue submission remains the public acceptance history", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID},
-			logs: []entity.RequestLog{
-				{ID: "submission", RequestID: requestID, Event: entity.RequestEventFixSubmitted},
-				{ID: "dispatch", RequestID: requestID, Event: entity.RequestEventFixDispatched},
-				{ID: "available", RequestID: requestID, Event: entity.RequestEventFixAvailable},
-			}, wantLogs: []entity.RequestLog{
-				{ID: "submission", RequestID: requestID, Event: entity.RequestEventFixSubmitted},
-				{ID: "available", RequestID: requestID, Event: entity.RequestEventFixAvailable},
-			}, wantLog: true},
+		{name: "fix tracking receipt is distinct from submission and availability", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID}, logs: fixLifecycle, wantLogs: fixLifecycle, wantLog: true},
 		{name: "equal timestamp order preserved", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID}, logs: equalTimestamp, wantLogs: equalTimestamp, wantLog: true},
 		{name: "duplicates preserved", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID}, logs: []entity.RequestLog{duplicate, duplicate}, wantLogs: []entity.RequestLog{duplicate, duplicate}, wantLog: true},
 		{name: "empty queue", req: entity.GetRequestHistoryByIDRequest{ID: requestID}, wantInvalid: true, wantUser: true},
@@ -161,6 +158,7 @@ func TestGetRequestHistoryByURI(t *testing.T) {
 		{ID: "state/1", RequestID: requestID, TimestampMs: 10, State: entity.RequestStateAccepted},
 		{ID: "event/a", RequestID: requestID, TimestampMs: 20, Event: entity.RequestEventBuildTriggered},
 		{ID: "event/a", RequestID: requestID, TimestampMs: 20, Event: entity.RequestEventBuildTriggered},
+		{ID: "dispatch", RequestID: requestID, TimestampMs: 30, Event: entity.RequestEventFixDispatched},
 	}
 	summary := entity.RequestSummary{RequestID: requestID, Queue: queue, URI: uri}
 	wantHistory := []entity.RequestHistory{{RequestID: requestID, Events: logs, RequestSummary: summary}}

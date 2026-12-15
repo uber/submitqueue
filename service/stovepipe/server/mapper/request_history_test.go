@@ -265,6 +265,12 @@ func TestHistoryMetadataToProto(t *testing.T) {
 			wantData: `{"fixAvailable":{"executorId":"repair","fixId":"42","changeUrl":"https://example.com/pull/2","reused":true}}`,
 		},
 		{
+			name:     "recorded fix report retains opaque identities only",
+			event:    entity.RequestEventFixDispatched,
+			metadata: map[string]string{"executor_id": "repair", "fix_id": "fix/7?attempt=2", "private": "hidden"},
+			wantData: `{"fixDispatched":{"executorId":"repair","fixId":"fix/7?attempt=2"}}`,
+		},
+		{
 			name:     "submitted repair retains opaque identities",
 			event:    entity.RequestEventFixSubmitted,
 			metadata: map[string]string{"build_id": "build/1", "task_id": "test", "unit_id": "//pkg:test", "executor_id": "repair", "fix_id": "fix/7?attempt=2", "reason": "", "private": "hidden"},
@@ -380,6 +386,7 @@ func TestHistoryMetadataUnavailable(t *testing.T) {
 		{name: "reconciled issues without metadata", log: entity.RequestLog{Event: entity.RequestEventIssuesReconciled}},
 		{name: "abandoned issue tracking without metadata", log: entity.RequestLog{Event: entity.RequestEventIssueTrackingAbandoned}},
 		{name: "submitted fix without metadata", log: entity.RequestLog{Event: entity.RequestEventFixSubmitted}},
+		{name: "recorded fix report without a fix ID", log: entity.RequestLog{Event: entity.RequestEventFixDispatched, Metadata: map[string]string{"executor_id": "repair"}}},
 		{name: "skipped fix without metadata", log: entity.RequestLog{Event: entity.RequestEventFixSubmissionSkipped}},
 		{name: "abandoned fix without metadata", log: entity.RequestLog{Event: entity.RequestEventFixSubmissionAbandoned}},
 		{name: "validation without degree", log: entity.RequestLog{Event: entity.RequestEventValidationFactRecorded}},

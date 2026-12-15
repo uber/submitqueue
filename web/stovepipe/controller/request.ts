@@ -5,6 +5,12 @@ import { httpLink, mapRequestSummary } from "./mapping.js";
 
 export type BuildUrlResolver = (input: { queue: string; buildId: string }) => string | undefined;
 
+const fixHistoryLabels = new Map([
+  ["fix_submitted", "Fix accepted"],
+  ["fix_dispatched", "Fix report recorded"],
+  ["fix_available", "Fix available"],
+]);
+
 function mapHistoryBuildDetails(
   buildId: string,
   queue: string,
@@ -48,6 +54,11 @@ function mapHistoryDetails(
         details.push({ label: "Closure mode", value: payload.value.closureMode });
       return details;
     }
+    case "fixDispatched":
+      return [
+        { label: "Executor ID", value: payload.value.executorId },
+        { label: "Fix ID", value: payload.value.fixId },
+      ];
     case "fixAvailable": {
       const { changeUrl, executorId, fixId, reused } = payload.value;
       return [
@@ -95,8 +106,8 @@ export async function loadRequestHistory(
       id: event.eventId,
       timestampMs: event.timestampMs.toString(),
       kind: event.occurrence.case ?? "unknown",
-      label: event.occurrence.case === "event" && event.occurrence.value === "fix_submitted" ? "Fix accepted"
-        : event.occurrence.case === "event" && event.occurrence.value === "fix_available" ? "Fix available"
+      label: event.occurrence.case === "event"
+        ? fixHistoryLabels.get(event.occurrence.value) ?? event.occurrence.value
         : event.occurrence.value ?? "Unknown event",
       outcomeReason: event.outcomeReason,
       details: mapHistoryDetails(event, queue, resolveBuildUrl),

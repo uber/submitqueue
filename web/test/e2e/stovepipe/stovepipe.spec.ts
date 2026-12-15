@@ -438,6 +438,8 @@ test("shows retained history metadata, including zero values, in the details col
   await page.goto("/web%2Fpagination/request/51?view=history");
   const history = page.getByRole("table", { name: "Request history", exact: true });
   await expect(history.getByRole("columnheader", { name: "Details", exact: true })).toBeVisible();
+  const report = history.getByRole("row").filter({ has: page.getByRole("cell", { name: "Fix report recorded", exact: true }) });
+  await expect(report.getByRole("cell").last()).toHaveText("Executor ID: repairFix ID: fix/51?attempt=2");
   const available = history.getByRole("row").filter({ has: page.getByRole("cell", { name: "Fix available", exact: true }) });
   await expect(available.getByRole("link", { name: "https://example.org/pull/13" })).toHaveAttribute("href", "https://example.org/pull/13");
   for (const label of ["build_triggered", "build_finished", "build_analysis_abandoned", "failed"]) {
