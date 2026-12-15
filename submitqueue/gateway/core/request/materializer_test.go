@@ -432,7 +432,7 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 		changeURI string
 	}
 	perChange := func(eventType hookevent.Type, version int32) []published {
-		return []published{{eventType, version, "uri/1"}, {eventType, version, "uri/2"}}
+		return []published{{eventType, version, "phab://review.example.com/D1/1"}, {eventType, version, "phab://review.example.com/D2/2"}}
 	}
 
 	tests := []struct {
@@ -593,7 +593,7 @@ func TestMaterializer_HookPublishFailures(t *testing.T) {
 			f.logs.EXPECT().Insert(gomock.Any(), tt.log).Return(nil)
 			f.summaries.EXPECT().Get(gomock.Any(), tt.before.RequestID).Return(tt.before, nil)
 			f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), tt.before.Version, tt.before.Version+1).Return(nil)
-			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).Times(len(tt.before.ChangeURIs))
+			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).Times(2 * len(tt.before.ChangeURIs))
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
 
 			err := f.materializer.PersistLog(context.Background(), tt.log)
@@ -713,7 +713,7 @@ func TestWithHookPublishing(t *testing.T) {
 			f.logs.EXPECT().Insert(gomock.Any(), landed).Return(nil)
 			f.summaries.EXPECT().Get(gomock.Any(), started.RequestID).Return(started, nil)
 			f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), started.Version, started.Version+1).Return(nil)
-			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).Times(len(started.ChangeURIs))
+			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).Times(2 * len(started.ChangeURIs))
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
 
 			require.NoError(t, f.materializer.PersistLog(context.Background(), landed))
@@ -918,7 +918,17 @@ func TestLogWins(t *testing.T) {
 
 func testRequestSummary() entity.RequestSummary {
 	return entity.RequestSummary{
-		RequestID: "1", Queue: "q", ChangeURIs: []string{"uri/1", "uri/2"}, ReceivedAtMs: 10,
+		RequestID: "1", Queue: "q", ChangeURIs: []string{"phab://review.example.com/D1/1", "phab://review.example.com/D2/2"}, ReceivedAtMs: 10,
 		Status: entity.RequestStatusAccepting, StatusTimestampMs: 10, Version: 1, Metadata: map[string]string{},
 	}
+}
+
+func TestMaterializer_RejectsLegacyMissingIdentityBeforeProjection(t *testing.T) {
+	f := newMaterializerReceiptFixture(gomock.NewController(t))
+	current := testRequestSummary()
+	current.ChangeURIs = []string{"unknown://review.example.com/review/1"}
+	log := entity.RequestLog{Queue: current.Queue, RequestID: current.RequestID, TimestampMs: 20, Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusAccepted}
+	f.logs.EXPECT().Insert(gomock.Any(), log).Return(nil)
+	f.summaries.EXPECT().Get(gomock.Any(), current.RequestID).Return(current, nil)
+	require.Error(t, f.materializer.PersistLog(context.Background(), log))
 }

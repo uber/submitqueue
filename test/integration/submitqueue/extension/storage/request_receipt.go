@@ -66,7 +66,7 @@ func (s *StorageContractSuite) TestStorage_RequestReceiptMaterialization() {
 	const queue = "receipt-materialization"
 	stores := s.forGatewayQueue(queue)
 	summary := entity.RequestSummary{
-		Queue: queue, RequestID: "1", ReceivedAtMs: 100, ChangeURIs: []string{"uri/receipt"},
+		Queue: queue, RequestID: "1", ReceivedAtMs: 100, ChangeURIs: []string{"phab://review.example.com/D1/1"},
 		Status: entity.RequestStatusAccepting, StatusTimestampMs: 100, Version: 1,
 	}
 	require.NoError(s.T(), stores.GetRequestSummaryStore().Create(s.ctx, summary))

@@ -22,11 +22,14 @@ import (
 	"github.com/uber/submitqueue/submitqueue/entity"
 )
 
-// RequestURIStore persists the immutable change-URI reverse mapping.
+// MaxRequestURIMappings bounds a single URI partition read, including one lookahead row.
+const MaxRequestURIMappings = 101
+
+// RequestURIStore persists immutable memberships under a queue-scoped typed URI key.
 type RequestURIStore interface {
 	// Create inserts mapping and returns ErrAlreadyExists when its full primary key already exists.
 	Create(ctx context.Context, mapping entity.RequestURI) error
 
-	// ListByURI returns at most limit mappings ordered by received_at_ms descending, then request_id descending.
-	ListByURI(ctx context.Context, changeURI string, limit int) ([]entity.RequestURI, error)
+	// ListByKey reads one key partition in descending receipt/request order, after an optional cursor.
+	ListByKey(ctx context.Context, key entity.RequestURIKey, before RequestReceiptCursor, limit int) ([]entity.RequestURI, error)
 }

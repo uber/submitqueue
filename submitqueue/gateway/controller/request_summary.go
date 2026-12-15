@@ -103,7 +103,7 @@ func (c *requestSummaryController) GetRequestSummaryByChangeURI(ctx context.Cont
 	}
 	summaryStore := stores.GetRequestSummaryStore()
 
-	mappings, err := stores.GetRequestURIStore().ListByURI(ctx, req.ChangeURI, maxChangeRequestResults+1)
+	mappings, err := stores.GetRequestURIStore().ListByKey(ctx, entity.ChangeURIKey(req.ChangeURI), basestorage.RequestReceiptCursor{}, maxChangeRequestResults+1)
 	if err != nil {
 		return nil, fmt.Errorf("GetRequestSummaryByChangeURI failed to list request mappings change_uri=%s: %w", req.ChangeURI, err)
 	}

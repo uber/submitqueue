@@ -20,6 +20,8 @@ import (
 	"sort"
 	"testing"
 
+	basestorage "github.com/uber/submitqueue/submitqueue/extension/storage"
+
 	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 
 	"github.com/stretchr/testify/assert"
@@ -774,30 +776,30 @@ func (s *StorageContractSuite) TestStorage_RequestURIListIsBoundedAndOrdered() {
 	const queue = "uri-q"
 	store := s.forGatewayQueue(queue).GetRequestURIStore()
 	rows := []entity.RequestURI{
-		{ChangeURI: "uri/shared", Queue: queue, ReceivedAtMs: 100, RequestID: "1"},
-		{ChangeURI: "uri/shared", Queue: queue, ReceivedAtMs: 200, RequestID: "2"},
-		{ChangeURI: "uri/shared", Queue: queue, ReceivedAtMs: 200, RequestID: "3"},
+		{LookupKey: entity.ChangeURIKey("uri/shared"), Queue: queue, ReceivedAtMs: 100, RequestID: "1"},
+		{LookupKey: entity.ChangeURIKey("uri/shared"), Queue: queue, ReceivedAtMs: 200, RequestID: "2"},
+		{LookupKey: entity.ChangeURIKey("uri/shared"), Queue: queue, ReceivedAtMs: 200, RequestID: "3"},
 	}
 	for _, row := range rows {
 		require.NoError(t, store.Create(ctx, row))
 	}
 	require.ErrorIs(t, store.Create(ctx, rows[0]), storage.ErrAlreadyExists)
 
-	got, err := store.ListByURI(ctx, "uri/shared", 2)
+	got, err := store.ListByKey(ctx, entity.ChangeURIKey("uri/shared"), basestorage.RequestReceiptCursor{}, 2)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	assert.Equal(t, []string{"3", "2"}, []string{got[0].RequestID, got[1].RequestID})
 
-	empty, err := store.ListByURI(ctx, "uri/missing", 2)
+	empty, err := store.ListByKey(ctx, entity.ChangeURIKey("uri/missing"), basestorage.RequestReceiptCursor{}, 2)
 	require.NoError(t, err)
 	assert.Empty(t, empty)
 
 	// The same change URI in another queue is a distinct mapping set.
 	otherStore := s.forGatewayQueue("uri-q-other").GetRequestURIStore()
 	require.NoError(t, otherStore.Create(ctx, entity.RequestURI{
-		ChangeURI: "uri/shared", Queue: "uri-q-other", ReceivedAtMs: 100, RequestID: "1",
+		LookupKey: entity.ChangeURIKey("uri/shared"), Queue: "uri-q-other", ReceivedAtMs: 100, RequestID: "1",
 	}), "the same change URI in another queue is a distinct row")
-	otherGot, err := otherStore.ListByURI(ctx, "uri/shared", 10)
+	otherGot, err := otherStore.ListByKey(ctx, entity.ChangeURIKey("uri/shared"), basestorage.RequestReceiptCursor{}, 10)
 	require.NoError(t, err)
 	require.Len(t, otherGot, 1, "one queue's mappings must not surface through another's binding")
 	assert.Equal(t, "1", otherGot[0].RequestID)

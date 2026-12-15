@@ -102,7 +102,7 @@ func (c *requestHistoryController) GetRequestHistoryByChangeURI(ctx context.Cont
 	}
 	logStore := stores.GetRequestLogStore()
 
-	mappings, err := stores.GetRequestURIStore().ListByURI(ctx, req.ChangeURI, maxChangeRequestResults+1)
+	mappings, err := stores.GetRequestURIStore().ListByKey(ctx, entity.ChangeURIKey(req.ChangeURI), basestorage.RequestReceiptCursor{}, maxChangeRequestResults+1)
 	if err != nil {
 		return nil, fmt.Errorf("GetRequestHistoryByChangeURI failed to list request mappings change_uri=%s: %w", req.ChangeURI, err)
 	}

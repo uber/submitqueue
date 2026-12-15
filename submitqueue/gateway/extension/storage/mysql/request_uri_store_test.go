@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"testing"
 
+	basestorage "github.com/uber/submitqueue/submitqueue/extension/storage"
+
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
@@ -46,7 +48,7 @@ func setupRequestURIStoreTest(t *testing.T) (*sql.DB, sqlmock.Sqlmock, storage.R
 
 func TestRequestURIStore_Create(t *testing.T) {
 	mapping := entity.RequestURI{
-		ChangeURI:    "github://github.example.com/uber/submitqueue/pull/123/deadbeef",
+		LookupKey:    entity.ChangeURIKey("github://github.example.com/uber/submitqueue/pull/123/deadbeef"),
 		Queue:        testURIQueue,
 		ReceivedAtMs: 1000,
 		RequestID:    "1",
@@ -63,7 +65,7 @@ func TestRequestURIStore_Create(t *testing.T) {
 			name: "success",
 			setup: func(mock sqlmock.Sqlmock) {
 				mock.ExpectExec("INSERT INTO change_uri_request_mapping").
-					WithArgs(mapping.Queue, mapping.ChangeURI, mapping.ReceivedAtMs, mapping.RequestID).
+					WithArgs(mapping.Queue, mapping.LookupKey, mapping.ReceivedAtMs, mapping.RequestID).
 					WillReturnResult(sqlmock.NewResult(0, 1))
 			},
 			result: "success",
@@ -72,7 +74,7 @@ func TestRequestURIStore_Create(t *testing.T) {
 			name: "duplicate mapping returns ErrAlreadyExists",
 			setup: func(mock sqlmock.Sqlmock) {
 				mock.ExpectExec("INSERT INTO change_uri_request_mapping").
-					WithArgs(mapping.Queue, mapping.ChangeURI, mapping.ReceivedAtMs, mapping.RequestID).
+					WithArgs(mapping.Queue, mapping.LookupKey, mapping.ReceivedAtMs, mapping.RequestID).
 					WillReturnError(&mysql.MySQLError{Number: mysqlErrDuplicateEntry})
 			},
 			wantErr:   true,
@@ -83,7 +85,7 @@ func TestRequestURIStore_Create(t *testing.T) {
 			name: "other exec error",
 			setup: func(mock sqlmock.Sqlmock) {
 				mock.ExpectExec("INSERT INTO change_uri_request_mapping").
-					WithArgs(mapping.Queue, mapping.ChangeURI, mapping.ReceivedAtMs, mapping.RequestID).
+					WithArgs(mapping.Queue, mapping.LookupKey, mapping.ReceivedAtMs, mapping.RequestID).
 					WillReturnError(fmt.Errorf("connection reset"))
 			},
 			wantErr: true,
@@ -118,7 +120,7 @@ func TestRequestURIStore_Create(t *testing.T) {
 
 func TestRequestURIStore_ListByURI(t *testing.T) {
 	mapping := entity.RequestURI{
-		ChangeURI:    "github://github.example.com/uber/submitqueue/pull/123/deadbeef",
+		LookupKey:    entity.ChangeURIKey("github://github.example.com/uber/submitqueue/pull/123/deadbeef"),
 		Queue:        testURIQueue,
 		ReceivedAtMs: 1000,
 		RequestID:    "1",
@@ -133,10 +135,10 @@ func TestRequestURIStore_ListByURI(t *testing.T) {
 		{
 			name: "found",
 			setup: func(mock sqlmock.Sqlmock) {
-				rows := sqlmock.NewRows([]string{"queue", "change_uri", "received_at_ms", "request_id"}).
-					AddRow(mapping.Queue, mapping.ChangeURI, mapping.ReceivedAtMs, mapping.RequestID)
-				mock.ExpectQuery("SELECT queue, change_uri, received_at_ms, request_id").
-					WithArgs(testURIQueue, mapping.ChangeURI, 10).
+				rows := sqlmock.NewRows([]string{"queue", "lookup_key", "received_at_ms", "request_id"}).
+					AddRow(mapping.Queue, mapping.LookupKey, mapping.ReceivedAtMs, mapping.RequestID)
+				mock.ExpectQuery("SELECT queue, lookup_key, received_at_ms, request_id").
+					WithArgs(testURIQueue, mapping.LookupKey, 10).
 					WillReturnRows(rows)
 			},
 			want: []entity.RequestURI{mapping},
@@ -144,9 +146,9 @@ func TestRequestURIStore_ListByURI(t *testing.T) {
 		{
 			name: "no rows returns empty slice",
 			setup: func(mock sqlmock.Sqlmock) {
-				rows := sqlmock.NewRows([]string{"queue", "change_uri", "received_at_ms", "request_id"})
-				mock.ExpectQuery("SELECT queue, change_uri, received_at_ms, request_id").
-					WithArgs(testURIQueue, mapping.ChangeURI, 10).
+				rows := sqlmock.NewRows([]string{"queue", "lookup_key", "received_at_ms", "request_id"})
+				mock.ExpectQuery("SELECT queue, lookup_key, received_at_ms, request_id").
+					WithArgs(testURIQueue, mapping.LookupKey, 10).
 					WillReturnRows(rows)
 			},
 			want: []entity.RequestURI{},
@@ -154,8 +156,8 @@ func TestRequestURIStore_ListByURI(t *testing.T) {
 		{
 			name: "query error",
 			setup: func(mock sqlmock.Sqlmock) {
-				mock.ExpectQuery("SELECT queue, change_uri, received_at_ms, request_id").
-					WithArgs(testURIQueue, mapping.ChangeURI, 10).
+				mock.ExpectQuery("SELECT queue, lookup_key, received_at_ms, request_id").
+					WithArgs(testURIQueue, mapping.LookupKey, 10).
 					WillReturnError(fmt.Errorf("connection reset"))
 			},
 			wantErr: true,
@@ -169,7 +171,7 @@ func TestRequestURIStore_ListByURI(t *testing.T) {
 
 			tt.setup(mock)
 
-			got, err := store.ListByURI(context.Background(), mapping.ChangeURI, 10)
+			got, err := store.ListByKey(context.Background(), mapping.LookupKey, basestorage.RequestReceiptCursor{}, 10)
 			if tt.wantErr {
 				require.Error(t, err)
 			} else {

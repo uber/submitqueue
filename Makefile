@@ -642,6 +642,7 @@ local-stovepipe-web-start: local-stovepipe-start ## Start Stovepipe and its web 
 
 # go generate does not walk the module; every tree with a //go:generate directive is listed here.
 GO_GENERATE_PACKAGES := \
+	./platform/base/change/... \
 	./platform/consumer/... \
 	./platform/extension/consumergate/... \
 	./platform/extension/counter/... \

@@ -65,8 +65,10 @@ func TestMaterializer_ActivatesReceiptMapping(t *testing.T) {
 				f.logs.EXPECT().Insert(gomock.Any(), log).Return(nil),
 				f.summaries.EXPECT().Get(gomock.Any(), current.RequestID).Return(current, nil),
 				f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), int32(1), int32(2)).Return(nil),
-				f.uris.EXPECT().Create(gomock.Any(), entity.RequestURI{Queue: current.Queue, ChangeURI: current.ChangeURIs[0], ReceivedAtMs: current.ReceivedAtMs, RequestID: current.RequestID}).Return(nil),
-				f.uris.EXPECT().Create(gomock.Any(), entity.RequestURI{Queue: current.Queue, ChangeURI: current.ChangeURIs[1], ReceivedAtMs: current.ReceivedAtMs, RequestID: current.RequestID}).Return(nil),
+				f.uris.EXPECT().Create(gomock.Any(), entity.RequestURI{Queue: current.Queue, LookupKey: entity.ChangeURIKey(current.ChangeURIs[0]), ReceivedAtMs: current.ReceivedAtMs, RequestID: current.RequestID}).Return(nil),
+				f.uris.EXPECT().Create(gomock.Any(), entity.RequestURI{Queue: current.Queue, LookupKey: entity.RequestURIKey("r:phab://review.example.com/D1"), ReceivedAtMs: current.ReceivedAtMs, RequestID: current.RequestID}).Return(nil),
+				f.uris.EXPECT().Create(gomock.Any(), entity.RequestURI{Queue: current.Queue, LookupKey: entity.ChangeURIKey(current.ChangeURIs[1]), ReceivedAtMs: current.ReceivedAtMs, RequestID: current.RequestID}).Return(nil),
+				f.uris.EXPECT().Create(gomock.Any(), entity.RequestURI{Queue: current.Queue, LookupKey: entity.RequestURIKey("r:phab://review.example.com/D2"), ReceivedAtMs: current.ReceivedAtMs, RequestID: current.RequestID}).Return(nil),
 				f.receipts.EXPECT().Create(gomock.Any(), receiptFromTestSummary(current)).Return(nil),
 			)
 			require.NoError(t, f.materializer.PersistLog(context.Background(), log))
@@ -107,7 +109,7 @@ func TestMaterializer_RetriesReceiptMappingFailure(t *testing.T) {
 	updated := current
 	updated.Status, updated.StatusTimestampMs, updated.Version = log.Status, log.TimestampMs, 2
 	f.logs.EXPECT().Insert(gomock.Any(), log).Return(nil).Times(2)
-	f.expectURIMappings(current, storage.ErrAlreadyExists).Times(4)
+	f.expectURIMappings(current, storage.ErrAlreadyExists).Times(8)
 	writeErr := errors.New("receipt write failed")
 	gomock.InOrder(
 		f.summaries.EXPECT().Get(gomock.Any(), current.RequestID).Return(current, nil),
@@ -153,7 +155,7 @@ func receiptFromTestSummary(summary entity.RequestSummary) entity.RequestReceipt
 }
 
 func (f materializerReceiptFixture) expectURIMappings(summary entity.RequestSummary, err error) *gomock.Call {
-	return f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(err).Times(len(summary.ChangeURIs))
+	return f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(err).Times(2 * len(summary.ChangeURIs))
 }
 
 func TestMaterializer_RetriesPartialURIActivation(t *testing.T) {
@@ -163,15 +165,17 @@ func TestMaterializer_RetriesPartialURIActivation(t *testing.T) {
 	log := entity.RequestLog{Queue: current.Queue, RequestID: current.RequestID, Type: entity.RequestLogTypeStatus, Status: current.Status, TimestampMs: current.StatusTimestampMs}
 	f.logs.EXPECT().Insert(gomock.Any(), log).Return(nil).Times(2)
 	f.summaries.EXPECT().Get(gomock.Any(), current.RequestID).Return(current, nil).Times(2)
-	mapping := func(uri string) entity.RequestURI {
-		return entity.RequestURI{Queue: current.Queue, ChangeURI: uri, ReceivedAtMs: current.ReceivedAtMs, RequestID: current.RequestID}
+	mapping := func(key entity.RequestURIKey) entity.RequestURI {
+		return entity.RequestURI{Queue: current.Queue, LookupKey: key, ReceivedAtMs: current.ReceivedAtMs, RequestID: current.RequestID}
 	}
 	writeErr := errors.New("URI write failed")
 	gomock.InOrder(
-		f.uris.EXPECT().Create(gomock.Any(), mapping(current.ChangeURIs[0])).Return(nil),
-		f.uris.EXPECT().Create(gomock.Any(), mapping(current.ChangeURIs[1])).Return(writeErr),
-		f.uris.EXPECT().Create(gomock.Any(), mapping(current.ChangeURIs[0])).Return(storage.ErrAlreadyExists),
-		f.uris.EXPECT().Create(gomock.Any(), mapping(current.ChangeURIs[1])).Return(nil),
+		f.uris.EXPECT().Create(gomock.Any(), mapping(entity.ChangeURIKey(current.ChangeURIs[0]))).Return(nil),
+		f.uris.EXPECT().Create(gomock.Any(), mapping(entity.RequestURIKey("r:phab://review.example.com/D1"))).Return(writeErr),
+		f.uris.EXPECT().Create(gomock.Any(), mapping(entity.ChangeURIKey(current.ChangeURIs[0]))).Return(storage.ErrAlreadyExists),
+		f.uris.EXPECT().Create(gomock.Any(), mapping(entity.RequestURIKey("r:phab://review.example.com/D1"))).Return(nil),
+		f.uris.EXPECT().Create(gomock.Any(), mapping(entity.ChangeURIKey(current.ChangeURIs[1]))).Return(nil),
+		f.uris.EXPECT().Create(gomock.Any(), mapping(entity.RequestURIKey("r:phab://review.example.com/D2"))).Return(nil),
 		f.receipts.EXPECT().Create(gomock.Any(), receiptFromTestSummary(current)).Return(nil),
 	)
 	require.ErrorIs(t, f.materializer.PersistLog(context.Background(), log), writeErr)

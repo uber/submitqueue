@@ -57,10 +57,10 @@ type RequestSummary struct {
 	Metadata map[string]string
 }
 
-// RequestURI maps one change URI to one received request.
+// RequestURI maps a typed URI lookup key to one received request.
 type RequestURI struct {
-	// ChangeURI is the exact canonical URI supplied at receipt.
-	ChangeURI string
+	// LookupKey distinguishes an exact Change URI from a stable Review URI.
+	LookupKey RequestURIKey
 	// Queue is the name of the queue the request was received into. It scopes the
 	// mapping: the same change URI landed into several queues maps separately in each.
 	Queue string

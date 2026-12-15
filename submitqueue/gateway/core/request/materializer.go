@@ -23,6 +23,8 @@ import (
 
 	"github.com/uber-go/tally"
 	basehook "github.com/uber/submitqueue/api/base/hook"
+	"github.com/uber/submitqueue/platform/base/change"
+	"github.com/uber/submitqueue/platform/base/change/identity"
 	"github.com/uber/submitqueue/platform/consumer"
 	platformhook "github.com/uber/submitqueue/platform/hook"
 	"github.com/uber/submitqueue/platform/metrics"
@@ -37,6 +39,7 @@ import (
 // Every store it touches is queue-scoped, so each call resolves the aggregate once
 // from the queue carried on the log being persisted.
 type Materializer struct {
+	identityParser change.URIParser
 	stores         gwstorage.Factory
 	metricsScope   tally.Scope
 	hookRegistry   consumer.TopicRegistry
@@ -63,9 +66,29 @@ func WithHookPublishing(registry consumer.TopicRegistry) MaterializerOption {
 	}
 }
 
+// WithChangeURIParser selects the integration-owned local grammar for admission and projection.
+// Hosts must use the same registry for migration and every gateway writer.
+func WithChangeURIParser(parser change.URIParser) MaterializerOption {
+	return func(m *Materializer) { m.identityParser = parser }
+}
+
+// ParseChange validates the untrusted URI envelope without metadata calls or mutations.
+func (m *Materializer) ParseChange(c change.Change) ([]change.Identity, error) {
+	parsed, err := change.ParseIdentities(c, m.identityParser)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range entity.RequestURIKeys(parsed) {
+		if err := key.Validate(); err != nil {
+			return nil, err
+		}
+	}
+	return parsed, nil
+}
+
 // NewMaterializer creates a request read-model materializer.
 func NewMaterializer(stores gwstorage.Factory, opts ...MaterializerOption) *Materializer {
-	m := &Materializer{stores: stores, metricsScope: tally.NoopScope}
+	m := &Materializer{stores: stores, metricsScope: tally.NoopScope, identityParser: identity.Builtins()}
 	for _, opt := range opts {
 		opt(m)
 	}
@@ -93,6 +116,11 @@ func (m *Materializer) PersistLog(ctx context.Context, log entity.RequestLog) er
 			return fmt.Errorf("failed to get request summary request_id=%s: %w", log.RequestID, err)
 		}
 
+		identities, err := m.ParseChange(change.Change{URIs: summary.ChangeURIs})
+		if err != nil {
+			return fmt.Errorf("invalid stored Change contract request_id=%s: %w", summary.RequestID, err)
+		}
+
 		beforeUpdate, updatedSummary := summary, false
 		if updated, ok := projectLog(log, summary); ok {
 			oldVersion := summary.Version
@@ -116,7 +144,7 @@ func (m *Materializer) PersistLog(ctx context.Context, log entity.RequestLog) er
 		if updatedSummary && beforeUpdate.Status == entity.RequestStatusAccepting {
 			m.announceReceipt(ctx, summary)
 		}
-		if err := ensureRequestURIMappings(ctx, stores.GetRequestURIStore(), summary); err != nil {
+		if err := ensureRequestURIMappings(ctx, stores.GetRequestURIStore(), summary, identities); err != nil {
 			return err
 		}
 		if err := ensureRequestReceiptMapping(ctx, stores.GetRequestReceiptStore(), summary); err != nil {
@@ -265,16 +293,16 @@ func isTerminalStatus(status entity.RequestStatus) bool {
 }
 
 // ensureRequestURIMappings retries every immutable mapping, including after partial activation.
-func ensureRequestURIMappings(ctx context.Context, uris basestorage.RequestURIStore, summary entity.RequestSummary) error {
-	for _, changeURI := range summary.ChangeURIs {
+func ensureRequestURIMappings(ctx context.Context, uris basestorage.RequestURIStore, summary entity.RequestSummary, identities []change.Identity) error {
+	for _, key := range entity.RequestURIKeys(identities) {
 		mapping := entity.RequestURI{
-			ChangeURI:    changeURI,
+			LookupKey:    key,
 			Queue:        summary.Queue,
 			ReceivedAtMs: summary.ReceivedAtMs,
 			RequestID:    summary.RequestID,
 		}
 		if err := uris.Create(ctx, mapping); err != nil && !errors.Is(err, basestorage.ErrAlreadyExists) {
-			return fmt.Errorf("failed to create request URI mapping request_id=%s change_uri=%s: %w", summary.RequestID, changeURI, err)
+			return fmt.Errorf("failed to create request URI mapping request_id=%s change_uri=%s: %w", summary.RequestID, key, err)
 		}
 	}
 	return nil

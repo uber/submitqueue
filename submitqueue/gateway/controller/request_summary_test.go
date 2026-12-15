@@ -61,9 +61,9 @@ func TestGetRequestSummaryByChangeURI(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	summaryStore := storagemock.NewMockRequestSummaryStore(ctrl)
 	uriStore := storagemock.NewMockRequestURIStore(ctrl)
-	uriStore.EXPECT().ListByURI(gomock.Any(), "uri", 101).Return([]entity.RequestURI{
-		{ChangeURI: "uri", ReceivedAtMs: 200, RequestID: "2"},
-		{ChangeURI: "uri", ReceivedAtMs: 100, RequestID: "1"},
+	uriStore.EXPECT().ListByKey(gomock.Any(), entity.ChangeURIKey("uri"), basestorage.RequestReceiptCursor{}, 101).Return([]entity.RequestURI{
+		{LookupKey: entity.ChangeURIKey("uri"), ReceivedAtMs: 200, RequestID: "2"},
+		{LookupKey: entity.ChangeURIKey("uri"), ReceivedAtMs: 100, RequestID: "1"},
 	}, nil)
 	summaryStore.EXPECT().Get(gomock.Any(), "2").Return(entity.RequestSummary{RequestID: "2", ReceivedAtMs: 200, Status: entity.RequestStatusLanded, ChangeURIs: []string{}}, nil)
 	summaryStore.EXPECT().Get(gomock.Any(), "1").Return(entity.RequestSummary{RequestID: "1", ReceivedAtMs: 100, Status: entity.RequestStatusError, ChangeURIs: []string{}}, nil)
@@ -155,7 +155,7 @@ func TestStatusErrors(t *testing.T) {
 		{
 			name: "change URI not found",
 			setup: func(_ *storagemock.MockRequestSummaryStore, uriStore *storagemock.MockRequestURIStore) {
-				uriStore.EXPECT().ListByURI(gomock.Any(), "uri", 101).Return([]entity.RequestURI{}, nil)
+				uriStore.EXPECT().ListByKey(gomock.Any(), entity.ChangeURIKey("uri"), basestorage.RequestReceiptCursor{}, 101).Return([]entity.RequestURI{}, nil)
 			},
 			call: func(c RequestSummaryController) error {
 				_, err := c.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: "uri", Queue: "queue"})
@@ -167,7 +167,7 @@ func TestStatusErrors(t *testing.T) {
 		{
 			name: "too many change matches",
 			setup: func(_ *storagemock.MockRequestSummaryStore, uriStore *storagemock.MockRequestURIStore) {
-				uriStore.EXPECT().ListByURI(gomock.Any(), "uri", 101).Return(make([]entity.RequestURI, 101), nil)
+				uriStore.EXPECT().ListByKey(gomock.Any(), entity.ChangeURIKey("uri"), basestorage.RequestReceiptCursor{}, 101).Return(make([]entity.RequestURI, 101), nil)
 			},
 			call: func(c RequestSummaryController) error {
 				_, err := c.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: "uri", Queue: "queue"})
@@ -179,7 +179,7 @@ func TestStatusErrors(t *testing.T) {
 		{
 			name: "mapped summary missing",
 			setup: func(summaryStore *storagemock.MockRequestSummaryStore, uriStore *storagemock.MockRequestURIStore) {
-				uriStore.EXPECT().ListByURI(gomock.Any(), "uri", 101).Return([]entity.RequestURI{{RequestID: "1"}}, nil)
+				uriStore.EXPECT().ListByKey(gomock.Any(), entity.ChangeURIKey("uri"), basestorage.RequestReceiptCursor{}, 101).Return([]entity.RequestURI{{RequestID: "1"}}, nil)
 				summaryStore.EXPECT().Get(gomock.Any(), "1").Return(entity.RequestSummary{}, basestorage.ErrNotFound)
 			},
 			call: func(c RequestSummaryController) error {

@@ -154,7 +154,7 @@ func newLogControllerStore(ctrl *gomock.Controller, insertErr, getErr, updateErr
 		return materializer
 	}
 	summaryStore.EXPECT().Get(gomock.Any(), gomock.Any()).Return(entity.RequestSummary{
-		RequestID: "2", Queue: "test-queue", ChangeURIs: []string{}, ReceivedAtMs: 1,
+		RequestID: "2", Queue: "test-queue", ChangeURIs: []string{"phab://review.example.com/D1/1"}, ReceivedAtMs: 1,
 		Status: entity.RequestStatusAccepted, StatusTimestampMs: 1, Version: 1, Metadata: map[string]string{},
 	}, getErr)
 	if getErr != nil {
@@ -163,6 +163,9 @@ func newLogControllerStore(ctrl *gomock.Controller, insertErr, getErr, updateErr
 	summaryStore.EXPECT().Update(gomock.Any(), gomock.Any(), int32(1), int32(2)).Return(updateErr)
 	if updateErr != nil {
 		return materializer
+	}
+	for _, key := range []entity.RequestURIKey{entity.ChangeURIKey("phab://review.example.com/D1/1"), entity.ReviewURIKey("phab://review.example.com/D1")} {
+		uriStore.EXPECT().Create(gomock.Any(), entity.RequestURI{Queue: "test-queue", LookupKey: key, RequestID: "2", ReceivedAtMs: 1}).Return(nil)
 	}
 	receiptStore.EXPECT().Create(gomock.Any(), entity.RequestReceipt{Queue: "test-queue", ReceivedAtMs: 1, RequestID: "2"}).Return(receiptErr)
 	return materializer

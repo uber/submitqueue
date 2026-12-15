@@ -138,6 +138,10 @@ func (c *landController) Land(ctx context.Context, req entity.LandRequest) (resu
 		return entity.LandResult{}, fmt.Errorf("invalid change URIs: %w", err)
 	}
 
+	if _, err := c.materializer.ParseChange(req.Change); err != nil {
+		return entity.LandResult{}, fmt.Errorf("invalid Change identity: %v: %w", err, ErrInvalidRequest)
+	}
+
 	queue := req.Queue
 	if _, err := c.queueConfigs.Get(ctx, queue); err != nil {
 		if errors.Is(err, queueconfig.ErrNotFound) {

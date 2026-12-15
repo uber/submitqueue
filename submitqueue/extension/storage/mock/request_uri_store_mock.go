@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	entity "github.com/uber/submitqueue/submitqueue/entity"
+	storage "github.com/uber/submitqueue/submitqueue/extension/storage"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -55,17 +56,17 @@ func (mr *MockRequestURIStoreMockRecorder) Create(ctx, mapping any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockRequestURIStore)(nil).Create), ctx, mapping)
 }
 
-// ListByURI mocks base method.
-func (m *MockRequestURIStore) ListByURI(ctx context.Context, changeURI string, limit int) ([]entity.RequestURI, error) {
+// ListByKey mocks base method.
+func (m *MockRequestURIStore) ListByKey(ctx context.Context, key entity.RequestURIKey, before storage.RequestReceiptCursor, limit int) ([]entity.RequestURI, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListByURI", ctx, changeURI, limit)
+	ret := m.ctrl.Call(m, "ListByKey", ctx, key, before, limit)
 	ret0, _ := ret[0].([]entity.RequestURI)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// ListByURI indicates an expected call of ListByURI.
-func (mr *MockRequestURIStoreMockRecorder) ListByURI(ctx, changeURI, limit any) *gomock.Call {
+// ListByKey indicates an expected call of ListByKey.
+func (mr *MockRequestURIStoreMockRecorder) ListByKey(ctx, key, before, limit any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByURI", reflect.TypeOf((*MockRequestURIStore)(nil).ListByURI), ctx, changeURI, limit)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByKey", reflect.TypeOf((*MockRequestURIStore)(nil).ListByKey), ctx, key, before, limit)
 }
