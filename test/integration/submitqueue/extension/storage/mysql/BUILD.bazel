@@ -10,6 +10,7 @@ go_test(
         "docker-compose.yml",
         "//submitqueue/gateway/extension/storage/mysql/schema",
         "//submitqueue/orchestrator/extension/storage/mysql/schema",
+        "//tool/request-uri-migration",
     ],
     tags = [
         "integration",

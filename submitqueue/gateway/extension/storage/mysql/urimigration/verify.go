@@ -96,6 +96,24 @@ func (m *Migrator) loadSummary(ctx context.Context, queue, id string) (summary, 
 	return source, nil
 }
 
+// VerifyAll validates the canonical staging schema and every queue in the shard.
+// It requires a writer-drained maintenance window, including when the shard is empty.
+func (m *Migrator) VerifyAll(ctx context.Context) ([]string, error) {
+	if err := m.validateStagingSchema(ctx); err != nil {
+		return nil, err
+	}
+	queues, err := m.Queues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, queue := range queues {
+		if err := m.Verify(ctx, queue); err != nil {
+			return nil, err
+		}
+	}
+	return queues, nil
+}
+
 // Verify checks both directions against all source summaries and existing legacy mappings.
 // It requires a writer-drained maintenance window; a concurrent write invalidates its certificate.
 func (m *Migrator) Verify(ctx context.Context, queue string) error {

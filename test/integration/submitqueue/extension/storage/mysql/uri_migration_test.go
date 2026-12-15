@@ -19,6 +19,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -105,6 +107,55 @@ func backfillAll(t *testing.T, m *urimigration.Migrator) {
 		if progress.Done {
 			break
 		}
+	}
+}
+
+func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyVerifyAllEmptyShardCLI() {
+	for _, tc := range []struct {
+		name, alter string
+		missing     bool
+	}{
+		{name: "canonical"},
+		{name: "missing", missing: true},
+		{name: "memory btree", alter: "DROP PRIMARY KEY, ADD PRIMARY KEY USING BTREE (queue, lookup_key, received_at_ms, request_id), ENGINE=MEMORY"},
+		{name: "extra index", alter: "ADD KEY extra_request (request_id)"},
+	} {
+		s.T().Run(tc.name, func(t *testing.T) {
+			db := s.uriMigrationDatabase(t, true)
+			if !tc.missing {
+				migration, err := urimigration.New(db, identity.Builtins())
+				require.NoError(t, err)
+				require.NoError(t, migration.Prepare(context.Background()))
+				if tc.alter != "" {
+					_, err := db.Exec("ALTER TABLE change_uri_request_mapping_next " + tc.alter)
+					require.NoError(t, err)
+				}
+			}
+			var database string
+			require.NoError(t, db.QueryRow("SELECT DATABASE()").Scan(&database))
+			dsn, err := s.stack.MySQLServiceDSN("mysql")
+			require.NoError(t, err)
+			cfg, err := drivermysql.ParseDSN(dsn)
+			require.NoError(t, err)
+			cfg.DBName = database
+			cmd := exec.CommandContext(context.Background(), testutil.Runfile("tool/request-uri-migration/request-uri-migration_/request-uri-migration"), "--mode=verify-all", "--writers-drained")
+			cmd.Env = append(os.Environ(), "SQ_URI_MIGRATION_DSN="+cfg.FormatDSN())
+			output, err := cmd.Output()
+			if tc.missing || tc.alter != "" {
+				require.Error(t, err)
+				require.Empty(t, output, "verification failures must not emit a success certificate")
+				return
+			}
+			require.NoError(t, err)
+			var certificate struct {
+				Queues []string `json:"verified_queues"`
+				Result string   `json:"result"`
+			}
+			require.NoError(t, json.Unmarshal(output, &certificate))
+			require.NotNil(t, certificate.Queues)
+			require.Empty(t, certificate.Queues)
+			require.NotEmpty(t, certificate.Result)
+		})
 	}
 }
 

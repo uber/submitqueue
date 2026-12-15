@@ -108,14 +108,9 @@ func run(args []string, getenv func(string) string, out io.Writer) error {
 			cursor = progress.AfterRequestID
 		}
 	case "verify-all":
-		queues, err := migration.Queues(ctx)
+		queues, err := migration.VerifyAll(ctx)
 		if err != nil {
 			return err
-		}
-		for _, queue := range queues {
-			if err := migration.Verify(ctx, queue); err != nil {
-				return err
-			}
 		}
 		return encoder.Encode(map[string]any{"verified_queues": queues, "result": "verified while writers remain drained; no cutover performed"})
 	}
