@@ -169,3 +169,9 @@ History pages scan request acceptances, read each request's selected issue resul
 ## Active request observations
 
 The active-request index retains queue-local request identities before ingest publishes work. It does not own lifecycle state: readers reload each request and remove its entry only after observing a durable terminal state. Replayed ingestion may reinsert an identity after cleanup; re-reading and removing a terminal identity again is safe. Failed index writes stop ingestion before publication, and retries repair them.
+
+## Issue logs by acceptance
+
+Key: `(queue, task_id, unit_id, accepted_at_ms, request_id)`.
+
+`IssueLogByAcceptanceStore` identifies requests with issue updates without duplicating event payloads. A request with issue updates needs an entry with empty task/unit keys and an entry for each affected task/unit; an empty unit with a nonempty task denotes a task-wide issue. Entries are immutable and use the request's original acceptance time. Persist source results first, then create each entry independently; retries must repair missing entries even when the source already exists. Existing summaries and logs supply the results and must be retained at least as long as these entries.
