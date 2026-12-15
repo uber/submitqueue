@@ -32,6 +32,10 @@ func (s *StovepipeE2ESuite) TestGetIssuesByRequestID() {
 	const queue, requestID = requestIssuesQueue, "900"
 	stores, err := s.appStorage.For(queue)
 	require.NoError(t, err)
+	request := entity.Request{ID: requestID, Queue: queue, URI: "uri/900", State: entity.RequestStateAccepted, Version: 1}
+	require.NoError(t, stores.GetRequestStore().Create(s.ctx, request))
+	requestMaterializer := requestlog.NewMaterializer(tally.NoopScope)
+	require.NoError(t, requestMaterializer.PersistLog(s.ctx, stores, requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonUnknown)))
 	materializer := issuelog.NewMaterializer(tally.NoopScope)
 	require.NoError(t, stores.GetBuildStore().Create(s.ctx, entity.Build{ID: "b/900", RequestID: requestID, Status: entity.BuildStatusFailed, Version: 1}))
 	for _, log := range []entity.IssueLog{
@@ -41,8 +45,6 @@ func (s *StovepipeE2ESuite) TestGetIssuesByRequestID() {
 	} {
 		require.NoError(t, materializer.PersistLog(s.ctx, stores, log, log.FirstSeenBuildID))
 	}
-	request := entity.Request{ID: requestID, Queue: queue}
-	requestMaterializer := requestlog.NewMaterializer(tally.NoopScope)
 	require.NoError(t, requestMaterializer.PersistLog(s.ctx, stores, requestlog.NewRequestEventLog(request, entity.RequestEventIssueTrackingStarted, "", nil)))
 	first, err := s.client.GetIssuesByRequestID(s.ctx, &pb.GetIssuesByRequestIDRequest{Queue: queue, RequestId: requestID, PageSize: 2})
 	require.NoError(t, err)

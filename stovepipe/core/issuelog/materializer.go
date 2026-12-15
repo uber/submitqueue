@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package issuelog retains issue events and materializes lifecycle and request summaries.
+// Package issuelog retains issue events and materializes summaries and history entries.
 package issuelog
 
 import (
@@ -48,7 +48,7 @@ var _issueResolutionBuckets = tally.DurationBuckets{
 	30 * 24 * time.Hour,
 }
 
-// Materializer retains issue events and repairs lifecycle and request-level projections.
+// Materializer retains issue events and repairs lifecycle, request, and history projections.
 type Materializer interface {
 	// PersistLog repairs projections even when the event already exists.
 	// Reported events leave lifecycle projections unchanged and assign a zero timestamp on retention.
@@ -125,7 +125,33 @@ func (m *materializer) PersistLog(ctx context.Context, stores storage.Storage, l
 	if err := result.Validate(); err != nil {
 		return fmt.Errorf("invalid request issue summary: %w", err)
 	}
-	return materializeRequestIssueSummary(ctx, stores.GetRequestIssueSummaryStore(), result)
+	if err := materializeRequestIssueSummary(ctx, stores.GetRequestIssueSummaryStore(), result); err != nil {
+		return err
+	}
+	return materializeIssueLogByAcceptance(ctx, stores, result)
+}
+
+func materializeIssueLogByAcceptance(ctx context.Context, stores storage.Storage, result entity.RequestIssueSummary) error {
+	request, err := loader.ByID(ctx, result.RequestID, stores.GetRequestSummaryStore().Get, "issue history request")
+	if err != nil {
+		return err
+	}
+	if request.RequestID != result.RequestID || request.AcceptedAtMs <= 0 {
+		return fmt.Errorf("issue history request has invalid acceptance metadata")
+	}
+	entry := entity.IssueLogByAcceptance{TaskID: result.TaskID, UnitID: result.UnitID,
+		AcceptedAtMs: request.AcceptedAtMs, RequestID: request.RequestID}
+	entriesStore := stores.GetIssueLogByAcceptanceStore()
+	// Persist the selected source result before publishing either entry.
+	// Revisit both independent keys on replay, including duplicate source events.
+	if err := entriesStore.Create(ctx, entry); err != nil && !errors.Is(err, storage.ErrAlreadyExists) {
+		return fmt.Errorf("create issue log by acceptance entry: %w", err)
+	}
+	entry.TaskID, entry.UnitID = "", ""
+	if err := entriesStore.Create(ctx, entry); err != nil && !errors.Is(err, storage.ErrAlreadyExists) {
+		return fmt.Errorf("create issue log by acceptance entry with empty task/unit keys: %w", err)
+	}
+	return nil
 }
 
 func retainIssueLog(ctx context.Context, logs storage.IssueLogStore, log entity.IssueLog) (entity.IssueLog, error) {
