@@ -532,7 +532,7 @@ func (s *E2EIntegrationSuite) TestReadAPIs() {
 	t := s.T()
 	const (
 		queue     = "e2e-test-queue"
-		changeURI = "github://uber/e2e-read-apis/pull/456/abcdef0123456789abcdef0123456789abcdef01"
+		changeURI = "github://github.example.com/uber/e2e-read-apis/pull/456/abcdef0123456789abcdef0123456789abcdef01"
 	)
 	first := s.land(queue, changeURI)
 	second := s.land(queue, changeURI)
