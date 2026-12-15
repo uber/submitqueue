@@ -7,7 +7,7 @@ export type BuildUrlResolver = (input: { queue: string; buildId: string }) => st
 
 const fixHistoryLabels = new Map([
   ["fix_submitted", "Fix accepted"],
-  ["fix_dispatched", "Fix report recorded"],
+  ["fix_dispatched", "Fix dispatched"],
   ["fix_available", "Fix available"],
 ]);
 

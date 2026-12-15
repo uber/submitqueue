@@ -383,7 +383,7 @@ describe("Stovepipe page loading", () => {
     }] });
     const result = await app.handle({ path: paths.request(summary.queue, summary.requestId), search: new URLSearchParams({ view: "history" }) });
     expect(result).toMatchObject({ model: { history: { data: { events: [{
-      label: "Fix report recorded", timestampMs: "175", details: [
+      label: "Fix dispatched", timestampMs: "175", details: [
         { label: "Executor ID", value: "repair" }, { label: "Fix ID", value: "fix/7?attempt=2" },
       ],
     }] } } } });
