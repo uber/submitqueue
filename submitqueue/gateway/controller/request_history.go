@@ -20,6 +20,7 @@ import (
 	"sort"
 
 	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/platform/base/change"
 	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/platform/metrics"
@@ -38,17 +39,19 @@ type RequestHistoryController interface {
 var _ RequestHistoryController = (*requestHistoryController)(nil)
 
 type requestHistoryController struct {
-	logger       *zap.SugaredLogger
-	metricsScope tally.Scope
-	stores       storage.Factory
+	logger         *zap.SugaredLogger
+	metricsScope   tally.Scope
+	stores         storage.Factory
+	identityParser change.URIParser
 }
 
 // NewRequestHistoryController creates a gateway request-history controller.
-func NewRequestHistoryController(logger *zap.SugaredLogger, scope tally.Scope, stores storage.Factory) RequestHistoryController {
+func NewRequestHistoryController(logger *zap.SugaredLogger, scope tally.Scope, stores storage.Factory, identityParser change.URIParser) RequestHistoryController {
 	return &requestHistoryController{
-		logger:       logger,
-		metricsScope: scope.SubScope("request_history_controller"),
-		stores:       stores,
+		logger:         logger,
+		metricsScope:   scope.SubScope("request_history_controller"),
+		stores:         stores,
+		identityParser: identityParser,
 	}
 }
 
@@ -96,13 +99,18 @@ func (c *requestHistoryController) GetRequestHistoryByChangeURI(ctx context.Cont
 		return nil, fmt.Errorf("GetRequestHistoryByChangeURI invalid queue: %w", err)
 	}
 
+	reviewURI, err := parseExactChangeReviewURI(c.identityParser, req.ChangeURI)
+	if err != nil {
+		return nil, err
+	}
+
 	stores, err := c.stores.For(storage.Config{QueueName: req.Queue})
 	if err != nil {
 		return nil, fmt.Errorf("GetRequestHistoryByChangeURI failed to resolve storage for queue %q: %w", req.Queue, err)
 	}
 	logStore := stores.GetRequestLogStore()
 
-	mappings, err := stores.GetRequestURIStore().ListByKey(ctx, entity.ChangeURIKey(req.ChangeURI), basestorage.RequestReceiptCursor{}, maxChangeRequestResults+1)
+	mappings, err := stores.GetRequestURIStore().ListByChangeURI(ctx, reviewURI, req.ChangeURI, basestorage.RequestReceiptCursor{}, maxChangeRequestResults+1)
 	if err != nil {
 		return nil, fmt.Errorf("GetRequestHistoryByChangeURI failed to list request mappings change_uri=%s: %w", req.ChangeURI, err)
 	}

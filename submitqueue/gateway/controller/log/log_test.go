@@ -164,9 +164,7 @@ func newLogControllerStore(ctrl *gomock.Controller, insertErr, getErr, updateErr
 	if updateErr != nil {
 		return materializer
 	}
-	for _, key := range []entity.RequestURIKey{entity.ChangeURIKey("phab://review.example.com/D1/1"), entity.ReviewURIKey("phab://review.example.com/D1")} {
-		uriStore.EXPECT().Create(gomock.Any(), entity.RequestURI{Queue: "test-queue", LookupKey: key, RequestID: "2", ReceivedAtMs: 1}).Return(nil)
-	}
+	uriStore.EXPECT().Create(gomock.Any(), entity.RequestURI{Queue: "test-queue", ReviewURI: "phab://review.example.com/D1", ChangeURI: "phab://review.example.com/D1/1", RequestID: "2", ReceivedAtMs: 1}).Return(nil)
 	receiptStore.EXPECT().Create(gomock.Any(), entity.RequestReceipt{Queue: "test-queue", ReceivedAtMs: 1, RequestID: "2"}).Return(receiptErr)
 	return materializer
 }

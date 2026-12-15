@@ -22,21 +22,22 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/platform/base/change"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/storage"
 )
 
-const listRequestURIKeysQuery = `
- SELECT queue, lookup_key, received_at_ms, request_id
+const listExactChangeMappingsQuery = `
+ SELECT queue, review_uri, change_uri, received_at_ms, request_id
  FROM change_uri_request_mapping
- WHERE queue = ? AND lookup_key = ?
+ WHERE queue = ? AND review_uri = ? AND change_uri = ?
  ORDER BY received_at_ms DESC, request_id DESC LIMIT ?`
 
-const listRequestURIKeysBeforeQuery = `
- SELECT queue, lookup_key, received_at_ms, request_id
+const listExactChangeMappingsBeforeQuery = `
+ SELECT queue, review_uri, change_uri, received_at_ms, request_id
  FROM change_uri_request_mapping
- WHERE queue = ? AND lookup_key = ?
+ WHERE queue = ? AND review_uri = ? AND change_uri = ?
  AND (received_at_ms < ? OR (received_at_ms = ? AND request_id < ?))
  ORDER BY received_at_ms DESC, request_id DESC LIMIT ?`
 
@@ -46,7 +47,7 @@ type requestURIStore struct {
 	queue string
 }
 
-// NewRequestURIStore creates a MySQL-backed, queue-scoped typed URI membership store.
+// NewRequestURIStore creates a MySQL-backed, queue-scoped change membership store.
 func NewRequestURIStore(db *sql.DB, scope tally.Scope, queue string) storage.RequestURIStore {
 	return &requestURIStore{db: db, scope: scope, queue: queue}
 }
@@ -57,13 +58,13 @@ func (s *requestURIStore) Create(ctx context.Context, mapping entity.RequestURI)
 	if mapping.Queue != s.queue {
 		return fmt.Errorf("request URI queue %q does not match bound queue %q", mapping.Queue, s.queue)
 	}
-	if err := mapping.LookupKey.Validate(); err != nil {
+	if err := entity.ValidateRequestURILengths(mapping.ReviewURI, mapping.ChangeURI); err != nil {
 		return err
 	}
 	if mapping.ReceivedAtMs <= 0 || mapping.RequestID == "" {
 		return fmt.Errorf("request URI mapping requires a positive receipt and nonempty request ID")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO change_uri_request_mapping (queue, lookup_key, received_at_ms, request_id) VALUES (?, ?, ?, ?)`, mapping.Queue, mapping.LookupKey, mapping.ReceivedAtMs, mapping.RequestID)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO change_uri_request_mapping (queue, review_uri, change_uri, received_at_ms, request_id) VALUES (?, ?, ?, ?, ?)`, mapping.Queue, mapping.ReviewURI, mapping.ChangeURI, mapping.ReceivedAtMs, mapping.RequestID)
 	if err != nil {
 		var mysqlErr *mysql.MySQLError
 		if errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlErrDuplicateEntry {
@@ -74,10 +75,10 @@ func (s *requestURIStore) Create(ctx context.Context, mapping entity.RequestURI)
 	return nil
 }
 
-func (s *requestURIStore) ListByKey(ctx context.Context, key entity.RequestURIKey, before storage.RequestReceiptCursor, limit int) (ret []entity.RequestURI, retErr error) {
+func (s *requestURIStore) ListByChangeURI(ctx context.Context, reviewURI change.ReviewURI, changeURI string, before storage.RequestReceiptCursor, limit int) (ret []entity.RequestURI, retErr error) {
 	op := metrics.Begin(s.scope, "list_by_uri", metrics.StorageLatencyBuckets)
 	defer func() { storage.CompleteReadMetricsOp(op, retErr) }()
-	if err := key.Validate(); err != nil {
+	if err := entity.ValidateRequestURILengths(reviewURI, changeURI); err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > storage.MaxRequestURIMappings {
@@ -89,9 +90,9 @@ func (s *requestURIStore) ListByKey(ctx context.Context, key entity.RequestURIKe
 	var rows *sql.Rows
 	var err error
 	if before.ReceivedAtMs == 0 {
-		rows, err = s.db.QueryContext(ctx, listRequestURIKeysQuery, s.queue, key, limit)
+		rows, err = s.db.QueryContext(ctx, listExactChangeMappingsQuery, s.queue, reviewURI, changeURI, limit)
 	} else {
-		rows, err = s.db.QueryContext(ctx, listRequestURIKeysBeforeQuery, s.queue, key, before.ReceivedAtMs, before.ReceivedAtMs, before.RequestID, limit)
+		rows, err = s.db.QueryContext(ctx, listExactChangeMappingsBeforeQuery, s.queue, reviewURI, changeURI, before.ReceivedAtMs, before.ReceivedAtMs, before.RequestID, limit)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to list URI mappings queue=%s: %w", s.queue, err)
@@ -100,7 +101,7 @@ func (s *requestURIStore) ListByKey(ctx context.Context, key entity.RequestURIKe
 	mappings := make([]entity.RequestURI, 0)
 	for rows.Next() {
 		var mapping entity.RequestURI
-		if err := rows.Scan(&mapping.Queue, &mapping.LookupKey, &mapping.ReceivedAtMs, &mapping.RequestID); err != nil {
+		if err := rows.Scan(&mapping.Queue, &mapping.ReviewURI, &mapping.ChangeURI, &mapping.ReceivedAtMs, &mapping.RequestID); err != nil {
 			return nil, fmt.Errorf("scan URI mapping: %w", err)
 		}
 		mappings = append(mappings, mapping)

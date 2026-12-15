@@ -67,7 +67,7 @@ func WithHookPublishing(registry consumer.TopicRegistry) MaterializerOption {
 }
 
 // WithChangeURIParser selects the integration-owned local grammar for admission and projection.
-// Hosts must use the same registry for migration and every gateway writer.
+// Use the same registry for exact reads, migration and every gateway writer.
 func WithChangeURIParser(parser change.URIParser) MaterializerOption {
 	return func(m *Materializer) { m.identityParser = parser }
 }
@@ -78,8 +78,8 @@ func (m *Materializer) ParseChange(c change.Change) ([]change.Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, key := range entity.RequestURIKeys(parsed) {
-		if err := key.Validate(); err != nil {
+	for _, identity := range parsed {
+		if err := entity.ValidateRequestURILengths(identity.ReviewURI(), identity.ChangeURI()); err != nil {
 			return nil, err
 		}
 	}
@@ -294,15 +294,16 @@ func isTerminalStatus(status entity.RequestStatus) bool {
 
 // ensureRequestURIMappings retries every immutable mapping, including after partial activation.
 func ensureRequestURIMappings(ctx context.Context, uris basestorage.RequestURIStore, summary entity.RequestSummary, identities []change.Identity) error {
-	for _, key := range entity.RequestURIKeys(identities) {
+	for _, identity := range identities {
 		mapping := entity.RequestURI{
-			LookupKey:    key,
+			ReviewURI:    identity.ReviewURI(),
+			ChangeURI:    identity.ChangeURI(),
 			Queue:        summary.Queue,
 			ReceivedAtMs: summary.ReceivedAtMs,
 			RequestID:    summary.RequestID,
 		}
 		if err := uris.Create(ctx, mapping); err != nil && !errors.Is(err, basestorage.ErrAlreadyExists) {
-			return fmt.Errorf("failed to create request URI mapping request_id=%s change_uri=%s: %w", summary.RequestID, key, err)
+			return fmt.Errorf("failed to create request URI mapping request_id=%s change_uri=%s: %w", summary.RequestID, mapping.ChangeURI, err)
 		}
 	}
 	return nil

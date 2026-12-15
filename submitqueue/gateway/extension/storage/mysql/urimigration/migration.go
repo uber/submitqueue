@@ -98,9 +98,9 @@ func (m *Migrator) Batch(ctx context.Context, queue, after string, limit int, wr
 			return progress, err
 		}
 		if write {
-			for _, key := range memberships {
+			for _, identity := range memberships {
 				// No source writes or cross-record transaction: retries revisit the last whole summary.
-				_, err := m.db.ExecContext(ctx, `INSERT INTO change_uri_request_mapping_next (queue, lookup_key, received_at_ms, request_id) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE request_id = VALUES(request_id)`, queue, key, source.received, source.id)
+				_, err := m.db.ExecContext(ctx, `INSERT INTO change_uri_request_mapping_next (queue, review_uri, change_uri, received_at_ms, request_id) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE request_id = VALUES(request_id)`, queue, identity.ReviewURI(), identity.ChangeURI(), source.received, source.id)
 				if err != nil {
 					return progress, fmt.Errorf("backfill queue=%q request=%q: %w", queue, source.id, err)
 				}
@@ -154,7 +154,7 @@ func scanSummary(row rowScanner) (summary, error) {
 	return source, nil
 }
 
-func (m *Migrator) memberships(source summary) ([]entity.RequestURIKey, error) {
+func (m *Migrator) memberships(source summary) ([]change.Identity, error) {
 	parsed, err := change.ParseIdentities(change.Change{URIs: source.uris}, m.parser)
 	if err != nil {
 		return nil, fmt.Errorf("invalid legacy identity queue=%q request=%q: %w", source.queue, source.id, err)
@@ -162,14 +162,13 @@ func (m *Migrator) memberships(source summary) ([]entity.RequestURIKey, error) {
 	if source.received <= 0 || baseid.Validate(source.id) != nil || source.status == entity.RequestStatusUnknown {
 		return nil, fmt.Errorf("invalid legacy receipt queue=%q request=%q", source.queue, source.id)
 	}
-	keys := entity.RequestURIKeys(parsed)
-	for _, key := range keys {
-		if err := key.Validate(); err != nil {
+	for _, identity := range parsed {
+		if err := entity.ValidateRequestURILengths(identity.ReviewURI(), identity.ChangeURI()); err != nil {
 			return nil, fmt.Errorf("invalid legacy key queue=%q request=%q: %w", source.queue, source.id, err)
 		}
 	}
 	if source.status == entity.RequestStatusAccepting {
 		return nil, nil
 	}
-	return keys, nil
+	return parsed, nil
 }

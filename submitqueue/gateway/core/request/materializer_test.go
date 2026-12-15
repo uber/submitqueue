@@ -71,6 +71,9 @@ func TestMaterializer_PersistLog(t *testing.T) {
 }
 
 func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
+	const first = "phab://review.example.com/D1/1"
+	const second = "phab://review.example.com/D2/1"
+	const third = "phab://review.example.com/D3/1"
 	withURIs := func(summary entity.RequestSummary, uris ...string) entity.RequestSummary {
 		summary.ChangeURIs = uris
 		return summary
@@ -103,7 +106,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 	}{
 		{
 			name:       "accepting a single change counts one change",
-			before:     withURIs(testRequestSummary(), "uri/1"),
+			before:     withURIs(testRequestSummary(), first),
 			log:        statusLog(entity.RequestStatusAccepted, 0, 20),
 			wantUpdate: true,
 			wantCounters: map[string]int64{
@@ -113,7 +116,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 		},
 		{
 			name:       "accepting a stack of three counts three changes",
-			before:     withURIs(testRequestSummary(), "uri/1", "uri/2", "uri/3"),
+			before:     withURIs(testRequestSummary(), first, second, third),
 			log:        statusLog(entity.RequestStatusAccepted, 0, 20),
 			wantUpdate: true,
 			wantCounters: map[string]int64{
@@ -122,17 +125,8 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 			},
 		},
 		{
-			name:       "a request without change URIs counts acceptance but no changes",
-			before:     withURIs(testRequestSummary()),
-			log:        statusLog(entity.RequestStatusAccepted, 0, 20),
-			wantUpdate: true,
-			wantCounters: map[string]int64{
-				"request_lifecycle.accepted+queue=q": 1,
-			},
-		},
-		{
 			name:       "a later status overtaking the accepted log still counts acceptance once",
-			before:     withURIs(testRequestSummary(), "uri/1", "uri/2", "uri/3"),
+			before:     withURIs(testRequestSummary(), first, second, third),
 			log:        statusLog(entity.RequestStatusStarted, 1, 20),
 			wantUpdate: true,
 			wantCounters: map[string]int64{
@@ -176,7 +170,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 		},
 		{
 			name:       "error without a category omits the category tag",
-			before:     withURIs(started, "uri/1"),
+			before:     withURIs(started, first),
 			log:        errorLog(nil),
 			wantUpdate: true,
 			wantCounters: map[string]int64{
@@ -187,7 +181,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 		},
 		{
 			name:       "cancelled has no failure category even when the log carries one",
-			before:     withURIs(started, "uri/1", "uri/2", "uri/3"),
+			before:     withURIs(started, first, second, third),
 			log:        cancelledLog,
 			wantUpdate: true,
 			wantCounters: map[string]int64{
@@ -243,6 +237,18 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 			assert.ElementsMatch(t, tt.wantHistograms, histograms)
 		})
 	}
+}
+
+func TestMaterializer_RecordsAcceptanceButNoChangesForEmptyMetricsInput(t *testing.T) {
+	f := newMaterializerReceiptFixture(gomock.NewController(t))
+	before := entity.RequestSummary{Queue: "q", Status: entity.RequestStatusAccepting}
+	after := before
+	after.Status = entity.RequestStatusAccepted
+	f.materializer.recordLifecycleTransition(before, after)
+	counters := f.metrics.Snapshot().Counters()
+	require.Len(t, counters, 1)
+	require.Contains(t, counters, "request_lifecycle.accepted+queue=q")
+	require.EqualValues(t, 1, counters["request_lifecycle.accepted+queue=q"].Value())
 }
 
 func TestMaterializer_VersionMismatchRetryCountsLifecycleOnce(t *testing.T) {
@@ -593,7 +599,7 @@ func TestMaterializer_HookPublishFailures(t *testing.T) {
 			f.logs.EXPECT().Insert(gomock.Any(), tt.log).Return(nil)
 			f.summaries.EXPECT().Get(gomock.Any(), tt.before.RequestID).Return(tt.before, nil)
 			f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), tt.before.Version, tt.before.Version+1).Return(nil)
-			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).Times(2 * len(tt.before.ChangeURIs))
+			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).Times(len(tt.before.ChangeURIs))
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
 
 			err := f.materializer.PersistLog(context.Background(), tt.log)
@@ -713,7 +719,7 @@ func TestWithHookPublishing(t *testing.T) {
 			f.logs.EXPECT().Insert(gomock.Any(), landed).Return(nil)
 			f.summaries.EXPECT().Get(gomock.Any(), started.RequestID).Return(started, nil)
 			f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), started.Version, started.Version+1).Return(nil)
-			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).Times(2 * len(started.ChangeURIs))
+			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).Times(len(started.ChangeURIs))
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
 
 			require.NoError(t, f.materializer.PersistLog(context.Background(), landed))

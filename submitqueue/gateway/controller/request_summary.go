@@ -19,6 +19,7 @@ import (
 	"fmt"
 
 	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/platform/base/change"
 	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/submitqueue/entity"
@@ -36,17 +37,19 @@ type RequestSummaryController interface {
 var _ RequestSummaryController = (*requestSummaryController)(nil)
 
 type requestSummaryController struct {
-	logger       *zap.SugaredLogger
-	metricsScope tally.Scope
-	stores       storage.Factory
+	logger         *zap.SugaredLogger
+	metricsScope   tally.Scope
+	stores         storage.Factory
+	identityParser change.URIParser
 }
 
 // NewRequestSummaryController creates a gateway request-summary controller.
-func NewRequestSummaryController(logger *zap.SugaredLogger, scope tally.Scope, stores storage.Factory) RequestSummaryController {
+func NewRequestSummaryController(logger *zap.SugaredLogger, scope tally.Scope, stores storage.Factory, identityParser change.URIParser) RequestSummaryController {
 	return &requestSummaryController{
-		logger:       logger,
-		metricsScope: scope.SubScope("request_summary_controller"),
-		stores:       stores,
+		logger:         logger,
+		metricsScope:   scope.SubScope("request_summary_controller"),
+		stores:         stores,
+		identityParser: identityParser,
 	}
 }
 
@@ -97,13 +100,18 @@ func (c *requestSummaryController) GetRequestSummaryByChangeURI(ctx context.Cont
 		return nil, fmt.Errorf("GetRequestSummaryByChangeURI invalid queue: %w", err)
 	}
 
+	reviewURI, err := parseExactChangeReviewURI(c.identityParser, req.ChangeURI)
+	if err != nil {
+		return nil, err
+	}
+
 	stores, err := c.stores.For(storage.Config{QueueName: req.Queue})
 	if err != nil {
 		return nil, fmt.Errorf("GetRequestSummaryByChangeURI failed to resolve storage for queue %q: %w", req.Queue, err)
 	}
 	summaryStore := stores.GetRequestSummaryStore()
 
-	mappings, err := stores.GetRequestURIStore().ListByKey(ctx, entity.ChangeURIKey(req.ChangeURI), basestorage.RequestReceiptCursor{}, maxChangeRequestResults+1)
+	mappings, err := stores.GetRequestURIStore().ListByChangeURI(ctx, reviewURI, req.ChangeURI, basestorage.RequestReceiptCursor{}, maxChangeRequestResults+1)
 	if err != nil {
 		return nil, fmt.Errorf("GetRequestSummaryByChangeURI failed to list request mappings change_uri=%s: %w", req.ChangeURI, err)
 	}

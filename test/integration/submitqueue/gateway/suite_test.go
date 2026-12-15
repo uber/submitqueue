@@ -340,7 +340,8 @@ func (s *GatewayIntegrationSuite) TestReadAPIErrorCodes() {
 	require.NoError(t, err)
 	for i := 1; i <= 101; i++ {
 		require.NoError(t, overflowStore.GetRequestURIStore().Create(s.ctx, entity.RequestURI{
-			LookupKey:    entity.ChangeURIKey(overflowChangeURI),
+			ReviewURI:    "phab://review.example.com/D4",
+			ChangeURI:    overflowChangeURI,
 			Queue:        "overflow",
 			ReceivedAtMs: int64(i),
 			RequestID:    fmt.Sprintf("%d", i),
@@ -359,7 +360,8 @@ func (s *GatewayIntegrationSuite) TestReadAPIErrorCodes() {
 	inconsistentStore, err := store.For("missing-summary")
 	require.NoError(t, err)
 	require.NoError(t, inconsistentStore.GetRequestURIStore().Create(s.ctx, entity.RequestURI{
-		LookupKey:    entity.ChangeURIKey(inconsistentChangeURI),
+		ReviewURI:    "phab://review.example.com/D5",
+		ChangeURI:    inconsistentChangeURI,
 		Queue:        "missing-summary",
 		ReceivedAtMs: 1,
 		RequestID:    "1",

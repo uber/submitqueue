@@ -45,11 +45,9 @@ func (m *Migrator) AuditLegacy(ctx context.Context, queue string) error {
 			return fmt.Errorf("scan legacy mappings: %w", err)
 		}
 		batch := make([]entity.RequestURI, 0)
-		originals := make([]string, 0)
 		for rows.Next() {
 			var mapping entity.RequestURI
-			var original string
-			if err := rows.Scan(&mapping.Queue, &original, &mapping.ReceivedAtMs, &mapping.RequestID); err != nil {
+			if err := rows.Scan(&mapping.Queue, &mapping.ChangeURI, &mapping.ReceivedAtMs, &mapping.RequestID); err != nil {
 				rows.Close()
 				return err
 			}
@@ -58,15 +56,14 @@ func (m *Migrator) AuditLegacy(ctx context.Context, queue string) error {
 				return fmt.Errorf("legacy mapping queue byte mismatch")
 			}
 			batch = append(batch, mapping)
-			originals = append(originals, original)
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
 			return err
 		}
-		for i, mapping := range batch {
-			original := originals[i]
+		for _, mapping := range batch {
+			original := mapping.ChangeURI
 			if _, err := change.ParseIdentities(change.Change{URIs: []string{original}}, m.parser); err != nil {
 				return fmt.Errorf("invalid legacy mapping queue=%q request=%q: %w", queue, mapping.RequestID, err)
 			}
@@ -130,15 +127,15 @@ func (m *Migrator) Verify(ctx context.Context, queue string) error {
 			return err
 		}
 		for _, source := range sources {
-			keys, err := m.memberships(source)
+			identities, err := m.memberships(source)
 			if err != nil {
 				return err
 			}
-			for _, key := range keys {
+			for _, identity := range identities {
 				var found int
-				err := m.db.QueryRowContext(ctx, `SELECT 1 FROM change_uri_request_mapping_next WHERE queue = ? AND lookup_key = ? AND received_at_ms = ? AND request_id = ?`, queue, key, source.received, source.id).Scan(&found)
+				err := m.db.QueryRowContext(ctx, `SELECT 1 FROM change_uri_request_mapping_next WHERE queue = ? AND review_uri = ? AND change_uri = ? AND received_at_ms = ? AND request_id = ?`, queue, identity.ReviewURI(), identity.ChangeURI(), source.received, source.id).Scan(&found)
 				if err != nil {
-					return fmt.Errorf("missing staging membership queue=%q request=%q key=%q: %w", queue, source.id, key, err)
+					return fmt.Errorf("missing staging membership queue=%q request=%q change=%q: %w", queue, source.id, identity.ChangeURI(), err)
 				}
 			}
 			after = source.id
@@ -151,15 +148,17 @@ func (m *Migrator) Verify(ctx context.Context, queue string) error {
 }
 
 func (m *Migrator) verifyStagingRows(ctx context.Context, queue string) error {
-	var key entity.RequestURIKey
-	var id string
-	var received int64
+	var last entity.RequestURI
 	for {
-		query := `SELECT lookup_key, received_at_ms, request_id FROM change_uri_request_mapping_next WHERE queue = ? ORDER BY lookup_key, received_at_ms, request_id LIMIT 100`
+		query := `SELECT review_uri, change_uri, received_at_ms, request_id FROM change_uri_request_mapping_next WHERE queue = ? ORDER BY review_uri, change_uri, received_at_ms, request_id LIMIT 100`
 		args := []any{queue}
-		if key != "" {
-			query = `SELECT lookup_key, received_at_ms, request_id FROM change_uri_request_mapping_next WHERE queue = ? AND (lookup_key > ? OR (lookup_key = ? AND received_at_ms > ?) OR (lookup_key = ? AND received_at_ms = ? AND request_id > ?)) ORDER BY lookup_key, received_at_ms, request_id LIMIT 100`
-			args = []any{queue, key, key, received, key, received, id}
+		if last.RequestID != "" {
+			query = `SELECT review_uri, change_uri, received_at_ms, request_id FROM change_uri_request_mapping_next WHERE queue = ?
+    AND (review_uri > ? OR (review_uri = ? AND change_uri > ?)
+    OR (review_uri = ? AND change_uri = ? AND received_at_ms > ?)
+    OR (review_uri = ? AND change_uri = ? AND received_at_ms = ? AND request_id > ?))
+    ORDER BY review_uri, change_uri, received_at_ms, request_id LIMIT 100`
+			args = []any{queue, last.ReviewURI, last.ReviewURI, last.ChangeURI, last.ReviewURI, last.ChangeURI, last.ReceivedAtMs, last.ReviewURI, last.ChangeURI, last.ReceivedAtMs, last.RequestID}
 		}
 		rows, err := m.db.QueryContext(ctx, query, args...)
 		if err != nil {
@@ -168,7 +167,7 @@ func (m *Migrator) verifyStagingRows(ctx context.Context, queue string) error {
 		batch := make([]entity.RequestURI, 0)
 		for rows.Next() {
 			var mapping entity.RequestURI
-			if err := rows.Scan(&mapping.LookupKey, &mapping.ReceivedAtMs, &mapping.RequestID); err != nil {
+			if err := rows.Scan(&mapping.ReviewURI, &mapping.ChangeURI, &mapping.ReceivedAtMs, &mapping.RequestID); err != nil {
 				rows.Close()
 				return err
 			}
@@ -184,14 +183,17 @@ func (m *Migrator) verifyStagingRows(ctx context.Context, queue string) error {
 			if err != nil {
 				return err
 			}
-			keys, err := m.memberships(source)
+			identities, err := m.memberships(source)
 			if err != nil {
 				return err
 			}
-			if source.received != mapping.ReceivedAtMs || !slices.Contains(keys, mapping.LookupKey) {
-				return fmt.Errorf("unexpected staging membership queue=%q request=%q key=%q", queue, mapping.RequestID, mapping.LookupKey)
+			matches := slices.ContainsFunc(identities, func(identity change.Identity) bool {
+				return identity.ReviewURI() == mapping.ReviewURI && identity.ChangeURI() == mapping.ChangeURI
+			})
+			if source.received != mapping.ReceivedAtMs || !matches {
+				return fmt.Errorf("unexpected staging membership queue=%q request=%q review=%q change=%q", queue, mapping.RequestID, mapping.ReviewURI, mapping.ChangeURI)
 			}
-			key, id, received = mapping.LookupKey, mapping.RequestID, mapping.ReceivedAtMs
+			last = mapping
 		}
 		if len(batch) < 100 {
 			return nil
@@ -246,14 +248,14 @@ func (m *Migrator) validateStagingSchema(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(columns, []string{"queue varbinary(255) NO", "received_at_ms bigint NO", "request_id varbinary(255) NO", "lookup_key varbinary(257) NO"}) {
+	if !slices.Equal(columns, []string{"queue varbinary(255) NO", "change_uri varbinary(255) NO", "received_at_ms bigint NO", "request_id varbinary(255) NO", "review_uri varbinary(255) NO"}) {
 		return fmt.Errorf("staging schema differs from canonical column order/types: %v", columns)
 	}
 	var indexes string
 	var indexParts int
 	err = m.db.QueryRowContext(ctx, `SELECT COUNT(*), GROUP_CONCAT(CONCAT(INDEX_NAME, ':', NON_UNIQUE, ':', INDEX_TYPE, ':', COLUMN_NAME, ':', COALESCE(CAST(SUB_PART AS CHAR), 'full'), ':', COLLATION) ORDER BY INDEX_NAME, SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`, StagingTable).Scan(&indexParts, &indexes)
-	canonicalIndexes := "PRIMARY:0:BTREE:queue:full:A,PRIMARY:0:BTREE:lookup_key:full:A,PRIMARY:0:BTREE:received_at_ms:full:A,PRIMARY:0:BTREE:request_id:full:A"
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (indexParts != 4 || indexes != canonicalIndexes) {
+	canonicalIndexes := "PRIMARY:0:BTREE:queue:full:A,PRIMARY:0:BTREE:review_uri:full:A,PRIMARY:0:BTREE:change_uri:full:A,PRIMARY:0:BTREE:received_at_ms:full:A,PRIMARY:0:BTREE:request_id:full:A"
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (indexParts != 5 || indexes != canonicalIndexes) {
 		return fmt.Errorf("staging indexes differ from the canonical full-column ascending BTREE primary key")
 	}
 	return err

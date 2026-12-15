@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -85,7 +84,7 @@ func assertURIColumns(t *testing.T, db *sql.DB) {
 		columns = append(columns, column)
 	}
 	require.NoError(t, rows.Err())
-	require.Equal(t, []string{"queue", "received_at_ms", "request_id", "lookup_key"}, columns)
+	require.Equal(t, []string{"queue", "change_uri", "received_at_ms", "request_id", "review_uri"}, columns)
 }
 
 func writeLegacyReceipt(t *testing.T, db *sql.DB, id string, received int64, uri string, status entity.RequestStatus) {
@@ -110,14 +109,15 @@ func backfillAll(t *testing.T, m *urimigration.Migrator) {
 	}
 }
 
-func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyVerifyAllEmptyShardCLI() {
+func (s *MySQLStorageIntegrationSuite) TestStorage_URIMappingVerifyAllEmptyShardCLI() {
 	for _, tc := range []struct {
 		name, alter string
 		missing     bool
 	}{
 		{name: "canonical"},
 		{name: "missing", missing: true},
-		{name: "memory btree", alter: "DROP PRIMARY KEY, ADD PRIMARY KEY USING BTREE (queue, lookup_key, received_at_ms, request_id), ENGINE=MEMORY"},
+		{name: "memory btree", alter: "DROP PRIMARY KEY, ADD PRIMARY KEY USING BTREE (queue, review_uri, change_uri, received_at_ms, request_id), ENGINE=MEMORY"},
+		{name: "wrong key sequence", alter: "DROP PRIMARY KEY, ADD PRIMARY KEY (queue, change_uri, review_uri, received_at_ms, request_id)"},
 		{name: "extra index", alter: "ADD KEY extra_request (request_id)"},
 	} {
 		s.T().Run(tc.name, func(t *testing.T) {
@@ -159,11 +159,11 @@ func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyVerifyAllEmptyShardCLI(
 	}
 }
 
-func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyStagingRejectsSchemaDrift() {
+func (s *MySQLStorageIntegrationSuite) TestStorage_URIMappingStagingRejectsSchemaDrift() {
 	for _, tc := range []struct{ name, alter string }{
-		{"memory btree", "DROP PRIMARY KEY, ADD PRIMARY KEY USING BTREE (queue, lookup_key, received_at_ms, request_id), ENGINE=MEMORY"},
-		{"memory hash", "DROP PRIMARY KEY, ADD PRIMARY KEY USING HASH (queue, lookup_key, received_at_ms, request_id), ENGINE=MEMORY"},
-		{"extra unique", "ADD UNIQUE KEY one_key_per_queue (queue, lookup_key)"},
+		{"memory btree", "DROP PRIMARY KEY, ADD PRIMARY KEY USING BTREE (queue, review_uri, change_uri, received_at_ms, request_id), ENGINE=MEMORY"},
+		{"memory hash", "DROP PRIMARY KEY, ADD PRIMARY KEY USING HASH (queue, review_uri, change_uri, received_at_ms, request_id), ENGINE=MEMORY"},
+		{"extra unique", "ADD UNIQUE KEY one_review_per_queue (queue, review_uri)"},
 		{"extra secondary", "ADD KEY extra_request (request_id)"},
 	} {
 		s.T().Run(tc.name, func(t *testing.T) {
@@ -193,7 +193,7 @@ func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyStagingRejectsSchemaDri
 	}
 }
 
-func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyFreshBoundedReads() {
+func (s *MySQLStorageIntegrationSuite) TestStorage_URIMappingFreshBoundedReads() {
 	t := s.T()
 	ctx := context.Background()
 	db := s.uriMigrationDatabase(t, false)
@@ -201,51 +201,83 @@ func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyFreshBoundedReads() {
 	store := gwmysql.NewRequestURIStore(db, tally.NoopScope, "q")
 	original := "phab://review.example.com/D12/1?hint=A%2fB"
 	review := change.ReviewURI("phab://review.example.com/D12")
-	exactKey, reviewKey := entity.ChangeURIKey(original), entity.ReviewURIKey(review)
-	for _, key := range []entity.RequestURIKey{exactKey, reviewKey} {
-		for _, receipt := range []struct {
-			id string
-			at int64
-		}{{"1", 100}, {"10", 200}, {"9", 200}} {
-			require.NoError(t, store.Create(ctx, entity.RequestURI{Queue: "q", LookupKey: key, RequestID: receipt.id, ReceivedAtMs: receipt.at}))
-		}
-		first, err := store.ListByKey(ctx, key, storage.RequestReceiptCursor{}, 1)
-		require.NoError(t, err)
-		require.Equal(t, "9", first[0].RequestID)
-		second, err := store.ListByKey(ctx, key, storage.RequestReceiptCursor{ReceivedAtMs: 200, RequestID: "9"}, 1)
-		require.NoError(t, err)
-		require.Equal(t, "10", second[0].RequestID)
-		third, err := store.ListByKey(ctx, key, storage.RequestReceiptCursor{ReceivedAtMs: 200, RequestID: "10"}, 1)
-		require.NoError(t, err)
-		require.Equal(t, "1", third[0].RequestID)
-		var plan []byte
-		require.NoError(t, db.QueryRow(`EXPLAIN FORMAT=JSON SELECT queue, lookup_key, received_at_ms, request_id FROM change_uri_request_mapping WHERE queue = ? AND lookup_key = ? ORDER BY received_at_ms DESC, request_id DESC LIMIT 1`, "q", key).Scan(&plan))
-		var parsed map[string]any
-		require.NoError(t, json.Unmarshal(plan, &parsed))
-		require.Contains(t, string(plan), `"key": "PRIMARY"`)
-		require.NotContains(t, string(plan), `"using_filesort": true`)
-		t.Logf("bounded primary-key receipt read key=%s plan=%s", key, plan)
+	for _, receipt := range []struct {
+		id string
+		at int64
+	}{{"1", 100}, {"10", 200}, {"9", 200}} {
+		require.NoError(t, store.Create(ctx, entity.RequestURI{Queue: "q", ReviewURI: review, ChangeURI: original, RequestID: receipt.id, ReceivedAtMs: receipt.at}))
 	}
-	caseVariant := entity.ChangeURIKey("phab://review.example.com/D12/1?hint=a%2FB")
-	got, err := store.ListByKey(ctx, caseVariant, storage.RequestReceiptCursor{}, 10)
+	// A newer receipt of the same review must not leak into either exact result page.
+	sibling := "phab://review.example.com/D12/2"
+	require.NoError(t, store.Create(ctx, entity.RequestURI{Queue: "q", ReviewURI: review, ChangeURI: sibling, RequestID: "11", ReceivedAtMs: 300}))
+	first, err := store.ListByChangeURI(ctx, review, original, storage.RequestReceiptCursor{}, 1)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	require.Equal(t, "9", first[0].RequestID)
+	second, err := store.ListByChangeURI(ctx, review, original, storage.RequestReceiptCursor{ReceivedAtMs: 200, RequestID: "9"}, 1)
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	require.Equal(t, "10", second[0].RequestID)
+	third, err := store.ListByChangeURI(ctx, review, original, storage.RequestReceiptCursor{ReceivedAtMs: 200, RequestID: "10"}, 1)
+	require.NoError(t, err)
+	require.Len(t, third, 1)
+	require.Equal(t, "1", third[0].RequestID)
+	var plan string
+	require.NoError(t, db.QueryRow(`EXPLAIN FORMAT=JSON SELECT queue, review_uri, change_uri, received_at_ms, request_id FROM change_uri_request_mapping WHERE queue = ? AND review_uri = ? AND change_uri = ? ORDER BY received_at_ms DESC, request_id DESC LIMIT 1`, "q", review, original).Scan(&plan))
+	require.Contains(t, plan, `"key": "PRIMARY"`)
+	var exactPlan struct {
+		QueryBlock struct {
+			Ordering struct {
+				Table struct {
+					UsedKeyParts []string `json:"used_key_parts"`
+				} `json:"table"`
+			} `json:"ordering_operation"`
+		} `json:"query_block"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(plan), &exactPlan))
+	require.Equal(t, []string{"queue", "review_uri", "change_uri"}, exactPlan.QueryBlock.Ordering.Table.UsedKeyParts)
+	require.NotContains(t, plan, `"using_filesort": true`)
+	t.Logf("bounded exact primary-key receipt read plan=%s", plan)
+	require.NoError(t, db.QueryRow(`EXPLAIN FORMAT=JSON SELECT DISTINCT change_uri FROM change_uri_request_mapping WHERE queue = ? AND review_uri = ? ORDER BY change_uri LIMIT 3`, "q", review).Scan(&plan))
+	require.Contains(t, plan, `"key": "PRIMARY"`)
+	require.NotContains(t, plan, `"using_filesort": true`)
+	t.Logf("review-prefix change enumeration plan=%s", plan)
+	rows, err := db.Query(`SELECT DISTINCT change_uri FROM change_uri_request_mapping WHERE queue = ? AND review_uri = ? ORDER BY change_uri LIMIT 3`, "q", review)
+	require.NoError(t, err)
+	defer rows.Close()
+	var originals []string
+	for rows.Next() {
+		var original string
+		require.NoError(t, rows.Scan(&original))
+		originals = append(originals, original)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []string{original, sibling}, originals)
+	caseVariant := "phab://review.example.com/D12/1?hint=a%2FB"
+	got, err := store.ListByChangeURI(ctx, review, caseVariant, storage.RequestReceiptCursor{}, 10)
 	require.NoError(t, err)
 	require.Empty(t, got)
-	require.NoError(t, store.Create(ctx, entity.RequestURI{Queue: "q", LookupKey: caseVariant, RequestID: "9", ReceivedAtMs: 200}))
+	require.NoError(t, store.Create(ctx, entity.RequestURI{Queue: "q", ReviewURI: review, ChangeURI: caseVariant, RequestID: "9", ReceivedAtMs: 200}))
+	got, err = store.ListByChangeURI(ctx, "phab://REVIEW.example.com/D12", original, storage.RequestReceiptCursor{}, 10)
+	require.NoError(t, err)
+	require.Empty(t, got)
 	other := gwmysql.NewRequestURIStore(db, tally.NoopScope, "Q")
-	got, err = other.ListByKey(ctx, reviewKey, storage.RequestReceiptCursor{}, 10)
+	got, err = other.ListByChangeURI(ctx, review, original, storage.RequestReceiptCursor{}, 10)
 	require.NoError(t, err)
 	require.Empty(t, got)
-	require.NoError(t, other.Create(ctx, entity.RequestURI{Queue: "Q", LookupKey: reviewKey, RequestID: "9", ReceivedAtMs: 200}))
-	require.Error(t, other.Create(ctx, entity.RequestURI{Queue: "q", LookupKey: reviewKey, RequestID: "9", ReceivedAtMs: 200}))
+	mapping := entity.RequestURI{Queue: "Q", ReviewURI: review, ChangeURI: original, RequestID: "9", ReceivedAtMs: 200}
+	require.NoError(t, other.Create(ctx, mapping))
+	mapping.Queue = "q"
+	require.Error(t, other.Create(ctx, mapping))
 	for _, limit := range []int{0, -1, 102} {
-		_, err := store.ListByKey(ctx, reviewKey, storage.RequestReceiptCursor{}, limit)
+		_, err := store.ListByChangeURI(ctx, review, original, storage.RequestReceiptCursor{}, limit)
 		require.Error(t, err)
 	}
-	_, err = store.ListByKey(ctx, reviewKey, storage.RequestReceiptCursor{RequestID: "9"}, 1)
+	_, err = store.ListByChangeURI(ctx, review, original, storage.RequestReceiptCursor{RequestID: "9"}, 1)
 	require.Error(t, err)
 }
 
-func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyLegacyMigration() {
+func (s *MySQLStorageIntegrationSuite) TestStorage_URIMappingLegacyMigration() {
 	t := s.T()
 	ctx := context.Background()
 	db := s.uriMigrationDatabase(t, true)
@@ -260,7 +292,7 @@ func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyLegacyMigration() {
 	audit, err := migration.Batch(ctx, "q", "", 100, false)
 	require.NoError(t, err)
 	require.Equal(t, 3, audit.Scanned)
-	require.Equal(t, 4, audit.Memberships)
+	require.Equal(t, 2, audit.Memberships)
 	var oldCount, shadowCount int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM change_uri_request_mapping").Scan(&oldCount))
 	require.Equal(t, 2, oldCount)
@@ -269,13 +301,13 @@ func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyLegacyMigration() {
 	require.NoError(t, migration.AuditLegacy(ctx, "q"))
 	require.NoError(t, migration.Prepare(ctx))
 	require.NoError(t, migration.Prepare(ctx))
-	_, err = db.Exec(`ALTER TABLE change_uri_request_mapping_next DROP PRIMARY KEY, ADD PRIMARY KEY (queue, lookup_key(20), received_at_ms, request_id)`)
+	_, err = db.Exec(`ALTER TABLE change_uri_request_mapping_next DROP PRIMARY KEY, ADD PRIMARY KEY (queue, review_uri(20), change_uri, received_at_ms, request_id)`)
 	require.NoError(t, err)
 	require.Error(t, migration.Prepare(ctx))
-	_, err = db.Exec(`ALTER TABLE change_uri_request_mapping_next DROP PRIMARY KEY, ADD PRIMARY KEY (queue, lookup_key, received_at_ms DESC, request_id)`)
+	_, err = db.Exec(`ALTER TABLE change_uri_request_mapping_next DROP PRIMARY KEY, ADD PRIMARY KEY (queue, review_uri, change_uri, received_at_ms DESC, request_id)`)
 	require.NoError(t, err)
 	require.Error(t, migration.Prepare(ctx))
-	_, err = db.Exec(`ALTER TABLE change_uri_request_mapping_next DROP PRIMARY KEY, ADD PRIMARY KEY (queue, lookup_key, received_at_ms, request_id)`)
+	_, err = db.Exec(`ALTER TABLE change_uri_request_mapping_next DROP PRIMARY KEY, ADD PRIMARY KEY (queue, review_uri, change_uri, received_at_ms, request_id)`)
 	require.NoError(t, err)
 	require.NoError(t, migration.Prepare(ctx))
 	progress, err := migration.Batch(ctx, "q", "", 1, true)
@@ -324,10 +356,10 @@ func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyLegacyMigration() {
 	require.Error(t, migration.AuditLegacy(ctx, "q"))
 	_, err = db.Exec(`DELETE FROM change_uri_request_mapping WHERE change_uri = ?`, unknown)
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO change_uri_request_mapping_next VALUES ('q', 300, '9', 'r:phab://review.example.com/D999')`)
+	_, err = db.Exec(`INSERT INTO change_uri_request_mapping_next VALUES ('q', ?, 200, '9', 'phab://review.example.com/D999')`, original)
 	require.NoError(t, err)
 	require.Error(t, migration.Verify(ctx, "q"))
-	_, err = db.Exec(`DELETE FROM change_uri_request_mapping_next WHERE lookup_key = 'r:phab://review.example.com/D999'`)
+	_, err = db.Exec(`DELETE FROM change_uri_request_mapping_next WHERE review_uri = 'phab://review.example.com/D999'`)
 	require.NoError(t, err)
 	_, err = db.Exec(`UPDATE request_summary SET change_uris = JSON_ARRAY('malformed') WHERE queue = 'q' AND request_id = '8'`)
 	require.NoError(t, err)
@@ -345,18 +377,17 @@ func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyLegacyMigration() {
 	require.NoError(t, err)
 	assertURIColumns(t, db)
 	store := gwmysql.NewRequestURIStore(db, tally.NoopScope, "q")
-	review := entity.ReviewURIKey(change.ReviewURI("phab://review.example.com/D12"))
-	memberships, err := store.ListByKey(ctx, review, storage.RequestReceiptCursor{}, 100)
-	require.NoError(t, err)
-	ids := make([]string, 0)
-	for _, row := range memberships {
-		ids = append(ids, row.RequestID)
-	}
-	require.Equal(t, []string{"9", "10", "8", "1"}, ids)
-	exact, err := store.ListByKey(ctx, entity.ChangeURIKey(original), storage.RequestReceiptCursor{}, 100)
+	review := change.ReviewURI("phab://review.example.com/D12")
+	exact, err := store.ListByChangeURI(ctx, review, original, storage.RequestReceiptCursor{}, 100)
 	require.NoError(t, err)
 	require.Len(t, exact, 2)
-	require.Equal(t, entity.ChangeURIKey(original), exact[0].LookupKey)
+	require.Equal(t, []string{"9", "1"}, []string{exact[0].RequestID, exact[1].RequestID})
+	require.Equal(t, original, exact[0].ChangeURI)
+	require.Equal(t, review, exact[0].ReviewURI)
+	exact, err = store.ListByChangeURI(ctx, review, newer, storage.RequestReceiptCursor{}, 100)
+	require.NoError(t, err)
+	require.Len(t, exact, 2)
+	require.Equal(t, []string{"10", "8"}, []string{exact[0].RequestID, exact[1].RequestID})
 	// Before any new writes, reversing the swap recovers the untouched exact-only schema.
 	_, err = db.Exec(`RENAME TABLE change_uri_request_mapping TO change_uri_request_mapping_next, change_uri_request_mapping_legacy TO change_uri_request_mapping`)
 	require.NoError(t, err)
@@ -365,10 +396,34 @@ func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyLegacyMigration() {
 	require.NoError(t, migration.Verify(ctx, "q"))
 }
 
-func (s *MySQLStorageIntegrationSuite) TestStorage_URIReviewStackMembershipDeduplication() {
-	parsed, err := change.ParseIdentities(change.Change{URIs: []string{"phab://review.example.com/D1/1", "phab://review.example.com/D1/2"}}, identity.Builtins())
-	require.NoError(s.T(), err)
-	keys := entity.RequestURIKeys(parsed)
-	require.Len(s.T(), keys, 3)
-	require.Equal(s.T(), 1, strings.Count(fmt.Sprint(keys), "r:phab://review.example.com/D1"))
+func (s *MySQLStorageIntegrationSuite) TestStorage_URIMappingStackAndMultipleVerifyPages() {
+	t := s.T()
+	ctx := context.Background()
+	db := s.uriMigrationDatabase(t, true)
+	const first = "phab://review.example.com/D1/1"
+	const second = "phab://review.example.com/D1/2"
+	const review = "phab://review.example.com/D1"
+	for i := 1; i <= 100; i++ {
+		writeLegacyReceipt(t, db, fmt.Sprint(i), 100, first, entity.RequestStatusAccepted)
+	}
+	// The first 100 staged rows share a timestamp and change. The next page starts
+	// with the other version of the same review, from the same request.
+	_, err := db.Exec(`UPDATE request_summary SET change_uris = JSON_ARRAY(?, ?) WHERE queue = 'q' AND request_id = '1'`, first, second)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO change_uri_request_mapping VALUES ('q', ?, 100, '1')`, second)
+	require.NoError(t, err)
+	migration, err := urimigration.New(db, identity.Builtins())
+	require.NoError(t, err)
+	require.NoError(t, migration.Prepare(ctx))
+	progress, err := migration.Batch(ctx, "q", "", 101, true)
+	require.NoError(t, err)
+	require.True(t, progress.Done)
+	require.Equal(t, 101, progress.Memberships)
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM change_uri_request_mapping_next WHERE queue = 'q' AND review_uri = ? AND request_id = '1'`, review).Scan(&count))
+	require.Equal(t, 2, count)
+	require.NoError(t, migration.Verify(ctx, "q"))
+	_, err = db.Exec(`INSERT INTO change_uri_request_mapping_next VALUES ('q', ?, 100, '1', ?)`, second, "phab://review.example.com/D2")
+	require.NoError(t, err)
+	require.ErrorContains(t, migration.Verify(ctx, "q"), "unexpected staging membership")
 }

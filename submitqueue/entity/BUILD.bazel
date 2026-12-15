@@ -25,7 +25,7 @@ go_library(
         "request_log.go",
         "request_receipt.go",
         "request_summary.go",
-        "request_uri_key.go",
+        "request_uri.go",
         "speculation.go",
         "subject.go",
     ],

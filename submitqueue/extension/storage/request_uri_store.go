@@ -19,17 +19,19 @@ package storage
 import (
 	"context"
 
+	"github.com/uber/submitqueue/platform/base/change"
+
 	"github.com/uber/submitqueue/submitqueue/entity"
 )
 
-// MaxRequestURIMappings bounds a single URI partition read, including one lookahead row.
+// MaxRequestURIMappings bounds a single exact Change URI partition read, including one lookahead row.
 const MaxRequestURIMappings = 101
 
-// RequestURIStore persists immutable memberships under a queue-scoped typed URI key.
+// RequestURIStore persists immutable memberships between exact changes and queue-scoped requests.
 type RequestURIStore interface {
 	// Create inserts mapping and returns ErrAlreadyExists when its full primary key already exists.
 	Create(ctx context.Context, mapping entity.RequestURI) error
 
-	// ListByKey reads one key partition in descending receipt/request order, after an optional cursor.
-	ListByKey(ctx context.Context, key entity.RequestURIKey, before RequestReceiptCursor, limit int) ([]entity.RequestURI, error)
+	// ListByChangeURI reads one exact change partition in descending receipt/request order, after an optional cursor.
+	ListByChangeURI(ctx context.Context, reviewURI change.ReviewURI, changeURI string, before RequestReceiptCursor, limit int) ([]entity.RequestURI, error)
 }
