@@ -8,7 +8,7 @@ go_library(
         "profiles.go",
         "run.go",
     ],
-    importpath = "github.com/uber/submitqueue/service/submitqueue/orchestrator/host",
+    importpath = "github.com/uber/submitqueue/service/submitqueue/orchestrator",
     visibility = ["//visibility:public"],
     deps = [
         "//api/base/hook:go_default_library",

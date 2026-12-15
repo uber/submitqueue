@@ -4,7 +4,7 @@ The orchestrator runs the SubmitQueue land pipeline. Its complete consumed-stage
 
 ## Running a custom build runner
 
-A deployment can build its own orchestrator command using [host.Run](../../service/submitqueue/orchestrator/host/run.go). Pass a context for shutdown and a constructor that receives the storage-backed changeset resolver and returns a `buildrunner.Factory`. The host calls the constructor once when it needs the default runner. The factory receives the queue name on each binding and owns its provider-specific settings and credentials.
+A deployment can build its own orchestrator command using [orchestrator.Run](../../service/submitqueue/orchestrator/run.go). Pass a context for shutdown and a constructor that receives the storage-backed changeset resolver and returns a `buildrunner.Factory`. The host calls the constructor once when it needs the default runner. The factory receives the queue name on each binding and owns its provider-specific settings and credentials.
 
 Omit `defaults.buildRunner` to use the custom factory by default. Explicit build runner settings in the profiles file still select a built-in runner and follow normal per-queue inheritance. The [stock command](../../service/submitqueue/orchestrator/server/main.go) passes a nil constructor and uses the fake runner when the profile omits one.
 

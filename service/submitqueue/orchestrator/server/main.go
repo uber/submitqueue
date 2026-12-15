@@ -22,13 +22,13 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/uber/submitqueue/service/submitqueue/orchestrator/host"
+	"github.com/uber/submitqueue/service/submitqueue/orchestrator"
 )
 
 func main() {
 	code := 0
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	err := host.Run(ctx, nil)
+	err := orchestrator.Run(ctx, nil)
 	cancel()
 	if err != nil {
 		if errors.Is(err, context.Canceled) {

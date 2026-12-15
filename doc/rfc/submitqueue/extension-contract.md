@@ -53,7 +53,7 @@ Non-obvious points:
 
 ## Mechanism
 
-Dependencies are injected per-extension at the existing `Factory.For` (wiring: `service/submitqueue/orchestrator/host/run.go`) — only the handles a contract justifies, never the whole storage aggregator. Batch→changes resolution is centralized in `changeset.Resolver`, while `buildrunner.ResolveBatches` shares the ordered flattening needed by build-runner backends. Controllers pass the identity entities they already load.
+Dependencies are injected per-extension at the existing `Factory.For` (wiring: `service/submitqueue/orchestrator/run.go`) — only the handles a contract justifies, never the whole storage aggregator. Batch→changes resolution is centralized in `changeset.Resolver`, while `buildrunner.ResolveBatches` shares the ordered flattening needed by build-runner backends. Controllers pass the identity entities they already load.
 
 `entity.BatchChanges` is kept, not removed — it becomes the shared resolver's *detailed output* (URIs + provider details for a batch, what the scorer consumes) rather than a value the score controller assembles and passes in. Its line/file helpers move with it; only its producer changes.
 

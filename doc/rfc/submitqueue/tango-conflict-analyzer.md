@@ -6,7 +6,7 @@ A `conflict.Analyzer` that treats two batches as conflicting when Tango reports 
 
 `pathoverlap` compares changed file paths, so it misses conflicts that travel through the build graph, and at directory granularity it serializes sibling-file edits that do not conflict. Tango computes the changed-target set, including transitive dependents. Asking Tango for every in-flight batch on every admission is too slow, so the analyzer keeps each batch's result and reuses it. A later feature, [conflict relaxation](speculation.md#conflict-relaxation), reads the same data; how it uses it is out of scope.
 
-The `conflict.Analyzer` contract is unchanged. The backend lives at `submitqueue/extension/conflict/tango/` beside `pathoverlap`, and a `tango` analyzer type is added in `service/submitqueue/orchestrator/host/profiles.go`. The analyzer represents each batch by a signature, the 64-bit IDs of the targets it changes, keeps signatures in a durable store with an in-memory cache in front, keeps a dictionary from each ID back to its label, and reports two batches as conflicting when their signatures share an ID.
+The `conflict.Analyzer` contract is unchanged. The backend lives at `submitqueue/extension/conflict/tango/` beside `pathoverlap`, and a `tango` analyzer type is added in `service/submitqueue/orchestrator/profiles.go`. The analyzer represents each batch by a signature, the 64-bit IDs of the targets it changes, keeps signatures in a durable store with an in-memory cache in front, keeps a dictionary from each ID back to its label, and reports two batches as conflicting when their signatures share an ID.
 
 ## Data flow
 

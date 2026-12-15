@@ -10,7 +10,7 @@ go_library(
     srcs = ["main.go"],
     importpath = "github.com/uber/submitqueue/service/submitqueue/orchestrator/server",
     visibility = ["//visibility:private"],
-    deps = ["//service/submitqueue/orchestrator/host:go_default_library"],
+    deps = ["//service/submitqueue/orchestrator:go_default_library"],
 )
 
 go_binary(

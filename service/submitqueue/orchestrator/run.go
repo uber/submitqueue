@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package host runs the SubmitQueue orchestrator with its standard service wiring.
-package host
+// Package orchestrator runs the SubmitQueue orchestrator with its standard service wiring.
+package orchestrator
 
 import (
 	"context"
@@ -53,7 +53,7 @@ import (
 	"github.com/uber/submitqueue/submitqueue/extension/conflict/tango"
 	"github.com/uber/submitqueue/submitqueue/extension/conflict/tango/tangoclient"
 	queuepausegate "github.com/uber/submitqueue/submitqueue/extension/queuepause/gate"
-	"github.com/uber/submitqueue/submitqueue/orchestrator"
+	domainorchestrator "github.com/uber/submitqueue/submitqueue/orchestrator"
 	mysqlstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage/mysql"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
@@ -63,7 +63,7 @@ import (
 // orchestratorServer wraps the controller and implements the gRPC service interface
 type orchestratorServer struct {
 	pb.UnimplementedSubmitQueueOrchestratorServer
-	controllers orchestrator.Controllers
+	controllers domainorchestrator.Controllers
 }
 
 // Ping delegates to the controller
@@ -185,7 +185,7 @@ func Run(ctx context.Context, newDefaultBuildRunner BuildRunnerConstructor) erro
 	// Populate the orchestrator's Deps — the library's public API. Factory
 	// fields are thin adapters that cross the host/library boundary via the
 	// existing Factory interfaces.
-	deps := orchestrator.Deps{
+	deps := domainorchestrator.Deps{
 		Logger:         logger.Sugar(),
 		Scope:          scope,
 		Storage:        profiles.StorageFactory(),
@@ -212,8 +212,8 @@ func Run(ctx context.Context, newDefaultBuildRunner BuildRunnerConstructor) erro
 		mysqlQueue,
 		subscriberName,
 		deps,
-		orchestrator.Stages,
-		pipeline.PublishOnly(orchestrator.PublishOnlyTopics...),
+		domainorchestrator.Stages,
+		pipeline.PublishOnly(domainorchestrator.PublishOnlyTopics...),
 		pipeline.Classifiers(primaryErrorClassifiers()...),
 		pipeline.Gate(queuepausegate.NewGate(logger.Sugar(), queuePauses, newConsumerGate(logger))),
 	)
@@ -241,7 +241,7 @@ func Run(ctx context.Context, newDefaultBuildRunner BuildRunnerConstructor) erro
 	// Create gRPC server and wire RPC controllers
 	grpcServer := grpc.NewServer()
 
-	ctls := orchestrator.NewControllers(deps)
+	ctls := domainorchestrator.NewControllers(deps)
 	rpcServer := &orchestratorServer{controllers: ctls}
 	pb.RegisterSubmitQueueOrchestratorServer(grpcServer, rpcServer)
 

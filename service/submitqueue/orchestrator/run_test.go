@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package host
+package orchestrator
 
-//go:generate mockgen -destination=http_mock_test.go -package=host net/http RoundTripper
+//go:generate mockgen -destination=http_mock_test.go -package=orchestrator net/http RoundTripper
 
 import (
 	"context"
