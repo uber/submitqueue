@@ -14,36 +14,16 @@
 
 package git
 
-import (
-	"fmt"
-	"net/url"
-	"strings"
-
-	"github.com/uber/submitqueue/platform/base/change"
-)
+import "github.com/uber/submitqueue/platform/base/change"
 
 // IdentityParser implements the provider's pure review identity grammar.
 type IdentityParser struct{}
 
-// ParseURI preserves the original and derives mandatory review identity without metadata.
+// ParseURI validates the exact processing grammar and aliases the commit-only identity.
 func (IdentityParser) ParseURI(raw string) (change.Identity, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || strings.Contains(raw, "#") || u.Opaque != "" {
-		return change.Identity{}, fmt.Errorf("invalid submitted change URI")
-	}
-	pinned, _, _ := strings.Cut(raw, "?")
-	u.RawQuery, u.ForceQuery = "", false
-	if u.String() != pinned {
-		return change.Identity{}, fmt.Errorf("noncanonical submitted change URI")
-	}
-	id, err := ParseChangeID(pinned)
-	if err != nil {
+	if _, err := ParseChangeID(raw); err != nil {
 		return change.Identity{}, err
 	}
-	if id.String() != pinned {
-		return change.Identity{}, fmt.Errorf("noncanonical submitted change URI")
-	}
-	// There is no review in a commit-only URI. Preserve the original identity,
-	// including its commit and any provider decorations; never group by ref.
+	// A commit-only URI has no movable review; never group commits by ref.
 	return change.NewIdentity(raw, change.ReviewURI(raw))
 }

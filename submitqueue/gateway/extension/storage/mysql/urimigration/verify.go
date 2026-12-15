@@ -203,6 +203,13 @@ func (m *Migrator) Queues(ctx context.Context) ([]string, error) {
 }
 
 func (m *Migrator) validateStagingSchema(ctx context.Context) error {
+	var engine string
+	if err := m.db.QueryRowContext(ctx, `SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`, StagingTable).Scan(&engine); err != nil {
+		return err
+	}
+	if engine != "InnoDB" {
+		return fmt.Errorf("staging storage engine differs from canonical InnoDB")
+	}
 	rows, err := m.db.QueryContext(ctx, `SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION`, StagingTable)
 	if err != nil {
 		return err
@@ -224,10 +231,12 @@ func (m *Migrator) validateStagingSchema(ctx context.Context) error {
 	if !slices.Equal(columns, []string{"queue varbinary(255) NO", "received_at_ms bigint NO", "request_id varbinary(255) NO", "lookup_key varbinary(257) NO"}) {
 		return fmt.Errorf("staging schema differs from canonical column order/types: %v", columns)
 	}
-	var indexColumns string
-	err = m.db.QueryRowContext(ctx, `SELECT GROUP_CONCAT(CONCAT(COLUMN_NAME, ':', COALESCE(CAST(SUB_PART AS CHAR), 'full'), ':', COLLATION) ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = 'PRIMARY'`, StagingTable).Scan(&indexColumns)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && indexColumns != "queue:full:A,lookup_key:full:A,received_at_ms:full:A,request_id:full:A" {
-		return fmt.Errorf("staging primary key differs from canonical URI partition order")
+	var indexes string
+	var indexParts int
+	err = m.db.QueryRowContext(ctx, `SELECT COUNT(*), GROUP_CONCAT(CONCAT(INDEX_NAME, ':', NON_UNIQUE, ':', INDEX_TYPE, ':', COLUMN_NAME, ':', COALESCE(CAST(SUB_PART AS CHAR), 'full'), ':', COLLATION) ORDER BY INDEX_NAME, SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`, StagingTable).Scan(&indexParts, &indexes)
+	canonicalIndexes := "PRIMARY:0:BTREE:queue:full:A,PRIMARY:0:BTREE:lookup_key:full:A,PRIMARY:0:BTREE:received_at_ms:full:A,PRIMARY:0:BTREE:request_id:full:A"
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (indexParts != 4 || indexes != canonicalIndexes) {
+		return fmt.Errorf("staging indexes differ from the canonical full-column ascending BTREE primary key")
 	}
 	return err
 }

@@ -108,6 +108,40 @@ func backfillAll(t *testing.T, m *urimigration.Migrator) {
 	}
 }
 
+func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyStagingRejectsSchemaDrift() {
+	for _, tc := range []struct{ name, alter string }{
+		{"memory btree", "DROP PRIMARY KEY, ADD PRIMARY KEY USING BTREE (queue, lookup_key, received_at_ms, request_id), ENGINE=MEMORY"},
+		{"memory hash", "DROP PRIMARY KEY, ADD PRIMARY KEY USING HASH (queue, lookup_key, received_at_ms, request_id), ENGINE=MEMORY"},
+		{"extra unique", "ADD UNIQUE KEY one_key_per_queue (queue, lookup_key)"},
+		{"extra secondary", "ADD KEY extra_request (request_id)"},
+	} {
+		s.T().Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := s.uriMigrationDatabase(t, true)
+			writeLegacyReceipt(t, db, "9", 200, "phab://review.example.com/D12/1", entity.RequestStatusAccepted)
+			migration, err := urimigration.New(db, identity.Builtins())
+			require.NoError(t, err)
+			require.NoError(t, migration.Prepare(ctx))
+			_, err = db.Exec("ALTER TABLE change_uri_request_mapping_next " + tc.alter)
+			require.NoError(t, err)
+			if tc.name == "memory btree" {
+				var kind string
+				require.NoError(t, db.QueryRow(`SELECT INDEX_TYPE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'change_uri_request_mapping_next' AND SEQ_IN_INDEX = 1`).Scan(&kind))
+				require.Equal(t, "BTREE", kind)
+			}
+			require.Error(t, migration.Prepare(ctx))
+			_, err = migration.Batch(ctx, "q", "", 100, true)
+			require.Error(t, err)
+			require.Error(t, migration.Verify(ctx, "q"))
+			var count int
+			require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM change_uri_request_mapping_next").Scan(&count))
+			require.Zero(t, count)
+			require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM change_uri_request_mapping").Scan(&count))
+			require.Equal(t, 1, count)
+		})
+	}
+}
+
 func (s *MySQLStorageIntegrationSuite) TestStorage_URIKeyFreshBoundedReads() {
 	t := s.T()
 	ctx := context.Background()
