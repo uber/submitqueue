@@ -18,3 +18,4 @@ See the [shared package contract](../README.md#layers) for bundling requirements
 - Paginated listings are live, not snapshots.
 - Broken projects show retained tracking state, which can lag validation. An empty page is not proof that the queue is healthy; continuation links remain available when more index entries exist.
 - Issue history shows retained openings, repeat reports, and closures across requests, in newest-first request-acceptance order, preserving original event timestamps. Older coverage may be incomplete.
+- Fix Attempts (`?view=fix-attempts`) lists retained milestones per executor and fix, with an independent `fixes` continuation. A received tracking report does not establish that work started. A verified change can be pre-existing and does not establish merge or recovery. Older fix history was not backfilled.

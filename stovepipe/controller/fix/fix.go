@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/platform/consumer"
@@ -97,8 +98,8 @@ func (c *Controller) processBuild(ctx context.Context, queueName, buildID string
 func validateRegistrations(registrations []fixer.Registration) error {
 	seen := map[string]bool{}
 	for _, registration := range registrations {
-		if registration.ID == "" || len(registration.ID) > 128 || registration.Executor == nil || seen[registration.ID] {
-			return fmt.Errorf("repair executors require unique nonempty IDs (at most 128 bytes) and implementations")
+		if registration.ID == "" || len(registration.ID) > 128 || !utf8.ValidString(registration.ID) || registration.Executor == nil || seen[registration.ID] {
+			return fmt.Errorf("repair executors require unique nonempty UTF-8 IDs (at most 128 bytes) and implementations")
 		}
 		seen[registration.ID] = true
 	}

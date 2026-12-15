@@ -15,7 +15,8 @@ function createHostFixture() {
   const getIssuesByRequestID = vi.fn().mockRejectedValue(new Error("private failure"));
   const listRequestProjectsByIssue = vi.fn().mockRejectedValue(new Error("private failure"));
   const listRequestIssuesByProject = vi.fn().mockRejectedValue(new Error("private failure"));
-  const web = createStovepipeWeb({ queues: [{ name: "demo" }], service: { list, listOpenIssues, listProjects, listBrokenProjects, listProjectHistory, listIssueHistory, getRequestHistoryByID, getProjectStatusByID, getIssuesByRequestID, listRequestProjectsByIssue, listRequestIssuesByProject } });
+  const listFixAttemptsByRequestID = vi.fn();
+  const web = createStovepipeWeb({ queues: [{ name: "demo" }], service: { list, listOpenIssues, listProjects, listBrokenProjects, listProjectHistory, listIssueHistory, getRequestHistoryByID, getProjectStatusByID, getIssuesByRequestID, listRequestProjectsByIssue, listRequestIssuesByProject, listFixAttemptsByRequestID } });
   const record = vi.fn();
   const add = vi.fn();
   const span = { setAttribute: vi.fn(), setStatus: vi.fn(), recordException: vi.fn(), end: vi.fn() };
@@ -24,7 +25,8 @@ function createHostFixture() {
   const host = instrumentStovepipeWeb(web,
     { createHistogram, createCounter } as unknown as Meter,
     { startSpan: () => span } as unknown as Tracer);
-  return { host, list, listOpenIssues, listProjects, listBrokenProjects, listProjectHistory, listIssueHistory, web, record, add, span, createHistogram, createCounter };
+  return { host, list, listOpenIssues, listProjects, listBrokenProjects, listProjectHistory, listIssueHistory,
+    getRequestHistoryByID, getProjectStatusByID, listFixAttemptsByRequestID, web, record, add, span, createHistogram, createCounter };
 }
 
 describe("Stovepipe host instrumentation", () => {
@@ -41,6 +43,24 @@ describe("Stovepipe host instrumentation", () => {
     fixture.listOpenIssues.mockRejectedValue(new Error("private issue failure"));
     const result = await fixture.host.handle({ path: "/demo", search: new URLSearchParams({ view: "issues" }) });
     expect(result).toMatchObject({ kind: "render", model: { kind: "issues", issues: { ok: false } } });
+    expect(fixture.add).toHaveBeenCalledWith(1, { outcome: "error" });
+    expect(fixture.span.setStatus).toHaveBeenCalledWith({ code: SpanStatusCode.ERROR });
+  });
+  it("records a failed fix-attempts section independently of the other request reads", async () => {
+    const fixture = createHostFixture();
+    const identity = { queue: "demo", requestId: "1" };
+    fixture.getRequestHistoryByID.mockResolvedValue({ requestSummary: {
+      ...identity, changeUri: "git://demo/1", stateUpdatedAtMs: 1n, acceptedAtMs: 1n, requestState: "failed",
+    }, events: [] });
+    fixture.getProjectStatusByID.mockResolvedValue({
+      ...identity, updatedAtMs: 1n, repositoryResult: { case: undefined }, projects: [], nextPageToken: "",
+    });
+    fixture.listFixAttemptsByRequestID.mockRejectedValue(new Error("private fix failure"));
+
+    const result = await fixture.host.handle({ path: "/demo/request/1", search: new URLSearchParams({ view: "fix-attempts" }) });
+    expect(result).toMatchObject({ kind: "render", model: {
+      kind: "request", history: { ok: true }, projectStatus: { ok: true }, fixAttempts: { ok: false },
+    } });
     expect(fixture.add).toHaveBeenCalledWith(1, { outcome: "error" });
     expect(fixture.span.setStatus).toHaveBeenCalledWith({ code: SpanStatusCode.ERROR });
   });

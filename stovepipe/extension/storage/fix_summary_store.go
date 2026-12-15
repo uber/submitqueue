@@ -22,10 +22,21 @@ import (
 	"github.com/uber/submitqueue/stovepipe/entity"
 )
 
+// FixSummaryRange bounds a scan within one request's primary-key prefix.
+type FixSummaryRange struct {
+	// AfterExecutorID and AfterFixID form the exclusive cursor. Both empty starts the scan.
+	AfterExecutorID string
+	AfterFixID      string
+	// Limit is the positive maximum number of rows to return.
+	Limit int
+}
+
 // FixSummaryStore persists request-scoped fix milestones in its bound queue.
 type FixSummaryStore interface {
 	// Get returns one projection by its request and fix identity.
 	Get(ctx context.Context, requestID, executorID, fixID string) (entity.FixSummary, error)
+	// List returns at most Limit projections in ascending bytewise executor/fix order.
+	List(ctx context.Context, requestID string, bounds FixSummaryRange) ([]entity.FixSummary, error)
 	// Create inserts a new projection or returns ErrAlreadyExists.
 	Create(ctx context.Context, summary entity.FixSummary) error
 	// Update replaces a projection if its stored version equals oldVersion.

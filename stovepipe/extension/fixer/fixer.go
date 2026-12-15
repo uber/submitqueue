@@ -45,7 +45,7 @@ type ReportTracker interface {
 type Submission struct {
 	// Issue identifies the input opening, including its first-seen build.
 	Issue entity.OpenIssue
-	// FixID is the backend request or run ID for accepted work; multiple items may share it.
+	// FixID is the backend request or run ID for accepted work, encoded as UTF-8. Multiple items may share it.
 	FixID string
 	// SkipReason is nonempty for a terminal skip. Exactly one of FixID and SkipReason is required.
 	SkipReason string
@@ -53,7 +53,7 @@ type Submission struct {
 
 // Registration binds a stable queue-local identity to an executor.
 type Registration struct {
-	// ID is durable across configuration changes and must not be reused for another backend.
+	// ID is a nonempty UTF-8 identifier, durable across configuration changes and never reused for another backend.
 	ID string
 	// Executor implements the registered repair policy.
 	Executor RepairExecutor

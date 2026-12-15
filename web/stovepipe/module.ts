@@ -12,6 +12,7 @@ import { loadProjectStatus, loadProjectIssues } from "./controller/projects.js";
 import { loadProjectHistory } from "./controller/project-history.js";
 import { loadProjects } from "./controller/tracked-projects.js";
 import { loadBrokenProjects } from "./controller/broken-projects.js";
+import { loadFixAttempts } from "./controller/fix-attempts.js";
 
 export interface StovepipeWebRequest {
   /** Percent-encoded URL pathname, including the mount path. */
@@ -59,6 +60,7 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
       "project-results": () => readSection(() => loadProjectStatus(service, paths, queue, requestId,
         projectsPage, projectPageSize, request.signal), onLog, "project results"),
       "request-issues": () => readSection(() => loadRequestIssues(service, paths, queue, requestId, issuesPage, request.signal), onLog, "request issues"),
+      "fix-attempts": () => readSection(() => loadFixAttempts(service, queue, requestId, search.get("fixes") ?? "", request.signal), onLog, "fix attempts"),
       "issue-projects": issue ? () => readSection(() => loadIssueProjects(service, paths, queue, requestId, issue.taskId, issue.unitId,
         issuesPage, issue.cursor, request.signal), onLog, "affected projects") : null,
       "project-issues": project ? () => readSection(() => loadProjectIssues(service, paths, queue, requestId, project.project,
@@ -73,7 +75,7 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
     async readRequestSection(request: StovepipeWebRequest, section: string): Promise<
       { kind: "not-found" | "forbidden" | "invalid" } | { kind: "section"; result: ReadResult<RequestSections[keyof RequestSections]> }
     > {
-      if (section !== "project-results" && section !== "request-issues" && section !== "issue-projects" && section !== "project-issues")
+      if (section !== "project-results" && section !== "request-issues" && section !== "fix-attempts" && section !== "issue-projects" && section !== "project-issues")
         return { kind: "invalid" };
       const route = await resolveRoute(request);
       if (route.kind !== "route") return route;
@@ -195,7 +197,7 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
         const projectResultsView = !["issues", "history", "fix-attempts"].includes(request.search.get("view") ?? "");
         const project = projectResultsView ? selectProjectIssues(request.search) : null;
         const readers = sectionReaders(service, queue.name, requestId, request, onLog);
-        const [history, projectStatus, requestIssues, issueProjectsResult, projectIssuesResult] = await Promise.all([
+        const [history, projectStatus, requestIssues, fixAttempts, issueProjectsResult, projectIssuesResult] = await Promise.all([
           readSection(
             () => loadRequestHistory(service, paths, queue.name, requestId, options.resolveBuildUrl, request.signal),
             onLog,
@@ -203,6 +205,7 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
           ),
           readers["project-results"](),
           requestIssuesView ? readers["request-issues"]() : null,
+          request.search.get("view") === "fix-attempts" ? readers["fix-attempts"]() : null,
           issue ? readers["issue-projects"]?.() : null,
           project ? readers["project-issues"]?.() : null,
         ]);
@@ -216,7 +219,7 @@ export function createStovepipeWeb(options: StovepipeWebOptions) {
         } : null;
         return {
           kind: "render",
-          model: { ...common, kind: "request", requestId, history, projectStatus, requestIssues, issueProjects, projectIssues },
+          model: { ...common, kind: "request", requestId, history, projectStatus, requestIssues, fixAttempts, issueProjects, projectIssues },
         };
       } catch (error) {
         onLog("error", "Web page load failed", { error });

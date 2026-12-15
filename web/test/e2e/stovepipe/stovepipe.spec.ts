@@ -107,7 +107,16 @@ test.describe("server-rendered styling", () => {
     await page.getByRole("link", { name: "First issues" }).click();
     await expect(issues.locator("tbody tr")).toHaveCount(50);
     await page.getByRole("navigation", { name: "Request views" }).getByRole("link", { name: "Fix Attempts", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Fix Attempts", exact: true }).getByText("Coming soon", { exact: true })).toBeVisible();
+    const attempts = page.getByRole("table", { name: "Recorded fix attempts" }).locator("tbody tr");
+    await expect(attempts).toHaveCount(50);
+    await expect(attempts.first().getByRole("link", { name: "https://example.test/pull/1", exact: true })).toHaveAttribute("href", "https://example.test/pull/1");
+    await expect(attempts.nth(1).getByText("Report recorded", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Next fix attempts →" }).click();
+    await expect(attempts).toHaveCount(2);
+    await expect(attempts.first()).toHaveText(/repair.*run\/51.*Submitted/);
+    await expect(attempts.last()).toHaveText(/repair-secondary.*run\/01.*Submitted/);
+    await page.getByRole("link", { name: "First fix attempts" }).click();
+    await expect(attempts).toHaveCount(50);
   });
   test("keeps continuation links usable without JavaScript", async ({ page }) => {
     await page.goto("/web%2Fpagination");
@@ -313,6 +322,7 @@ test("switches request tabs without reloading the request or fetching already di
     await tabs.getByRole("link", { name, exact: true }).click();
     await expect(tabs.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("region", { name, exact: true })).toBeVisible();
+    if (name === "Fix Attempts") await expect(page.getByRole("table", { name: "Recorded fix attempts" })).toBeVisible();
   }
   await page.goBack();
   await expect(page.getByRole("region", { name: "Build and Test Issues" }).getByText("Issue recording complete")).toBeVisible();
@@ -320,7 +330,50 @@ test("switches request tabs without reloading the request or fetching already di
   await expect(page.getByRole("table", { name: "Recorded project results" }).locator("tbody > tr")).toHaveCount(25);
   expect(await status?.evaluate(node => node.isConnected)).toBe(true);
   expect(await projects?.evaluate(node => node.isConnected)).toBe(true);
-  expect(requests).toEqual(["request-issues"]);
+  expect(requests).toEqual(["fix-attempts", "request-issues"]);
+});
+
+test("pages past unreadable fix identities and returns recorded milestones over gRPC", async () => {
+  const request = { queue: "web/pagination", requestId: "49", pageSize: 1 };
+  const first = await client.listFixAttemptsByRequestID(request);
+  expect(first.fixAttempts).toHaveLength(0);
+  expect(first.nextPageToken).not.toBe("");
+
+  const second = await client.listFixAttemptsByRequestID({ ...request, pageToken: first.nextPageToken });
+  expect(second.fixAttempts).toMatchObject([{ executorId: "repair", fixId: "retained",
+    submittedAtMs: 1796688000000n, reportRecordedAtMs: 1796688900000n }]);
+  expect(second.nextPageToken).toBe("");
+});
+
+test("paginates and retries fix attempts without reloading the request", async ({ page }) => {
+  await page.goto("/web%2Fpagination/request/51?view=fix-attempts&projectPageSize=25");
+  const requests = trackViewRequests(page);
+  const rows = page.getByRole("table", { name: "Recorded fix attempts" }).locator("tbody tr");
+  await expect(rows).toHaveCount(50);
+  await page.route("**/api/request-section?*", async route => {
+    if (new URL(route.request().url()).searchParams.get("section") === "fix-attempts")
+      await route.fulfill({ status: 503 });
+    else await route.continue();
+  }, { times: 1 });
+  const next = page.getByRole("link", { name: "Next fix attempts →" });
+  await next.focus();
+  await next.press("Enter");
+  const section = page.getByRole("region", { name: "Fix Attempts" });
+  const results = section.getByRole("group", { name: "Fix attempt results" });
+  await expect(section.getByRole("alert")).toBeVisible();
+  await expect(results).toBeFocused();
+  await expect(rows).toHaveCount(0);
+  await section.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("run/51");
+  await expect(rows.last()).toContainText("repair-secondary");
+  await expect(results).toBeFocused();
+  expect(new URL(page.url()).searchParams.get("projectPageSize")).toBe("25");
+  expect(requests).toEqual(["fix-attempts", "fix-attempts"]);
+  await page.goBack();
+  await expect(rows).toHaveCount(50);
+  await page.goto("/web%2Fpagination/request/50?view=fix-attempts");
+  await expect(section.getByText(/^No fix attempts recorded for this request/)).toBeVisible();
 });
 
 test("switches queue tabs with only the new view's data request", async ({ page }) => {
@@ -945,7 +998,7 @@ test("retains project paging across views and resets the cursor when page size c
       await expect(section.getByRole("status")).toHaveText("Issue recording complete");
       await expect(section.getByRole("table", { name: "Opened Issues" })).toBeVisible();
     }
-    if (label === "Fix Attempts") await expect(section.getByText("Coming soon", { exact: true })).toBeVisible();
+    if (label === "Fix Attempts") await expect(section.getByRole("table", { name: "Recorded fix attempts" })).toBeVisible();
   }
   await views.getByRole("link", { name: "Project Results", exact: true }).click();
   await expect(rows).toHaveCount(25);
@@ -956,7 +1009,7 @@ test("retains project paging across views and resets the cursor when page size c
   await expect(rows).toHaveCount(51);
   expect(new URL(page.url()).searchParams.has("projects")).toBe(false);
   expect(await page.evaluate(() => document.documentElement.dataset.pageSession)).toBe("retained");
-  expect(requests).toEqual(["project-results", "project-results", "request-issues", "project-results"]);
+  expect(requests).toEqual(["project-results", "project-results", "request-issues", "fix-attempts", "project-results"]);
   await page.reload();
   await expect(rows).toHaveCount(51);
   expect(new URL(page.url()).searchParams.get("projectPageSize")).toBe("100");

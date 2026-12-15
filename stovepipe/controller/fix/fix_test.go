@@ -345,7 +345,7 @@ func TestIndependentExecutorsRetainPartialResults(t *testing.T) {
 }
 
 func TestInvalidExecutorResultsLeaveItemsPending(t *testing.T) {
-	for _, kind := range []string{"omitted", "foreign", "both dispositions", "empty disposition", "duplicate"} {
+	for _, kind := range []string{"omitted", "foreign", "both dispositions", "empty disposition", "invalid fix ID", "duplicate"} {
 		t.Run(kind, func(t *testing.T) {
 			c, m := newTestController(t)
 			issue := testIssue()
@@ -360,6 +360,8 @@ func TestInvalidExecutorResultsLeaveItemsPending(t *testing.T) {
 				results = []fixer.Submission{{Issue: issue, FixID: "id", SkipReason: "skip"}}
 			case "empty disposition":
 				results = []fixer.Submission{{Issue: issue}}
+			case "invalid fix ID":
+				results = accepted([]entity.OpenIssue{issue}, "\xff")
 			case "duplicate":
 				results = append(accepted([]entity.OpenIssue{issue}, "id"), accepted([]entity.OpenIssue{issue}, "id")...)
 			}
@@ -372,6 +374,14 @@ func TestInvalidExecutorResultsLeaveItemsPending(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInvalidExecutorIDRejectsDispatch(t *testing.T) {
+	c, m := newTestController(t)
+	m.stores.EXPECT().For(gomock.Any()).Return(m.store, nil)
+	m.executors.EXPECT().For(gomock.Any()).Return([]fixer.Registration{{ID: "\xff", Executor: m.executor}}, nil)
+	require.Error(t, c.processBuild(context.Background(), testQueue, testBuildID))
+	require.Empty(t, *m.hookAttempts)
 }
 
 func TestClosedAndPreviousOpeningsAreNotSubmitted(t *testing.T) {

@@ -6,6 +6,7 @@ go_library(
         "get_issues_by_request_id_mock.go",
         "get_queue_status_mock.go",
         "list_broken_projects_mock.go",
+        "list_fix_attempts_by_request_id_mock.go",
         "list_issue_history_mock.go",
         "list_mock.go",
         "list_open_issues_mock.go",

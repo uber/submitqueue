@@ -137,6 +137,20 @@ export interface StovepipeService {
     request: { queue: string; requestId: string; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },
   ): Promise<{ issues: RequestIssueSummary[]; status: string; nextPageToken: string }>;
+  listFixAttemptsByRequestID(
+    request: { queue: string; requestId: string; pageSize: number; pageToken: string },
+    options?: { signal?: AbortSignal },
+  ): Promise<{
+    fixAttempts: {
+      executorId: string;
+      fixId: string;
+      submittedAtMs?: bigint | undefined;
+      reportRecordedAtMs?: bigint | undefined;
+      availableAtMs?: bigint | undefined;
+      changeUrl: string;
+    }[];
+    nextPageToken: string;
+  }>;
   listOpenIssues(
     request: { queue: string; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },
