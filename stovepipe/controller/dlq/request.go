@@ -29,10 +29,7 @@ import (
 	"go.uber.org/zap"
 )
 
-// requestController is the DLQ reconciler for the process stage. It is registered against the
-// process topic's DLQ (see TopicKey) and, on each delivery, decodes the request id from
-// the same ProcessRequest payload the primary process controller consumes, then drives
-// the referenced request to a terminal failed state via failRequest.
+// requestController reconciles terminal outcomes for process-stage dead letters.
 type requestController struct {
 	logger        *zap.SugaredLogger
 	metricsScope  tally.Scope
@@ -114,7 +111,7 @@ func (c *requestController) Process(ctx context.Context, delivery consumer.Deliv
 		"dlq_last_error", dmeta["dlq.last_error"],
 	)
 
-	if err := failRequest(ctx, store, c.materializer, c.logger, pr.Id, entity.RequestOutcomeReasonProcessingFailed); err != nil {
+	if err := reconcileRequest(ctx, store, c.materializer, c.logger, pr.Id, entity.RequestOutcomeReasonProcessingFailed); err != nil {
 		metrics.NamedCounter(c.metricsScope, _opName, "reconcile_errors", 1, metrics.TagsFromContext(ctx)...)
 		return err
 	}

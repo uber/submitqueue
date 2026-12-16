@@ -133,7 +133,7 @@ func (c *buildSignalController) Process(ctx context.Context, delivery consumer.D
 	if build.Status.IsTerminal() {
 		err = c.reconcileTerminalBuild(ctx, store, build, sig.GetQueueName())
 	} else {
-		err = failRequest(ctx, store, c.materializer, c.logger, build.RequestID, entity.RequestOutcomeReasonBuildPollingExhausted)
+		err = reconcileRequest(ctx, store, c.materializer, c.logger, build.RequestID, entity.RequestOutcomeReasonBuildPollingExhausted)
 	}
 	if err != nil {
 		metrics.NamedCounter(c.metricsScope, _buildSignalOpName, "reconcile_errors", 1, metrics.TagsFromContext(ctx)...)
@@ -157,50 +157,7 @@ func (c *buildSignalController) reconcileTerminalBuild(ctx context.Context, stor
 		return fmt.Errorf("request queue %q does not match build signal queue %q", request.Queue, queue)
 	}
 
-	var state entity.RequestState
-	var reason entity.RequestOutcomeReason
-	switch build.Status {
-	case entity.BuildStatusSucceeded:
-		state, reason = entity.RequestStateSucceeded, entity.RequestOutcomeReasonBuildSucceeded
-	case entity.BuildStatusFailed:
-		state, reason = entity.RequestStateFailed, entity.RequestOutcomeReasonBuildFailed
-	case entity.BuildStatusCancelled:
-		state, reason = entity.RequestStateCancelled, entity.RequestOutcomeReasonBuildCancelled
-	}
-
-	if request.State.IsTerminal() {
-		if request.State == entity.RequestStateFailed && request.TerminalBuildID == "" {
-			return persistRetainedFailureLog(ctx, store, c.materializer, request, entity.RequestOutcomeReasonBuildPollingExhausted)
-		}
-		if request.State != state || request.TerminalBuildID != build.ID {
-			return nil
-		}
-	} else {
-		if request.State != entity.RequestStateProcessing {
-			return fmt.Errorf("request %s has no admitted validation to reconcile", request.ID)
-		}
-		// Release before the terminal CAS, matching failRequest's cross-entity ordering.
-		if err := releaseSlot(ctx, store, c.logger, request.Queue); err != nil {
-			return fmt.Errorf("failed to release queue slot for request %s: %w", request.ID, err)
-		}
-		updated := request
-		updated.State = state
-		updated.TerminalBuildID = build.ID
-		updated.OutcomeReason = reason
-		newVersion := request.Version + 1
-		if err := store.GetRequestStore().Update(ctx, updated, request.Version, newVersion); err != nil {
-			return fmt.Errorf("failed to reconcile request %s with build %s: %w", request.ID, build.ID, err)
-		}
-		updated.Version = newVersion
-		request = updated
-	}
-
-	log := requestlog.NewRequestStateLog(request, reason)
-	log.Metadata[requestlog.MetadataKeyBuildID] = request.TerminalBuildID
-	if err := c.materializer.PersistLog(ctx, store, log); err != nil {
-		return fmt.Errorf("failed to record build outcome for request %s: %w", request.ID, err)
-	}
-	return nil
+	return reconcileBuildOutcome(ctx, store, c.materializer, c.logger, request, build, entity.RequestOutcomeReasonBuildPollingExhausted)
 }
 
 // Name returns the controller name for logging and metrics.
