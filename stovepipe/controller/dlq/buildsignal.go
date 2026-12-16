@@ -33,25 +33,6 @@ import (
 // _buildSignalOpName is the metric operation name shared by every emit in this file.
 const _buildSignalOpName = "buildsignal_dlq"
 
-// buildSignalController is the DLQ reconciler for the buildsignal stage. The
-// payload names a build, not a request, so it takes one more step than the
-// process reconciler: read the build to get its RequestID, then fail that
-// request via failRequest.
-//
-// This DLQ is the one that matters most. A request only reaches buildsignal
-// after process admitted it, so it holds one of the queue's in_flight_count
-// build slots, and buildsignal's terminal path is the only thing that gives that
-// slot back. Once a poll message dead-letters — a Status call that stayed broken
-// through every retry, an unknown build id, a storage write that kept failing —
-// nothing else in the pipeline will look at that build again. Without this
-// reconciler the request stays processing for good and the slot is never
-// returned, so the queue loses one slot per incident until it has none left and
-// stops admitting work.
-//
-// The Build row keeps whatever non-terminal status the runner last reported.
-// There is nothing useful to fix: record decides greenness from Request.State,
-// not Build.Status, and writing a terminal status here would claim we saw an
-// outcome we never saw.
 type buildSignalController struct {
 	logger        *zap.SugaredLogger
 	metricsScope  tally.Scope
@@ -149,16 +130,76 @@ func (c *buildSignalController) Process(ctx context.Context, delivery consumer.D
 		return nil
 	}
 
-	// Every request reachable from a build row is either still processing, and holding
-	// the slot failRequest releases, or already terminal, and past releasing it: build
-	// triggers only once process has written the strategy, which lands in the same CAS
-	// as accepted→processing, and processing exits only to a terminal outcome.
-	if err := failRequest(ctx, store, c.materializer, c.logger, build.RequestID, entity.RequestOutcomeReasonBuildPollingExhausted); err != nil {
+	if build.Status.IsTerminal() {
+		err = c.reconcileTerminalBuild(ctx, store, build, sig.GetQueueName())
+	} else {
+		err = failRequest(ctx, store, c.materializer, c.logger, build.RequestID, entity.RequestOutcomeReasonBuildPollingExhausted)
+	}
+	if err != nil {
 		metrics.NamedCounter(c.metricsScope, _buildSignalOpName, "reconcile_errors", 1, metrics.TagsFromContext(ctx)...)
 		return err
 	}
 
 	metrics.NamedCounter(c.metricsScope, _buildSignalOpName, "reconciled", 1, metrics.TagsFromContext(ctx)...)
+	return nil
+}
+
+func (c *buildSignalController) reconcileTerminalBuild(ctx context.Context, store storage.Storage, build entity.Build, queue string) error {
+	request, err := store.GetRequestStore().Get(ctx, build.RequestID)
+	if errors.Is(err, storage.ErrNotFound) {
+		c.logger.Warnw("dlq reconcile: request not found, skipping", "request_id", build.RequestID)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to get request %s: %w", build.RequestID, err)
+	}
+	if request.Queue != queue {
+		return fmt.Errorf("request queue %q does not match build signal queue %q", request.Queue, queue)
+	}
+
+	var state entity.RequestState
+	var reason entity.RequestOutcomeReason
+	switch build.Status {
+	case entity.BuildStatusSucceeded:
+		state, reason = entity.RequestStateSucceeded, entity.RequestOutcomeReasonBuildSucceeded
+	case entity.BuildStatusFailed:
+		state, reason = entity.RequestStateFailed, entity.RequestOutcomeReasonBuildFailed
+	case entity.BuildStatusCancelled:
+		state, reason = entity.RequestStateCancelled, entity.RequestOutcomeReasonBuildCancelled
+	}
+
+	if request.State.IsTerminal() {
+		if request.State == entity.RequestStateFailed && request.TerminalBuildID == "" {
+			return persistRetainedFailureLog(ctx, store, c.materializer, request, entity.RequestOutcomeReasonBuildPollingExhausted)
+		}
+		if request.State != state || request.TerminalBuildID != build.ID {
+			return nil
+		}
+	} else {
+		if request.State != entity.RequestStateProcessing {
+			return fmt.Errorf("request %s has no admitted validation to reconcile", request.ID)
+		}
+		// Release before the terminal CAS, matching failRequest's cross-entity ordering.
+		if err := releaseSlot(ctx, store, c.logger, request.Queue); err != nil {
+			return fmt.Errorf("failed to release queue slot for request %s: %w", request.ID, err)
+		}
+		updated := request
+		updated.State = state
+		updated.TerminalBuildID = build.ID
+		updated.OutcomeReason = reason
+		newVersion := request.Version + 1
+		if err := store.GetRequestStore().Update(ctx, updated, request.Version, newVersion); err != nil {
+			return fmt.Errorf("failed to reconcile request %s with build %s: %w", request.ID, build.ID, err)
+		}
+		updated.Version = newVersion
+		request = updated
+	}
+
+	log := requestlog.NewRequestStateLog(request, reason)
+	log.Metadata[requestlog.MetadataKeyBuildID] = request.TerminalBuildID
+	if err := c.materializer.PersistLog(ctx, store, log); err != nil {
+		return fmt.Errorf("failed to record build outcome for request %s: %w", request.ID, err)
+	}
 	return nil
 }
 

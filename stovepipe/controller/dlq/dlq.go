@@ -25,7 +25,8 @@
 // Reconciliation strategy. Each DLQ topic carries the same payload as its originating
 // topic (the queue framework preserves the bytes verbatim under a new `{topic}_dlq`
 // name). The DLQ controller decodes that payload to recover the affected request, then
-// transitions it to RequestStateFailed — the conservative unsuccessful outcome, which
+// preserves a recorded terminal build verdict, or transitions it to
+// RequestStateFailed — the conservative unsuccessful outcome, which
 // whatever records greenness treats as not-green for gating (see entity.RequestState) —
 // with an idempotent optimistic-locking write so
 // concurrent activity (a late successful pipeline transition) wins cleanly. If the request had
@@ -102,16 +103,7 @@ func failRequest(
 
 	if request.State.IsTerminal() {
 		if request.State == entity.RequestStateFailed && request.TerminalBuildID == "" {
-			// A prior reconciler may own the failure reason; repair its retained log rather than replacing it.
-			failedRequestLog := requestlog.NewRequestStateLog(request, reason)
-			retained, err := store.GetRequestLogStore().Get(ctx, request.ID, failedRequestLog.ID)
-			if err == nil {
-				return materializer.PersistLog(ctx, store, retained)
-			}
-			if !errors.Is(err, storage.ErrNotFound) {
-				return fmt.Errorf("read retained failed request state: %w", err)
-			}
-			return persistFailureLog(ctx, store, materializer, request, reason)
+			return persistRetainedFailureLog(ctx, store, materializer, request, reason)
 		}
 		logger.Infow("dlq reconcile: request already terminal, skipping",
 			"request_id", requestID,
@@ -142,6 +134,19 @@ func failRequest(
 		"previous_state", string(request.State),
 	)
 	return nil
+}
+
+func persistRetainedFailureLog(ctx context.Context, store storage.Storage, materializer requestlog.Materializer, request entity.Request, reason entity.RequestOutcomeReason) error {
+	// A prior reconciler may own the failure reason; repair its retained log rather than replacing it.
+	log := requestlog.NewRequestStateLog(request, reason)
+	retained, err := store.GetRequestLogStore().Get(ctx, request.ID, log.ID)
+	if err == nil {
+		return materializer.PersistLog(ctx, store, retained)
+	}
+	if !errors.Is(err, storage.ErrNotFound) {
+		return fmt.Errorf("read retained failed request state: %w", err)
+	}
+	return persistFailureLog(ctx, store, materializer, request, reason)
 }
 
 func persistFailureLog(
