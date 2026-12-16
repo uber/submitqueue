@@ -4473,12 +4473,24 @@ type FixAttempt struct {
 	ExecutorId string                 `protobuf:"bytes,1,opt,name=executor_id,json=executorId,proto3" json:"executor_id,omitempty"`
 	FixId      string                 `protobuf:"bytes,2,opt,name=fix_id,json=fixId,proto3" json:"fix_id,omitempty"`
 	// Unix milliseconds, absent until the corresponding milestone is recorded.
-	SubmittedAtMs *int64 `protobuf:"varint,3,opt,name=submitted_at_ms,json=submittedAtMs,proto3,oneof" json:"submitted_at_ms,omitempty"`
+	//
+	// Types that are valid to be assigned to Submission:
+	//
+	//	*FixAttempt_SubmittedAtMs
+	Submission isFixAttempt_Submission `protobuf_oneof:"submission"`
 	// When tracking information was recorded in request history, in Unix milliseconds.
 	// This can lag callback receipt and does not mark execution start.
-	ReportRecordedAtMs *int64 `protobuf:"varint,4,opt,name=report_recorded_at_ms,json=reportRecordedAtMs,proto3,oneof" json:"report_recorded_at_ms,omitempty"`
+	//
+	// Types that are valid to be assigned to ReportRecording:
+	//
+	//	*FixAttempt_ReportRecordedAtMs
+	ReportRecording isFixAttempt_ReportRecording `protobuf_oneof:"report_recording"`
 	// First verified change availability, not evidence of merge or issue resolution.
-	AvailableAtMs *int64 `protobuf:"varint,5,opt,name=available_at_ms,json=availableAtMs,proto3,oneof" json:"available_at_ms,omitempty"`
+	//
+	// Types that are valid to be assigned to Availability:
+	//
+	//	*FixAttempt_AvailableAtMs
+	Availability isFixAttempt_Availability `protobuf_oneof:"availability"`
 	// The first verified change URL. May refer to a pre-existing change.
 	ChangeUrl     string `protobuf:"bytes,6,opt,name=change_url,json=changeUrl,proto3" json:"change_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4529,23 +4541,50 @@ func (x *FixAttempt) GetFixId() string {
 	return ""
 }
 
+func (x *FixAttempt) GetSubmission() isFixAttempt_Submission {
+	if x != nil {
+		return x.Submission
+	}
+	return nil
+}
+
 func (x *FixAttempt) GetSubmittedAtMs() int64 {
-	if x != nil && x.SubmittedAtMs != nil {
-		return *x.SubmittedAtMs
+	if x != nil {
+		if x, ok := x.Submission.(*FixAttempt_SubmittedAtMs); ok {
+			return x.SubmittedAtMs
+		}
 	}
 	return 0
+}
+
+func (x *FixAttempt) GetReportRecording() isFixAttempt_ReportRecording {
+	if x != nil {
+		return x.ReportRecording
+	}
+	return nil
 }
 
 func (x *FixAttempt) GetReportRecordedAtMs() int64 {
-	if x != nil && x.ReportRecordedAtMs != nil {
-		return *x.ReportRecordedAtMs
+	if x != nil {
+		if x, ok := x.ReportRecording.(*FixAttempt_ReportRecordedAtMs); ok {
+			return x.ReportRecordedAtMs
+		}
 	}
 	return 0
 }
 
+func (x *FixAttempt) GetAvailability() isFixAttempt_Availability {
+	if x != nil {
+		return x.Availability
+	}
+	return nil
+}
+
 func (x *FixAttempt) GetAvailableAtMs() int64 {
-	if x != nil && x.AvailableAtMs != nil {
-		return *x.AvailableAtMs
+	if x != nil {
+		if x, ok := x.Availability.(*FixAttempt_AvailableAtMs); ok {
+			return x.AvailableAtMs
+		}
 	}
 	return 0
 }
@@ -4556,6 +4595,36 @@ func (x *FixAttempt) GetChangeUrl() string {
 	}
 	return ""
 }
+
+type isFixAttempt_Submission interface {
+	isFixAttempt_Submission()
+}
+
+type FixAttempt_SubmittedAtMs struct {
+	SubmittedAtMs int64 `protobuf:"varint,3,opt,name=submitted_at_ms,json=submittedAtMs,proto3,oneof"`
+}
+
+func (*FixAttempt_SubmittedAtMs) isFixAttempt_Submission() {}
+
+type isFixAttempt_ReportRecording interface {
+	isFixAttempt_ReportRecording()
+}
+
+type FixAttempt_ReportRecordedAtMs struct {
+	ReportRecordedAtMs int64 `protobuf:"varint,4,opt,name=report_recorded_at_ms,json=reportRecordedAtMs,proto3,oneof"`
+}
+
+func (*FixAttempt_ReportRecordedAtMs) isFixAttempt_ReportRecording() {}
+
+type isFixAttempt_Availability interface {
+	isFixAttempt_Availability()
+}
+
+type FixAttempt_AvailableAtMs struct {
+	AvailableAtMs int64 `protobuf:"varint,5,opt,name=available_at_ms,json=availableAtMs,proto3,oneof"`
+}
+
+func (*FixAttempt_AvailableAtMs) isFixAttempt_Availability() {}
 
 type ListFixAttemptsByRequestIDRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
@@ -5016,20 +5085,21 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\aentries\x18\x01 \x03(\v2/.uber.submitqueue.stovepipe.ProjectHistoryEntryR\aentries\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x124\n" +
 	"\x17accepted_at_or_after_ms\x18\x03 \x01(\x03R\x13acceptedAtOrAfterMs\x12,\n" +
-	"\x12accepted_before_ms\x18\x04 \x01(\x03R\x10acceptedBeforeMs\"\xb7\x02\n" +
+	"\x12accepted_before_ms\x18\x04 \x01(\x03R\x10acceptedBeforeMs\"\x9e\x02\n" +
 	"\n" +
 	"FixAttempt\x12\x1f\n" +
 	"\vexecutor_id\x18\x01 \x01(\tR\n" +
 	"executorId\x12\x15\n" +
-	"\x06fix_id\x18\x02 \x01(\tR\x05fixId\x12+\n" +
-	"\x0fsubmitted_at_ms\x18\x03 \x01(\x03H\x00R\rsubmittedAtMs\x88\x01\x01\x126\n" +
-	"\x15report_recorded_at_ms\x18\x04 \x01(\x03H\x01R\x12reportRecordedAtMs\x88\x01\x01\x12+\n" +
-	"\x0favailable_at_ms\x18\x05 \x01(\x03H\x02R\ravailableAtMs\x88\x01\x01\x12\x1d\n" +
+	"\x06fix_id\x18\x02 \x01(\tR\x05fixId\x12(\n" +
+	"\x0fsubmitted_at_ms\x18\x03 \x01(\x03H\x00R\rsubmittedAtMs\x123\n" +
+	"\x15report_recorded_at_ms\x18\x04 \x01(\x03H\x01R\x12reportRecordedAtMs\x12(\n" +
+	"\x0favailable_at_ms\x18\x05 \x01(\x03H\x02R\ravailableAtMs\x12\x1d\n" +
 	"\n" +
-	"change_url\x18\x06 \x01(\tR\tchangeUrlB\x12\n" +
-	"\x10_submitted_at_msB\x18\n" +
-	"\x16_report_recorded_at_msB\x12\n" +
-	"\x10_available_at_ms\"\x94\x01\n" +
+	"change_url\x18\x06 \x01(\tR\tchangeUrlB\f\n" +
+	"\n" +
+	"submissionB\x12\n" +
+	"\x10report_recordingB\x0e\n" +
+	"\favailability\"\x94\x01\n" +
 	"!ListFixAttemptsByRequestIDRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
@@ -5270,7 +5340,11 @@ func file_stovepipe_proto_init() {
 		(*ListProjectHistoryRequest_AcceptedAtOrAfterMs)(nil),
 		(*ListProjectHistoryRequest_AcceptedBeforeMs)(nil),
 	}
-	file_stovepipe_proto_msgTypes[54].OneofWrappers = []any{}
+	file_stovepipe_proto_msgTypes[54].OneofWrappers = []any{
+		(*FixAttempt_SubmittedAtMs)(nil),
+		(*FixAttempt_ReportRecordedAtMs)(nil),
+		(*FixAttempt_AvailableAtMs)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

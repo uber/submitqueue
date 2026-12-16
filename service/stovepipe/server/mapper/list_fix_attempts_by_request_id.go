@@ -15,8 +15,6 @@
 package mapper
 
 import (
-	"google.golang.org/protobuf/proto"
-
 	pb "github.com/uber/submitqueue/api/stovepipe/protopb"
 	"github.com/uber/submitqueue/stovepipe/entity"
 )
@@ -32,13 +30,13 @@ func ListFixAttemptsByRequestIDResultToProto(result entity.ListFixAttemptsByRequ
 	for _, summary := range result.FixAttempts {
 		attempt := &pb.FixAttempt{ExecutorId: summary.ExecutorID, FixId: summary.FixID}
 		if summary.SubmittedAtMs > 0 {
-			attempt.SubmittedAtMs = proto.Int64(summary.SubmittedAtMs)
+			attempt.Submission = &pb.FixAttempt_SubmittedAtMs{SubmittedAtMs: summary.SubmittedAtMs}
 		}
 		if summary.DispatchedAtMs > 0 {
-			attempt.ReportRecordedAtMs = proto.Int64(summary.DispatchedAtMs)
+			attempt.ReportRecording = &pb.FixAttempt_ReportRecordedAtMs{ReportRecordedAtMs: summary.DispatchedAtMs}
 		}
 		if summary.AvailableAtMs > 0 {
-			attempt.AvailableAtMs = proto.Int64(summary.AvailableAtMs)
+			attempt.Availability = &pb.FixAttempt_AvailableAtMs{AvailableAtMs: summary.AvailableAtMs}
 			attempt.ChangeUrl = summary.ChangeURL
 		}
 		response.FixAttempts = append(response.FixAttempts, attempt)
