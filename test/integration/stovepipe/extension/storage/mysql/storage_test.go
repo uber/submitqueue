@@ -332,6 +332,10 @@ func TestMySQLStorage(t *testing.T) {
 		testRequestIssueSummaryMaterializer(t, ctx, db, factory)
 	})
 
+	t.Run("IssueHistory", func(t *testing.T) {
+		testIssueHistory(t, ctx, factory)
+	})
+
 	t.Run("ReportedIssueLog", func(t *testing.T) {
 		testReportedIssueLog(t, ctx, factory)
 	})

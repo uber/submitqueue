@@ -164,7 +164,7 @@ Issue history retains openings, repeat reports, and closures. Events use open, r
 
 ### Browsing retained issue history
 
-History pages scan request acceptances, read each request's selected issue result, and fetch its original event with the existing exact-key lookup. Pages pin the acceptance-time window and advance after examined requests, including missing projections or logs. Coverage is limited to retained mappings and projected results; an empty page can still have a continuation. No new projection or timestamp sort is required.
+History pages scan acceptance-ordered entries for requests with matching issue updates, read each request's selected issue result, and fetch its original event with the existing exact-key lookup. Pages pin the acceptance-time window and advance after examined requests/issues, including missing projections or logs. Coverage is limited to retained entries and projected results; an empty page can still have a continuation.
 
 ## Active request observations
 
