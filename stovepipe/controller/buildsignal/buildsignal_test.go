@@ -424,8 +424,6 @@ func TestProcess(t *testing.T) {
 				request.Version = 2
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil)
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
-				m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-				m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil)
 				// No build/queue/request write: the status is unchanged and the outcome
 				// and bookmark are already recorded, so the slot must not be released a second time.
 				eventCall := expectBuildFinished(m)
@@ -444,8 +442,6 @@ func TestProcess(t *testing.T) {
 				request.State, request.OutcomeReason, request.Version = entity.RequestStateFailed, "build_polling_exhausted", 2
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil)
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
-				m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-				m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil)
 				eventCall := expectBuildFinished(m)
 				logCall := m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, entity.RequestLog{
 					ID: publish.IntentID("state", "2"), Queue: testQueue, RequestID: testID,
@@ -462,8 +458,6 @@ func TestProcess(t *testing.T) {
 				winner.State, winner.OutcomeReason, winner.Version = entity.RequestStateFailed, "build_polling_exhausted", 2
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil)
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
-				m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-				m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil)
 				eventCall := expectBuildFinished(m)
 				gomock.InOrder(
 					m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(queueRow(1, 4), nil).After(eventCall),
@@ -484,8 +478,6 @@ func TestProcess(t *testing.T) {
 			setup: func(m buildsignalMocks) {
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil)
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateProcessing), nil)
-				m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-				m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil)
 				request := entity.Request{ID: testID, Queue: testQueue}
 				m.materializer.EXPECT().PersistLog(
 					gomock.Any(),
@@ -507,8 +499,6 @@ func TestProcess(t *testing.T) {
 				request.Version = 2
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil)
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
-				m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-				m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil)
 				eventCall := expectBuildFinished(m)
 				bookmarkCall := expectAdvanceLastGreen(m, eventCall)
 				log := requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonBuildSucceeded)
@@ -518,19 +508,6 @@ func TestProcess(t *testing.T) {
 					m.store,
 					log,
 				).Return(errors.New("db down")).After(bookmarkCall)
-			},
-		},
-		{
-			name: "write-once: stored terminal status is never overwritten",
-			setup: func(m buildsignalMocks) {
-				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 5), nil)
-				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateProcessing), nil)
-				m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-				m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusFailed, nil, nil)
-				// No build Update: a stored terminal status is write-once. The stored
-				// status, not the poll, decides the request's outcome.
-				logCall := expectFinish(m, entity.RequestStateSucceeded)
-				m.publisher.EXPECT().Publish(gomock.Any(), "buildanalysis", gomock.Any()).Return(nil).After(logCall)
 			},
 		},
 		{
@@ -564,8 +541,6 @@ func TestProcess(t *testing.T) {
 			setup: func(m buildsignalMocks) {
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil)
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateProcessing), nil)
-				m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-				m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil)
 				eventCall := expectBuildFinished(m)
 				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(queueRow(1, 4), nil).After(eventCall)
 				m.queueStore.EXPECT().Update(gomock.Any(), queueRow(0, 4), int32(4), int32(5)).Return(nil)
@@ -579,8 +554,6 @@ func TestProcess(t *testing.T) {
 			setup: func(m buildsignalMocks) {
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil)
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateProcessing), nil)
-				m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-				m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil)
 				eventCall := expectBuildFinished(m)
 				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{}, errors.New("db down")).After(eventCall)
 				// No request Update and no record publish: marking the request terminal
@@ -594,8 +567,6 @@ func TestProcess(t *testing.T) {
 			setup: func(m buildsignalMocks) {
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil)
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateProcessing), nil)
-				m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-				m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil)
 				updateCall := expectFinishWrites(m, entity.RequestStateSucceeded)
 				request := requestWithState(entity.RequestStateSucceeded)
 				request.Version = 2
@@ -732,9 +703,6 @@ func TestTerminalAnalysisPublicationDoesNotGateRecordPublication(t *testing.T) {
 
 			m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
 
-			m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-			m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusCancelled, nil, nil)
-
 			m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(nil).Times(2)
 
 			m.publisher.EXPECT().Publish(gomock.Any(), "record", gomock.Any()).Return(tt.recordErr)
@@ -796,8 +764,6 @@ func TestProcessRetriesBookmarkWithoutReleasingSlotAgain(t *testing.T) {
 			request := requestWithState(entity.RequestStateSucceeded)
 			m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil).Times(2)
 			m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil).Times(2)
-			m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil).Times(2)
-			m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil).Times(2)
 			m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(nil).Times(3)
 			queue := queueRow(1, 5)
 			m.queueStore.EXPECT().Get(gomock.Any(), testQueue).DoAndReturn(func(context.Context, string) (entity.Queue, error) {
@@ -833,8 +799,6 @@ func TestProcessBookmarkPreservesConcurrentQueueUpdates(t *testing.T) {
 	request := requestWithState(entity.RequestStateSucceeded)
 	m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil)
 	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
-	m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-	m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil)
 	m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(nil).Times(2)
 	stale := queueRow(0, 5)
 	fresh := queueRow(1, 6)
@@ -860,8 +824,6 @@ func TestProcessBookmarkUsesWinningRequestOutcome(t *testing.T) {
 			}
 			m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(status, 3), nil)
 			m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateProcessing), nil)
-			m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
-			m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(status, nil, nil)
 			m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(nil).Times(2)
 			gomock.InOrder(
 				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(queueRow(1, 4), nil),
@@ -889,4 +851,78 @@ func TestProcessReturnsConfigurationError(t *testing.T) {
 	c.queueConfigs = configs
 
 	require.ErrorIs(t, c.Process(queueContext(), delivery(t, ctrl, buildSignalPayload(t, testBuildID))), assert.AnError)
+}
+
+func TestProcessResumesStoredTerminalBuildWithoutRunner(t *testing.T) {
+	tests := []struct {
+		status entity.BuildStatus
+		state  entity.RequestState
+	}{
+		{entity.BuildStatusSucceeded, entity.RequestStateSucceeded},
+		{entity.BuildStatusFailed, entity.RequestStateFailed},
+		{entity.BuildStatusCancelled, entity.RequestStateCancelled},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.status), func(t *testing.T) {
+			for _, finished := range []bool{false, true} {
+				t.Run(map[bool]string{false: "processing request", true: "terminal request"}[finished], func(t *testing.T) {
+					ctrl := gomock.NewController(t)
+					c, m := newController(t, ctrl)
+					request := requestWithState(entity.RequestStateProcessing)
+					if finished {
+						request = requestWithState(tt.state)
+						request.Version = 2
+					}
+					m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(tt.status, 3), nil)
+					m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
+					var logCall *gomock.Call
+					if finished {
+						eventCall := expectBuildFinished(m)
+						if tt.state == entity.RequestStateSucceeded {
+							eventCall = expectAdvanceLastGreen(m, eventCall)
+						}
+						logCall = expectOutcomeLog(m, tt.state, 2).After(eventCall)
+					} else {
+						logCall = expectFinish(m, tt.state)
+					}
+					if tt.state == entity.RequestStateCancelled {
+						m.publisher.EXPECT().Publish(gomock.Any(), "record", gomock.Any()).Return(nil).After(logCall)
+					}
+					m.publisher.EXPECT().Publish(gomock.Any(), "buildanalysis", gomock.Any()).Return(nil).After(logCall)
+					require.NoError(t, c.Process(queueContext(), delivery(t, ctrl, buildSignalPayload(t, testBuildID))))
+				})
+			}
+		})
+	}
+}
+
+func TestProcessRetriesTerminalHandoffWithoutPollingAgain(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	c, m := newController(t, ctrl)
+	request := requestWithState(entity.RequestStateSucceeded)
+	request.Version = 2
+	gomock.InOrder(
+		m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusRunning, 2), nil),
+		m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(entity.BuildStatusSucceeded, 3), nil),
+	)
+	gomock.InOrder(
+		m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateProcessing), nil),
+		m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil),
+	)
+	m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
+	m.runner.EXPECT().Status(gomock.Any(), entity.BuildID{ID: testBuildID}).Return(entity.BuildStatusSucceeded, nil, nil)
+	m.buildStore.EXPECT().Update(gomock.Any(), build(entity.BuildStatusSucceeded, 2), int32(2), int32(3)).Return(nil)
+	logCall := expectFinish(m, entity.RequestStateSucceeded)
+	m.publisher.EXPECT().Publish(gomock.Any(), "buildanalysis", gomock.Any()).Return(driver.ErrBadConn).After(logCall)
+	d := delivery(t, ctrl, buildSignalPayload(t, testBuildID))
+	require.ErrorIs(t, c.Process(queueContext(), d), driver.ErrBadConn)
+
+	eventCall := expectBuildFinished(m)
+	queue := queueRow(1, 6)
+	queue.LastGreenRequestID = testID
+	queue.LastGreenURI = request.URI
+	getCall := m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(queue, nil).After(eventCall)
+	logCall = expectOutcomeLog(m, entity.RequestStateSucceeded, 2).After(getCall)
+	m.publisher.EXPECT().Publish(gomock.Any(), "buildanalysis", gomock.Any()).Return(nil).After(logCall)
+	require.NoError(t, c.Process(queueContext(), d))
 }

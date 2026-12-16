@@ -153,20 +153,22 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		return nil
 	}
 
-	buildRunner, err := c.buildRunners.For(buildrunner.Config{QueueName: request.Queue})
-	if err != nil {
-		// A queue with no registered builder is a config error.
-		return fmt.Errorf("failed to resolve build runner for queue %s: %w", request.Queue, err)
-	}
+	effective := build.Status
+	if !effective.IsTerminal() {
+		buildRunner, err := c.buildRunners.For(buildrunner.Config{QueueName: request.Queue})
+		if err != nil {
+			return fmt.Errorf("failed to resolve build runner for queue %s: %w", request.Queue, err)
+		}
 
-	status, _, err := buildRunner.Status(ctx, entity.BuildID{ID: build.ID})
-	if err != nil {
-		return fmt.Errorf("failed to poll status for build %s: %w", build.ID, err)
-	}
+		status, _, err := buildRunner.Status(ctx, entity.BuildID{ID: build.ID})
+		if err != nil {
+			return fmt.Errorf("failed to poll status for build %s: %w", build.ID, err)
+		}
 
-	effective, err := c.reconcile(ctx, store, build, status)
-	if err != nil {
-		return err
+		effective, err = c.reconcile(ctx, store, build, status)
+		if err != nil {
+			return err
+		}
 	}
 
 	if effective.IsTerminal() {
