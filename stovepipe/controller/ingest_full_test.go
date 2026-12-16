@@ -52,30 +52,30 @@ func TestIngestFullAcceptedRequest(t *testing.T) {
 			c, m := newIngestController(t, ctrl)
 			expectHeadAndEnablement(m)
 			if tc.create {
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("", storage.ErrNotFound)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(0), storage.ErrNotFound)
 				m.counter.EXPECT().Next(gomock.Any(), counterDomainRequest).Return(int64(7), nil)
-				m.uriStore.EXPECT().Create(gomock.Any(), testURI, "7").Return(nil)
+				m.uriStore.EXPECT().Create(gomock.Any(), testURI, int64(7)).Return(nil)
 			} else {
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("7", nil)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(7), nil)
 			}
-			current := acceptedRequest("7")
+			current := acceptedRequest(7)
 			if tc.alreadyFull {
 				current.BuildStrategy = entity.BuildStrategyFull
 			}
 			var persisted *gomock.Call
 			if tc.create {
-				m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(entity.Request{}, storage.ErrNotFound)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(entity.Request{}, storage.ErrNotFound)
 				created := current
 				created.BuildStrategy = entity.BuildStrategyFull
 				if tc.createRace {
 					create := m.reqStore.EXPECT().Create(gomock.Any(), created).Return(storage.ErrAlreadyExists)
-					m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(current, nil).After(create)
+					m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(current, nil).After(create)
 				} else {
 					persisted = m.reqStore.EXPECT().Create(gomock.Any(), created).Return(nil)
 					current = created
 				}
 			} else {
-				m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(current, nil)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(current, nil)
 			}
 			if current.BuildStrategy != entity.BuildStrategyFull {
 				updated := current
@@ -86,7 +86,7 @@ func TestIngestFullAcceptedRequest(t *testing.T) {
 					if tc.concurrentForce {
 						current.BuildStrategy = entity.BuildStrategyFull
 					}
-					m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(current, nil).After(first)
+					m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(current, nil).After(first)
 					updated = current
 					updated.BuildStrategy = entity.BuildStrategyFull
 				}
@@ -97,16 +97,16 @@ func TestIngestFullAcceptedRequest(t *testing.T) {
 				}
 			}
 			logCall := m.materializer.EXPECT().PersistLog(gomock.Any(), m.store,
-				requestlog.NewRequestStateLog(acceptedRequest("7"), entity.RequestOutcomeReasonUnknown)).Return(nil)
+				requestlog.NewRequestStateLog(acceptedRequest(7), entity.RequestOutcomeReasonUnknown)).Return(nil)
 			if persisted != nil {
 				logCall.After(persisted)
 			}
-			expectAdvanceLatestRequestIDNoOp(m, testQueue, "7")
+			expectAdvanceLatestRequestIDNoOp(m, testQueue, 7)
 			m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil).After(logCall)
 
 			result, err := c.Ingest(context.Background(), entity.IngestRequest{Queue: testQueue, ForceFull: !tc.ordinary})
 			require.NoError(t, err)
-			assert.Equal(t, "7", result.ID)
+			assert.Equal(t, int64(7), result.ID)
 		})
 	}
 }
@@ -116,9 +116,9 @@ func TestIngestFullPreservesAcceptanceHistory(t *testing.T) {
 	c, m := newIngestController(t, ctrl)
 	c.materializer = requestlog.NewMaterializer(tally.NoopScope)
 	expectHeadAndEnablement(m)
-	m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("7", nil)
-	request := acceptedRequest("7")
-	m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(request, nil)
+	m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(7), nil)
+	request := acceptedRequest(7)
+	m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(request, nil)
 	updated := request
 	updated.BuildStrategy = entity.BuildStrategyFull
 	m.reqStore.EXPECT().Update(gomock.Any(), updated, int32(1), int32(2)).Return(nil)
@@ -135,20 +135,20 @@ func TestIngestFullPreservesAcceptanceHistory(t *testing.T) {
 		assert.Equal(t, original.ID, log.ID)
 		return storage.ErrAlreadyExists
 	})
-	logs.EXPECT().Get(gomock.Any(), "7", original.ID).Return(original, nil)
-	summaries.EXPECT().Get(gomock.Any(), "7").Return(entity.RequestSummary{
-		RequestID: "7", Queue: testQueue, URI: testURI, State: entity.RequestStateAccepted,
+	logs.EXPECT().Get(gomock.Any(), int64(7), original.ID).Return(original, nil)
+	summaries.EXPECT().Get(gomock.Any(), int64(7)).Return(entity.RequestSummary{
+		RequestID: int64(7), Queue: testQueue, URI: testURI, State: entity.RequestStateAccepted,
 		RequestVersion: 1, AcceptedAtMs: 1000, StateTimestampMs: 1000, Version: 1,
 	}, nil)
 	acceptances.EXPECT().Create(gomock.Any(), entity.RequestAcceptance{
-		Queue: testQueue, RequestID: "7", AcceptedAtMs: 1000,
+		Queue: testQueue, RequestID: int64(7), AcceptedAtMs: 1000,
 	}).Return(storage.ErrAlreadyExists)
-	expectAdvanceLatestRequestIDNoOp(m, testQueue, "7")
+	expectAdvanceLatestRequestIDNoOp(m, testQueue, 7)
 	m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil)
 
 	result, err := c.Ingest(context.Background(), entity.IngestRequest{Queue: testQueue, ForceFull: true})
 	require.NoError(t, err)
-	assert.Equal(t, "7", result.ID)
+	assert.Equal(t, int64(7), result.ID)
 }
 
 func TestIngestFullRejectsStartedOrTerminalRequest(t *testing.T) {
@@ -161,10 +161,10 @@ func TestIngestFullRejectsStartedOrTerminalRequest(t *testing.T) {
 				ctrl := gomock.NewController(t)
 				c, m := newIngestController(t, ctrl)
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("7", nil)
-				request := acceptedRequest("7")
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(7), nil)
+				request := acceptedRequest(7)
 				request.State, request.BuildStrategy = state, strategy
-				m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(request, nil)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(request, nil)
 
 				_, err := c.Ingest(context.Background(), entity.IngestRequest{Queue: testQueue, ForceFull: true})
 				require.ErrorIs(t, err, ErrInvalidRequest)
@@ -187,9 +187,9 @@ func TestIngestFullUpdateFailure(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			c, m := newIngestController(t, ctrl)
 			expectHeadAndEnablement(m)
-			m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("7", nil)
-			current := acceptedRequest("7")
-			m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(current, nil)
+			m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(7), nil)
+			current := acceptedRequest(7)
+			m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(current, nil)
 			updated := current
 			updated.BuildStrategy = entity.BuildStrategyFull
 			failure := errors.New("storage unavailable")
@@ -199,11 +199,11 @@ func TestIngestFullUpdateFailure(t *testing.T) {
 			write := m.reqStore.EXPECT().Update(gomock.Any(), updated, int32(1), int32(2)).Return(failure)
 			if tc.conflict {
 				if tc.reloadError {
-					m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(entity.Request{}, errors.New("storage unavailable")).After(write)
+					m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(entity.Request{}, errors.New("storage unavailable")).After(write)
 				} else {
 					current.State = entity.RequestStateProcessing
 					current.Version = 2
-					m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(current, nil).After(write)
+					m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(current, nil).After(write)
 				}
 			}
 

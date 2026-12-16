@@ -18,8 +18,8 @@ package entity
 type GetProjectStatusRequest struct {
 	// Queue identifies the queue containing the validation request.
 	Queue string
-	// RequestID is the queue-scoped decimal identifier, empty when selecting by URI.
-	RequestID string
+	// RequestID is the queue-scoped numeric identifier, zero when selecting by URI.
+	RequestID int64
 	// ChangeURI identifies the exact commit under validation, empty when selecting by request ID.
 	ChangeURI string
 	// Projects limits results to the supplied consumer-defined project IDs; empty selects all recorded projects.

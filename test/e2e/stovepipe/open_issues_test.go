@@ -30,12 +30,12 @@ func (s *StovepipeE2ESuite) TestListOpenIssues() {
 	stores, err := s.appStorage.For(openIssuesQueue)
 	require.NoError(t, err)
 	for _, summary := range []entity.IssueSummary{
-		{TaskID: "a", Status: entity.IssueStatusClosed, FirstSeenBuildID: "build/a", RequestID: "100", BuildID: "build/a-closed", ChangedAtMs: 1000, Version: 1},
-		{TaskID: "b", Status: entity.IssueStatusOpen, FirstSeenBuildID: "build/b-new", RequestID: "100", BuildID: "build/b-new", ChangedAtMs: 1000, Version: 1},
-		{TaskID: "c", Status: entity.IssueStatusOpen, FirstSeenBuildID: "build/c", RequestID: "100", BuildID: "build/c", ChangedAtMs: 1000, Version: 1},
-		{TaskID: "d", UnitID: "unit", Status: entity.IssueStatusOpen, FirstSeenBuildID: "build/d", RequestID: "100", BuildID: "build/d", ChangedAtMs: 1000, Version: 1},
-		{TaskID: "e", Status: entity.IssueStatusOpen, FirstSeenBuildID: "build/e", RequestID: "100", BuildID: "build/e", ChangedAtMs: 1000, Version: 1},
-		{TaskID: "f", UnitID: "unit", Status: entity.IssueStatusOpen, FirstSeenBuildID: "build/f", RequestID: "100", BuildID: "build/f", ChangedAtMs: 1000, Version: 1},
+		{TaskID: "a", Status: entity.IssueStatusClosed, FirstSeenBuildID: "build/a", RequestID: int64(100), BuildID: "build/a-closed", ChangedAtMs: 1000, Version: 1},
+		{TaskID: "b", Status: entity.IssueStatusOpen, FirstSeenBuildID: "build/b-new", RequestID: int64(100), BuildID: "build/b-new", ChangedAtMs: 1000, Version: 1},
+		{TaskID: "c", Status: entity.IssueStatusOpen, FirstSeenBuildID: "build/c", RequestID: int64(100), BuildID: "build/c", ChangedAtMs: 1000, Version: 1},
+		{TaskID: "d", UnitID: "unit", Status: entity.IssueStatusOpen, FirstSeenBuildID: "build/d", RequestID: int64(100), BuildID: "build/d", ChangedAtMs: 1000, Version: 1},
+		{TaskID: "e", Status: entity.IssueStatusOpen, FirstSeenBuildID: "build/e", RequestID: int64(100), BuildID: "build/e", ChangedAtMs: 1000, Version: 1},
+		{TaskID: "f", UnitID: "unit", Status: entity.IssueStatusOpen, FirstSeenBuildID: "build/f", RequestID: int64(100), BuildID: "build/f", ChangedAtMs: 1000, Version: 1},
 	} {
 		require.NoError(t, stores.GetIssueSummaryStore().Create(s.ctx, summary))
 		opening := summary.FirstSeenBuildID
@@ -64,12 +64,12 @@ func (s *StovepipeE2ESuite) TestListOpenIssues() {
 	third, err := s.client.ListOpenIssues(s.ctx, &pb.ListOpenIssuesRequest{Queue: openIssuesQueue, PageSize: 200, PageToken: second.GetNextPageToken()})
 	require.NoError(t, err)
 	require.Len(t, third.GetIssues(), 1)
-	require.True(t, proto.Equal(&pb.IssueSummary{TaskId: "f", UnitId: "unit", Status: "open", FirstSeenBuildId: "build/f", RequestId: "100", BuildId: "build/f", ChangedAtMs: 1000}, third.GetIssues()[0]))
+	require.True(t, proto.Equal(&pb.IssueSummary{TaskId: "f", UnitId: "unit", Status: "open", FirstSeenBuildId: "build/f", RequestId: int64(100), BuildId: "build/f", ChangedAtMs: 1000}, third.GetIssues()[0]))
 	require.Empty(t, third.GetNextPageToken())
 
 	closed, err := stores.GetIssueSummaryStore().Get(s.ctx, "d", "unit")
 	require.NoError(t, err)
-	closed.Status, closed.BuildID, closed.RequestID, closed.ChangedAtMs = entity.IssueStatusClosed, "build/d-closed", "101", 2000
+	closed.Status, closed.BuildID, closed.RequestID, closed.ChangedAtMs = entity.IssueStatusClosed, "build/d-closed", 101, 2000
 	require.NoError(t, stores.GetIssueSummaryStore().Update(s.ctx, closed, 1, 2))
 	current, err := s.client.ListOpenIssues(s.ctx, &pb.ListOpenIssuesRequest{Queue: openIssuesQueue, PageSize: 200})
 	require.NoError(t, err)

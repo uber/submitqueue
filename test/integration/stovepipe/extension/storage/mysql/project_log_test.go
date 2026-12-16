@@ -33,18 +33,18 @@ func testProjectLogStore(t *testing.T, ctx context.Context, backend *mysqlstorag
 	other, err := backend.For("History/main")
 	require.NoError(t, err)
 	logs := bound.GetProjectLogStore()
-	opening := entity.ProjectLog{Project: "service", RequestID: "9", Degree: 0.5,
-		TimestampMs: 1000, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: "9", BrokenSinceMs: 1000}
+	opening := entity.ProjectLog{Project: "service", RequestID: int64(9), Degree: 0.5,
+		TimestampMs: 1000, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: int64(9), BrokenSinceMs: 1000}
 
 	t.Run("request prefix pagination independent of requests", func(t *testing.T) {
 		var expected []entity.ProjectLog
 		for i, project := range []string{"history/A", "history/a", "history/a ", "history/z", "history/𐐷"} {
-			log := entity.ProjectLog{Project: project, RequestID: "10", TimestampMs: int64(i + 1), StateSource: entity.ProjectStateSourceFact}
+			log := entity.ProjectLog{Project: project, RequestID: int64(10), TimestampMs: int64(i + 1), StateSource: entity.ProjectStateSourceFact}
 			require.NoError(t, logs.Create(ctx, log))
 			expected = append(expected, log)
 		}
 		otherRequest := expected[0]
-		for _, requestID := range []string{"9", "100"} {
+		for _, requestID := range []int64{9, 100} {
 			otherRequest.RequestID = requestID
 			require.NoError(t, logs.Create(ctx, otherRequest))
 		}
@@ -54,7 +54,7 @@ func testProjectLogStore(t *testing.T, ctx context.Context, backend *mysqlstorag
 		var actual []entity.ProjectLog
 		bounds := storage.ProjectLogRange{Limit: 2}
 		for {
-			page, err := logs.List(ctx, "10", bounds)
+			page, err := logs.List(ctx, 10, bounds)
 			require.NoError(t, err)
 			if len(page) == 0 {
 				break
@@ -64,7 +64,7 @@ func testProjectLogStore(t *testing.T, ctx context.Context, backend *mysqlstorag
 			bounds.AfterProject = page[len(page)-1].Project
 		}
 		require.Equal(t, expected, actual)
-		empty, err := logs.List(ctx, "11", storage.ProjectLogRange{Limit: 2})
+		empty, err := logs.List(ctx, 11, storage.ProjectLogRange{Limit: 2})
 		require.NoError(t, err)
 		require.Empty(t, empty)
 	})
@@ -72,19 +72,19 @@ func testProjectLogStore(t *testing.T, ctx context.Context, backend *mysqlstorag
 	t.Run("immutable degrees and request-independent retention", func(t *testing.T) {
 		_, err := logs.Get(ctx, opening.Project, opening.RequestID)
 		require.ErrorIs(t, err, storage.ErrNotFound)
-		green := entity.ProjectLog{Project: opening.Project, RequestID: "8", Degree: 0, TimestampMs: 500, StateSource: entity.ProjectStateSourceFact}
+		green := entity.ProjectLog{Project: opening.Project, RequestID: int64(8), Degree: 0, TimestampMs: 500, StateSource: entity.ProjectStateSourceFact}
 		report := opening
-		report.RequestID = "10"
+		report.RequestID = int64(10)
 		report.TimestampMs = 2000
 		report.Degree = 1
 		recovery := report
-		recovery.RequestID = "11"
+		recovery.RequestID = int64(11)
 		recovery.TimestampMs = 3000
 		recovery.Degree = 0
 		recovery.StateSource = entity.ProjectStateSourceRepositoryGreen
 		reopened := opening
-		reopened.RequestID = "12"
-		reopened.FirstBrokenRequestID = "12"
+		reopened.RequestID = int64(12)
+		reopened.FirstBrokenRequestID = int64(12)
 		reopened.TimestampMs = 4000
 		reopened.BrokenSinceMs = 4000
 		for _, log := range []entity.ProjectLog{green, opening, report, recovery, reopened} {
@@ -108,7 +108,7 @@ func testProjectLogStore(t *testing.T, ctx context.Context, backend *mysqlstorag
 	})
 
 	t.Run("state source changes do not create another observation", func(t *testing.T) {
-		first := entity.ProjectLog{Project: "same-request", RequestID: "10", Degree: 0,
+		first := entity.ProjectLog{Project: "same-request", RequestID: int64(10), Degree: 0,
 			TimestampMs: 2000, StateSource: entity.ProjectStateSourceFact}
 		require.NoError(t, logs.Create(ctx, first))
 		duplicate := first
@@ -139,7 +139,7 @@ func testProjectLogStore(t *testing.T, ctx context.Context, backend *mysqlstorag
 		}
 		maxID := opening
 		maxID.Project = "max-id"
-		maxID.RequestID = "9223372036854775807"
+		maxID.RequestID = int64(9223372036854775807)
 		maxID.FirstBrokenRequestID = maxID.RequestID
 		require.NoError(t, logs.Create(ctx, maxID))
 		got, err = logs.Get(ctx, maxID.Project, maxID.RequestID)

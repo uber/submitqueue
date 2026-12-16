@@ -7,7 +7,7 @@
 CREATE TABLE IF NOT EXISTS request_uri (
     queue      VARCHAR(255) NOT NULL,
     uri        VARCHAR(255) NOT NULL,
-    request_id VARCHAR(255) NOT NULL,
+    request_id BIGINT NOT NULL,
     version    INT          NOT NULL,
     PRIMARY KEY (queue, uri)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

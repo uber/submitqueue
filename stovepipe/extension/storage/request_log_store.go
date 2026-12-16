@@ -28,8 +28,8 @@ type RequestLogStore interface {
 	Create(ctx context.Context, log entity.RequestLog) error
 
 	// Get returns one record identified by requestID and logID, or ErrNotFound when absent.
-	Get(ctx context.Context, requestID, logID string) (entity.RequestLog, error)
+	Get(ctx context.Context, requestID int64, logID string) (entity.RequestLog, error)
 
 	// List returns all records for one request ordered by timestamp and log ID ascending, or ErrNotFound when none are retained.
-	List(ctx context.Context, requestID string) ([]entity.RequestLog, error)
+	List(ctx context.Context, requestID int64) ([]entity.RequestLog, error)
 }

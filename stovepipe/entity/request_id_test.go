@@ -24,38 +24,38 @@ import (
 func TestCompareRequestID(t *testing.T) {
 	tests := []struct {
 		name    string
-		a       string
-		b       string
+		a       int64
+		b       int64
 		want    int
 		wantErr bool
 	}{
 		{
 			name: "older vs newer",
-			a:    "7",
-			b:    "10",
+			a:    7,
+			b:    10,
 			want: -1,
 		},
 		{
 			name: "newer vs older",
-			a:    "10",
-			b:    "7",
+			a:    10,
+			b:    7,
 			want: 1,
 		},
 		{
 			name: "equal",
-			a:    "42",
-			b:    "42",
+			a:    42,
+			b:    42,
 			want: 0,
 		},
 		{
 			name: "numeric not lexicographic",
-			a:    "9",
-			b:    "10",
+			a:    9,
+			b:    10,
 			want: -1,
 		},
-		{name: "prefixed ID", a: "request.1", b: "2", wantErr: true},
-		{name: "legacy first ID", a: "request/monorepo/main/1", b: "2", wantErr: true},
-		{name: "legacy second ID", a: "1", b: "request/monorepo/main/2", wantErr: true},
+		{name: "missing ID", a: 0, b: 2, wantErr: true},
+		{name: "negative first ID", a: -1, b: 2, wantErr: true},
+		{name: "negative second ID", a: 1, b: -2, wantErr: true},
 	}
 
 	for _, tt := range tests {

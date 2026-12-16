@@ -56,7 +56,7 @@ func (mr *MockRequestStoreMockRecorder) Create(ctx, request any) *gomock.Call {
 }
 
 // Get mocks base method.
-func (m *MockRequestStore) Get(ctx context.Context, id string) (entity.Request, error) {
+func (m *MockRequestStore) Get(ctx context.Context, id int64) (entity.Request, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Get", ctx, id)
 	ret0, _ := ret[0].(entity.Request)

@@ -120,7 +120,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		return fmt.Errorf("failed to load build %s for analysis dlq: %w", analysis.GetId(), err)
 	}
 
-	if build.RequestID == "" {
+	if build.RequestID == 0 {
 		metrics.NamedCounter(c.metricsScope, _dlqOpName, "empty_request_id", 1, metrics.TagsFromContext(ctx)...)
 		c.logger.Errorw("discarding analysis dlq message for build without a request",
 			"message_id", msg.ID, "build_id", analysis.GetId())
@@ -132,17 +132,17 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		if errors.Is(err, storage.ErrNotFound) {
 			metrics.NamedCounter(c.metricsScope, _dlqOpName, "request_not_found", 1, metrics.TagsFromContext(ctx)...)
 			c.logger.Errorw("discarding analysis dlq message for missing request",
-				"message_id", msg.ID, "build_id", analysis.GetId(), "request_id", build.RequestID)
+				"message_id", msg.ID, "build_id", analysis.GetId(), "request_id", entity.FormatRequestID(build.RequestID))
 			return nil
 		}
 
-		return fmt.Errorf("failed to load request %s for analysis dlq: %w", build.RequestID, err)
+		return fmt.Errorf("failed to load request %d for analysis dlq: %w", build.RequestID, err)
 	}
 
 	if request.Queue != analysis.GetQueueName() {
 		metrics.NamedCounter(c.metricsScope, _dlqOpName, "queue_identity_errors", 1, metrics.TagsFromContext(ctx)...)
 		c.logger.Errorw("discarding analysis dlq message for request in another queue",
-			"message_id", msg.ID, "request_id", request.ID, "queue", request.Queue,
+			"message_id", msg.ID, "request_id", entity.FormatRequestID(request.ID), "queue", request.Queue,
 			"message_queue", analysis.GetQueueName())
 		return nil
 	}
@@ -151,14 +151,14 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		map[string]string{requestlog.MetadataKeyBuildID: analysis.GetId()})
 	if err := c.materializer.PersistLog(ctx, store, log); err != nil {
 		metrics.NamedCounter(c.metricsScope, _dlqOpName, "history_errors", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("failed to retain incomplete build analysis for request %s: %w", request.ID, err)
+		return fmt.Errorf("failed to retain incomplete build analysis for request %d: %w", request.ID, err)
 	}
 
 	originalFailure, hasFailure := delivery.Failure()
 	metrics.NamedCounter(c.metricsScope, _dlqOpName, "analysis_abandoned", 1, metrics.TagsFromContext(ctx)...)
 	fields := []any{
 		"message_id", msg.ID,
-		"request_id", request.ID,
+		"request_id", entity.FormatRequestID(request.ID),
 		"build_id", analysis.GetId(),
 		"queue", request.Queue,
 		"request_state", request.State,

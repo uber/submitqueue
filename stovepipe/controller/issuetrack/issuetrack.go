@@ -24,7 +24,6 @@ import (
 
 	"github.com/uber-go/tally"
 	basehook "github.com/uber/submitqueue/api/base/hook"
-	"github.com/uber/submitqueue/platform/base/id"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/hook"
@@ -100,7 +99,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	if msg.ID == "" {
 		return fmt.Errorf("issue tracking message ID must not be empty")
 	}
-	if notification.GetRequestId() == "" {
+	if notification.GetRequestId() <= 0 {
 		return fmt.Errorf("issue tracking requires a request ID")
 	}
 	if msg.PartitionKey != queue {
@@ -141,7 +140,7 @@ func (c *Controller) trackRequest(
 		if request.Queue != queue {
 			return fmt.Errorf("tracked request belongs to another queue")
 		}
-		if err := id.Validate(request.ID); err != nil {
+		if err := entity.ValidateRequestID(request.ID); err != nil {
 			return err
 		}
 		progress, err := tracking.Get(ctx)
@@ -192,14 +191,14 @@ func (c *Controller) trackRequest(
 			}
 		}
 		if request.State.IsTerminal() && request.TerminalBuildID == "" {
-			return fmt.Errorf("cannot track request %s: request ended without a build outcome", request.ID)
+			return fmt.Errorf("cannot track request %d: request ended without a build outcome", request.ID)
 		}
 		analysis, err := terminalAnalysisLog(ctx, store, request, buildID)
 		if err != nil {
 			return err
 		}
 		if analysis.Event == entity.RequestEventBuildAnalysisAbandoned {
-			return fmt.Errorf("cannot track request %s: build analysis was abandoned", request.ID)
+			return fmt.Errorf("cannot track request %d: build analysis was abandoned", request.ID)
 		}
 		finalize := analysis.Event == entity.RequestEventBuildAnalysisCompleted
 		// Completion may have been recorded after the request read above.
@@ -255,7 +254,7 @@ func (c *Controller) trackRequest(
 				return fmt.Errorf("start issue tracking pass: %w", err)
 			}
 			if progress.RequestID != request.ID {
-				c.logger.Debugw("tracking validation", "queue", queue, "request_id", request.ID, "build_id", build.ID, "notification_id", notificationID)
+				c.logger.Debugw("tracking validation", "queue", queue, "request_id", entity.FormatRequestID(request.ID), "build_id", build.ID, "notification_id", notificationID)
 			}
 			progress = next
 		}
@@ -381,7 +380,7 @@ func (c *Controller) reconcileBatch(ctx context.Context, store storage.Storage, 
 		}
 		checkpoint, err := saveProgress(ctx, store.GetIssueTrackingStore(), next)
 		if err == nil && checkpoint.Phase == entity.IssueTrackingPhaseFinalized {
-			c.logger.Debugw("completed issue finalization", "queue", queue, "request_id", checkpoint.RequestID, "build_id", checkpoint.BuildID,
+			c.logger.Debugw("completed issue finalization", "queue", queue, "request_id", entity.FormatRequestID(checkpoint.RequestID), "build_id", checkpoint.BuildID,
 				"has_task_wide_issues", checkpoint.HasTaskWideIssues, "status", build.Status)
 		}
 		return checkpoint, err
@@ -558,7 +557,7 @@ func loadBuildAndRequest(ctx context.Context, store storage.Storage, queue, buil
 	if request.Queue != queue {
 		return entity.Build{}, entity.Request{}, fmt.Errorf("issue tracking request belongs to another queue")
 	}
-	if err := id.Validate(request.ID); err != nil {
+	if err := entity.ValidateRequestID(request.ID); err != nil {
 		return entity.Build{}, entity.Request{}, fmt.Errorf("invalid issue tracking request ID: %w", err)
 	}
 	return build, request, nil

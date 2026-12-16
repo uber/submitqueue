@@ -19,6 +19,8 @@ Runnable wiring for the **Stovepipe** domain — a single-service domain (the do
 - **periodic metrics consumers** — collect queue health, issue age, and [scheduling health](../../stovepipe/controller/schedulingmetrics/README.md) through the shared periodic controller. Startup seeds one recurring delivery per task and queue, with independent topics and consumer groups.
 - **DLQ consumers** — registered for process, build, buildsignal, buildanalysis, issuetrack, projectanalysis, projecttrack, record, and hook, with stage-specific recovery behavior. Issue- and project-tracking recovery abandon incomplete passes while preserving accepted changes; they do not rerun the remaining batches.
 
+A [request ID](../../doc/rfc/stovepipe/request-identity.md) is a positive signed 64-bit ordinal in its queue; Protobuf JSON represents it as a decimal string.
+
 The ingest → process → build → buildsignal → record flow stays inside one service and one store, so messages carry thin identifiers: request IDs on process, build, and record; a build ID on buildsignal. Consumers reload the full entity from storage, which keeps messages small and redelivery idempotent. The topic keys and internal wire contract are owned by the domain under `stovepipe/core/messagequeue/`.
 
 Stovepipe therefore needs two MySQL databases: a **storage** database (the `queue`, `request`, `request_uri`, `request_log`, `build`, and `validation_fact` tables) and a **queue** database (messaging infrastructure).

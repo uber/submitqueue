@@ -25,11 +25,11 @@ import (
 // RequestIssuesByProjectStore holds immutable project-to-issue lookups within a request.
 type RequestIssuesByProjectStore interface {
 	// Create puts one lookup entry; duplicates return ErrAlreadyExists.
-	Create(ctx context.Context, requestID string, entry entity.ProjectIssueAttribution) error
+	Create(ctx context.Context, requestID int64, entry entity.ProjectIssueAttribution) error
 
 	// List scans the request/project prefix in ascending bytewise task/unit order.
 	// after is exclusive; its zero value starts the range. A nonzero cursor must match project.
 	// limit must be positive. An empty page ends the range, not evidence of completed attribution.
 	// Pages are full unless the selected prefix is exhausted.
-	List(ctx context.Context, requestID, project string, after entity.ProjectIssueAttribution, limit int) ([]entity.ProjectIssueAttribution, error)
+	List(ctx context.Context, requestID int64, project string, after entity.ProjectIssueAttribution, limit int) ([]entity.ProjectIssueAttribution, error)
 }

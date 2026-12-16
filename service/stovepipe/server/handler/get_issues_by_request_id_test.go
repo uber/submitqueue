@@ -42,9 +42,9 @@ func TestGetIssuesByRequestID(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := controllermock.NewMockGetIssuesByRequestIDController(gomock.NewController(t))
-			c.EXPECT().GetIssuesByRequestID(gomock.Any(), entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: "12", PageSize: 10, PageToken: "token"}).Return(entity.GetIssuesByRequestIDResult{Status: entity.RequestIssuesStatusIncomplete, NextPageToken: "next"}, tt.err)
+			c.EXPECT().GetIssuesByRequestID(gomock.Any(), entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: int64(12), PageSize: 10, PageToken: "token"}).Return(entity.GetIssuesByRequestIDResult{Status: entity.RequestIssuesStatusIncomplete, NextPageToken: "next"}, tt.err)
 			server := &StovepipeServer{requestIssuesController: c}
-			response, err := server.GetIssuesByRequestID(context.Background(), &pb.GetIssuesByRequestIDRequest{Queue: "queue", RequestId: "12", PageSize: 10, PageToken: "token"})
+			response, err := server.GetIssuesByRequestID(context.Background(), &pb.GetIssuesByRequestIDRequest{Queue: "queue", RequestId: int64(12), PageSize: 10, PageToken: "token"})
 			require.Equal(t, tt.code, status.Code(err))
 			if tt.err == nil {
 				require.Equal(t, "incomplete", response.Status)

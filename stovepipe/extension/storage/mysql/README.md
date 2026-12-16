@@ -9,3 +9,5 @@ Append every new column after all existing columns, before key and index declara
 ## Metadata updates
 
 Metadata is namespaced extension state. Issue and request updates replace the complete mutable snapshot under the row's existing optimistic version guard. Preserve unrelated fields and namespaces, copy maps before mutation, and reload after a version conflict. Issue lifecycle reconciliation preserves metadata when an issue closes or reopens. Metadata-only request updates advance the request version; storage does not publish request history.
+
+Existing deployments converting request IDs use the [offline migration runbook](request-id-migration.md). Fresh databases have the numeric schema.

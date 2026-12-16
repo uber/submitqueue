@@ -17,7 +17,7 @@ package entity
 // GetRequestHistoryByIDRequest identifies one retained request history by request ID.
 type GetRequestHistoryByIDRequest struct {
 	// ID is the queue-scoped identifier of the request.
-	ID string
+	ID int64
 	// Queue is the logical queue containing the request and scopes the lookup.
 	Queue string
 }
@@ -33,7 +33,7 @@ type GetRequestHistoryByURIRequest struct {
 // RequestHistory groups retained events and the current materialized summary for one request.
 type RequestHistory struct {
 	// RequestID is the queue-scoped identifier of the request.
-	RequestID string
+	RequestID int64
 	// Events are retained request-log events ordered by occurrence time and stable identity.
 	Events []RequestLog
 	// RequestSummary is the current lifecycle projection for this request.

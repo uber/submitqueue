@@ -55,12 +55,12 @@ func newBrokenProjectListFixture(t *testing.T) brokenProjectListFixture {
 }
 
 func summaryForBrokenProject(entry entity.BrokenProject) entity.ProjectSummary {
-	return entity.ProjectSummary{Project: entry.Project, Degree: 0.5, RequestID: "3", ChangedAtMs: 2000,
+	return entity.ProjectSummary{Project: entry.Project, Degree: 0.5, RequestID: int64(3), ChangedAtMs: 2000,
 		FirstBrokenRequestID: entry.FirstBrokenRequestID, BrokenSinceMs: 1000, Version: 2}
 }
 
 func TestListBrokenProjectsBoundedPages(t *testing.T) {
-	entries := []entity.BrokenProject{{Project: "a", FirstBrokenRequestID: "1"}, {Project: "b", FirstBrokenRequestID: "1"}, {Project: "c", FirstBrokenRequestID: "2"}}
+	entries := []entity.BrokenProject{{Project: "a", FirstBrokenRequestID: int64(1)}, {Project: "b", FirstBrokenRequestID: int64(1)}, {Project: "c", FirstBrokenRequestID: int64(2)}}
 	for count := range 4 {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			f := newBrokenProjectListFixture(t)
@@ -88,7 +88,7 @@ func TestListBrokenProjectsBoundedPages(t *testing.T) {
 
 func TestListBrokenProjectsFillsPastStaleEntriesAndResumes(t *testing.T) {
 	f := newBrokenProjectListFixture(t)
-	entries := []entity.BrokenProject{{Project: "a", FirstBrokenRequestID: "1"}, {Project: "b", FirstBrokenRequestID: "1"}, {Project: "c", FirstBrokenRequestID: "1"}, {Project: "d", FirstBrokenRequestID: "2"}, {Project: "e", FirstBrokenRequestID: "2"}}
+	entries := []entity.BrokenProject{{Project: "a", FirstBrokenRequestID: int64(1)}, {Project: "b", FirstBrokenRequestID: int64(1)}, {Project: "c", FirstBrokenRequestID: int64(1)}, {Project: "d", FirstBrokenRequestID: int64(2)}, {Project: "e", FirstBrokenRequestID: int64(2)}}
 	f.factory.EXPECT().For(storage.Config{QueueName: brokenProjectListQueue}).Return(f.stores, nil).Times(2)
 	gomock.InOrder(
 		f.broken.EXPECT().List(gomock.Any(), storage.BrokenProjectRange{Limit: 3}).Return(entries[:3], nil),
@@ -100,11 +100,11 @@ func TestListBrokenProjectsFillsPastStaleEntriesAndResumes(t *testing.T) {
 		summary := summaryForBrokenProject(entry)
 		if entry.Project == "b" {
 			summary.Degree = entity.DegreeGreen
-			summary.FirstBrokenRequestID = ""
+			summary.FirstBrokenRequestID = int64(0)
 			summary.BrokenSinceMs = 0
 		}
 		if entry.Project == "c" {
-			summary.FirstBrokenRequestID = "2"
+			summary.FirstBrokenRequestID = int64(2)
 		}
 		f.summaries.EXPECT().Get(gomock.Any(), entry.Project).Return(summary, nil)
 	}
@@ -127,7 +127,7 @@ func TestListBrokenProjectsInspectionBudget(t *testing.T) {
 			f := newBrokenProjectListFixture(t)
 			entries := make([]entity.BrokenProject, test.total)
 			for i := range entries {
-				entries[i] = entity.BrokenProject{Project: fmt.Sprintf("p%04d", i), FirstBrokenRequestID: "1"}
+				entries[i] = entity.BrokenProject{Project: fmt.Sprintf("p%04d", i), FirstBrokenRequestID: int64(1)}
 			}
 			calls := 1
 			if test.total > 500 {
@@ -151,7 +151,7 @@ func TestListBrokenProjectsInspectionBudget(t *testing.T) {
 				summary := summaryForBrokenProject(entry)
 				if inspected != 500 && !(test.firstBroken && inspected == 0) {
 					summary.Degree = 0
-					summary.FirstBrokenRequestID = ""
+					summary.FirstBrokenRequestID = int64(0)
 					summary.BrokenSinceMs = 0
 				}
 				inspected++
@@ -189,17 +189,17 @@ func TestListBrokenProjectsErrorsDiscardPartialResults(t *testing.T) {
 				f.factory.EXPECT().For(storage.Config{QueueName: brokenProjectListQueue}).Return(nil, dependencyErr)
 			} else {
 				f.factory.EXPECT().For(storage.Config{QueueName: brokenProjectListQueue}).Return(f.stores, nil)
-				first := entity.BrokenProject{Project: "a", FirstBrokenRequestID: "1"}
-				second := entity.BrokenProject{Project: "b", FirstBrokenRequestID: "1"}
+				first := entity.BrokenProject{Project: "a", FirstBrokenRequestID: int64(1)}
+				second := entity.BrokenProject{Project: "b", FirstBrokenRequestID: int64(1)}
 				entries := []entity.BrokenProject{first, second}
 				if point == "index" {
-					entries = append(entries, entity.BrokenProject{Project: "c", FirstBrokenRequestID: "1"})
+					entries = append(entries, entity.BrokenProject{Project: "c", FirstBrokenRequestID: int64(1)})
 				}
 				f.broken.EXPECT().List(gomock.Any(), storage.BrokenProjectRange{Limit: 3}).Return(entries, nil)
 				firstSummary := summaryForBrokenProject(first)
 				if point == "index" {
 					firstSummary.Degree = 0
-					firstSummary.FirstBrokenRequestID = ""
+					firstSummary.FirstBrokenRequestID = int64(0)
 					firstSummary.BrokenSinceMs = 0
 				}
 				f.summaries.EXPECT().Get(gomock.Any(), "a").Return(firstSummary, nil)

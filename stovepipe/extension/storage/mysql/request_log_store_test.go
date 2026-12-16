@@ -32,7 +32,7 @@ import (
 
 const (
 	testLogQueue     = "monorepo/main"
-	testLogRequestID = "1"
+	testLogRequestID = int64(1)
 )
 
 var requestLogColumnNames = []string{

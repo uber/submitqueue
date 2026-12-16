@@ -20,7 +20,6 @@ import (
 	"fmt"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -55,7 +54,7 @@ func NewRequestProjectsByIssueStore(db *sql.DB, scope tally.Scope, queue string)
 	return &requestProjectsByIssueStore{db: db, scope: scope, queue: queue}
 }
 
-func (s *requestProjectsByIssueStore) Create(ctx context.Context, requestID string, entry entity.ProjectIssueAttribution) (retErr error) {
+func (s *requestProjectsByIssueStore) Create(ctx context.Context, requestID int64, entry entity.ProjectIssueAttribution) (retErr error) {
 	op := metrics.Begin(s.scope, "create", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
@@ -78,7 +77,7 @@ func (s *requestProjectsByIssueStore) Create(ctx context.Context, requestID stri
 	return nil
 }
 
-func (s *requestProjectsByIssueStore) List(ctx context.Context, requestID string, after entity.ProjectIssueAttribution, limit int) (ret []entity.ProjectIssueAttribution, retErr error) {
+func (s *requestProjectsByIssueStore) List(ctx context.Context, requestID int64, after entity.ProjectIssueAttribution, limit int) (ret []entity.ProjectIssueAttribution, retErr error) {
 	op := metrics.Begin(s.scope, "list", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
@@ -101,7 +100,7 @@ func (s *requestProjectsByIssueStore) List(ctx context.Context, requestID string
 	return s.list(ctx, query, args...)
 }
 
-func (s *requestProjectsByIssueStore) ListByIssue(ctx context.Context, requestID, taskID, unitID, afterProject string, limit int) (ret []entity.ProjectIssueAttribution, retErr error) {
+func (s *requestProjectsByIssueStore) ListByIssue(ctx context.Context, requestID int64, taskID, unitID, afterProject string, limit int) (ret []entity.ProjectIssueAttribution, retErr error) {
 	op := metrics.Begin(s.scope, "list_by_issue", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
@@ -144,8 +143,8 @@ func (s *requestProjectsByIssueStore) list(ctx context.Context, query string, ar
 	return ret, nil
 }
 
-func validateProjectIssueRequest(queue, requestID string) error {
-	if err := id.Validate(requestID); err != nil {
+func validateProjectIssueRequest(queue string, requestID int64) error {
+	if err := entity.ValidateRequestID(requestID); err != nil {
 		return fmt.Errorf("invalid project issue attribution request ID: %w", err)
 	}
 	if queue == "" {

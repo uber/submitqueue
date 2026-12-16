@@ -37,12 +37,12 @@ func TestProjectHistoryMapping(t *testing.T) {
 		require.Equal(t, req.GetAcceptedBeforeMs(), got.AcceptedBeforeMs)
 	}
 	result := entity.ListProjectHistoryResult{Entries: []entity.ProjectLog{
-		{Project: "service", RequestID: "10", TimestampMs: 200, StateSource: entity.ProjectStateSourceRepositoryGreen, FirstBrokenRequestID: "9", BrokenSinceMs: 100},
-		{Project: "service", RequestID: "9", Degree: 0.5, TimestampMs: 100, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: "9", BrokenSinceMs: 100},
+		{Project: "service", RequestID: int64(10), TimestampMs: 200, StateSource: entity.ProjectStateSourceRepositoryGreen, FirstBrokenRequestID: int64(9), BrokenSinceMs: 100},
+		{Project: "service", RequestID: int64(9), Degree: 0.5, TimestampMs: 100, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: int64(9), BrokenSinceMs: 100},
 	}, NextPageToken: "next", AcceptedAtOrAfterMs: 100, AcceptedBeforeMs: 400}
 	require.Equal(t, &pb.ListProjectHistoryResponse{Entries: []*pb.ProjectHistoryEntry{
-		{Project: "service", RequestId: "10", TimestampMs: 200, StateSource: "repository_green", FirstBrokenRequestId: "9", BrokenSinceMs: 100},
-		{Project: "service", RequestId: "9", Degree: 0.5, TimestampMs: 100, StateSource: "project_fact", FirstBrokenRequestId: "9", BrokenSinceMs: 100},
+		{Project: "service", RequestId: int64(10), TimestampMs: 200, StateSource: "repository_green", FirstBrokenRequestId: int64(9), BrokenSinceMs: 100},
+		{Project: "service", RequestId: int64(9), Degree: 0.5, TimestampMs: 100, StateSource: "project_fact", FirstBrokenRequestId: int64(9), BrokenSinceMs: 100},
 	}, NextPageToken: "next", AcceptedAtOrAfterMs: 100, AcceptedBeforeMs: 400}, ListProjectHistoryResultToProto(result))
 	require.Empty(t, ListProjectHistoryResultToProto(entity.ListProjectHistoryResult{}).GetEntries())
 }

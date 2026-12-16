@@ -87,11 +87,11 @@ func TestRequestSummaryToProto(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			response := RequestSummaryToProto(entity.RequestSummary{
-				RequestID: "7", Queue: "queue", URI: "git://repo/change", BaseURI: "git://repo/base",
+				RequestID: int64(7), Queue: "queue", URI: "git://repo/change", BaseURI: "git://repo/base",
 				State: tt.state, StateTimestampMs: 2000, AcceptedAtMs: 1000, OutcomeReason: tt.reason,
 			})
 			assert.Equal(t, &pb.RequestSummary{
-				RequestId: "7", Queue: "queue", ChangeUri: "git://repo/change", BaseUri: "git://repo/base",
+				RequestId: int64(7), Queue: "queue", ChangeUri: "git://repo/change", BaseUri: "git://repo/base",
 				RequestState: string(tt.state), StateUpdatedAtMs: 2000, AcceptedAtMs: 1000, OutcomeReason: string(tt.reason),
 			}, response)
 		})
@@ -102,21 +102,21 @@ func TestListResultToProto(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		result entity.ListResult
-		ids    []string
+		ids    []int64
 	}{
-		{name: "empty page", ids: []string{}},
+		{name: "empty page", ids: []int64{}},
 		{
 			name: "preserves order and continuation",
 			result: entity.ListResult{
-				Requests: []entity.RequestSummary{{RequestID: "9"}, {RequestID: "10"}}, NextPageToken: "next-token",
+				Requests: []entity.RequestSummary{{RequestID: int64(9)}, {RequestID: int64(10)}}, NextPageToken: "next-token",
 			},
-			ids: []string{"9", "10"},
+			ids: []int64{9, 10},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			response := ListResultToProto(tt.result)
 			require.NotNil(t, response)
-			ids := make([]string, 0, len(response.GetRequests()))
+			ids := make([]int64, 0, len(response.GetRequests()))
 			for _, summary := range response.GetRequests() {
 				ids = append(ids, summary.GetRequestId())
 			}
@@ -137,10 +137,10 @@ func TestListResultProjectCounts(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			response := ListResultToProto(entity.ListResult{Requests: []entity.RequestSummary{{
-				RequestID: "7", ProjectCount: tt.count, BrokenProjectCount: tt.broken,
+				RequestID: int64(7), ProjectCount: tt.count, BrokenProjectCount: tt.broken,
 			}}})
 			require.Len(t, response.Requests, 1)
-			assert.Equal(t, &pb.RequestSummary{RequestId: "7", ProjectCount: tt.count, BrokenProjectCount: tt.broken}, response.Requests[0])
+			assert.Equal(t, &pb.RequestSummary{RequestId: int64(7), ProjectCount: tt.count, BrokenProjectCount: tt.broken}, response.Requests[0])
 		})
 	}
 }

@@ -28,8 +28,8 @@ const (
 type GetIssuesByRequestIDRequest struct {
 	// Queue is the required configured queue containing the request.
 	Queue string
-	// RequestID is the canonical positive decimal request ID within the queue.
-	RequestID string
+	// RequestID is the positive request ID within the queue.
+	RequestID int64
 	// PageSize bounds returned issues, from 1 to 200; zero selects 50.
 	PageSize int32
 	// PageToken is an opaque continuation bound to this queue and request.

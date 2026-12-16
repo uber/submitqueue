@@ -40,7 +40,7 @@ const (
 
 type projectStatusPageToken struct {
 	Queue        string   `json:"queue"`
-	RequestID    string   `json:"request_id"`
+	RequestID    int64    `json:"request_id,string"`
 	Projects     []string `json:"projects"`
 	NextIndex    int      `json:"next_index"`
 	AfterProject string   `json:"after_project,omitempty"`
@@ -51,14 +51,14 @@ type ProjectStatusNotFoundError struct {
 	// Queue is the queue in the selector.
 	Queue string
 	// RequestID is the request identifier in an ID selector, empty for a URI selector.
-	RequestID string
+	RequestID int64
 	// ChangeURI is the commit URI in the selector.
 	ChangeURI string
 }
 
 func (e *ProjectStatusNotFoundError) Error() string {
-	if e.RequestID != "" {
-		return fmt.Sprintf("project status not found for queue %q and request ID %q", e.Queue, e.RequestID)
+	if e.RequestID != 0 {
+		return fmt.Sprintf("project status not found for queue %q and request ID %d", e.Queue, e.RequestID)
 	}
 	return fmt.Sprintf("project status not found for queue %q and change URI %q", e.Queue, e.ChangeURI)
 }
@@ -131,13 +131,13 @@ func (c *projectStatusController) GetProjectStatus(ctx context.Context, req enti
 	requestSummary, err := store.GetRequestSummaryStore().Get(ctx, requestID)
 	if err != nil {
 		if storage.IsNotFound(err) {
-			if req.RequestID != "" {
+			if req.RequestID != 0 {
 				return entity.GetProjectStatusResult{}, errs.NewUserError(&ProjectStatusNotFoundError{Queue: req.Queue, RequestID: req.RequestID})
 			}
 			// The URI mapping is created before the summary, so this gap is retryable.
-			return entity.GetProjectStatusResult{}, errs.NewRetryableError(fmt.Errorf("GetProjectStatus request summary %q is not visible yet", requestID))
+			return entity.GetProjectStatusResult{}, errs.NewRetryableError(fmt.Errorf("GetProjectStatus request summary %d is not visible yet", requestID))
 		}
-		return entity.GetProjectStatusResult{}, fmt.Errorf("GetProjectStatus failed to load request summary %q: %w", requestID, err)
+		return entity.GetProjectStatusResult{}, fmt.Errorf("GetProjectStatus failed to load request summary %d: %w", requestID, err)
 	}
 	if requestSummary.RequestID != requestID || requestSummary.Queue != req.Queue || requestSummary.URI == "" || (req.ChangeURI != "" && requestSummary.URI != req.ChangeURI) {
 		return entity.GetProjectStatusResult{}, &ProjectStatusConsistencyError{message: "project status selector disagrees with stored request summary"}
@@ -149,7 +149,7 @@ func (c *projectStatusController) GetProjectStatus(ctx context.Context, req enti
 	fact, err := factStore.Get(ctx, requestSummary.URI, "")
 	if err != nil {
 		if !storage.IsNotFound(err) {
-			return entity.GetProjectStatusResult{}, fmt.Errorf("GetProjectStatus failed to load repository fact for request %q: %w", requestSummary.RequestID, err)
+			return entity.GetProjectStatusResult{}, fmt.Errorf("GetProjectStatus failed to load repository fact for request %d: %w", requestSummary.RequestID, err)
 		}
 	} else {
 		if err := validateRepositoryFact(fact, requestSummary); err != nil {
@@ -180,7 +180,7 @@ func (c *projectStatusController) GetProjectStatus(ctx context.Context, req enti
 
 	result.NextPageToken = page.nextToken
 
-	c.logger.Debugw("project status retrieved", "request_id", requestSummary.RequestID, "queue", requestSummary.Queue, "change_uri", requestSummary.URI, "has_repository_result", result.HasRepositoryValidationFact, "project_results", len(result.ProjectValidationFacts))
+	c.logger.Debugw("project status retrieved", "request_id", entity.FormatRequestID(requestSummary.RequestID), "queue", requestSummary.Queue, "change_uri", requestSummary.URI, "has_repository_result", result.HasRepositoryValidationFact, "project_results", len(result.ProjectValidationFacts))
 	return result, nil
 }
 
@@ -188,12 +188,12 @@ func validateProjectStatusRequest(req entity.GetProjectStatusRequest) error {
 	if err := validateHistoryIdentifier("queue", req.Queue); err != nil {
 		return fmt.Errorf("GetProjectStatus invalid queue=%q: %w", req.Queue, err)
 	}
-	if (req.RequestID == "") == (req.ChangeURI == "") {
+	if (req.RequestID == 0) == (req.ChangeURI == "") {
 		return fmt.Errorf("GetProjectStatus requires exactly one of request_id or change_uri: %w", ErrInvalidRequest)
 	}
-	if req.RequestID != "" {
+	if req.RequestID != 0 {
 		if err := validateRequestID(req.RequestID); err != nil {
-			return fmt.Errorf("GetProjectStatus invalid request_id=%q: %w", req.RequestID, err)
+			return fmt.Errorf("GetProjectStatus invalid request_id=%d: %w", req.RequestID, err)
 		}
 	} else {
 		if err := validateHistoryIdentifier("change URI", req.ChangeURI); err != nil {
@@ -263,7 +263,7 @@ func getRequestedProjectStatusPage(
 			}
 
 			return projectStatusPage{}, fmt.Errorf(
-				"GetProjectStatus failed to load project fact for request %q and project %q: %w",
+				"GetProjectStatus failed to load project fact for request %d and project %q: %w",
 				summary.RequestID, project, err,
 			)
 		}
@@ -311,7 +311,7 @@ func listProjectStatusPage(
 
 	entries, err := indexStore.List(ctx, summary.URI, after, pageSize+1)
 	if err != nil {
-		return projectStatusPage{}, fmt.Errorf("GetProjectStatus failed to list validation facts by degree for request %q: %w", summary.RequestID, err)
+		return projectStatusPage{}, fmt.Errorf("GetProjectStatus failed to list validation facts by degree for request %d: %w", summary.RequestID, err)
 	}
 
 	var page projectStatusPage

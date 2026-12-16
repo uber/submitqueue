@@ -16,8 +16,6 @@ package entity
 
 import (
 	"fmt"
-
-	"github.com/uber/submitqueue/platform/base/id"
 )
 
 // IssueTrackingPhase describes whether one source build's issue updates are underway or complete.
@@ -43,7 +41,7 @@ const (
 // IssueTrackingState is the queue-scoped source-order boundary and resumable reconciliation state.
 type IssueTrackingState struct {
 	// RequestID identifies the current or most recently completed validation.
-	RequestID string `json:"request_id"`
+	RequestID int64 `json:"request_id,string"`
 	// BuildID identifies the source build; it can be empty when abandoning before association.
 	BuildID string `json:"build_id"`
 	// NotificationID identifies the tracking job owning this pass.
@@ -65,7 +63,7 @@ type IssueTrackingState struct {
 
 // Validate verifies the identity, phase, and version of a persisted state.
 func (s IssueTrackingState) Validate() error {
-	if err := id.Validate(s.RequestID); err != nil {
+	if err := ValidateRequestID(s.RequestID); err != nil {
 		return fmt.Errorf("invalid issue tracking request ID: %w", err)
 	}
 	if s.BuildID == "" {

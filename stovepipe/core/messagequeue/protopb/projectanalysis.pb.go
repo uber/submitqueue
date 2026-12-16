@@ -41,8 +41,8 @@ const (
 // Partitioned by request ID.
 type ProjectAnalysis struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// id is the canonical positive decimal request ID within the queue.
-	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// id is the positive request ID within the queue.
+	Id int64 `protobuf:"varint,3,opt,name=id,proto3" json:"id,omitempty"`
 	// queue_name identifies the configured validation queue.
 	QueueName     string `protobuf:"bytes,2,opt,name=queue_name,json=queueName,proto3" json:"queue_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -79,11 +79,11 @@ func (*ProjectAnalysis) Descriptor() ([]byte, []int) {
 	return file_projectanalysis_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *ProjectAnalysis) GetId() string {
+func (x *ProjectAnalysis) GetId() int64 {
 	if x != nil {
 		return x.Id
 	}
-	return ""
+	return 0
 }
 
 func (x *ProjectAnalysis) GetQueueName() string {
@@ -97,11 +97,11 @@ var File_projectanalysis_proto protoreflect.FileDescriptor
 
 const file_projectanalysis_proto_rawDesc = "" +
 	"\n" +
-	"\x15projectanalysis.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"U\n" +
+	"\x15projectanalysis.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"[\n" +
 	"\x0fProjectAnalysis\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
+	"\x02id\x18\x03 \x01(\x03R\x02id\x12\x1d\n" +
 	"\n" +
-	"queue_name\x18\x02 \x01(\tR\tqueueName:\x13\x8a\xb5\x18\x0fprojectanalysisB\x86\x01\n" +
+	"queue_name\x18\x02 \x01(\tR\tqueueName:\x13\x8a\xb5\x18\x0fprojectanalysisJ\x04\b\x01\x10\x02B\x86\x01\n" +
 	"+com.uber.submitqueue.stovepipe.messagequeueB\x14ProjectAnalysisProtoP\x01Z?github.com/uber/submitqueue/stovepipe/core/messagequeue/protopbb\x06proto3"
 
 var (

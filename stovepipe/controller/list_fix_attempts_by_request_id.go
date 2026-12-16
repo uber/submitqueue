@@ -35,6 +35,7 @@ const fixAttemptsPageTokenVersion = 1
 type fixAttemptsPageToken struct {
 	Version int    `json:"version"`
 	Queue   string `json:"queue"`
+	// Request is the canonical decimal scope; retain the existing token spelling.
 	Request string `json:"request_id"`
 	// Byte slices retain the exact storage position even after skipping an invalid UTF-8 identity.
 	Executor []byte `json:"executor_id"`
@@ -80,7 +81,7 @@ func (c *listFixAttemptsByRequestIDController) ListFixAttemptsByRequestID(ctx co
 	}
 	if _, err := stores.GetRequestSummaryStore().Get(ctx, req.RequestID); err != nil {
 		if storage.IsNotFound(err) {
-			return result, errs.NewUserError(fmt.Errorf("request %q is not retained in queue %q: %w", req.RequestID, req.Queue, err))
+			return result, errs.NewUserError(fmt.Errorf("request %d is not retained in queue %q: %w", req.RequestID, req.Queue, err))
 		}
 		return result, fmt.Errorf("read request summary: %w", err)
 	}
@@ -98,7 +99,7 @@ func (c *listFixAttemptsByRequestIDController) ListFixAttemptsByRequestID(ctx co
 	if len(attempts) > pageSize {
 		last := scanned[pageSize-1]
 		data, err := json.Marshal(fixAttemptsPageToken{Version: fixAttemptsPageTokenVersion,
-			Queue: req.Queue, Request: req.RequestID, Executor: []byte(last.ExecutorID), Fix: []byte(last.FixID)})
+			Queue: req.Queue, Request: entity.FormatRequestID(req.RequestID), Executor: []byte(last.ExecutorID), Fix: []byte(last.FixID)})
 		if err != nil {
 			return entity.ListFixAttemptsByRequestIDResult{}, fmt.Errorf("encode fix attempts continuation: %w", err)
 		}
@@ -125,7 +126,7 @@ func resolveFixAttemptsRange(req entity.ListFixAttemptsByRequestIDRequest) (stor
 	}
 	var token fixAttemptsPageToken
 	if err := json.Unmarshal(data, &token); err != nil || token.Version != fixAttemptsPageTokenVersion ||
-		token.Queue != req.Queue || token.Request != req.RequestID ||
+		token.Queue != req.Queue || token.Request != entity.FormatRequestID(req.RequestID) ||
 		len(token.Executor) == 0 || len(token.Executor) > 128 || len(token.Fix) == 0 || len(token.Fix) > 255 {
 		return storage.FixSummaryRange{}, fmt.Errorf("invalid fix attempts page_token: %w", ErrInvalidRequest)
 	}

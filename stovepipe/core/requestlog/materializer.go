@@ -217,7 +217,7 @@ func (m *materializer) publishRetainedHook(ctx context.Context, retained entity.
 	}
 	// A replay can find the log after its first publication failed.
 	tags := metrics.TagsFromContext(ctx, metrics.NewTag("event_type", event.GetType()))
-	if err := hook.Publish(ctx, m.hookRegistry, retained.Queue, event, retained.RequestID); err != nil {
+	if err := hook.Publish(ctx, m.hookRegistry, retained.Queue, event, entity.FormatRequestID(retained.RequestID)); err != nil {
 		metrics.NamedCounter(m.scope, "persist", "hook_errors", 1, tags...)
 		return hookPublishError{cause: err}
 	}
@@ -248,17 +248,17 @@ func (m *materializer) retainRequestLog(
 	}
 	if !errors.Is(err, storage.ErrAlreadyExists) {
 		m.count(ctx, "storage_failure")
-		return entity.RequestLog{}, fmt.Errorf("failed to create request log request_id=%q log_id=%q: %w", log.RequestID, log.ID, err)
+		return entity.RequestLog{}, fmt.Errorf("failed to create request log request_id=%d log_id=%q: %w", log.RequestID, log.ID, err)
 	}
 
 	stored, err := requestLogs.Get(ctx, log.RequestID, log.ID)
 	if err != nil {
 		m.count(ctx, "storage_failure")
-		return entity.RequestLog{}, fmt.Errorf("failed to reconcile request log request_id=%q log_id=%q: %w", log.RequestID, log.ID, err)
+		return entity.RequestLog{}, fmt.Errorf("failed to reconcile request log request_id=%d log_id=%q: %w", log.RequestID, log.ID, err)
 	}
 	if !sameSemanticOccurrence(stored, log) {
 		m.count(ctx, "conflict")
-		return entity.RequestLog{}, fmt.Errorf("request log conflicts with retained occurrence request_id=%q log_id=%q", log.RequestID, log.ID)
+		return entity.RequestLog{}, fmt.Errorf("request log conflicts with retained occurrence request_id=%d log_id=%q", log.RequestID, log.ID)
 	}
 	m.count(ctx, "identical_existing")
 	return stored, nil

@@ -32,7 +32,7 @@ func testProjectHistory(t *testing.T, ctx context.Context, factory storage.Facto
 	stores, err := factory.For(storage.Config{QueueName: queue})
 	require.NoError(t, err)
 	tracker := newProjectHistoryTracker(t, factory, queue)
-	for i, id := range []string{"8", "9", "10", "11"} {
+	for i, id := range []int64{8, 9, 10, 11} {
 		at := []int64{99, 100, 100, 200}[i]
 		projects := map[string]float64{"alpha": 0, "test": 1, "zeta": 0}
 		if i >= 2 {
@@ -43,17 +43,17 @@ func testProjectHistory(t *testing.T, ctx context.Context, factory storage.Facto
 	}
 	var want []entity.ProjectLog
 	for _, project := range []string{"alpha", "test", "zeta"} {
-		log, err := stores.GetProjectLogStore().Get(ctx, project, "9")
+		log, err := stores.GetProjectLogStore().Get(ctx, project, 9)
 		require.NoError(t, err)
 		want = append(want, log)
 	}
-	log, err := stores.GetProjectLogStore().Get(ctx, "test", "10")
+	log, err := stores.GetProjectLogStore().Get(ctx, "test", 10)
 	require.NoError(t, err)
-	want = append(want, log)
+	want = append([]entity.ProjectLog{log}, want...)
 	// Healthy requests must not consume the history inspection budget.
 	for i := range 201 {
 		require.NoError(t, stores.GetRequestAcceptanceStore().Create(ctx, entity.RequestAcceptance{
-			Queue: queue, RequestID: strconv.Itoa(1000 + i), AcceptedAtMs: 150}))
+			Queue: queue, RequestID: int64(1000 + i), AcceptedAtMs: 150}))
 	}
 	reader := controller.NewListProjectHistoryController(zap.NewNop().Sugar(), tally.NoopScope, factory, []string{queue})
 	for _, test := range []struct {
@@ -61,8 +61,8 @@ func testProjectHistory(t *testing.T, ctx context.Context, factory storage.Facto
 		want          []entity.ProjectLog
 	}{
 		{"unfiltered", "", want},
-		{"specific project", "test", []entity.ProjectLog{want[1], want[3]}},
-		{"another project", "alpha", want[:1]},
+		{"specific project", "test", []entity.ProjectLog{want[0], want[2]}},
+		{"another project", "alpha", want[1:2]},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for _, pageSize := range []int32{1, 2, 200} {
@@ -101,14 +101,14 @@ func testProjectHistory(t *testing.T, ctx context.Context, factory storage.Facto
 	t.Run("unrelated project observations", func(t *testing.T) {
 		// Other projects' observations must not consume a specified project's budget.
 		for i := range 201 {
-			id := strconv.Itoa(2000 + i)
+			id := int64(2000 + i)
 			seedProjectHistoryRequest(t, ctx, stores, queue, id, 150, map[string]float64{"unrelated": 0})
 			require.NoError(t, processProjectHistoryRequest(t, ctx, tracker, queue, id))
 		}
 		page, err := reader.ListProjectHistory(ctx, entity.ListProjectHistoryRequest{Queue: queue, Project: "test",
 			HasAcceptedAtOrAfterMs: true, AcceptedAtOrAfterMs: 100, HasAcceptedBeforeMs: true, AcceptedBeforeMs: 200})
 		require.NoError(t, err)
-		require.Equal(t, []entity.ProjectLog{want[1], want[3]}, page.Entries)
+		require.Equal(t, []entity.ProjectLog{want[0], want[2]}, page.Entries)
 		require.Empty(t, page.NextPageToken)
 	})
 }

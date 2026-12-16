@@ -30,10 +30,10 @@ type ProjectLogByAcceptanceStore interface {
 	Create(context.Context, entity.ProjectLogByAcceptance) error
 
 	// List returns entries for requests with any project observations, using only empty project keys.
-	// Results follow descending acceptance time and bytewise request ID within bounds; empty means no matches.
+	// Results follow descending acceptance time and numeric request ID within bounds; empty means no matches.
 	List(ctx context.Context, bounds RequestAcceptanceRange) ([]entity.ProjectLogByAcceptance, error)
 
 	// ListByProject requires a nonempty project.
-	// Results follow descending acceptance time and bytewise request ID within bounds; empty means no matches.
+	// Results follow descending acceptance time and numeric request ID within bounds; empty means no matches.
 	ListByProject(ctx context.Context, project string, bounds RequestAcceptanceRange) ([]entity.ProjectLogByAcceptance, error)
 }

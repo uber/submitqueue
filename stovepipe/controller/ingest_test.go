@@ -105,7 +105,7 @@ func newIngestController(t *testing.T, ctrl *gomock.Controller) (*IngestControll
 	return c, m
 }
 
-func acceptedRequest(id string) entity.Request {
+func acceptedRequest(id int64) entity.Request {
 	return entity.Request{
 		ID:      id,
 		Queue:   testQueue,
@@ -115,7 +115,7 @@ func acceptedRequest(id string) entity.Request {
 	}
 }
 
-func expectMaterializeAccepted(m ingestMocks, id string) {
+func expectMaterializeAccepted(m ingestMocks, id int64) {
 	m.materializer.EXPECT().PersistLog(
 		gomock.Any(),
 		m.store,
@@ -130,7 +130,7 @@ func expectHeadAndEnablement(m ingestMocks) {
 }
 
 // expectAdvanceLatestRequestID wires Get + Create + Update for queue.latest_request_id.
-func expectAdvanceLatestRequestID(m ingestMocks, queue, id string) {
+func expectAdvanceLatestRequestID(m ingestMocks, queue string, id int64) {
 	m.queueStore.EXPECT().Get(gomock.Any(), queue).Return(entity.Queue{}, storage.ErrNotFound)
 	m.queueStore.EXPECT().Create(gomock.Any(), entity.Queue{Name: queue, Version: 1}).Return(nil)
 	updated := entity.Queue{Name: queue, LatestRequestID: id, Version: 1}
@@ -138,7 +138,7 @@ func expectAdvanceLatestRequestID(m ingestMocks, queue, id string) {
 }
 
 // expectAdvanceLatestRequestIDNoOp wires Get when latest_request_id is already at id.
-func expectAdvanceLatestRequestIDNoOp(m ingestMocks, queue, id string) {
+func expectAdvanceLatestRequestIDNoOp(m ingestMocks, queue string, id int64) {
 	m.queueStore.EXPECT().Get(gomock.Any(), queue).Return(entity.Queue{
 		Name:            queue,
 		LatestRequestID: id,
@@ -157,7 +157,7 @@ func TestPublishProcessCarriesQueueMetadata(t *testing.T) {
 			return nil
 		})
 
-	require.NoError(t, c.publishProcess(context.Background(), "7", testQueue))
+	require.NoError(t, c.publishProcess(context.Background(), 7, testQueue))
 	assert.Equal(t, testQueue, got.PartitionKey)
 	assert.Equal(t, testQueue, got.Tenant)
 	assert.Equal(t, testQueue, got.Metadata[entityqueue.MetadataKeyQueueName])
@@ -168,7 +168,7 @@ func TestIngestController_Ingest(t *testing.T) {
 		name        string
 		queue       string
 		setup       func(m ingestMocks)
-		wantID      string
+		wantID      int64
 		wantErr     bool
 		wantInvalid bool
 	}{
@@ -177,30 +177,30 @@ func TestIngestController_Ingest(t *testing.T) {
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("", storage.ErrNotFound)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(0), storage.ErrNotFound)
 				m.counter.EXPECT().Next(gomock.Any(), counterDomainRequest).Return(int64(7), nil)
-				m.uriStore.EXPECT().Create(gomock.Any(), testURI, "7").Return(nil)
-				m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(entity.Request{}, storage.ErrNotFound)
+				m.uriStore.EXPECT().Create(gomock.Any(), testURI, int64(7)).Return(nil)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(entity.Request{}, storage.ErrNotFound)
 				m.reqStore.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
-				expectMaterializeAccepted(m, "7")
-				expectAdvanceLatestRequestID(m, testQueue, "7")
+				expectMaterializeAccepted(m, 7)
+				expectAdvanceLatestRequestID(m, testQueue, 7)
 				m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil)
 			},
-			wantID: "7",
+			wantID: 7,
 		},
 		{
 			name:  "legacy latest pointer prevents advancement and publish",
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("", storage.ErrNotFound)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(0), storage.ErrNotFound)
 				m.counter.EXPECT().Next(gomock.Any(), counterDomainRequest).Return(int64(1), nil)
-				m.uriStore.EXPECT().Create(gomock.Any(), testURI, "1").Return(nil)
-				m.reqStore.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{}, storage.ErrNotFound)
-				m.reqStore.EXPECT().Create(gomock.Any(), acceptedRequest("1")).Return(nil)
-				expectMaterializeAccepted(m, "1")
+				m.uriStore.EXPECT().Create(gomock.Any(), testURI, int64(1)).Return(nil)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(1)).Return(entity.Request{}, storage.ErrNotFound)
+				m.reqStore.EXPECT().Create(gomock.Any(), acceptedRequest(1)).Return(nil)
+				expectMaterializeAccepted(m, 1)
 				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{
-					Name: testQueue, LatestRequestID: "request/" + testQueue + "/42", Version: 1,
+					Name: testQueue, LatestRequestID: -1, Version: 1,
 				}, nil)
 			},
 			wantErr: true,
@@ -210,11 +210,11 @@ func TestIngestController_Ingest(t *testing.T) {
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("1", nil)
-				m.reqStore.EXPECT().Get(gomock.Any(), "1").Return(acceptedRequest("1"), nil)
-				expectMaterializeAccepted(m, "1")
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(1), nil)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(1)).Return(acceptedRequest(1), nil)
+				expectMaterializeAccepted(m, 1)
 				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{
-					Name: testQueue, LatestRequestID: "request/" + testQueue + "/42", Version: 1,
+					Name: testQueue, LatestRequestID: -1, Version: 1,
 				}, nil)
 			},
 			wantErr: true,
@@ -224,43 +224,43 @@ func TestIngestController_Ingest(t *testing.T) {
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("3", nil)
-				m.reqStore.EXPECT().Get(gomock.Any(), "3").Return(acceptedRequest("3"), nil)
-				expectMaterializeAccepted(m, "3")
-				expectAdvanceLatestRequestIDNoOp(m, testQueue, "3")
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(3), nil)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(3)).Return(acceptedRequest(3), nil)
+				expectMaterializeAccepted(m, 3)
+				expectAdvanceLatestRequestIDNoOp(m, testQueue, 3)
 				m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil)
 			},
-			wantID: "3",
+			wantID: 3,
 		},
 		{
 			name:  "heals when uri mapped but request missing",
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("3", nil)
-				m.reqStore.EXPECT().Get(gomock.Any(), "3").Return(entity.Request{}, storage.ErrNotFound)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(3), nil)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(3)).Return(entity.Request{}, storage.ErrNotFound)
 				m.reqStore.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
-				expectMaterializeAccepted(m, "3")
-				expectAdvanceLatestRequestID(m, testQueue, "3")
+				expectMaterializeAccepted(m, 3)
+				expectAdvanceLatestRequestID(m, testQueue, 3)
 				m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil)
 			},
-			wantID: "3",
+			wantID: 3,
 		},
 		{
 			name:  "dedup race returns winner id and completes",
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("", storage.ErrNotFound)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(0), storage.ErrNotFound)
 				m.counter.EXPECT().Next(gomock.Any(), counterDomainRequest).Return(int64(7), nil)
-				m.uriStore.EXPECT().Create(gomock.Any(), testURI, "7").Return(storage.ErrAlreadyExists)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("3", nil)
-				m.reqStore.EXPECT().Get(gomock.Any(), "3").Return(acceptedRequest("3"), nil)
-				expectMaterializeAccepted(m, "3")
-				expectAdvanceLatestRequestIDNoOp(m, testQueue, "3")
+				m.uriStore.EXPECT().Create(gomock.Any(), testURI, int64(7)).Return(storage.ErrAlreadyExists)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(3), nil)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(3)).Return(acceptedRequest(3), nil)
+				expectMaterializeAccepted(m, 3)
+				expectAdvanceLatestRequestIDNoOp(m, testQueue, 3)
 				m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil)
 			},
-			wantID: "3",
+			wantID: 3,
 		},
 		{
 			name:        "empty queue is invalid",
@@ -300,7 +300,7 @@ func TestIngestController_Ingest(t *testing.T) {
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("", storage.ErrNotFound)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(0), storage.ErrNotFound)
 				m.counter.EXPECT().Next(gomock.Any(), gomock.Any()).Return(int64(0), errors.New("counter unavailable"))
 			},
 			wantErr: true,
@@ -310,7 +310,7 @@ func TestIngestController_Ingest(t *testing.T) {
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("", storage.ErrNotFound)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(0), storage.ErrNotFound)
 				m.counter.EXPECT().Next(gomock.Any(), gomock.Any()).Return(int64(0), nil)
 			},
 			wantErr: true,
@@ -320,7 +320,7 @@ func TestIngestController_Ingest(t *testing.T) {
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("", storage.ErrNotFound)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(0), storage.ErrNotFound)
 				m.counter.EXPECT().Next(gomock.Any(), gomock.Any()).Return(int64(7), nil)
 				m.uriStore.EXPECT().Create(gomock.Any(), testURI, gomock.Any()).Return(nil)
 				m.reqStore.EXPECT().Get(gomock.Any(), gomock.Any()).Return(entity.Request{}, storage.ErrNotFound)
@@ -333,13 +333,13 @@ func TestIngestController_Ingest(t *testing.T) {
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("", storage.ErrNotFound)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(0), storage.ErrNotFound)
 				m.counter.EXPECT().Next(gomock.Any(), gomock.Any()).Return(int64(7), nil)
 				m.uriStore.EXPECT().Create(gomock.Any(), testURI, gomock.Any()).Return(nil)
 				m.reqStore.EXPECT().Get(gomock.Any(), gomock.Any()).Return(entity.Request{}, storage.ErrNotFound)
 				m.reqStore.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
-				expectMaterializeAccepted(m, "7")
-				expectAdvanceLatestRequestID(m, testQueue, "7")
+				expectMaterializeAccepted(m, 7)
+				expectAdvanceLatestRequestID(m, testQueue, 7)
 				m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(errors.New("queue down"))
 			},
 			wantErr: true,
@@ -349,12 +349,12 @@ func TestIngestController_Ingest(t *testing.T) {
 			queue: testQueue,
 			setup: func(m ingestMocks) {
 				expectHeadAndEnablement(m)
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("3", nil)
-				m.reqStore.EXPECT().Get(gomock.Any(), "3").Return(acceptedRequest("3"), nil)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(3), nil)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(3)).Return(acceptedRequest(3), nil)
 				m.materializer.EXPECT().PersistLog(
 					gomock.Any(),
 					m.store,
-					requestlog.NewRequestStateLog(acceptedRequest("3"), entity.RequestOutcomeReasonUnknown),
+					requestlog.NewRequestStateLog(acceptedRequest(3), entity.RequestOutcomeReasonUnknown),
 				).Return(errors.New("log unavailable"))
 			},
 			wantErr: true,
@@ -519,11 +519,11 @@ func TestIngestEnablementDoesNotPauseWork(t *testing.T) {
 				f.beforeUpdate = func() { f.head = nextIngestURI }
 			}
 			uri := f.head
-			m.uriStore.EXPECT().GetIDByURI(gomock.Any(), uri).Return("", storage.ErrNotFound)
+			m.uriStore.EXPECT().GetIDByURI(gomock.Any(), uri).Return(int64(0), storage.ErrNotFound)
 			m.counter.EXPECT().Next(gomock.Any(), counterDomainRequest).Return(int64(7), nil)
-			m.uriStore.EXPECT().Create(gomock.Any(), uri, "7").Return(nil)
-			m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(entity.Request{}, storage.ErrNotFound)
-			request := acceptedRequest("7")
+			m.uriStore.EXPECT().Create(gomock.Any(), uri, int64(7)).Return(nil)
+			m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(entity.Request{}, storage.ErrNotFound)
+			request := acceptedRequest(7)
 			request.URI = uri
 			m.reqStore.EXPECT().Create(gomock.Any(), request).Return(nil)
 			m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonUnknown)).Return(nil)
@@ -531,11 +531,11 @@ func TestIngestEnablementDoesNotPauseWork(t *testing.T) {
 
 			result, err := c.Ingest(context.Background(), entity.IngestRequest{Queue: testQueue, HasEnablement: tc.explicit, Enablement: tc.state})
 			require.NoError(t, err)
-			require.Equal(t, "7", result.ID)
+			require.Equal(t, int64(7), result.ID)
 			require.Equal(t, tc.state, result.Enablement.State)
 			require.Equal(t, f.queue.EnablementState(), result.Enablement)
 			require.Equal(t, result.Enablement, f.summary.Snapshot())
-			require.Equal(t, "7", f.queue.LatestRequestID)
+			require.Equal(t, int64(7), f.queue.LatestRequestID)
 			if tc.explicit {
 				require.Equal(t, nextIngestURI, f.head)
 				require.Equal(t, testURI, result.Enablement.EffectiveFromCommitURI)
@@ -596,14 +596,14 @@ func TestIngestInitializesQueueEnablement(t *testing.T) {
 				f := newIngestEnablementFixture(t)
 				f.queue = entity.Queue{}
 				if existing {
-					f.queue = entity.Queue{Name: testQueue, Version: 5, InFlightCount: 3, LastGreenRequestID: "4"}
+					f.queue = entity.Queue{Name: testQueue, Version: 5, InFlightCount: 3, LastGreenRequestID: int64(4)}
 				}
 				f.summary = entity.QueueSummary{}
 				clear(f.logs)
 				m := f.mocks
-				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("7", nil).Times(2)
-				m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(acceptedRequest("7"), nil).Times(2)
-				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, requestlog.NewRequestStateLog(acceptedRequest("7"), entity.RequestOutcomeReasonUnknown)).Return(nil).Times(2)
+				m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(7), nil).Times(2)
+				m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(acceptedRequest(7), nil).Times(2)
+				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, requestlog.NewRequestStateLog(acceptedRequest(7), entity.RequestOutcomeReasonUnknown)).Return(nil).Times(2)
 				m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil).Times(2)
 				request := entity.IngestRequest{Queue: testQueue, HasEnablement: decision.explicit, Enablement: decision.state}
 				result, err := f.controller.Ingest(context.Background(), request)
@@ -613,10 +613,10 @@ func TestIngestInitializesQueueEnablement(t *testing.T) {
 				require.Positive(t, result.Enablement.ChangedAtMs)
 				require.Equal(t, result.Enablement, f.summary.Snapshot())
 				require.Len(t, f.logs, int(decision.version))
-				require.Equal(t, "7", f.queue.LatestRequestID)
+				require.Equal(t, int64(7), f.queue.LatestRequestID)
 				if existing {
 					require.Equal(t, int32(3), f.queue.InFlightCount)
-					require.Equal(t, "4", f.queue.LastGreenRequestID)
+					require.Equal(t, int64(4), f.queue.LastGreenRequestID)
 				}
 				retry, err := f.controller.Ingest(context.Background(), request)
 				require.NoError(t, err)
@@ -644,9 +644,9 @@ func TestIngestRetriesQueueInitialization(t *testing.T) {
 			require.Equal(t, int64(1), initial.Version)
 			f.logErr, f.summaryErr = nil, nil
 			m := f.mocks
-			m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("7", nil)
-			m.reqStore.EXPECT().Get(gomock.Any(), "7").Return(acceptedRequest("7"), nil)
-			expectMaterializeAccepted(m, "7")
+			m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(7), nil)
+			m.reqStore.EXPECT().Get(gomock.Any(), int64(7)).Return(acceptedRequest(7), nil)
+			expectMaterializeAccepted(m, 7)
 			m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil)
 			result, err := f.controller.Ingest(context.Background(), request)
 			require.NoError(t, err)
@@ -764,14 +764,14 @@ func TestIngestTracksUnfinishedRequestsBeforePublishing(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c, m := newIngestController(t, gomock.NewController(t))
 			expectHeadAndEnablement(m)
-			request := acceptedRequest("42")
+			request := acceptedRequest(42)
 			request.State = test.state
 			m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(request.ID, nil)
 			m.reqStore.EXPECT().Get(gomock.Any(), request.ID).Return(request, nil)
 			if request.State.IsTerminal() {
 				m.activeCreate.Times(0)
 			} else {
-				m.activeCreate.Times(1).Do(func(_ context.Context, id string) { require.Equal(t, request.ID, id) }).Return(test.createErr)
+				m.activeCreate.Times(1).Do(func(_ context.Context, id int64) { require.Equal(t, request.ID, id) }).Return(test.createErr)
 			}
 			failed := test.createErr != nil && !errors.Is(test.createErr, storage.ErrAlreadyExists)
 			if !failed {
@@ -798,23 +798,23 @@ func TestIngestRepairsAmbiguousActiveRequestWrite(t *testing.T) {
 	for range 2 {
 		expectHeadAndEnablement(m)
 	}
-	m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return("42", nil).Times(2)
-	m.reqStore.EXPECT().Get(gomock.Any(), "42").Return(acceptedRequest("42"), nil).Times(2)
+	m.uriStore.EXPECT().GetIDByURI(gomock.Any(), testURI).Return(int64(42), nil).Times(2)
+	m.reqStore.EXPECT().Get(gomock.Any(), int64(42)).Return(acceptedRequest(42), nil).Times(2)
 	attempts := 0
-	m.activeCreate.Times(2).DoAndReturn(func(_ context.Context, id string) error {
-		require.Equal(t, "42", id)
+	m.activeCreate.Times(2).DoAndReturn(func(_ context.Context, id int64) error {
+		require.Equal(t, int64(42), id)
 		attempts++
 		if attempts == 1 {
 			return assert.AnError
 		}
 		return storage.ErrAlreadyExists
 	})
-	accepted := m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, requestlog.NewRequestStateLog(acceptedRequest("42"), entity.RequestOutcomeReasonUnknown)).Return(nil).After(m.activeCreate)
-	expectAdvanceLatestRequestIDNoOp(m, testQueue, "42")
+	accepted := m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, requestlog.NewRequestStateLog(acceptedRequest(42), entity.RequestOutcomeReasonUnknown)).Return(nil).After(m.activeCreate)
+	expectAdvanceLatestRequestIDNoOp(m, testQueue, 42)
 	m.publisher.EXPECT().Publish(gomock.Any(), "process", gomock.Any()).Return(nil).After(accepted)
 	_, err := c.Ingest(context.Background(), entity.IngestRequest{Queue: testQueue})
 	require.ErrorIs(t, err, assert.AnError)
 	got, err := c.Ingest(context.Background(), entity.IngestRequest{Queue: testQueue})
 	require.NoError(t, err)
-	require.Equal(t, "42", got.ID)
+	require.Equal(t, int64(42), got.ID)
 }

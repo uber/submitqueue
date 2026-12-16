@@ -163,7 +163,7 @@ func (c *Controller) publishFixSubmitted(ctx context.Context, store storage.Stor
 	if err != nil {
 		return fmt.Errorf("read retained repair submission: %w", err)
 	}
-	return hook.Publish(ctx, c.registry, request.Queue, hookevent.NewFixSubmitted(retained), request.ID)
+	return hook.Publish(ctx, c.registry, request.Queue, hookevent.NewFixSubmitted(retained), entity.FormatRequestID(request.ID))
 }
 
 func persistRepairSubmission(ctx context.Context, repairs storage.IssueRepairStore, executorID string, submission fixer.Submission) (entity.IssueRepair, error) {

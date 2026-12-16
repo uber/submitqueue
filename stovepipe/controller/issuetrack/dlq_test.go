@@ -57,7 +57,7 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 			log.TimestampMs = 1000
 			require.NoError(t, log.Validate())
 			require.Equal(t, entity.RequestEventIssueTrackingAbandoned, log.Event)
-			f.events[log.RequestID+"/"+log.ID] = log
+			f.events[entity.FormatRequestID(log.RequestID)+"/"+log.ID] = log
 			return nil
 		}).AnyTimes()
 	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, f.factory, materializer, consumer.TopicKey("issuetrack_dlq"), "test-dlq")
@@ -80,7 +80,7 @@ func TestRecoveryKeepsAcceptedIssueChanges(t *testing.T) {
 	for _, status := range []entity.IssueStatus{entity.IssueStatusOpen, entity.IssueStatusClosed} {
 		t.Run(string(status), func(t *testing.T) {
 			f := newRecoveryFixture(t)
-			f.source("build/100", "100", entity.BuildStatusFailed)
+			f.source("build/100", 100, entity.BuildStatusFailed)
 			f.seedIssue("already-opened", "unit", entity.IssueStatusOpen)
 			f.seedIssue("already-closed", "unit", entity.IssueStatusClosed)
 			f.seedIssue("unprocessed", "unit", entity.IssueStatusOpen)
@@ -112,7 +112,7 @@ func TestRecoveryKeepsAcceptedIssueChanges(t *testing.T) {
 			require.Equal(t, 1, f.failures["build-issues/list"])
 			require.Equal(t, 1, f.failures["build-issues/get"])
 			for _, log := range f.events {
-				require.Equal(t, "100", log.RequestID)
+				require.Equal(t, int64(100), log.RequestID)
 				require.Equal(t, testQueue, log.Queue)
 				require.Equal(t, map[string]string{requestlog.MetadataKeyBuildID: "build/100"}, log.Metadata)
 			}
@@ -122,7 +122,7 @@ func TestRecoveryKeepsAcceptedIssueChanges(t *testing.T) {
 
 func TestRecoveryFinishesOnlyTheUncreatedCursor(t *testing.T) {
 	f := newRecoveryFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	f.reportIssue("build/100", "task", "unit")
 	f.reportIssue("build/100", "unprocessed", "unit")
 	progress := currentCursor()
@@ -140,17 +140,17 @@ func TestRecoveryFinishesOnlyTheUncreatedCursor(t *testing.T) {
 	require.Equal(t, entity.IssueTrackingPhaseAbandoned, f.progress.Phase)
 	require.Empty(t, f.hookMessages)
 	require.Empty(t, f.fixMessages)
-	request, build := f.requests["100"], f.builds["build/100"]
+	request, build := f.requests[100], f.builds["build/100"]
 	require.NoError(t, f.recover(msg, false))
 	require.Equal(t, issue, f.states[issueKey{"task", "unit"}])
 	require.Len(t, f.events, 1)
-	require.Equal(t, request, f.requests["100"])
+	require.Equal(t, request, f.requests[100])
 	require.Equal(t, build, f.builds["build/100"])
 }
 
 func TestRecoveryKeepsCompletedClosingBatches(t *testing.T) {
 	f := newRecoveryFixture(t)
-	f.source("build/100", "100", entity.BuildStatusSucceeded)
+	f.source("build/100", 100, entity.BuildStatusSucceeded)
 	for i := 0; i < 205; i++ {
 		f.seedIssue(fmt.Sprintf("task-%03d", i), "unit", entity.IssueStatusOpen)
 	}
@@ -184,7 +184,7 @@ func TestRecoveryKeepsCompletedClosingBatches(t *testing.T) {
 
 func TestRecoveryDoesNotReopenAnExistingClosedCursor(t *testing.T) {
 	f := newRecoveryFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	f.seedIssue("task", "unit", entity.IssueStatusClosed)
 	f.reportIssue("build/100", "task", "unit")
 	progress := currentCursor()
@@ -202,7 +202,7 @@ func TestRecoveryRetriesOnlyRecoveryWork(t *testing.T) {
 	for _, step := range []string{"build/get", "request/get", "progress/get", "progress/update", "issue/get", "issue/update", "history/create", "history/get", "summary/get", "open-issue/get", "recovery/history", "finish abandonment"} {
 		t.Run(step, func(t *testing.T) {
 			f := newRecoveryFixture(t)
-			f.source("build/100", "100", entity.BuildStatusFailed)
+			f.source("build/100", 100, entity.BuildStatusFailed)
 			f.seedIssue("task", "unit", entity.IssueStatusClosed)
 			progress := currentCursor()
 			msg := f.message("build/100", true)
@@ -232,7 +232,7 @@ func TestRecoveryRetainsAnOpeningAcrossRetries(t *testing.T) {
 	for _, step := range []string{"issue/create", "history/create", "summary/create", "open-issue/create", "recovery/history"} {
 		t.Run(step, func(t *testing.T) {
 			f := newRecoveryFixture(t)
-			f.source("build/100", "100", entity.BuildStatusRunning)
+			f.source("build/100", 100, entity.BuildStatusRunning)
 			progress := currentCursor()
 			msg := f.message("build/100", false)
 			progress.NotificationID = msg.ID
@@ -262,7 +262,7 @@ func TestRecoveryRetainsAnOpeningAcrossRetries(t *testing.T) {
 
 func TestRecoveryRepairsClosedIssueLookupBeforeAbandonment(t *testing.T) {
 	f := newRecoveryFixture(t)
-	f.source("build/100", "100", entity.BuildStatusFailed)
+	f.source("build/100", 100, entity.BuildStatusFailed)
 	f.seedIssue("task", "unit", entity.IssueStatusClosed)
 	key := issueKey{"task", "unit"}
 	f.openIssues[key] = entity.OpenIssue{TaskID: key.task, UnitID: key.unit, FirstSeenBuildID: "older"}
@@ -285,8 +285,8 @@ func TestRecoveryRepairsClosedIssueLookupBeforeAbandonment(t *testing.T) {
 
 func TestPrimaryWaitsForRecoveryThenAdmitsANewerBuild(t *testing.T) {
 	f := newRecoveryFixture(t)
-	f.source("build/100", "100", entity.BuildStatusFailed)
-	f.source("build/101", "101", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusFailed)
+	f.source("build/101", 101, entity.BuildStatusRunning)
 	f.reportIssue("build/101", "new", "unit")
 	progress := currentCursor()
 	failed := f.message("build/100", true)
@@ -316,8 +316,8 @@ func TestRecoveryAbandonsEarlierUnfinishedRequestFirst(t *testing.T) {
 	for _, phase := range []entity.IssueTrackingPhase{entity.IssueTrackingPhaseRefreshing, entity.IssueTrackingPhaseRefreshed} {
 		t.Run(string(phase), func(t *testing.T) {
 			f := newRecoveryFixture(t)
-			f.source("build/100", "100", entity.BuildStatusRunning)
-			f.source("build/101", "101", entity.BuildStatusFailed)
+			f.source("build/100", 100, entity.BuildStatusRunning)
+			f.source("build/101", 101, entity.BuildStatusFailed)
 			progress := currentCursor()
 			progress.Phase = phase
 			f.retain(progress)
@@ -340,7 +340,7 @@ func TestAbandonedRequestIgnoresLaterAnalysisCompletion(t *testing.T) {
 	for _, terminal := range []bool{false, true} {
 		t.Run(map[bool]string{false: "abandoned refresh", true: "abandoned terminal pass"}[terminal], func(t *testing.T) {
 			f := newRecoveryFixture(t)
-			f.source("build/100", "100", entity.BuildStatusSucceeded)
+			f.source("build/100", 100, entity.BuildStatusSucceeded)
 			f.seedIssue("previous", "unit", entity.IssueStatusOpen)
 			f.reportIssue("build/100", "task", "unit")
 			progress := currentCursor()
@@ -359,7 +359,7 @@ func TestAbandonedRequestIgnoresLaterAnalysisCompletion(t *testing.T) {
 
 func TestRecoveryBeforeAStateWasCreated(t *testing.T) {
 	f := newRecoveryFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	msg := f.message("build/100", false)
 	require.NoError(t, f.recover(msg, false))
 	require.Equal(t, entity.IssueTrackingPhaseAbandoned, f.progress.Phase)
@@ -372,7 +372,7 @@ func TestRecoveryBeforeAStateWasCreated(t *testing.T) {
 
 func TestRecoveryHistorySupportsLongNotificationIDs(t *testing.T) {
 	f := newRecoveryFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	msg := f.message("build/100", false)
 	msg.ID = strings.Repeat("n", 1020)
 	require.NoError(t, f.recover(msg, false))
@@ -387,7 +387,7 @@ func TestRecoveryIgnoresCompletedAndUnrelatedPasses(t *testing.T) {
 	for _, scenario := range []string{"completed terminal pass", "newer build"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newRecoveryFixture(t)
-			f.source("build/100", "100", entity.BuildStatusFailed)
+			f.source("build/100", 100, entity.BuildStatusFailed)
 			msg := f.message("build/100", false)
 			progress := currentCursor()
 			progress.NotificationID = msg.ID
@@ -395,7 +395,7 @@ func TestRecoveryIgnoresCompletedAndUnrelatedPasses(t *testing.T) {
 			case "completed terminal pass":
 				progress.Phase, progress.Finalize = entity.IssueTrackingPhaseFinalized, true
 			case "newer build":
-				progress.RequestID, progress.BuildID, progress.NotificationID = "101", "build/101", "newer"
+				progress.RequestID, progress.BuildID, progress.NotificationID = 101, "build/101", "newer"
 			}
 			f.retain(progress)
 			require.NoError(t, f.recover(msg, false))
@@ -410,7 +410,7 @@ func TestRecoveryAcknowledgesUnusableMessages(t *testing.T) {
 	for _, scenario := range []string{"payload", "queue", "partition", "message ID", "missing queue", "missing source ID", "missing request", "request queue", "request ID"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newRecoveryFixture(t)
-			f.source("build/100", "100", entity.BuildStatusFailed)
+			f.source("build/100", 100, entity.BuildStatusFailed)
 			msg := f.message("build/100", true)
 			switch scenario {
 			case "payload":
@@ -422,21 +422,21 @@ func TestRecoveryAcknowledgesUnusableMessages(t *testing.T) {
 			case "message ID":
 				msg.ID = ""
 			case "missing queue":
-				payload, err := stovepipemq.Marshal(&stovepipemq.IssueTrack{RequestId: "100"})
+				payload, err := stovepipemq.Marshal(&stovepipemq.IssueTrack{RequestId: int64(100)})
 				require.NoError(t, err)
 				msg.Payload = payload
 			case "missing source ID":
 				msg = f.message("", true)
 			case "missing request":
-				delete(f.requests, "100")
+				delete(f.requests, 100)
 			case "request queue":
-				request := f.requests["100"]
+				request := f.requests[100]
 				request.Queue = "another-queue"
-				f.requests["100"] = request
+				f.requests[100] = request
 			case "request ID":
-				request := f.requests["100"]
-				request.ID = "invalid"
-				f.requests["100"] = request
+				request := f.requests[100]
+				request.ID = -1
+				f.requests[100] = request
 			}
 			require.NoError(t, f.recover(msg, false))
 			require.False(t, f.hasProgress)
@@ -447,14 +447,14 @@ func TestRecoveryAcknowledgesUnusableMessages(t *testing.T) {
 
 func TestRecoveryAbandonsARequestBeforeBuildAssociation(t *testing.T) {
 	f := newRecoveryFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	job := f.requestJob("build/100")
-	request := f.requests["100"]
+	request := f.requests[100]
 	request.BuildID = ""
-	f.requests["100"] = request
+	f.requests[100] = request
 	require.NoError(t, f.recover(job, false))
 	require.Equal(t, entity.IssueTrackingPhaseAbandoned, f.progress.Phase)
-	require.Equal(t, "100", f.progress.RequestID)
+	require.Equal(t, int64(100), f.progress.RequestID)
 	require.Empty(t, f.progress.BuildID)
 	require.Empty(t, f.states)
 	require.Len(t, f.events, 1)
@@ -462,7 +462,7 @@ func TestRecoveryAbandonsARequestBeforeBuildAssociation(t *testing.T) {
 
 func TestRecoveryAbandonsAnEmptyRefreshWithoutItsBuildRecord(t *testing.T) {
 	f := newRecoveryFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	job := f.message("build/100", false)
 	progress := currentCursor()
 	progress.Phase = entity.IssueTrackingPhaseRefreshed

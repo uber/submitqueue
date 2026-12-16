@@ -16,7 +16,7 @@ package mysql
 
 import (
 	"context"
-	"strings"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,41 +33,41 @@ func testRequestAcceptanceStore(t *testing.T, ctx context.Context, factory stora
 	store := bound.GetRequestAcceptanceStore()
 	other, err := factory.For(storage.Config{QueueName: "other/main"})
 	require.NoError(t, err)
-	foreign := entity.RequestAcceptance{Queue: "other/main", AcceptedAtMs: 1500, RequestID: "request/other/main/1"}
+	foreign := entity.RequestAcceptance{Queue: "other/main", AcceptedAtMs: 1500, RequestID: int64(1)}
 	require.Error(t, store.Create(ctx, foreign))
 	require.NoError(t, other.GetRequestAcceptanceStore().Create(ctx, foreign))
 
-	acceptance := func(timestamp int64, suffix string) entity.RequestAcceptance {
-		return entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: timestamp, RequestID: "request/monorepo/main/" + suffix}
+	acceptance := func(timestamp, id int64) entity.RequestAcceptance {
+		return entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: timestamp, RequestID: id}
 	}
-	unicodeID := strings.Repeat("é", 150)
+	const maxID = math.MaxInt64
 	fixtures := []entity.RequestAcceptance{
-		acceptance(500, "old"), acceptance(1000, "lower"),
-		acceptance(1500, "9"), acceptance(1500, "10"),
-		acceptance(1500, "A"), acceptance(1500, "a"), acceptance(1500, "a "),
-		acceptance(1500, "z"), acceptance(1500, unicodeID),
-		acceptance(2000, "upper"),
+		acceptance(500, 4), acceptance(1000, 5),
+		acceptance(1500, 10), acceptance(1500, 9),
+		acceptance(1500, 12), acceptance(1500, 13), acceptance(1500, 14),
+		acceptance(1500, 15), acceptance(1500, maxID),
+		acceptance(2000, 1),
 	}
 	for _, mapping := range fixtures {
 		require.NoError(t, store.Create(ctx, mapping))
 	}
 	require.ErrorIs(t, store.Create(ctx, fixtures[0]), storage.ErrAlreadyExists)
-	require.Error(t, store.Create(ctx, acceptance(0, "unknown")))
+	require.Error(t, store.Create(ctx, acceptance(0, 2)))
 	for _, tt := range []struct {
 		name         string
 		lower, upper int64
 		want         []entity.RequestAcceptance
 	}{
 		{"half-open window", 1000, 2000, []entity.RequestAcceptance{
-			acceptance(1500, unicodeID), acceptance(1500, "z"),
-			acceptance(1500, "a "), acceptance(1500, "a"), acceptance(1500, "A"),
-			acceptance(1500, "9"), acceptance(1500, "10"), acceptance(1000, "lower"),
+			acceptance(1500, maxID), acceptance(1500, 15),
+			acceptance(1500, 14), acceptance(1500, 13), acceptance(1500, 12),
+			acceptance(1500, 10), acceptance(1500, 9), acceptance(1000, 5),
 		}},
 		{"all known times", 0, 3000, []entity.RequestAcceptance{
-			acceptance(2000, "upper"), acceptance(1500, unicodeID), acceptance(1500, "z"),
-			acceptance(1500, "a "), acceptance(1500, "a"),
-			acceptance(1500, "A"), acceptance(1500, "9"), acceptance(1500, "10"),
-			acceptance(1000, "lower"), acceptance(500, "old"),
+			acceptance(2000, 1), acceptance(1500, maxID), acceptance(1500, 15),
+			acceptance(1500, 14), acceptance(1500, 13),
+			acceptance(1500, 12), acceptance(1500, 10), acceptance(1500, 9),
+			acceptance(1000, 5), acceptance(500, 4),
 		}},
 		{"no matches", 2001, 3000, []entity.RequestAcceptance{}},
 	} {
@@ -101,7 +101,7 @@ func testRequestAcceptanceProjection(t *testing.T, ctx context.Context, factory 
 	stores, err := factory.For(storage.Config{QueueName: "monorepo/main"})
 	require.NoError(t, err)
 	request := entity.Request{
-		ID: "request/monorepo/main/1", Queue: "monorepo/main", URI: "git://repo/head",
+		ID: int64(1), Queue: "monorepo/main", URI: "git://repo/head",
 		State: entity.RequestStateAccepted, Version: 1,
 	}
 	require.NoError(t, stores.GetRequestStore().Create(ctx, request))

@@ -58,7 +58,7 @@ func TestBrokenProjectCreate(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newBrokenProjectTestStore(t)
-			entry := entity.BrokenProject{Project: "service", FirstBrokenRequestID: "9"}
+			entry := entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(9)}
 			expected := mock.ExpectExec(insertBrokenProjectSQL).WithArgs("queue/main", entry.Project, entry.FirstBrokenRequestID)
 			if tt.dbErr == nil {
 				expected.WillReturnResult(sqlmock.NewResult(0, 1))
@@ -90,7 +90,7 @@ func TestBrokenProjectGet(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newBrokenProjectTestStore(t)
 			expected := mock.ExpectQuery(getBrokenProjectSQL).WithArgs("queue/main", "service")
-			entry := entity.BrokenProject{Project: "service", FirstBrokenRequestID: "9"}
+			entry := entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(9)}
 			switch {
 			case tt.dbErr != nil:
 				expected.WillReturnError(tt.dbErr)
@@ -125,16 +125,16 @@ func TestBrokenProjectConditionalWrites(t *testing.T) {
 	}{
 		{
 			name: "replace", query: replaceBrokenProjectSQL,
-			args: []driver.Value{"10", "queue/main", "service", "9"},
+			args: []driver.Value{int64(10), "queue/main", "service", int64(9)},
 			apply: func(store storage.BrokenProjectStore) (bool, error) {
-				return store.Replace(context.Background(), entity.BrokenProject{Project: "service", FirstBrokenRequestID: "10"}, "9")
+				return store.Replace(context.Background(), entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(10)}, 9)
 			},
 		},
 		{
 			name: "delete", query: deleteBrokenProjectSQL,
-			args: []driver.Value{"queue/main", "service", "9"},
+			args: []driver.Value{"queue/main", "service", int64(9)},
 			apply: func(store storage.BrokenProjectStore) (bool, error) {
-				return store.Delete(context.Background(), entity.BrokenProject{Project: "service", FirstBrokenRequestID: "9"})
+				return store.Delete(context.Background(), entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(9)})
 			},
 		},
 	} {
@@ -174,7 +174,7 @@ func TestBrokenProjectConditionalWrites(t *testing.T) {
 
 func TestBrokenProjectReplaceUnchangedOpening(t *testing.T) {
 	_, store := newBrokenProjectTestStore(t)
-	replaced, err := store.Replace(context.Background(), entity.BrokenProject{Project: "service", FirstBrokenRequestID: "9"}, "9")
+	replaced, err := store.Replace(context.Background(), entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(9)}, 9)
 	require.NoError(t, err)
 	require.False(t, replaced)
 }
@@ -233,7 +233,7 @@ func TestBrokenProjectList(t *testing.T) {
 				require.Empty(t, got)
 			default:
 				require.NoError(t, err)
-				require.Equal(t, []entity.BrokenProject{{Project: "b", FirstBrokenRequestID: "9"}, {Project: "c", FirstBrokenRequestID: "10"}}, got)
+				require.Equal(t, []entity.BrokenProject{{Project: "b", FirstBrokenRequestID: int64(9)}, {Project: "c", FirstBrokenRequestID: int64(10)}}, got)
 			}
 		})
 	}
@@ -244,15 +244,15 @@ func TestBrokenProjectInvalidKeys(t *testing.T) {
 		name  string
 		entry entity.BrokenProject
 	}{
-		{name: "empty project", entry: entity.BrokenProject{FirstBrokenRequestID: "1"}},
-		{name: "long project", entry: entity.BrokenProject{Project: strings.Repeat("p", 1021), FirstBrokenRequestID: "1"}},
+		{name: "empty project", entry: entity.BrokenProject{FirstBrokenRequestID: int64(1)}},
+		{name: "long project", entry: entity.BrokenProject{Project: strings.Repeat("p", 1021), FirstBrokenRequestID: int64(1)}},
 		{name: "missing request", entry: entity.BrokenProject{Project: "service"}},
-		{name: "invalid request", entry: entity.BrokenProject{Project: "service", FirstBrokenRequestID: "01"}},
+		{name: "invalid request", entry: entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(-1)}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, store := newBrokenProjectTestStore(t)
 			require.Error(t, store.Create(context.Background(), tt.entry))
-			_, err := store.Replace(context.Background(), tt.entry, "2")
+			_, err := store.Replace(context.Background(), tt.entry, 2)
 			require.Error(t, err)
 			_, err = store.Delete(context.Background(), tt.entry)
 			require.Error(t, err)
@@ -269,9 +269,9 @@ func TestBrokenProjectInvalidKeys(t *testing.T) {
 		_, err := store.List(context.Background(), bounds)
 		require.Error(t, err)
 	}
-	for _, expected := range []string{"", "01"} {
+	for _, expected := range []int64{0, -1} {
 		_, store := newBrokenProjectTestStore(t)
-		_, err := store.Replace(context.Background(), entity.BrokenProject{Project: "service", FirstBrokenRequestID: "2"}, expected)
+		_, err := store.Replace(context.Background(), entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(2)}, expected)
 		require.Error(t, err)
 	}
 }
@@ -280,11 +280,11 @@ func TestBrokenProjectInvalidQueue(t *testing.T) {
 	for _, queue := range []string{"", strings.Repeat("q", 256)} {
 		_, store := newBrokenProjectTestStore(t)
 		store.(*brokenProjectStore).queue = queue
-		entry := entity.BrokenProject{Project: "service", FirstBrokenRequestID: "1"}
+		entry := entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(1)}
 		require.Error(t, store.Create(context.Background(), entry))
 		_, err := store.Get(context.Background(), entry.Project)
 		require.Error(t, err)
-		_, err = store.Replace(context.Background(), entry, "2")
+		_, err = store.Replace(context.Background(), entry, 2)
 		require.Error(t, err)
 		_, err = store.Delete(context.Background(), entry)
 		require.Error(t, err)

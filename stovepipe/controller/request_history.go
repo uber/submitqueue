@@ -61,7 +61,7 @@ func (c *requestHistoryController) GetRequestHistoryByID(ctx context.Context, re
 		return entity.RequestHistory{}, retErr
 	}
 	c.logger.Debugw("request history retrieved",
-		"request_id", req.ID,
+		"request_id", entity.FormatRequestID(req.ID),
 		"queue", req.Queue,
 		"event_count", len(history.Events),
 	)
@@ -73,7 +73,7 @@ func (c *requestHistoryController) readHistoryByID(ctx context.Context, req enti
 		return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByID invalid queue=%q: %w", req.Queue, err)
 	}
 	if err := validateRequestID(req.ID); err != nil {
-		return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByID invalid request_id=%q queue=%q: %w", req.ID, req.Queue, err)
+		return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByID invalid request_id=%d queue=%q: %w", req.ID, req.Queue, err)
 	}
 
 	stores, err := c.stores.For(storage.Config{QueueName: req.Queue})
@@ -86,7 +86,7 @@ func (c *requestHistoryController) readHistoryByID(ctx context.Context, req enti
 		if storage.IsNotFound(err) {
 			return entity.RequestHistory{}, errs.NewUserError(&RequestHistoryByIDNotFoundError{RequestID: req.ID})
 		}
-		return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByID failed to read history request_id=%s: %w", req.ID, err)
+		return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByID failed to read history request_id=%d: %w", req.ID, err)
 	}
 
 	return history, nil
@@ -103,7 +103,7 @@ func (c *requestHistoryController) GetRequestHistoryByURI(ctx context.Context, r
 	}
 	c.logger.Debugw("request history retrieved by URI",
 		"uri", req.URI,
-		"request_id", history.RequestID,
+		"request_id", entity.FormatRequestID(history.RequestID),
 		"queue", req.Queue,
 		"event_count", len(history.Events),
 	)
@@ -134,9 +134,9 @@ func (c *requestHistoryController) readHistoryByURI(ctx context.Context, req ent
 	history, err := readRequestHistory(ctx, stores, req.Queue, requestID)
 	if err != nil {
 		if storage.IsNotFound(err) {
-			return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByURI found URI mapping without retained request logs uri=%q request_id=%q: %w", req.URI, requestID, err)
+			return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByURI found URI mapping without retained request logs uri=%q request_id=%d: %w", req.URI, requestID, err)
 		}
-		return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByURI failed to read history uri=%s request_id=%s: %w", req.URI, requestID, err)
+		return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByURI failed to read history uri=%s request_id=%d: %w", req.URI, requestID, err)
 	}
 
 	if history.RequestSummary.URI != req.URI {
@@ -145,7 +145,7 @@ func (c *requestHistoryController) readHistoryByURI(ctx context.Context, req ent
 	return history, nil
 }
 
-func readRequestHistory(ctx context.Context, stores storage.Storage, queue, requestID string) (entity.RequestHistory, error) {
+func readRequestHistory(ctx context.Context, stores storage.Storage, queue string, requestID int64) (entity.RequestHistory, error) {
 	logs, err := stores.GetRequestLogStore().List(ctx, requestID)
 	if err != nil {
 		return entity.RequestHistory{}, fmt.Errorf("failed to list request logs: %w", err)
@@ -154,7 +154,7 @@ func readRequestHistory(ctx context.Context, stores storage.Storage, queue, requ
 	if err != nil {
 		if storage.IsNotFound(err) {
 			// The initial log is persisted before its summary; this visibility gap is retryable.
-			return entity.RequestHistory{}, errs.NewRetryableError(fmt.Errorf("request summary is not visible queue=%q request_id=%q", queue, requestID))
+			return entity.RequestHistory{}, errs.NewRetryableError(fmt.Errorf("request summary is not visible queue=%q request_id=%d", queue, requestID))
 		}
 		return entity.RequestHistory{}, fmt.Errorf("failed to read request summary: %w", err)
 	}

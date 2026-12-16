@@ -19,7 +19,7 @@ export async function loadProjectHistory(
     entries: result.entries.map(entry => ({
       project: entry.project,
       historyHref: paths.projectHistory(queue, entry.project),
-      requestId: entry.requestId,
+      requestId: entry.requestId.toString(),
       requestHref: paths.request(queue, entry.requestId),
       degree: entry.degree,
       timestampMs: entry.timestampMs.toString(),

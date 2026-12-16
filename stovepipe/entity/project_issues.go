@@ -17,8 +17,8 @@ package entity
 type ListRequestProjectsByIssueRequest struct {
 	// Queue identifies the configured validation queue.
 	Queue string
-	// RequestID is the queue-scoped canonical decimal request ID.
-	RequestID string
+	// RequestID is the queue-scoped positive request ID.
+	RequestID int64
 	// TaskID identifies the validation task.
 	TaskID string
 	// UnitID identifies the failed unit and must be nonempty.
@@ -32,8 +32,8 @@ type ListRequestProjectsByIssueRequest struct {
 type ListRequestIssuesByProjectRequest struct {
 	// Queue identifies the configured validation queue.
 	Queue string
-	// RequestID is the queue-scoped canonical decimal request ID.
-	RequestID string
+	// RequestID is the queue-scoped positive request ID.
+	RequestID int64
 	// Project identifies the affected project.
 	Project string
 	// PageSize bounds returned associations; zero selects 50, otherwise 1 through 200.

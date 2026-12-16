@@ -23,7 +23,7 @@ import (
 func TestIssueTrackingState(t *testing.T) {
 	for _, phase := range []IssueTrackingPhase{IssueTrackingPhaseRefreshing, IssueTrackingPhaseRefreshed, IssueTrackingPhaseFinalizing, IssueTrackingPhaseFinalized, IssueTrackingPhaseAbandoning, IssueTrackingPhaseAbandoned} {
 		t.Run(string(phase), func(t *testing.T) {
-			state := IssueTrackingState{RequestID: "10", BuildID: "build/10", NotificationID: "notification/10", Phase: phase, Finalize: phase == IssueTrackingPhaseFinalizing || phase == IssueTrackingPhaseFinalized, Version: 1}
+			state := IssueTrackingState{RequestID: int64(10), BuildID: "build/10", NotificationID: "notification/10", Phase: phase, Finalize: phase == IssueTrackingPhaseFinalizing || phase == IssueTrackingPhaseFinalized, Version: 1}
 			require.NoError(t, state.Validate())
 		})
 	}
@@ -31,9 +31,8 @@ func TestIssueTrackingState(t *testing.T) {
 		name   string
 		change func(*IssueTrackingState)
 	}{
-		{"missing request", func(s *IssueTrackingState) { s.RequestID = "" }},
-		{"noncanonical request", func(s *IssueTrackingState) { s.RequestID = "010" }},
-		{"nonnumeric request", func(s *IssueTrackingState) { s.RequestID = "request/10" }},
+		{"missing request", func(s *IssueTrackingState) { s.RequestID = int64(0) }},
+		{"negative request", func(s *IssueTrackingState) { s.RequestID = int64(-1) }},
 		{"missing notification", func(s *IssueTrackingState) { s.NotificationID = "" }},
 		{"unit cursor without task", func(s *IssueTrackingState) { s.CursorUnitID = "unit" }},
 		{"closing without terminal intent", func(s *IssueTrackingState) { s.Phase = IssueTrackingPhaseFinalizing }},
@@ -50,7 +49,7 @@ func TestIssueTrackingState(t *testing.T) {
 		{"zero version", func(s *IssueTrackingState) { s.Version = 0 }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			state := IssueTrackingState{RequestID: "10", BuildID: "build/10", NotificationID: "notification/10", Phase: IssueTrackingPhaseRefreshing, Version: 1}
+			state := IssueTrackingState{RequestID: int64(10), BuildID: "build/10", NotificationID: "notification/10", Phase: IssueTrackingPhaseRefreshing, Version: 1}
 			tt.change(&state)
 			require.Error(t, state.Validate())
 		})
@@ -60,7 +59,7 @@ func TestIssueTrackingState(t *testing.T) {
 func TestUnassociatedTrackingCanOnlyBeAbandonedWithoutAnIssueCursor(t *testing.T) {
 	for _, phase := range []IssueTrackingPhase{IssueTrackingPhaseRefreshed, IssueTrackingPhaseRefreshing, IssueTrackingPhaseFinalizing, IssueTrackingPhaseFinalized, IssueTrackingPhaseAbandoning, IssueTrackingPhaseAbandoned} {
 		t.Run(string(phase), func(t *testing.T) {
-			state := IssueTrackingState{RequestID: "10", NotificationID: "10/issues", Phase: phase, Finalize: true, Version: 1}
+			state := IssueTrackingState{RequestID: int64(10), NotificationID: "10/issues", Phase: phase, Finalize: true, Version: 1}
 			if phase == IssueTrackingPhaseAbandoning || phase == IssueTrackingPhaseAbandoned {
 				require.NoError(t, state.Validate())
 				state.Finalize = false

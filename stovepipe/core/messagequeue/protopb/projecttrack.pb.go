@@ -42,7 +42,7 @@ const (
 type ProjectTrack struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	QueueName     string                 `protobuf:"bytes,1,opt,name=queue_name,json=queueName,proto3" json:"queue_name,omitempty"`
-	RequestId     string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RequestId     int64                  `protobuf:"varint,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -84,23 +84,23 @@ func (x *ProjectTrack) GetQueueName() string {
 	return ""
 }
 
-func (x *ProjectTrack) GetRequestId() string {
+func (x *ProjectTrack) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 var File_projecttrack_proto protoreflect.FileDescriptor
 
 const file_projecttrack_proto_rawDesc = "" +
 	"\n" +
-	"\x12projecttrack.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"^\n" +
+	"\x12projecttrack.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"d\n" +
 	"\fProjectTrack\x12\x1d\n" +
 	"\n" +
 	"queue_name\x18\x01 \x01(\tR\tqueueName\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tR\trequestId:\x10\x8a\xb5\x18\fprojecttrackB\x83\x01\n" +
+	"request_id\x18\x03 \x01(\x03R\trequestId:\x10\x8a\xb5\x18\fprojecttrackJ\x04\b\x02\x10\x03B\x83\x01\n" +
 	"+com.uber.submitqueue.stovepipe.messagequeueB\x11ProjectTrackProtoP\x01Z?github.com/uber/submitqueue/stovepipe/core/messagequeue/protopbb\x06proto3"
 
 var (

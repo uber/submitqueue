@@ -31,7 +31,7 @@ func TestProjectSummaryValidate(t *testing.T) {
 		{name: "partial", change: func(s *ProjectSummary) { s.Degree = DegreePartial }},
 		{name: "green without a broken period", change: func(s *ProjectSummary) {
 			s.Degree = DegreeGreen
-			s.FirstBrokenRequestID = ""
+			s.FirstBrokenRequestID = int64(0)
 			s.BrokenSinceMs = 0
 		}},
 		{name: "opening request", change: func(s *ProjectSummary) { s.FirstBrokenRequestID = s.RequestID }},
@@ -41,11 +41,11 @@ func TestProjectSummaryValidate(t *testing.T) {
 		{name: "not a number", change: func(s *ProjectSummary) { s.Degree = math.NaN() }, invalid: true},
 		{name: "positive infinity", change: func(s *ProjectSummary) { s.Degree = math.Inf(1) }, invalid: true},
 		{name: "negative infinity", change: func(s *ProjectSummary) { s.Degree = math.Inf(-1) }, invalid: true},
-		{name: "invalid request ID", change: func(s *ProjectSummary) { s.RequestID = "02" }, invalid: true},
+		{name: "invalid request ID", change: func(s *ProjectSummary) { s.RequestID = int64(-1) }, invalid: true},
 		{name: "invalid timestamp", change: func(s *ProjectSummary) { s.ChangedAtMs = 0 }, invalid: true},
 		{name: "invalid version", change: func(s *ProjectSummary) { s.Version = 0 }, invalid: true},
-		{name: "missing broken period", change: func(s *ProjectSummary) { s.FirstBrokenRequestID = "" }, invalid: true},
-		{name: "future broken period", change: func(s *ProjectSummary) { s.FirstBrokenRequestID = "3" }, invalid: true},
+		{name: "missing broken period", change: func(s *ProjectSummary) { s.FirstBrokenRequestID = int64(0) }, invalid: true},
+		{name: "future broken period", change: func(s *ProjectSummary) { s.FirstBrokenRequestID = int64(3) }, invalid: true},
 		{name: "missing broken timestamp", change: func(s *ProjectSummary) { s.BrokenSinceMs = 0 }, invalid: true},
 		{name: "green with broken reference", change: func(s *ProjectSummary) {
 			s.Degree = DegreeGreen
@@ -53,12 +53,12 @@ func TestProjectSummaryValidate(t *testing.T) {
 		}, invalid: true},
 		{name: "green with broken timestamp", change: func(s *ProjectSummary) {
 			s.Degree = DegreeGreen
-			s.FirstBrokenRequestID = ""
+			s.FirstBrokenRequestID = int64(0)
 		}, invalid: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			summary := ProjectSummary{Project: "service", Degree: DegreeBroken, RequestID: "2", ChangedAtMs: 1000,
-				FirstBrokenRequestID: "1", BrokenSinceMs: 1000, Version: 1}
+			summary := ProjectSummary{Project: "service", Degree: DegreeBroken, RequestID: int64(2), ChangedAtMs: 1000,
+				FirstBrokenRequestID: int64(1), BrokenSinceMs: 1000, Version: 1}
 			if tt.change != nil {
 				tt.change(&summary)
 			}

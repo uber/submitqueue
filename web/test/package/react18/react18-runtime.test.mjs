@@ -66,7 +66,7 @@ test("renders and hydrates packaged pages with React 18 and host themes", { time
 
   const stovepipe = createStovepipeWeb({ queues: [{ name: "repo/main" }], service: {
     listIssueHistory: async () => ({ events: [
-      { event: "reported", buildId: "build/2", timestampMs: 200n, firstSeenBuildId: "build/1", requestId: "1" },
+      { event: "reported", buildId: "build/2", timestampMs: 200n, firstSeenBuildId: "build/1", requestId: 1n },
     ], nextPageToken: "" }),
     getIssuesByRequestID: async () => ({ issues: [
       { taskId: "buildtest", unitId: "unit-1", kind: "open", buildId: "build/1", firstSeenBuildId: "build/1" },
@@ -78,12 +78,12 @@ test("renders and hydrates packaged pages with React 18 and host themes", { time
     listRequestIssuesByProject: async () => ({ attributions: [{ taskId: "buildtest", unitId: "unit-1", project: "example-project" }], attributionComplete: true, nextPageToken: "" }),
     list: async () => ({ requests: [], nextPageToken: "" }),
     getProjectStatusByID: async () => ({
-      queue: "repo/main", requestId: "1", requestState: "failed", updatedAtMs: 100n,
+      queue: "repo/main", requestId: 1n, requestState: "failed", updatedAtMs: 100n,
       repositoryResult: { case: "repositoryBreakageDegree", value: 0.25 },
       projectResultsComplete: true, nextPageToken: "",
       projects: [{ project: "example-project", projectType: "service", result: { case: "breakageDegree", value: 0 } }],
     }),
-    getRequestHistoryByID: async () => ({ requestSummary: { requestId: "1", queue: "repo/main", changeUri: "git://repo/main/sha", baseUri: "", requestState: "accepted", stateUpdatedAtMs: 100n, acceptedAtMs: 100n, outcomeReason: "", projectCount: 0, brokenProjectCount: 0, projectAnalysisDecision: ProjectAnalysisDecision.UNKNOWN }, events: [] }),
+    getRequestHistoryByID: async () => ({ requestSummary: { requestId: 1n, queue: "repo/main", changeUri: "git://repo/main/sha", baseUri: "", requestState: "accepted", stateUpdatedAtMs: 100n, acceptedAtMs: 100n, outcomeReason: "", projectCount: 0, brokenProjectCount: 0, projectAnalysisDecision: ProjectAnalysisDecision.UNKNOWN }, events: [] }),
   } });
   for (const href of ["/repo%2Fmain?view=issue-history&task=buildtest&unit=unit-1", "/repo%2Fmain", "/repo%2Fmain/request/1", "/repo%2Fmain/request/1?view=history", "/repo%2Fmain/request/1?view=issues", "/repo%2Fmain/request/1?view=issues&issueTask=buildtest&issueUnit=unit-1", "/repo%2Fmain/request/1?project=example-project", "/repo%2Fmain/request/1?view=fix-attempts"]) {
     const url = new URL(href, "https://submitqueue.test");

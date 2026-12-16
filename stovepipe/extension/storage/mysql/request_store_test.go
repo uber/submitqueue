@@ -44,7 +44,7 @@ func setupRequestStoreTest(t *testing.T) (*sql.DB, sqlmock.Sqlmock, storage.Requ
 
 func TestRequestStore_Create(t *testing.T) {
 	request := entity.Request{
-		ID:            "1",
+		ID:            int64(1),
 		Queue:         "monorepo/main",
 		URI:           "git://remote/monorepo/main/deadbeef",
 		State:         entity.RequestStateAccepted,
@@ -111,7 +111,7 @@ func TestRequestStore_Create(t *testing.T) {
 
 func TestRequestStore_Get(t *testing.T) {
 	want := entity.Request{
-		ID:              "1",
+		ID:              int64(1),
 		Queue:           "monorepo/main",
 		URI:             "git://remote/monorepo/main/deadbeef",
 		State:           entity.RequestStateFailed,
@@ -126,7 +126,7 @@ func TestRequestStore_Get(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		id        string
+		id        int64
 		setup     func(mock sqlmock.Sqlmock)
 		want      entity.Request
 		wantErr   bool
@@ -146,10 +146,10 @@ func TestRequestStore_Get(t *testing.T) {
 		},
 		{
 			name: "not found",
-			id:   "missing",
+			id:   998,
 			setup: func(mock sqlmock.Sqlmock) {
 				mock.ExpectQuery("SELECT id, queue, uri, state, build_strategy, base_uri, build_id, COALESCE\\(terminal_build_id, ''\\), outcome_reason, version, metadata").
-					WithArgs("monorepo/main", "missing").
+					WithArgs("monorepo/main", 998).
 					WillReturnError(sql.ErrNoRows)
 			},
 			wantErr:   true,
@@ -157,10 +157,10 @@ func TestRequestStore_Get(t *testing.T) {
 		},
 		{
 			name: "query error",
-			id:   "bad",
+			id:   999,
 			setup: func(mock sqlmock.Sqlmock) {
 				mock.ExpectQuery("SELECT id, queue, uri, state, build_strategy, base_uri, build_id, COALESCE\\(terminal_build_id, ''\\), outcome_reason, version, metadata").
-					WithArgs("monorepo/main", "bad").
+					WithArgs("monorepo/main", 999).
 					WillReturnError(fmt.Errorf("connection reset"))
 			},
 			wantErr: true,
@@ -191,7 +191,7 @@ func TestRequestStore_Get(t *testing.T) {
 
 func TestRequestStore_Update(t *testing.T) {
 	request := entity.Request{
-		ID:              "1",
+		ID:              int64(1),
 		Queue:           "monorepo/main",
 		URI:             "git://remote/monorepo/main/deadbeef",
 		State:           entity.RequestStateFailed,
@@ -321,14 +321,14 @@ func TestRequestMetadataRead(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			db, mock, store := setupRequestStoreTest(t)
 			defer db.Close()
-			query := mock.ExpectQuery("SELECT id, queue, uri, state, build_strategy, base_uri").WithArgs("monorepo/main", "1")
+			query := mock.ExpectQuery("SELECT id, queue, uri, state, build_strategy, base_uri").WithArgs("monorepo/main", 1)
 			if scenario.readErr != nil {
 				query.WillReturnError(scenario.readErr)
 			} else {
 				query.WillReturnRows(sqlmock.NewRows([]string{"id", "queue", "uri", "state", "build_strategy", "base_uri", "build_id", "terminal_build_id", "outcome_reason", "version", "metadata", "project_analysis_enabled"}).
 					AddRow("1", "monorepo/main", "", "accepted", "", "", "", "", "", 1, scenario.data, nil))
 			}
-			got, err := store.Get(context.Background(), "1")
+			got, err := store.Get(context.Background(), 1)
 			if scenario.wantErr {
 				require.Error(t, err)
 				if errors.Is(scenario.readErr, sql.ErrNoRows) {
@@ -353,7 +353,7 @@ func TestRequestMetadataRejectsInvalidJSON(t *testing.T) {
 			db, mock, store := setupRequestStoreTest(t)
 			defer db.Close()
 			request := entity.Request{
-				ID: "1", Queue: "monorepo/main", State: entity.RequestStateAccepted, Version: 1,
+				ID: int64(1), Queue: "monorepo/main", State: entity.RequestStateAccepted, Version: 1,
 				Metadata: map[string]json.RawMessage{"extension": json.RawMessage("invalid")},
 			}
 			var err error

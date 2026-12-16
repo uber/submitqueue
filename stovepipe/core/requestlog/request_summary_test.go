@@ -149,7 +149,7 @@ func TestMaterializerMissingSummaryFailures(t *testing.T) {
 			name: "request identity conflict",
 			setup: func(requests *storagemock.MockRequestStore, _ *storagemock.MockRequestSummaryStore) {
 				requests.EXPECT().Get(gomock.Any(), testRequestID).Return(entity.Request{
-					ID: "other-request", Queue: testQueue, URI: testRequestURI,
+					ID: int64(42), Queue: testQueue, URI: testRequestURI,
 				}, nil)
 			},
 		},
@@ -246,7 +246,7 @@ func TestMaterializerRejectsConflictingRequestSummary(t *testing.T) {
 		{
 			name: "identity",
 			current: entity.RequestSummary{
-				RequestID: "other-request", Queue: testQueue, URI: testRequestURI, Version: 1,
+				RequestID: int64(42), Queue: testQueue, URI: testRequestURI, Version: 1,
 			},
 		},
 		{

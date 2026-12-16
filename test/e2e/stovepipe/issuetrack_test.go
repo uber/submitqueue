@@ -83,7 +83,7 @@ func (s *StovepipeE2ESuite) TestIssueTracking_DLQAbandonsIncompleteAnalysis() {
 	store, err := s.appStorage.For(queue)
 	require.NoError(t, err)
 	request := entity.Request{
-		ID: "1", Queue: queue, URI: "git://" + queue + "/HEAD",
+		ID: int64(1), Queue: queue, URI: "git://" + queue + "/HEAD",
 		State: entity.RequestStateProcessing, BuildStrategy: entity.BuildStrategyFull, BuildID: "running-build", Version: 1,
 	}
 	build := entity.Build{ID: "running-build", RequestID: request.ID, Status: entity.BuildStatusRunning, Version: 1}
@@ -106,7 +106,7 @@ func (s *StovepipeE2ESuite) TestIssueTracking_DLQAbandonsIncompleteAnalysis() {
 	require.NoError(t, err)
 	payload, err := stovepipemq.Marshal(&stovepipemq.IssueTrack{QueueName: queue, RequestId: request.ID})
 	require.NoError(t, err)
-	notificationID := publish.IntentID(request.ID, "issues")
+	notificationID := publish.IntentID(entity.FormatRequestID(request.ID), "issues")
 	require.NoError(t, publish.Message(entityqueue.WithQueueName(s.ctx, queue), registry, stovepipemq.TopicKeyIssueTrack, publish.MessageParams{
 		Tenant: queue, ID: notificationID, Payload: payload, PartitionKey: queue,
 	}))

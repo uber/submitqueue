@@ -91,7 +91,7 @@ type RequestLog struct {
 	// Queue is the logical queue containing the request and scopes RequestID.
 	Queue string `json:"queue"`
 	// RequestID identifies the request whose log contains this record.
-	RequestID string `json:"request_id"`
+	RequestID int64 `json:"request_id,string"`
 	// TimestampMs is when the occurrence was first retained, in Unix milliseconds.
 	TimestampMs int64 `json:"timestamp_ms"`
 	// State is the durable request state recorded by a state record and is unset on an event record.
@@ -114,7 +114,7 @@ func (e RequestLog) Validate() error {
 	if e.Queue == "" {
 		return fmt.Errorf("request log queue must not be empty")
 	}
-	if e.RequestID == "" {
+	if e.RequestID <= 0 {
 		return fmt.Errorf("request log request ID must not be empty")
 	}
 	if e.TimestampMs <= 0 {

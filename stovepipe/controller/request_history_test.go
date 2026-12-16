@@ -37,7 +37,7 @@ import (
 func TestGetRequestHistoryByID(t *testing.T) {
 	const (
 		queue     = "monorepo/main"
-		requestID = "42"
+		requestID = int64(42)
 	)
 	backendErr := errors.New("backend unavailable")
 	ordered := []entity.RequestLog{
@@ -75,8 +75,7 @@ func TestGetRequestHistoryByID(t *testing.T) {
 		{name: "empty queue", req: entity.GetRequestHistoryByIDRequest{ID: requestID}, wantInvalid: true, wantUser: true},
 		{name: "oversized queue", req: entity.GetRequestHistoryByIDRequest{Queue: strings.Repeat("q", maxHistoryIdentifierBytes+1), ID: requestID}, wantInvalid: true, wantUser: true},
 		{name: "empty request ID", req: entity.GetRequestHistoryByIDRequest{Queue: queue}, wantInvalid: true, wantUser: true},
-		{name: "composite request ID", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: "request/monorepo/main/42"}, wantInvalid: true, wantUser: true},
-		{name: "oversized request ID", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: strings.Repeat("r", maxHistoryIdentifierBytes+1)}, wantInvalid: true, wantUser: true},
+		{name: "negative request ID", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: -1}, wantInvalid: true, wantUser: true},
 		{name: "storage factory failure", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID}, factoryErr: backendErr, wantCause: backendErr},
 		{name: "history not found", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID}, listErr: fmt.Errorf("query: %w", storage.ErrNotFound), wantNotFound: true, wantUser: true},
 		{name: "log store failure", req: entity.GetRequestHistoryByIDRequest{Queue: queue, ID: requestID}, listErr: backendErr, wantCause: backendErr},
@@ -131,7 +130,7 @@ func TestGetRequestHistoryByID(t *testing.T) {
 			entries := observed.FilterMessage("request history retrieved").All()
 			if tt.wantLog {
 				require.Len(t, entries, 1)
-				assert.Equal(t, requestID, entries[0].ContextMap()["request_id"])
+				assert.Equal(t, entity.FormatRequestID(requestID), entries[0].ContextMap()["request_id"])
 				assert.Equal(t, queue, entries[0].ContextMap()["queue"])
 				assert.Equal(t, int64(len(tt.wantLogs)), entries[0].ContextMap()["event_count"])
 			} else {
@@ -151,7 +150,7 @@ func TestGetRequestHistoryByURI(t *testing.T) {
 	const (
 		queue     = "monorepo/main"
 		uri       = "git://example.com/repo.git/commit/deadbeef"
-		requestID = "42"
+		requestID = int64(42)
 	)
 	backendErr := errors.New("backend unavailable")
 	logs := []entity.RequestLog{
@@ -166,7 +165,7 @@ func TestGetRequestHistoryByURI(t *testing.T) {
 	tests := []struct {
 		name         string
 		req          entity.GetRequestHistoryByURIRequest
-		mappedID     string
+		mappedID     int64
 		factoryErr   error
 		mappingErr   error
 		listErr      error
@@ -243,7 +242,7 @@ func TestGetRequestHistoryByURI(t *testing.T) {
 			if tt.wantLog {
 				require.Len(t, entries, 1)
 				assert.Equal(t, uri, entries[0].ContextMap()["uri"])
-				assert.Equal(t, requestID, entries[0].ContextMap()["request_id"])
+				assert.Equal(t, entity.FormatRequestID(requestID), entries[0].ContextMap()["request_id"])
 				assert.Equal(t, queue, entries[0].ContextMap()["queue"])
 				assert.Equal(t, int64(len(logs)), entries[0].ContextMap()["event_count"])
 			} else {
@@ -267,11 +266,11 @@ func TestRequestHistoryNotFoundErrors(t *testing.T) {
 	}{
 		{
 			name: "request ID",
-			err:  fmt.Errorf("lookup failed: %w", &RequestHistoryByIDNotFoundError{RequestID: "1"}),
+			err:  fmt.Errorf("lookup failed: %w", &RequestHistoryByIDNotFoundError{RequestID: int64(1)}),
 			assert: func(t *testing.T, err error) {
 				var notFound *RequestHistoryByIDNotFoundError
 				require.ErrorAs(t, err, &notFound)
-				assert.Equal(t, "1", notFound.RequestID)
+				assert.Equal(t, int64(1), notFound.RequestID)
 			},
 		},
 		{
@@ -295,7 +294,7 @@ func TestRequestHistoryNotFoundErrors(t *testing.T) {
 }
 
 func TestRequestHistoryCurrentSummary(t *testing.T) {
-	const queue, requestID, uri = "monorepo/main", "42", "git://monorepo/main/commit"
+	const queue, requestID, uri = "monorepo/main", int64(42), "git://monorepo/main/commit"
 	summary := entity.RequestSummary{
 		RequestID: requestID, Queue: queue, URI: uri, BaseURI: "git://monorepo/main/base", State: entity.RequestStateSucceeded,
 		StateTimestampMs: 200, AcceptedAtMs: 100, OutcomeReason: entity.RequestOutcomeReasonBuildSucceeded,
@@ -312,7 +311,7 @@ func TestRequestHistoryCurrentSummary(t *testing.T) {
 		{name: "current summary is independent of retained events"},
 		{name: "missing summary is retryable infrastructure failure", readErr: fmt.Errorf("summary: %w", storage.ErrNotFound), retryable: true},
 		{name: "summary read failure", readErr: readErr},
-		{name: "wrong request ID", modify: func(s *entity.RequestSummary) { s.RequestID = "43" }, consistency: true},
+		{name: "wrong request ID", modify: func(s *entity.RequestSummary) { s.RequestID = int64(43) }, consistency: true},
 		{name: "wrong queue", modify: func(s *entity.RequestSummary) { s.Queue = "other/main" }, consistency: true},
 	}
 	for _, selector := range []string{"ID", "URI"} {
@@ -386,11 +385,11 @@ func TestRequestHistoryRejectsMismatchedSummaryURI(t *testing.T) {
 	summaryStore := storagemock.NewMockRequestSummaryStore(mockCtrl)
 	factory.EXPECT().For(storage.Config{QueueName: "queue"}).Return(stores, nil)
 	stores.EXPECT().GetRequestURIStore().Return(uriStore)
-	uriStore.EXPECT().GetIDByURI(gomock.Any(), "uri").Return("1", nil)
+	uriStore.EXPECT().GetIDByURI(gomock.Any(), "uri").Return(int64(1), nil)
 	stores.EXPECT().GetRequestLogStore().Return(logStore)
-	logStore.EXPECT().List(gomock.Any(), "1").Return([]entity.RequestLog{{ID: "accepted"}}, nil)
+	logStore.EXPECT().List(gomock.Any(), int64(1)).Return([]entity.RequestLog{{ID: "accepted"}}, nil)
 	stores.EXPECT().GetRequestSummaryStore().Return(summaryStore)
-	summaryStore.EXPECT().Get(gomock.Any(), "1").Return(entity.RequestSummary{RequestID: "1", Queue: "queue", URI: "other-uri"}, nil)
+	summaryStore.EXPECT().Get(gomock.Any(), int64(1)).Return(entity.RequestSummary{RequestID: int64(1), Queue: "queue", URI: "other-uri"}, nil)
 	_, err := NewRequestHistoryController(zap.NewNop().Sugar(), tally.NoopScope, factory).GetRequestHistoryByURI(context.Background(), entity.GetRequestHistoryByURIRequest{Queue: "queue", URI: "uri"})
 	var consistency *RequestHistoryConsistencyError
 	require.ErrorAs(t, err, &consistency)

@@ -184,7 +184,7 @@ func TestDLQDiscardsUnusableMessages(t *testing.T) {
 				msg.Payload = []byte("not json")
 			case "invalid request ID":
 				var err error
-				msg.Payload, err = stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: "invalid", QueueName: testQueue})
+				msg.Payload, err = stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: int64(-1), QueueName: testQueue})
 				require.NoError(t, err)
 			case "tenant mismatch":
 				msg.Tenant = "another/queue"
@@ -215,6 +215,6 @@ func TestDLQReportsOriginalFailure(t *testing.T) {
 	fields := logs.All()[0].ContextMap()
 	require.Equal(t, "project analysis failed", fields["failure"])
 	require.Equal(t, f.request.Queue, fields["queue"])
-	require.Equal(t, f.request.ID, fields["request_id"])
+	require.Equal(t, entity.FormatRequestID(f.request.ID), fields["request_id"])
 	require.Equal(t, f.request.TerminalBuildID, fields["build_id"])
 }

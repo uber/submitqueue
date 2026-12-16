@@ -193,22 +193,22 @@ def _pagination_fixture_sql() -> str:
     for i in range(1, 52):
         degree = 1 if i <= 25 or i >= 29 else 0
         source = {26: "baseline_unchanged", 27: "repository_green"}.get(i, "project_fact")
-        opening = "29" if i >= 29 else "" if i == 28 else "1"
+        opening = 29 if i >= 29 else 0 if i == 28 else 1
         broken_since = 1796688000000 if opening else 0
         statements.append(
             "INSERT INTO project_log VALUES "
-            f"('web/pagination','project-01','{i}',{degree},{1796688000000+i*60000},'{source}','{opening}',{broken_since});"
+            f"('web/pagination','project-01','{i}',{degree},{1796688000000+i*60000},'{source}',{opening},{broken_since});"
         )
     statements.append(
-        "INSERT INTO project_log VALUES ('web/pagination','//services/checkout:api?x=1&y=2#unit','51',1,1796774400000,'project_fact','1',1796688000000);"
+        "INSERT INTO project_log VALUES ('web/pagination','//services/checkout:api?x=1&y=2#unit','51',1,1796774400000,'project_fact',1,1796688000000);"
     )
     statements.extend([
-        "INSERT INTO project_log VALUES ('web/pagination','project-02','51',0,1796774400000,'project_fact','',0);",
-        "INSERT INTO project_log VALUES ('web/pagination','project-50','51',1,1796774400000,'project_fact','1',1796688000000);",
+        "INSERT INTO project_log VALUES ('web/pagination','project-02','51',0,1796774400000,'project_fact',0,0);",
+        "INSERT INTO project_log VALUES ('web/pagination','project-50','51',1,1796774400000,'project_fact',1,1796688000000);",
     ])
     statements.extend([
-        "INSERT INTO project_summary VALUES ('web/pagination','//services/analytics:api?foo=1&bar=2#unit',0,'51',1796688000000,'',0,1);",
-        "INSERT INTO project_log VALUES ('web/pagination','//services/analytics:api?foo=1&bar=2#unit','51',0,1796688000000,'project_fact','',0);",
+        "INSERT INTO project_summary VALUES ('web/pagination','//services/analytics:api?foo=1&bar=2#unit',0,'51',1796688000000,0,0,1);",
+        "INSERT INTO project_log VALUES ('web/pagination','//services/analytics:api?foo=1&bar=2#unit','51',0,1796688000000,'project_fact',0,0);",
     ])
     statements.extend([
         "INSERT INTO project_log_by_acceptance (queue,project,accepted_at_ms,request_id) "
@@ -240,12 +240,12 @@ def _pagination_fixture_sql() -> str:
             else:
                 project = "//services/checkout:api?x=1&y=2#unit" if i == 0 else f"project-{i:02d}"
             degree = 0 if stale else 1
-            opening = "" if stale else "1"
+            opening = 0 if stale else 1
             broken_since = 0 if stale else 1796688000000
             statements.append(
                 "INSERT INTO project_summary "
                 "(queue,project,request_id,degree,changed_at_ms,first_broken_request_id,broken_since_ms,version) "
-                f"VALUES ('{queue}','{project}','51',{degree},1796774400000,'{opening}',{broken_since},1);"
+                f"VALUES ('{queue}','{project}','51',{degree},1796774400000,{opening},{broken_since},1);"
             )
             statements.append(
                 f"INSERT INTO broken_project VALUES ('{queue}','{project}','1');"

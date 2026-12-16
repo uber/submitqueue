@@ -89,7 +89,7 @@ func TestDLQRetainsHistoryWithoutChangingValidation(t *testing.T) {
 	} {
 		t.Run(string(state), func(t *testing.T) {
 			c, m := newDLQTestController(t)
-			request := entity.Request{ID: "request/1", Queue: testQueue, State: state, Version: 3}
+			request := entity.Request{ID: int64(1), Queue: testQueue, State: state, Version: 3}
 			m.expectLoad(request)
 			m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).DoAndReturn(
 				func(_ context.Context, _ storage.Storage, log entity.RequestLog) error {
@@ -120,13 +120,13 @@ func TestDLQReturnsStateAndHistoryErrorsForRetry(t *testing.T) {
 				m.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(entity.Build{}, assert.AnError)
 			} else {
 				m.builds.EXPECT().Get(gomock.Any(), testBuildID).
-					Return(entity.Build{ID: testBuildID, RequestID: "request/1", Status: entity.BuildStatusFailed}, nil)
+					Return(entity.Build{ID: testBuildID, RequestID: int64(1), Status: entity.BuildStatusFailed}, nil)
 
 				if step == "load request" {
-					m.requests.EXPECT().Get(gomock.Any(), "request/1").Return(entity.Request{}, assert.AnError)
+					m.requests.EXPECT().Get(gomock.Any(), int64(1)).Return(entity.Request{}, assert.AnError)
 				} else {
-					m.requests.EXPECT().Get(gomock.Any(), "request/1").
-						Return(entity.Request{ID: "request/1", Queue: testQueue}, nil)
+					m.requests.EXPECT().Get(gomock.Any(), int64(1)).
+						Return(entity.Request{ID: int64(1), Queue: testQueue}, nil)
 					m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(assert.AnError)
 				}
 			}
@@ -170,13 +170,13 @@ func TestDLQAcknowledgesUnusableMessages(t *testing.T) {
 					m.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(entity.Build{ID: testBuildID}, nil)
 				case "missing request":
 					m.builds.EXPECT().Get(gomock.Any(), testBuildID).
-						Return(entity.Build{ID: testBuildID, RequestID: "request/1"}, nil)
-					m.requests.EXPECT().Get(gomock.Any(), "request/1").Return(entity.Request{}, storage.ErrNotFound)
+						Return(entity.Build{ID: testBuildID, RequestID: int64(1)}, nil)
+					m.requests.EXPECT().Get(gomock.Any(), int64(1)).Return(entity.Request{}, storage.ErrNotFound)
 				case "request queue mismatch":
 					m.builds.EXPECT().Get(gomock.Any(), testBuildID).
-						Return(entity.Build{ID: testBuildID, RequestID: "request/1"}, nil)
-					m.requests.EXPECT().Get(gomock.Any(), "request/1").
-						Return(entity.Request{ID: "request/1", Queue: "other/main"}, nil)
+						Return(entity.Build{ID: testBuildID, RequestID: int64(1)}, nil)
+					m.requests.EXPECT().Get(gomock.Any(), int64(1)).
+						Return(entity.Request{ID: int64(1), Queue: "other/main"}, nil)
 				}
 			}
 
@@ -209,14 +209,14 @@ func TestDLQDeduplicatesHistoryAcrossRetriesAndNotices(t *testing.T) {
 			return nil
 		},
 	).Times(4)
-	logStore.EXPECT().Get(gomock.Any(), "request/1", gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, id string) (entity.RequestLog, error) {
+	logStore.EXPECT().Get(gomock.Any(), int64(1), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ int64, id string) (entity.RequestLog, error) {
 			return retained[id], nil
 		},
 	).Times(2)
 
 	for i, buildID := range []string{testBuildID, testBuildID, testBuildID, "build/43"} {
-		request := entity.Request{ID: "request/1", Queue: testQueue, State: entity.RequestStateProcessing, Version: int32(i + 1)}
+		request := entity.Request{ID: int64(1), Queue: testQueue, State: entity.RequestStateProcessing, Version: int32(i + 1)}
 		if i > 0 {
 			request.State = entity.RequestStateSucceeded
 		}

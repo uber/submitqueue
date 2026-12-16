@@ -93,19 +93,19 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 	fixSummaries := storagemock.NewMockFixSummaryStore(ctrl)
 	m.store.EXPECT().GetFixSummaryStore().Return(fixSummaries).AnyTimes()
 	summaries := make(map[[3]string]entity.FixSummary)
-	fixSummaries.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, requestID, executorID, fixID string) (entity.FixSummary, error) {
-		if summary, ok := summaries[[3]string{requestID, executorID, fixID}]; ok {
+	fixSummaries.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, requestID int64, executorID, fixID string) (entity.FixSummary, error) {
+		if summary, ok := summaries[[3]string{entity.FormatRequestID(requestID), executorID, fixID}]; ok {
 			return summary, nil
 		}
 		return entity.FixSummary{}, storage.ErrNotFound
 	}).AnyTimes()
 	fixSummaries.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, summary entity.FixSummary) error {
-		summaries[[3]string{summary.RequestID, summary.ExecutorID, summary.FixID}] = summary
+		summaries[[3]string{entity.FormatRequestID(summary.RequestID), summary.ExecutorID, summary.FixID}] = summary
 		return nil
 	}).AnyTimes()
 	fixSummaries.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, summary entity.FixSummary, _, newVersion int32) error {
 		summary.Version = newVersion
-		summaries[[3]string{summary.RequestID, summary.ExecutorID, summary.FixID}] = summary
+		summaries[[3]string{entity.FormatRequestID(summary.RequestID), summary.ExecutorID, summary.FixID}] = summary
 		return nil
 	}).AnyTimes()
 
@@ -116,7 +116,7 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 	m.store.EXPECT().GetFixReportStore().Return(availability).AnyTimes()
 	m.associationAttempts = new(int)
 	m.associationFailure = new(error)
-	availability.EXPECT().AssociateRequest(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string, string, string) error {
+	availability.EXPECT().AssociateRequest(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string, string, int64) error {
 		(*m.associationAttempts)++
 		return *m.associationFailure
 	}).AnyTimes()
@@ -178,7 +178,7 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 		m.history[log.ID] = log
 		return nil
 	}).AnyTimes()
-	history.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, requestID, logID string) (entity.RequestLog, error) {
+	history.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, requestID int64, logID string) (entity.RequestLog, error) {
 		if *m.readFailure != nil {
 			return entity.RequestLog{}, *m.readFailure
 		}
@@ -193,8 +193,8 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 	m.requests = storagemock.NewMockRequestStore(ctrl)
 	m.store.EXPECT().GetBuildStore().Return(m.builds).AnyTimes()
 	m.store.EXPECT().GetRequestStore().Return(m.requests).AnyTimes()
-	m.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(entity.Build{ID: testBuildID, RequestID: "1"}, nil).AnyTimes()
-	m.requests.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{ID: "1", Queue: testQueue, State: entity.RequestStateFailed}, nil).AnyTimes()
+	m.builds.EXPECT().Get(gomock.Any(), testBuildID).Return(entity.Build{ID: testBuildID, RequestID: int64(1)}, nil).AnyTimes()
+	m.requests.EXPECT().Get(gomock.Any(), int64(1)).Return(entity.Request{ID: int64(1), Queue: testQueue, State: entity.RequestStateFailed}, nil).AnyTimes()
 	m.hookAttempts = new([]entityqueue.Message)
 	m.dispatchAttempts = new([]entityqueue.Message)
 	m.dispatchFailure = new(error)
@@ -220,7 +220,7 @@ func newTestController(t *testing.T) (*Controller, controllerMocks) {
 		issue := entity.OpenIssue{FirstSeenBuildID: payload["opening_build_id"].(string), TaskID: payload["task_id"].(string), UnitID: payload["unit_id"].(string)}
 		repair := m.repairs[issue][payload["executor_id"].(string)]
 		require.NotEmpty(t, repair.FixID)
-		log, err := newRepairEventLog(entity.Request{ID: "1", Queue: testQueue}, repair, entity.RequestEventFixSubmitted, "")
+		log, err := newRepairEventLog(entity.Request{ID: int64(1), Queue: testQueue}, repair, entity.RequestEventFixSubmitted, "")
 		require.NoError(t, err)
 		require.Contains(t, m.history, log.ID)
 		require.Equal(t, m.history[log.ID].TimestampMs, event.GetTimestampMs())
@@ -616,7 +616,7 @@ func TestFixSubmittedRetryDoesNotResubmit(t *testing.T) {
 	}).AnyTimes()
 	m.executor.EXPECT().Submit(gomock.Any(), []entity.OpenIssue{issue}).DoAndReturn(func(context.Context, []entity.OpenIssue) ([]fixer.Submission, error) {
 		// Another delivery can retain history before this one records its receipt.
-		log, err := newRepairEventLog(entity.Request{ID: "1", Queue: testQueue}, entity.IssueRepair{Issue: issue, ExecutorID: "first", FixID: "fix"}, entity.RequestEventFixSubmitted, "")
+		log, err := newRepairEventLog(entity.Request{ID: int64(1), Queue: testQueue}, entity.IssueRepair{Issue: issue, ExecutorID: "first", FixID: "fix"}, entity.RequestEventFixSubmitted, "")
 		require.NoError(t, err)
 		log.TimestampMs = 1234
 		m.history[log.ID] = log

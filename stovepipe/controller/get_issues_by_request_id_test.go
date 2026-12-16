@@ -40,21 +40,21 @@ func TestGetIssuesByRequestIDPagination(t *testing.T) {
 	c := NewGetIssuesByRequestIDController(zap.NewNop().Sugar(), tally.NoopScope, factory, []string{"queue"})
 	factory.EXPECT().For(storage.Config{QueueName: "queue"}).Return(store, nil).Times(2)
 	store.EXPECT().GetRequestLogStore().Return(history).Times(2)
-	history.EXPECT().List(gomock.Any(), "12").Return([]entity.RequestLog{{Event: entity.RequestEventIssueTrackingStarted}, {Event: entity.RequestEventIssuesReconciled}}, nil).Times(2)
+	history.EXPECT().List(gomock.Any(), int64(12)).Return([]entity.RequestLog{{Event: entity.RequestEventIssueTrackingStarted}, {Event: entity.RequestEventIssuesReconciled}}, nil).Times(2)
 	store.EXPECT().GetRequestIssueSummaryStore().Return(issues).Times(2)
 	rows := []entity.RequestIssueSummary{
-		{RequestID: "12", TaskID: "a", Kind: entity.RequestIssueKindOpened},
-		{RequestID: "12", TaskID: "a", UnitID: "unit", Kind: entity.RequestIssueKindReported},
-		{RequestID: "12", TaskID: "b", UnitID: "unit", Kind: entity.RequestIssueKindClosed},
+		{RequestID: int64(12), TaskID: "a", Kind: entity.RequestIssueKindOpened},
+		{RequestID: int64(12), TaskID: "a", UnitID: "unit", Kind: entity.RequestIssueKindReported},
+		{RequestID: int64(12), TaskID: "b", UnitID: "unit", Kind: entity.RequestIssueKindClosed},
 	}
-	issues.EXPECT().List(gomock.Any(), "12", storage.RequestIssueSummaryRange{Limit: 3}).Return(rows, nil)
-	first, err := c.GetIssuesByRequestID(context.Background(), entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: "12", PageSize: 2})
+	issues.EXPECT().List(gomock.Any(), int64(12), storage.RequestIssueSummaryRange{Limit: 3}).Return(rows, nil)
+	first, err := c.GetIssuesByRequestID(context.Background(), entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: int64(12), PageSize: 2})
 	require.NoError(t, err)
 	require.Equal(t, entity.RequestIssuesStatusComplete, first.Status)
 	require.Equal(t, rows[:2], first.Issues)
 	require.NotEmpty(t, first.NextPageToken)
-	issues.EXPECT().List(gomock.Any(), "12", storage.RequestIssueSummaryRange{After: storage.RequestIssueSummaryCursor{TaskID: "a", UnitID: "unit"}, Limit: 3}).Return(rows[2:], nil)
-	last, err := c.GetIssuesByRequestID(context.Background(), entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: "12", PageSize: 2, PageToken: first.NextPageToken})
+	issues.EXPECT().List(gomock.Any(), int64(12), storage.RequestIssueSummaryRange{After: storage.RequestIssueSummaryCursor{TaskID: "a", UnitID: "unit"}, Limit: 3}).Return(rows[2:], nil)
+	last, err := c.GetIssuesByRequestID(context.Background(), entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: int64(12), PageSize: 2, PageToken: first.NextPageToken})
 	require.NoError(t, err)
 	require.Equal(t, rows[2:], last.Issues)
 	require.Empty(t, last.NextPageToken)
@@ -84,13 +84,13 @@ func TestRequestIssuesStatus(t *testing.T) {
 }
 
 func TestRequestIssuePageBounds(t *testing.T) {
-	valid := requestIssuesPageToken{Version: requestIssuesPageTokenVersion, Queue: "queue", RequestID: "12", LastTaskID: "task"}
+	valid := requestIssuesPageToken{Version: requestIssuesPageTokenVersion, Queue: "queue", RequestID: int64(12), LastTaskID: "task"}
 	for _, tt := range []struct {
 		name   string
 		change func(*requestIssuesPageToken)
 	}{
 		{"other queue", func(t *requestIssuesPageToken) { t.Queue = "other" }},
-		{"other request", func(t *requestIssuesPageToken) { t.RequestID = "13" }},
+		{"other request", func(t *requestIssuesPageToken) { t.RequestID = int64(13) }},
 		{"old version", func(t *requestIssuesPageToken) { t.Version = 0 }},
 		{"missing task", func(t *requestIssuesPageToken) { t.LastTaskID = "" }},
 		{"long task", func(t *requestIssuesPageToken) { t.LastTaskID = strings.Repeat("t", 256) }},
@@ -101,7 +101,7 @@ func TestRequestIssuePageBounds(t *testing.T) {
 			tt.change(&token)
 			data, err := json.Marshal(token)
 			require.NoError(t, err)
-			_, err = resolveRequestIssueSummaryRange(entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: "12", PageToken: base64.RawURLEncoding.EncodeToString(data)})
+			_, err = resolveRequestIssueSummaryRange(entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: int64(12), PageToken: base64.RawURLEncoding.EncodeToString(data)})
 			require.ErrorIs(t, err, ErrInvalidRequest)
 		})
 	}
@@ -122,7 +122,7 @@ func TestGetIssuesByRequestIDRejectsInvalidIdentity(t *testing.T) {
 	factory := storagemock.NewMockFactory(gomock.NewController(t))
 	c := NewGetIssuesByRequestIDController(zap.NewNop().Sugar(), tally.NoopScope, factory, []string{"queue"})
 	for _, req := range []entity.GetIssuesByRequestIDRequest{
-		{}, {Queue: "other", RequestID: "12"}, {Queue: "queue"}, {Queue: "queue", RequestID: "012"},
+		{}, {Queue: "other", RequestID: int64(12)}, {Queue: "queue"}, {Queue: "queue", RequestID: int64(-1)},
 	} {
 		_, err := c.GetIssuesByRequestID(context.Background(), req)
 		require.ErrorIs(t, err, ErrInvalidRequest)
@@ -148,13 +148,13 @@ func TestGetIssuesByRequestIDReadFailures(t *testing.T) {
 			factory.EXPECT().For(gomock.Any()).Return(store, failAt("factory"))
 			if step != "factory" {
 				store.EXPECT().GetRequestLogStore().Return(history)
-				history.EXPECT().List(gomock.Any(), "12").Return(nil, failAt("history"))
+				history.EXPECT().List(gomock.Any(), int64(12)).Return(nil, failAt("history"))
 			}
 			if step == "issues" {
 				store.EXPECT().GetRequestIssueSummaryStore().Return(issues)
-				issues.EXPECT().List(gomock.Any(), "12", gomock.Any()).Return(nil, assert.AnError)
+				issues.EXPECT().List(gomock.Any(), int64(12), gomock.Any()).Return(nil, assert.AnError)
 			}
-			_, err := c.GetIssuesByRequestID(context.Background(), entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: "12"})
+			_, err := c.GetIssuesByRequestID(context.Background(), entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: int64(12)})
 			require.ErrorIs(t, err, assert.AnError)
 		})
 	}
@@ -168,7 +168,7 @@ func TestGetIssuesByRequestIDMissingRequest(t *testing.T) {
 	c := NewGetIssuesByRequestIDController(zap.NewNop().Sugar(), tally.NoopScope, factory, []string{"queue"})
 	factory.EXPECT().For(gomock.Any()).Return(store, nil)
 	store.EXPECT().GetRequestLogStore().Return(history)
-	history.EXPECT().List(gomock.Any(), "12").Return(nil, storage.ErrNotFound)
-	_, err := c.GetIssuesByRequestID(context.Background(), entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: "12"})
+	history.EXPECT().List(gomock.Any(), int64(12)).Return(nil, storage.ErrNotFound)
+	_, err := c.GetIssuesByRequestID(context.Background(), entity.GetIssuesByRequestIDRequest{Queue: "queue", RequestID: int64(12)})
 	require.ErrorIs(t, err, storage.ErrNotFound)
 }

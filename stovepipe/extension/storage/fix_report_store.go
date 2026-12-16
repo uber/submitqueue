@@ -31,9 +31,9 @@ type FixReportStore interface {
 	Get(ctx context.Context, executorID, fixID, reportID string) (entity.FixReport, error)
 	// AssociateRequest retains a request that accepted this fix; identical writes succeed.
 	// This does not create a report. Association and progress reads use the authoritative store.
-	AssociateRequest(ctx context.Context, executorID, fixID, requestID string) error
-	// ListRequests returns the next page of associated request IDs in bytewise order, strictly after afterID.
-	ListRequests(ctx context.Context, executorID, fixID, afterID string, limit int) ([]string, error)
+	AssociateRequest(ctx context.Context, executorID, fixID string, requestID int64) error
+	// ListRequests returns the next page of associated request IDs in numeric order, strictly after afterID.
+	ListRequests(ctx context.Context, executorID, fixID string, afterID int64, limit int) ([]int64, error)
 	// GetTrackingState returns ErrNotFound until a durable report initializes the fix.
 	// An unchecked report has an empty snapshot.
 	GetTrackingState(ctx context.Context, executorID, fixID string) (entity.FixTrackingState, error)

@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS project_log (
     degree                   DOUBLE         NOT NULL,
     timestamp_ms             BIGINT         NOT NULL,
     state_source             VARBINARY(32)  NOT NULL,
-    first_broken_request_id  VARBINARY(255) NOT NULL DEFAULT '',
+    first_broken_request_id  BIGINT NOT NULL DEFAULT 0,
     broken_since_ms          BIGINT         NOT NULL,
     PRIMARY KEY (queue, request_id, project)
 ) ENGINE=InnoDB;

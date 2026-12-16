@@ -15,7 +15,7 @@ export async function loadProjects(
       project: project.project,
       degree: project.degree,
       historyHref: paths.projectHistory(queue, project.project),
-      requestId: project.requestId,
+      requestId: project.requestId.toString(),
       requestHref: paths.request(queue, project.requestId),
     })),
     firstHref: pageToken ? paths.projects(queue) : null,

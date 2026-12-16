@@ -37,31 +37,31 @@ func testRequestProjectsByIssue(t *testing.T, ctx context.Context, backend *mysq
 		{TaskID: "test", UnitID: "x", Project: "A"},
 		{TaskID: "test", UnitID: "x\x00", Project: "after"},
 	}
-	require.NoError(t, store.Create(ctx, "1", entries[0]))
-	_, err = bound.GetRequestLogStore().Get(ctx, "1", "project-issues/all")
+	require.NoError(t, store.Create(ctx, 1, entries[0]))
+	_, err = bound.GetRequestLogStore().Get(ctx, 1, "project-issues/all")
 	require.ErrorIs(t, err, storage.ErrNotFound)
 	for i, entry := range entries {
-		err := store.Create(ctx, "1", entry)
+		err := store.Create(ctx, 1, entry)
 		if i == 0 {
 			require.ErrorIs(t, err, storage.ErrAlreadyExists)
 		} else {
 			require.NoError(t, err)
 		}
-		require.ErrorIs(t, store.Create(ctx, "1", entry), storage.ErrAlreadyExists)
+		require.ErrorIs(t, store.Create(ctx, 1, entry), storage.ErrAlreadyExists)
 	}
 
 	other, err := backend.For("other")
 	require.NoError(t, err)
 	unrelated := entity.ProjectIssueAttribution{TaskID: "other", UnitID: "unit", Project: "service"}
-	require.NoError(t, other.GetRequestProjectsByIssueStore().Create(ctx, "1", unrelated))
-	require.NoError(t, store.Create(ctx, "2", unrelated))
+	require.NoError(t, other.GetRequestProjectsByIssueStore().Create(ctx, 1, unrelated))
+	require.NoError(t, store.Create(ctx, 2, unrelated))
 
 	want := []entity.ProjectIssueAttribution{entries[3], entries[4], entries[2], entries[1], entries[5], entries[0]}
 	for _, pageSize := range []int{1, 2, 3, 20} {
 		var got []entity.ProjectIssueAttribution
 		var after entity.ProjectIssueAttribution
 		for {
-			page, err := store.List(ctx, "1", after, pageSize)
+			page, err := store.List(ctx, 1, after, pageSize)
 			require.NoError(t, err)
 			require.LessOrEqual(t, len(page), pageSize)
 			if len(page) == 0 {
@@ -77,7 +77,7 @@ func testRequestProjectsByIssue(t *testing.T, ctx context.Context, backend *mysq
 		var got []entity.ProjectIssueAttribution
 		after := ""
 		for {
-			page, err := store.ListByIssue(ctx, "1", "test", "x", after, pageSize)
+			page, err := store.ListByIssue(ctx, 1, "test", "x", after, pageSize)
 			require.NoError(t, err)
 			if len(page) == 0 {
 				break
@@ -88,18 +88,18 @@ func testRequestProjectsByIssue(t *testing.T, ctx context.Context, backend *mysq
 		}
 		require.Equal(t, []entity.ProjectIssueAttribution{entries[4], entries[2], entries[1]}, got)
 	}
-	missing, err := store.ListByIssue(ctx, "1", "test", "missing", "", 2)
+	missing, err := store.ListByIssue(ctx, 1, "test", "missing", "", 2)
 	require.NoError(t, err)
 	require.Empty(t, missing)
-	page, err := store.List(ctx, "1", entity.ProjectIssueAttribution{TaskID: "test", UnitID: "w", Project: "service"}, 2)
+	page, err := store.List(ctx, 1, entity.ProjectIssueAttribution{TaskID: "test", UnitID: "w", Project: "service"}, 2)
 	require.NoError(t, err)
 	require.Equal(t, want[1:3], page)
-	page, err = store.List(ctx, "4", entity.ProjectIssueAttribution{}, 2)
+	page, err = store.List(ctx, 4, entity.ProjectIssueAttribution{}, 2)
 	require.NoError(t, err)
 	require.Empty(t, page)
 
 	log := entity.RequestLog{
-		ID: "project-issues/all", Queue: "attribution/main", RequestID: "1", TimestampMs: 1000,
+		ID: "project-issues/all", Queue: "attribution/main", RequestID: int64(1), TimestampMs: 1000,
 		Event:    entity.RequestEventProjectIssuesRecorded,
 		Metadata: map[string]string{"build_id": "build-1"},
 	}
@@ -115,7 +115,7 @@ func testRequestProjectsByIssue(t *testing.T, ctx context.Context, backend *mysq
 	require.Equal(t, want, page)
 
 	empty := log
-	empty.RequestID = "3"
+	empty.RequestID = int64(3)
 	empty.Metadata = map[string]string{"build_id": "build-3"}
 	require.NoError(t, bound.GetRequestLogStore().Create(ctx, empty))
 	retained, err = bound.GetRequestLogStore().Get(ctx, empty.RequestID, empty.ID)
@@ -123,7 +123,7 @@ func testRequestProjectsByIssue(t *testing.T, ctx context.Context, backend *mysq
 	page, err = store.List(ctx, retained.RequestID, entity.ProjectIssueAttribution{}, 2)
 	require.NoError(t, err)
 	require.Empty(t, page)
-	_, err = bound.GetRequestLogStore().Get(ctx, "4", empty.ID)
+	_, err = bound.GetRequestLogStore().Get(ctx, 4, empty.ID)
 	require.ErrorIs(t, err, storage.ErrNotFound)
 }
 
@@ -134,11 +134,11 @@ func testRequestProjectsByIssueKeyLimits(t *testing.T, ctx context.Context, back
 	entry := entity.ProjectIssueAttribution{
 		TaskID: strings.Repeat("t", 255), UnitID: strings.Repeat("u", 1024), Project: strings.Repeat("界", 340),
 	}
-	require.NoError(t, store.Create(ctx, "9223372036854775807", entry))
-	page, err := store.List(ctx, "9223372036854775807", entity.ProjectIssueAttribution{}, 1)
+	require.NoError(t, store.Create(ctx, 9223372036854775807, entry))
+	page, err := store.List(ctx, 9223372036854775807, entity.ProjectIssueAttribution{}, 1)
 	require.NoError(t, err)
 	require.Equal(t, []entity.ProjectIssueAttribution{entry}, page)
-	page, err = store.List(ctx, "9223372036854775807", entry, 1)
+	page, err = store.List(ctx, 9223372036854775807, entry, 1)
 	require.NoError(t, err)
 	require.Empty(t, page)
 }

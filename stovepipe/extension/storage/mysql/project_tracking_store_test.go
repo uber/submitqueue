@@ -58,7 +58,7 @@ func TestProjectTrackingStoreGet(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newProjectTrackingTestStore(t)
-			state := entity.ProjectTrackingState{RequestID: "10", CursorProject: "service", Phase: entity.ProjectTrackingPhaseFinalizing, Version: 2}
+			state := entity.ProjectTrackingState{RequestID: int64(10), CursorProject: "service", Phase: entity.ProjectTrackingPhaseFinalizing, Version: 2}
 			expected := mock.ExpectQuery(getProjectTrackingSQL).WithArgs("queue/main")
 			switch {
 			case tt.dbErr != nil:
@@ -97,7 +97,7 @@ func TestProjectTrackingStoreCreate(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newProjectTrackingTestStore(t)
-			state := entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+			state := entity.ProjectTrackingState{RequestID: int64(10), Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 			expected := mock.ExpectExec(insertProjectTrackingSQL).
 				WithArgs("queue/main", state.RequestID, state.CursorProject, state.Phase, state.Version)
 			if tt.dbErr != nil {
@@ -129,7 +129,7 @@ func TestProjectTrackingStoreUpdate(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newProjectTrackingTestStore(t)
-			state := entity.ProjectTrackingState{RequestID: "10", CursorProject: "service", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+			state := entity.ProjectTrackingState{RequestID: int64(10), CursorProject: "service", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 			original := state
 			expected := mock.ExpectExec(updateProjectTrackingSQL).
 				WithArgs(state.RequestID, state.CursorProject, state.Phase, 7, "queue/main", 1)
@@ -155,13 +155,13 @@ func TestProjectTrackingStoreInvalidState(t *testing.T) {
 		name   string
 		change func(*entity.ProjectTrackingState)
 	}{
-		{name: "invalid request", change: func(s *entity.ProjectTrackingState) { s.RequestID = "01" }},
+		{name: "invalid request", change: func(s *entity.ProjectTrackingState) { s.RequestID = int64(-1) }},
 		{name: "long cursor", change: func(s *entity.ProjectTrackingState) { s.CursorProject = strings.Repeat("p", 1021) }},
 		{name: "unknown phase", change: func(s *entity.ProjectTrackingState) { s.Phase = entity.ProjectTrackingPhaseUnknown }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, store := newProjectTrackingTestStore(t)
-			state := entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+			state := entity.ProjectTrackingState{RequestID: int64(10), Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 			tt.change(&state)
 			require.Error(t, store.Create(context.Background(), state))
 			require.Error(t, store.Update(context.Background(), state, 1, 2))
@@ -172,7 +172,7 @@ func TestProjectTrackingStoreInvalidState(t *testing.T) {
 func TestProjectTrackingStoreInvalidVersions(t *testing.T) {
 	for _, versions := range [][2]int32{{0, 2}, {-1, 2}, {1, 0}, {1, -1}} {
 		_, store := newProjectTrackingTestStore(t)
-		state := entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+		state := entity.ProjectTrackingState{RequestID: int64(10), Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 		require.Error(t, store.Update(context.Background(), state, versions[0], versions[1]))
 		state.Version = versions[0]
 		if state.Version <= 0 {
@@ -185,7 +185,7 @@ func TestProjectTrackingStoreInvalidQueue(t *testing.T) {
 	for _, queue := range []string{"", strings.Repeat("q", 256)} {
 		_, store := newProjectTrackingTestStore(t)
 		store.(*projectTrackingStore).queue = queue
-		state := entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+		state := entity.ProjectTrackingState{RequestID: int64(10), Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 		_, err := store.Get(context.Background())
 		require.Error(t, err)
 		require.Error(t, store.Create(context.Background(), state))

@@ -3,7 +3,7 @@
 CREATE TABLE IF NOT EXISTS build (
     queue       VARCHAR(255) NOT NULL,
     id          VARCHAR(255) NOT NULL,
-    request_id  VARCHAR(255) NOT NULL,
+    request_id  BIGINT NOT NULL,
     status      VARCHAR(64)  NOT NULL,
     version     INT          NOT NULL,
     PRIMARY KEY (queue, id)

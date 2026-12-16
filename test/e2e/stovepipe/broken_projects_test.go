@@ -30,23 +30,23 @@ func (s *StovepipeE2ESuite) TestListBrokenProjects() {
 	stores, err := s.appStorage.For(brokenProjectsQueue)
 	require.NoError(t, err)
 	for _, summary := range []entity.ProjectSummary{
-		{Project: "a", Degree: 0, RequestID: "10", ChangedAtMs: 2000, Version: 2},
-		{Project: "b", Degree: 1, RequestID: "10", ChangedAtMs: 2000, FirstBrokenRequestID: "10", BrokenSinceMs: 2000, Version: 2},
-		{Project: "c", Degree: 0.5, RequestID: "10", ChangedAtMs: 2000, FirstBrokenRequestID: "9", BrokenSinceMs: 1000, Version: 2},
-		{Project: "d", Degree: 1, RequestID: "10", ChangedAtMs: 2000, FirstBrokenRequestID: "9", BrokenSinceMs: 1000, Version: 2},
-		{Project: "e", Degree: 0.25, RequestID: "10", ChangedAtMs: 2000, FirstBrokenRequestID: "9", BrokenSinceMs: 1000, Version: 2},
+		{Project: "a", Degree: 0, RequestID: int64(10), ChangedAtMs: 2000, Version: 2},
+		{Project: "b", Degree: 1, RequestID: int64(10), ChangedAtMs: 2000, FirstBrokenRequestID: int64(10), BrokenSinceMs: 2000, Version: 2},
+		{Project: "c", Degree: 0.5, RequestID: int64(10), ChangedAtMs: 2000, FirstBrokenRequestID: int64(9), BrokenSinceMs: 1000, Version: 2},
+		{Project: "d", Degree: 1, RequestID: int64(10), ChangedAtMs: 2000, FirstBrokenRequestID: int64(9), BrokenSinceMs: 1000, Version: 2},
+		{Project: "e", Degree: 0.25, RequestID: int64(10), ChangedAtMs: 2000, FirstBrokenRequestID: int64(9), BrokenSinceMs: 1000, Version: 2},
 	} {
 		require.NoError(t, stores.GetProjectSummaryStore().Create(s.ctx, summary))
 		opening := summary.FirstBrokenRequestID
 		if summary.Project == "a" || summary.Project == "b" {
-			opening = "9"
+			opening = 9
 		}
 		require.NoError(t, stores.GetBrokenProjectStore().Create(s.ctx, entity.BrokenProject{Project: summary.Project, FirstBrokenRequestID: opening}))
 	}
 	first, err := s.client.ListBrokenProjects(s.ctx, &pb.ListBrokenProjectsRequest{Queue: brokenProjectsQueue, PageSize: 2})
 	require.NoError(t, err)
 	require.Len(t, first.GetProjects(), 2)
-	require.True(t, proto.Equal(&pb.ProjectSummary{Project: "c", Degree: 0.5, RequestId: "10", ChangedAtMs: 2000, FirstBrokenRequestId: "9", BrokenSinceMs: 1000}, first.GetProjects()[0]))
+	require.True(t, proto.Equal(&pb.ProjectSummary{Project: "c", Degree: 0.5, RequestId: int64(10), ChangedAtMs: 2000, FirstBrokenRequestId: int64(9), BrokenSinceMs: 1000}, first.GetProjects()[0]))
 	require.Equal(t, "d", first.GetProjects()[1].GetProject())
 	require.NotEmpty(t, first.GetNextPageToken())
 	_, err = s.client.ListBrokenProjects(s.ctx, &pb.ListBrokenProjectsRequest{Queue: listOtherQueue, PageToken: first.GetNextPageToken()})
@@ -60,9 +60,9 @@ func (s *StovepipeE2ESuite) TestListBrokenProjects() {
 	recovered, err := stores.GetProjectSummaryStore().Get(s.ctx, "d")
 	require.NoError(t, err)
 	recovered.Degree = 0
-	recovered.FirstBrokenRequestID = ""
+	recovered.FirstBrokenRequestID = int64(0)
 	recovered.BrokenSinceMs = 0
-	recovered.RequestID = "11"
+	recovered.RequestID = int64(11)
 	recovered.ChangedAtMs = 3000
 	require.NoError(t, stores.GetProjectSummaryStore().Update(s.ctx, recovered, 2, 3))
 	current, err := s.client.ListBrokenProjects(s.ctx, &pb.ListBrokenProjectsRequest{Queue: brokenProjectsQueue})

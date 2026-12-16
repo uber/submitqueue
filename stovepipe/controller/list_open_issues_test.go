@@ -59,7 +59,7 @@ func (f openIssueListFixture) expectOpenIssues(bounds storage.OpenIssueRange, op
 
 func summaryForOpenIssue(openIssue entity.OpenIssue) entity.IssueSummary {
 	return entity.IssueSummary{TaskID: openIssue.TaskID, UnitID: openIssue.UnitID, Status: entity.IssueStatusOpen,
-		FirstSeenBuildID: openIssue.FirstSeenBuildID, RequestID: "100", BuildID: openIssue.FirstSeenBuildID, ChangedAtMs: 1000, Version: 1}
+		FirstSeenBuildID: openIssue.FirstSeenBuildID, RequestID: int64(100), BuildID: openIssue.FirstSeenBuildID, ChangedAtMs: 1000, Version: 1}
 }
 
 func TestListOpenIssuesReturnsBoundedPages(t *testing.T) {
@@ -403,7 +403,7 @@ func TestOpenIssuesRangeUsesBoundedDefaults(t *testing.T) {
 
 func TestOpenIssuesRejectsRequestListTokens(t *testing.T) {
 	token, err := encodeListPageToken(listPageToken{Version: listPageTokenVersion, Queue: openIssueListQueue,
-		AcceptedBeforeMs: 1000, LastAcceptedAtMs: 500, LastRequestID: "100"})
+		AcceptedBeforeMs: 1000, LastAcceptedAtMs: 500, LastRequestID: int64(100)})
 	require.NoError(t, err)
 	_, err = resolveOpenIssueRange(entity.ListOpenIssuesRequest{Queue: openIssueListQueue, PageToken: token})
 	require.True(t, IsInvalidRequest(err))

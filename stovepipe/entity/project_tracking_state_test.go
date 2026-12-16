@@ -32,15 +32,15 @@ func TestProjectTrackingStateValidate(t *testing.T) {
 		{name: "abandoning", change: func(s *ProjectTrackingState) { s.Phase = ProjectTrackingPhaseAbandoning }},
 		{name: "abandoned", change: func(s *ProjectTrackingState) { s.Phase = ProjectTrackingPhaseAbandoned }},
 		{name: "current project", change: func(s *ProjectTrackingState) { s.CursorProject = "service" }},
-		{name: "missing request", change: func(s *ProjectTrackingState) { s.RequestID = "" }, invalid: true},
-		{name: "invalid request", change: func(s *ProjectTrackingState) { s.RequestID = "01" }, invalid: true},
+		{name: "missing request", change: func(s *ProjectTrackingState) { s.RequestID = int64(0) }, invalid: true},
+		{name: "invalid request", change: func(s *ProjectTrackingState) { s.RequestID = int64(-1) }, invalid: true},
 		{name: "zero version", change: func(s *ProjectTrackingState) { s.Version = 0 }, invalid: true},
 		{name: "negative version", change: func(s *ProjectTrackingState) { s.Version = -1 }, invalid: true},
 		{name: "unset phase", change: func(s *ProjectTrackingState) { s.Phase = ProjectTrackingPhaseUnknown }, invalid: true},
 		{name: "invalid phase", change: func(s *ProjectTrackingState) { s.Phase = "invalid" }, invalid: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			state := ProjectTrackingState{RequestID: "10", Phase: ProjectTrackingPhaseRefreshing, Version: 1}
+			state := ProjectTrackingState{RequestID: int64(10), Phase: ProjectTrackingPhaseRefreshing, Version: 1}
 			if tt.change != nil {
 				tt.change(&state)
 			}

@@ -16,8 +16,8 @@ package entity
 
 // RequestSummary is the materialized current view of a validation request.
 type RequestSummary struct {
-	// RequestID is the canonical decimal request identifier, unique within Queue.
-	RequestID string
+	// RequestID is the positive request identifier, unique within Queue.
+	RequestID int64
 	// Queue is the queue containing the request.
 	Queue string
 	// URI is the commit validated by the request.

@@ -30,32 +30,32 @@ import (
 
 func TestAbandonmentPreservesAcceptedStateAndRepairsIndex(t *testing.T) {
 	f := newFixture(t)
-	f.request("10", entity.RequestStateFailed)
-	f.fact("10", "a", 1)
-	f.fact("10", "z", 1)
+	f.request(10, entity.RequestStateFailed)
+	f.fact(10, "a", 1)
+	f.fact(10, "z", 1)
 	f.createIndex.After(f.broken.EXPECT().Create(gomock.Any(), gomock.Any()).Return(assert.AnError))
-	_, err := f.deliver(f.controller, "10")
+	_, err := f.deliver(f.controller, 10)
 	require.ErrorIs(t, err, assert.AnError)
 	accepted := f.projects["a"]
-	held, err := f.deliver(f.recovery, "10")
+	held, err := f.deliver(f.recovery, 10)
 	require.NoError(t, err)
 	require.Equal(t, int64(-1), held)
 	require.Equal(t, entity.ProjectTrackingPhaseAbandoned, f.checkpoint.Phase)
 	accepted.Version++
 	require.Equal(t, accepted, f.projects["a"])
-	require.Equal(t, "10", f.index["a"].FirstBrokenRequestID)
+	require.Equal(t, int64(10), f.index["a"].FirstBrokenRequestID)
 	require.NotContains(t, f.projects, "z")
-	held, err = f.deliver(f.controller, "10")
+	held, err = f.deliver(f.controller, 10)
 	require.NoError(t, err)
 	require.Equal(t, int64(-1), held)
 }
 
 func TestRecoveryDoesNotCreateSummaryFromAliasedFact(t *testing.T) {
 	f := newFixture(t)
-	f.index["Foo"] = entity.BrokenProject{Project: "Foo", FirstBrokenRequestID: "9"}
-	request := f.request("10", entity.RequestStateFailed)
-	f.fact("10", "foo", 1)
-	_, err := f.deliver(f.controller, "10")
+	f.index["Foo"] = entity.BrokenProject{Project: "Foo", FirstBrokenRequestID: int64(9)}
+	request := f.request(10, entity.RequestStateFailed)
+	f.fact(10, "foo", 1)
+	_, err := f.deliver(f.controller, 10)
 	require.NoError(t, err)
 	require.Equal(t, entity.ProjectTrackingPhaseFinalizing, f.checkpoint.Phase)
 	f.checkpoint.CursorProject = "Foo"
@@ -63,7 +63,7 @@ func TestRecoveryDoesNotCreateSummaryFromAliasedFact(t *testing.T) {
 
 	facts := f.store.GetValidationFactStore().(*storagemock.MockValidationFactStore)
 	f.getFact.After(facts.EXPECT().Get(gomock.Any(), request.URI, "Foo").Return(f.facts[request.URI]["foo"], nil))
-	_, err = f.deliver(f.recovery, "10")
+	_, err = f.deliver(f.recovery, 10)
 	require.NoError(t, err)
 	require.NotContains(t, f.projects, "Foo")
 	require.Equal(t, previous, f.projects["foo"])
@@ -77,17 +77,17 @@ func TestRecoveryFencesPausedSummaryWrites(t *testing.T) {
 		t.Run(map[bool]string{false: "create", true: "update"}[existing], func(t *testing.T) {
 			f := newFixture(t)
 			if existing {
-				f.request("9", entity.RequestStateFailed)
-				f.fact("9", "p", 0)
-				f.complete("9")
+				f.request(9, entity.RequestStateFailed)
+				f.fact(9, "p", 0)
+				f.complete(9)
 			}
-			f.request("10", entity.RequestStateFailed)
-			f.fact("10", "p", 1)
+			f.request(10, entity.RequestStateFailed)
+			f.fact(10, "p", 1)
 			var stale entity.ProjectSummary
 			if existing {
 				f.updateSummary.After(f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, s entity.ProjectSummary, old, next int32) error {
 					stale = s
-					_, err := f.deliver(f.recovery, "10")
+					_, err := f.deliver(f.recovery, 10)
 					require.NoError(t, err)
 					require.NotEqual(t, old, f.projects[s.Project].Version)
 					return storage.ErrVersionMismatch
@@ -95,21 +95,21 @@ func TestRecoveryFencesPausedSummaryWrites(t *testing.T) {
 			} else {
 				f.createSummary.After(f.summaries.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, s entity.ProjectSummary) error {
 					stale = s
-					_, err := f.deliver(f.recovery, "10")
+					_, err := f.deliver(f.recovery, 10)
 					require.NoError(t, err)
 					require.Contains(t, f.projects, s.Project)
 					return storage.ErrAlreadyExists
 				}))
 			}
-			_, err := f.deliver(f.controller, "10")
+			_, err := f.deliver(f.controller, 10)
 			require.ErrorIs(t, err, storage.ErrVersionMismatch)
 			require.Equal(t, entity.ProjectTrackingPhaseAbandoned, f.checkpoint.Phase)
 			require.NotEmpty(t, stale.Project)
-			f.request("11", entity.RequestStateFailed)
-			f.fact("11", "p", 0)
-			f.complete("11")
+			f.request(11, entity.RequestStateFailed)
+			f.fact(11, "p", 0)
+			f.complete(11)
 			require.Zero(t, f.projects["p"].Degree)
-			require.Equal(t, "11", f.projects["p"].RequestID)
+			require.Equal(t, int64(11), f.projects["p"].RequestID)
 			require.Empty(t, f.index)
 		})
 	}
@@ -117,15 +117,15 @@ func TestRecoveryFencesPausedSummaryWrites(t *testing.T) {
 
 func TestPausedWorkerCannotCheckpointAfterRecovery(t *testing.T) {
 	f := newFixture(t)
-	f.request("10", entity.RequestStateFailed)
-	f.fact("10", "p", 1)
-	f.checkpoint = entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+	f.request(10, entity.RequestStateFailed)
+	f.fact(10, "p", 1)
+	f.checkpoint = entity.ProjectTrackingState{RequestID: int64(10), Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 	f.updateTracking.After(f.tracking.EXPECT().Update(gomock.Any(), gomock.Any(), int32(1), int32(2)).DoAndReturn(func(_ context.Context, _ entity.ProjectTrackingState, _, _ int32) error {
-		_, err := f.deliver(f.recovery, "10")
+		_, err := f.deliver(f.recovery, 10)
 		require.NoError(t, err)
 		return storage.ErrVersionMismatch
 	}))
-	_, err := f.deliver(f.controller, "10")
+	_, err := f.deliver(f.controller, 10)
 	require.ErrorIs(t, err, storage.ErrVersionMismatch)
 	require.Empty(t, f.projects)
 	require.Empty(t, f.index)
@@ -134,42 +134,42 @@ func TestPausedWorkerCannotCheckpointAfterRecovery(t *testing.T) {
 
 func TestRecoveryFailureKeepsLaterRequestsWaiting(t *testing.T) {
 	f := newFixture(t)
-	f.request("10", entity.RequestStateFailed)
-	f.fact("10", "p", 1)
+	f.request(10, entity.RequestStateFailed)
+	f.fact(10, "p", 1)
 	f.createIndex.After(f.broken.EXPECT().Create(gomock.Any(), gomock.Any()).Return(assert.AnError))
-	_, err := f.deliver(f.controller, "10")
+	_, err := f.deliver(f.controller, 10)
 	require.Error(t, err)
 	f.updateSummary.After(f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(assert.AnError))
-	_, err = f.deliver(f.recovery, "10")
+	_, err = f.deliver(f.recovery, 10)
 	require.ErrorIs(t, err, assert.AnError)
 	require.Equal(t, entity.ProjectTrackingPhaseAbandoning, f.checkpoint.Phase)
-	f.request("11", entity.RequestStateFailed)
-	held, err := f.deliver(f.controller, "11")
+	f.request(11, entity.RequestStateFailed)
+	held, err := f.deliver(f.controller, 11)
 	require.NoError(t, err)
 	require.Equal(t, f.config.Stages.ProjectTrack.RecheckDelayMs, held)
-	_, err = f.deliver(f.recovery, "10")
+	_, err = f.deliver(f.recovery, 10)
 	require.NoError(t, err)
-	f.complete("11")
+	f.complete(11)
 }
 
 func TestRecoveryAbandonsEarlierCheckpointBeforeItsOwnRequest(t *testing.T) {
 	f := newFixture(t)
-	f.request("10", entity.RequestStateFailed)
-	f.fact("10", "p", 1)
+	f.request(10, entity.RequestStateFailed)
+	f.fact(10, "p", 1)
 	f.createIndex.After(f.broken.EXPECT().Create(gomock.Any(), gomock.Any()).Return(assert.AnError))
-	_, err := f.deliver(f.controller, "10")
+	_, err := f.deliver(f.controller, 10)
 	require.Error(t, err)
-	f.request("11", entity.RequestStateFailed)
-	held, err := f.deliver(f.recovery, "11")
+	f.request(11, entity.RequestStateFailed)
+	held, err := f.deliver(f.recovery, 11)
 	require.NoError(t, err)
 	require.Zero(t, held)
-	require.Equal(t, "10", f.checkpoint.RequestID)
-	held, err = f.deliver(f.recovery, "11")
+	require.Equal(t, int64(10), f.checkpoint.RequestID)
+	held, err = f.deliver(f.recovery, 11)
 	require.NoError(t, err)
 	require.Equal(t, int64(-1), held)
-	require.Equal(t, "11", f.checkpoint.RequestID)
+	require.Equal(t, int64(11), f.checkpoint.RequestID)
 	before := f.checkpoint
-	_, err = f.deliver(f.recovery, "10")
+	_, err = f.deliver(f.recovery, 10)
 	require.NoError(t, err)
 	require.Equal(t, before, f.checkpoint)
 }
@@ -179,25 +179,25 @@ func TestPausedIndexWriterCannotReplaceNewerBreakage(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			f := newFixture(t)
 			if operation == "delete" {
-				f.request("9", entity.RequestStateFailed)
-				f.fact("9", "p", 1)
-				f.complete("9")
+				f.request(9, entity.RequestStateFailed)
+				f.fact(9, "p", 1)
+				f.complete(9)
 			}
-			f.request("10", entity.RequestStateFailed)
+			f.request(10, entity.RequestStateFailed)
 			degree := 1.0
 			if operation == "delete" {
 				degree = 0
 			}
-			f.fact("10", "p", degree)
+			f.fact(10, "p", degree)
 			advance := func() {
-				_, err := f.deliver(f.recovery, "10")
+				_, err := f.deliver(f.recovery, 10)
 				require.NoError(t, err)
-				f.request("11", entity.RequestStateFailed)
-				f.fact("11", "p", 0)
-				f.complete("11")
-				f.request("12", entity.RequestStateFailed)
-				f.fact("12", "p", 1)
-				f.complete("12")
+				f.request(11, entity.RequestStateFailed)
+				f.fact(11, "p", 0)
+				f.complete(11)
+				f.request(12, entity.RequestStateFailed)
+				f.fact(12, "p", 1)
+				f.complete(12)
 			}
 			switch operation {
 			case "create":
@@ -213,17 +213,17 @@ func TestPausedIndexWriterCannotReplaceNewerBreakage(t *testing.T) {
 					return false, nil
 				}))
 			case "replace":
-				f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: "1"}
-				f.replaceIndex.After(f.broken.EXPECT().Replace(gomock.Any(), gomock.Any(), "1").DoAndReturn(func(_ context.Context, _ entity.BrokenProject, opening string) (bool, error) {
+				f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: int64(1)}
+				f.replaceIndex.After(f.broken.EXPECT().Replace(gomock.Any(), gomock.Any(), int64(1)).DoAndReturn(func(_ context.Context, _ entity.BrokenProject, opening int64) (bool, error) {
 					advance()
 					require.NotEqual(t, opening, f.index["p"].FirstBrokenRequestID)
 					return false, nil
 				}))
 			}
-			_, err := f.deliver(f.controller, "10")
+			_, err := f.deliver(f.controller, 10)
 			require.ErrorIs(t, err, storage.ErrVersionMismatch)
-			require.Equal(t, "12", f.projects["p"].RequestID)
-			require.Equal(t, "12", f.index["p"].FirstBrokenRequestID)
+			require.Equal(t, int64(12), f.projects["p"].RequestID)
+			require.Equal(t, int64(12), f.index["p"].FirstBrokenRequestID)
 			require.Equal(t, entity.ProjectTrackingPhaseFinalized, f.checkpoint.Phase)
 		})
 	}
@@ -231,29 +231,29 @@ func TestPausedIndexWriterCannotReplaceNewerBreakage(t *testing.T) {
 
 func TestNextComparisonRecoversAfterAbandonedAnalysis(t *testing.T) {
 	f := newFixture(t)
-	f.request("10", entity.RequestStateFailed)
-	f.fact("10", "p", 1)
-	f.complete("10")
+	f.request(10, entity.RequestStateFailed)
+	f.fact(10, "p", 1)
+	f.complete(10)
 
-	abandoned := f.request("11", entity.RequestStateFailed)
-	f.fact("11", "p", 0)
+	abandoned := f.request(11, entity.RequestStateFailed)
+	f.fact(11, "p", 0)
 	completion := requestlog.NewRequestEventLog(abandoned, entity.RequestEventProjectAnalysisCompleted, abandoned.TerminalBuildID, nil)
-	delete(f.logs, abandoned.ID+":"+completion.ID)
+	delete(f.logs, entity.FormatRequestID(abandoned.ID)+":"+completion.ID)
 	log := requestlog.NewRequestEventLog(abandoned, entity.RequestEventProjectAnalysisAbandoned, "projects", nil)
-	f.logs[abandoned.ID+":"+log.ID] = log
-	_, err := f.deliver(f.controller, "11")
+	f.logs[entity.FormatRequestID(abandoned.ID)+":"+log.ID] = log
+	_, err := f.deliver(f.controller, 11)
 	require.Error(t, err)
-	_, err = f.deliver(f.recovery, "11")
+	_, err = f.deliver(f.recovery, 11)
 	require.NoError(t, err)
 	require.Equal(t, entity.ProjectTrackingPhaseAbandoned, f.checkpoint.Phase)
-	require.Equal(t, "10", f.projects["p"].RequestID)
+	require.Equal(t, int64(10), f.projects["p"].RequestID)
 	require.Equal(t, 1.0, f.projects["p"].Degree)
 
 	f.now = 2000
-	f.request("12", entity.RequestStateFailed)
-	f.fact("12", "q", 1)
-	f.complete("12")
-	require.Equal(t, "12", f.projects["p"].RequestID)
+	f.request(12, entity.RequestStateFailed)
+	f.fact(12, "q", 1)
+	f.complete(12)
+	require.Equal(t, int64(12), f.projects["p"].RequestID)
 	require.Zero(t, f.projects["p"].Degree)
 	require.NotContains(t, f.index, "p")
 	require.Equal(t, 1.0, f.projects["q"].Degree)
@@ -263,39 +263,39 @@ func TestNextComparisonRecoversAfterAbandonedAnalysis(t *testing.T) {
 
 func TestRecoveryFencesPausedAbsentProjectClosure(t *testing.T) {
 	f := newFixture(t)
-	f.request("10", entity.RequestStateFailed)
-	f.fact("10", "p", 1)
-	f.complete("10")
-	f.request("11", entity.RequestStateFailed)
-	held, err := f.deliver(f.controller, "11")
+	f.request(10, entity.RequestStateFailed)
+	f.fact(10, "p", 1)
+	f.complete(10)
+	f.request(11, entity.RequestStateFailed)
+	held, err := f.deliver(f.controller, 11)
 	require.NoError(t, err)
 	require.Zero(t, held)
 	require.Equal(t, entity.ProjectTrackingPhaseFinalizing, f.checkpoint.Phase)
 
 	f.updateSummary.After(f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, summary entity.ProjectSummary, oldVersion, _ int32) error {
 		require.Zero(t, summary.Degree)
-		_, err := f.deliver(f.recovery, "11")
+		_, err := f.deliver(f.recovery, 11)
 		require.NoError(t, err)
-		f.request("12", entity.RequestStateFailed)
-		f.fact("12", "p", 1)
-		f.complete("12")
+		f.request(12, entity.RequestStateFailed)
+		f.fact(12, "p", 1)
+		f.complete(12)
 		require.NotEqual(t, oldVersion, f.projects["p"].Version)
 		return storage.ErrVersionMismatch
 	}))
-	_, err = f.deliver(f.controller, "11")
+	_, err = f.deliver(f.controller, 11)
 	require.ErrorIs(t, err, storage.ErrVersionMismatch)
-	require.Equal(t, "12", f.projects["p"].RequestID)
+	require.Equal(t, int64(12), f.projects["p"].RequestID)
 	require.Equal(t, 1.0, f.projects["p"].Degree)
-	require.Equal(t, "12", f.projects["p"].FirstBrokenRequestID)
-	require.Equal(t, "12", f.index["p"].FirstBrokenRequestID)
+	require.Equal(t, int64(12), f.projects["p"].FirstBrokenRequestID)
+	require.Equal(t, int64(12), f.index["p"].FirstBrokenRequestID)
 	require.Equal(t, entity.ProjectTrackingPhaseFinalized, f.checkpoint.Phase)
-	require.Zero(t, f.observations["p"]["11"].Degree)
-	require.Equal(t, "10", f.observations["p"]["11"].FirstBrokenRequestID)
-	require.Equal(t, "12", f.observations["p"]["12"].FirstBrokenRequestID)
+	require.Zero(t, f.observations["p"][11].Degree)
+	require.Equal(t, int64(10), f.observations["p"][11].FirstBrokenRequestID)
+	require.Equal(t, int64(12), f.observations["p"][12].FirstBrokenRequestID)
 
-	_, err = f.deliver(f.recovery, "11")
+	_, err = f.deliver(f.recovery, 11)
 	require.NoError(t, err)
-	require.Equal(t, "12", f.checkpoint.RequestID)
+	require.Equal(t, int64(12), f.checkpoint.RequestID)
 }
 
 func TestRecoveryLifecycleMetrics(t *testing.T) {
@@ -311,9 +311,9 @@ func TestRecoveryLifecycleMetrics(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.request("10", entity.RequestStateFailed)
-			f.fact("10", "p", test.degree)
-			f.checkpoint = entity.ProjectTrackingState{RequestID: "10", CursorProject: "p", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+			f.request(10, entity.RequestStateFailed)
+			f.fact(10, "p", test.degree)
+			f.checkpoint = entity.ProjectTrackingState{RequestID: int64(10), CursorProject: "p", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 			switch test.fail {
 			case "summary":
 				f.createSummary.After(f.summaries.EXPECT().Create(gomock.Any(), gomock.Any()).Return(assert.AnError))
@@ -321,7 +321,7 @@ func TestRecoveryLifecycleMetrics(t *testing.T) {
 				f.createIndex.After(f.broken.EXPECT().Create(gomock.Any(), gomock.Any()).Return(assert.AnError))
 			}
 			if test.fail != "" {
-				_, err := f.deliver(f.recovery, "10")
+				_, err := f.deliver(f.recovery, 10)
 				require.ErrorIs(t, err, assert.AnError)
 				if test.fail == "summary" {
 					assertProjectLifecycleMetrics(t, f, 0, 0, nil)
@@ -330,14 +330,14 @@ func TestRecoveryLifecycleMetrics(t *testing.T) {
 				}
 			}
 			for range 2 {
-				_, err := f.deliver(f.recovery, "10")
+				_, err := f.deliver(f.recovery, 10)
 				require.NoError(t, err)
 			}
 			assertProjectLifecycleMetrics(t, f, int64(test.degree), 0, nil)
 			f.now += time.Minute.Milliseconds()
-			f.request("11", entity.RequestStateFailed)
-			f.fact("11", "p", 0)
-			f.complete("11")
+			f.request(11, entity.RequestStateFailed)
+			f.fact(11, "p", 0)
+			f.complete(11)
 			if test.degree == 0 {
 				assertProjectLifecycleMetrics(t, f, 0, 0, nil)
 			} else {

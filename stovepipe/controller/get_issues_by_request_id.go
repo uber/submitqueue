@@ -35,7 +35,7 @@ const requestIssuesPageTokenVersion = 1
 type requestIssuesPageToken struct {
 	Version    int    `json:"version"`
 	Queue      string `json:"queue"`
-	RequestID  string `json:"request_id"`
+	RequestID  int64  `json:"request_id,string"`
 	LastTaskID string `json:"last_task_id"`
 	LastUnitID string `json:"last_unit_id"`
 }
@@ -104,7 +104,7 @@ func (c *getIssuesByRequestIDController) GetIssuesByRequestID(ctx context.Contex
 		}
 		result.NextPageToken = base64.RawURLEncoding.EncodeToString(contents)
 	}
-	c.logger.Debugw("request issues retrieved", "queue", req.Queue, "request_id", req.RequestID, "issue_count", len(result.Issues), "status", result.Status)
+	c.logger.Debugw("request issues retrieved", "queue", req.Queue, "request_id", entity.FormatRequestID(req.RequestID), "issue_count", len(result.Issues), "status", result.Status)
 	return result, nil
 }
 

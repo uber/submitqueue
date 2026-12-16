@@ -37,9 +37,13 @@ func NewFixSummaryStore(db *sql.DB, scope tally.Scope, queue string) storage.Fix
 	return &fixSummaryStore{db: db, scope: scope, queue: queue}
 }
 
-func (s *fixSummaryStore) Get(ctx context.Context, requestID, executorID, fixID string) (summary entity.FixSummary, retErr error) {
+func (s *fixSummaryStore) Get(ctx context.Context, requestID int64, executorID, fixID string) (summary entity.FixSummary, retErr error) {
 	op := metrics.Begin(s.scope, "get", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
+
+	if err := entity.ValidateRequestID(requestID); err != nil {
+		return summary, err
+	}
 	summary = entity.FixSummary{RequestID: requestID, ExecutorID: executorID, FixID: fixID}
 	err := s.db.QueryRowContext(ctx, `SELECT submitted_at_ms, dispatched_at_ms, available_at_ms, change_url, version
 		FROM fix_summary WHERE queue = ? AND request_id = ? AND executor_id = ? AND fix_id = ?`,
@@ -53,9 +57,12 @@ func (s *fixSummaryStore) Get(ctx context.Context, requestID, executorID, fixID 
 	return summary, nil
 }
 
-func (s *fixSummaryStore) List(ctx context.Context, requestID string, bounds storage.FixSummaryRange) (_ []entity.FixSummary, retErr error) {
+func (s *fixSummaryStore) List(ctx context.Context, requestID int64, bounds storage.FixSummaryRange) (_ []entity.FixSummary, retErr error) {
 	op := metrics.Begin(s.scope, "list", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
+	if err := entity.ValidateRequestID(requestID); err != nil {
+		return nil, err
+	}
 	if bounds.Limit <= 0 || (bounds.AfterExecutorID == "") != (bounds.AfterFixID == "") {
 		return nil, fmt.Errorf("fix summary range requires a positive limit and both cursor components or neither")
 	}
@@ -90,6 +97,10 @@ func (s *fixSummaryStore) List(ctx context.Context, requestID string, bounds sto
 func (s *fixSummaryStore) Create(ctx context.Context, summary entity.FixSummary) (retErr error) {
 	op := metrics.Begin(s.scope, "create", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
+
+	if err := entity.ValidateRequestID(summary.RequestID); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO fix_summary
 		(queue, request_id, executor_id, fix_id, submitted_at_ms, dispatched_at_ms, available_at_ms, change_url, version)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.queue, summary.RequestID, summary.ExecutorID, summary.FixID,
@@ -106,6 +117,10 @@ func (s *fixSummaryStore) Create(ctx context.Context, summary entity.FixSummary)
 func (s *fixSummaryStore) Update(ctx context.Context, summary entity.FixSummary, oldVersion, newVersion int32) (retErr error) {
 	op := metrics.Begin(s.scope, "update", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
+
+	if err := entity.ValidateRequestID(summary.RequestID); err != nil {
+		return err
+	}
 	result, err := s.db.ExecContext(ctx, `UPDATE fix_summary SET submitted_at_ms = ?, dispatched_at_ms = ?,
 		available_at_ms = ?, change_url = ?, version = ? WHERE queue = ? AND request_id = ? AND executor_id = ? AND fix_id = ? AND version = ?`,
 		summary.SubmittedAtMs, summary.DispatchedAtMs, summary.AvailableAtMs, summary.ChangeURL, newVersion,

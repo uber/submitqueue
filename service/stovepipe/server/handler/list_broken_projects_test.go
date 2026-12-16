@@ -43,7 +43,7 @@ func TestListBrokenProjects(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := controllermock.NewMockListBrokenProjectsController(gomock.NewController(t))
-			result := entity.ListBrokenProjectsResult{Projects: []entity.ProjectSummary{{Project: "p", Degree: 0.5, FirstBrokenRequestID: "10"}}, NextPageToken: "next"}
+			result := entity.ListBrokenProjectsResult{Projects: []entity.ProjectSummary{{Project: "p", Degree: 0.5, FirstBrokenRequestID: int64(10)}}, NextPageToken: "next"}
 			c.EXPECT().ListBrokenProjects(gomock.Any(), entity.ListBrokenProjectsRequest{Queue: "queue", PageSize: 10, PageToken: "token"}).Return(result, tt.err)
 			server := &StovepipeServer{brokenProjectsController: c}
 			got, err := server.ListBrokenProjects(context.Background(), &pb.ListBrokenProjectsRequest{Queue: "queue", PageSize: 10, PageToken: "token"})

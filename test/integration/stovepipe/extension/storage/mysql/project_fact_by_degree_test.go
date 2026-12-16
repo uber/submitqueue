@@ -43,7 +43,7 @@ func testProjectFactByDegree(t *testing.T, ctx context.Context, backend *mysqlst
 	}
 	var entries []entity.ProjectFactByDegree
 	for _, fact := range facts {
-		fact.RequestID = "1"
+		fact.RequestID = int64(1)
 		require.NoError(t, bound.GetValidationFactStore().Create(ctx, fact))
 		entry, err := entity.NewProjectFactByDegree(fact)
 		require.NoError(t, err)
@@ -51,9 +51,9 @@ func testProjectFactByDegree(t *testing.T, ctx context.Context, backend *mysqlst
 		require.ErrorIs(t, index.Create(ctx, entry), storage.ErrAlreadyExists)
 		entries = append(entries, entry)
 	}
-	require.NoError(t, bound.GetValidationFactStore().Create(ctx, entity.ValidationFact{URI: uri, Degree: 1, RequestID: "1"}))
+	require.NoError(t, bound.GetValidationFactStore().Create(ctx, entity.ValidationFact{URI: uri, Degree: 1, RequestID: int64(1)}))
 
-	historical := entity.ValidationFact{URI: "older-commit", Project: "old-project", Degree: 1, RequestID: "2"}
+	historical := entity.ValidationFact{URI: "older-commit", Project: "old-project", Degree: 1, RequestID: int64(2)}
 	require.NoError(t, bound.GetValidationFactStore().Create(ctx, historical))
 	unindexed, err := index.List(ctx, historical.URI, entity.ProjectFactByDegree{}, 2)
 	require.NoError(t, err)

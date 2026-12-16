@@ -35,8 +35,8 @@ func TestProtoToGetRequestHistoryByIDRequest(t *testing.T) {
 	}{
 		{
 			name: "maps selector",
-			req:  &pb.GetRequestHistoryByIDRequest{Queue: "monorepo/main", RequestId: "1"},
-			want: entity.GetRequestHistoryByIDRequest{Queue: "monorepo/main", ID: "1"},
+			req:  &pb.GetRequestHistoryByIDRequest{Queue: "monorepo/main", RequestId: int64(1)},
+			want: entity.GetRequestHistoryByIDRequest{Queue: "monorepo/main", ID: int64(1)},
 		},
 		{
 			name: "empty request yields zero value",
@@ -152,20 +152,20 @@ func TestRequestHistoriesToProto(t *testing.T) {
 		{
 			name: "maps groups in order",
 			histories: []entity.RequestHistory{
-				{RequestID: "1", Events: logs, RequestSummary: entity.RequestSummary{RequestID: "1"}},
-				{RequestID: "2", Events: []entity.RequestLog{}, RequestSummary: entity.RequestSummary{RequestID: "2"}},
+				{RequestID: int64(1), Events: logs, RequestSummary: entity.RequestSummary{RequestID: int64(1)}},
+				{RequestID: int64(2), Events: []entity.RequestLog{}, RequestSummary: entity.RequestSummary{RequestID: int64(2)}},
 			},
 			want: []*pb.RequestHistory{
 				{
-					RequestId:      "1",
-					RequestSummary: &pb.RequestSummary{RequestId: "1"},
+					RequestId:      int64(1),
+					RequestSummary: &pb.RequestSummary{RequestId: int64(1)},
 					Events: []*pb.HistoryEvent{{
 						EventId:     "state/1",
 						TimestampMs: 10,
 						Occurrence:  &pb.HistoryEvent_RequestState{RequestState: "accepted"},
 					}},
 				},
-				{RequestId: "2", Events: []*pb.HistoryEvent{}, RequestSummary: &pb.RequestSummary{RequestId: "2"}},
+				{RequestId: int64(2), Events: []*pb.HistoryEvent{}, RequestSummary: &pb.RequestSummary{RequestId: int64(2)}},
 			},
 		},
 		{name: "nil input", histories: nil, want: []*pb.RequestHistory{}},
@@ -341,7 +341,7 @@ func TestHistoryMetadataToProto(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			metadataBefore := maps.Clone(tt.metadata)
-			history := entity.RequestHistory{RequestID: "1", Events: []entity.RequestLog{{
+			history := entity.RequestHistory{RequestID: int64(1), Events: []entity.RequestLog{{
 				ID: "occurrence", State: tt.state, Event: tt.event, Metadata: tt.metadata,
 			}}}
 			byID := RequestHistoryByIDToProto(history).Events[0]
@@ -435,9 +435,9 @@ func TestHistoryMissingOrInvalidCountsDefaultToZero(t *testing.T) {
 
 func TestRequestHistorySummaryMapping(t *testing.T) {
 	history := entity.RequestHistory{
-		RequestID: "7", Events: []entity.RequestLog{{ID: "accepted", State: entity.RequestStateAccepted}},
+		RequestID: int64(7), Events: []entity.RequestLog{{ID: "accepted", State: entity.RequestStateAccepted}},
 		RequestSummary: entity.RequestSummary{
-			RequestID: "7", Queue: "queue", URI: "uri", BaseURI: "base", State: "future-state",
+			RequestID: int64(7), Queue: "queue", URI: "uri", BaseURI: "base", State: "future-state",
 			StateTimestampMs: 200, AcceptedAtMs: 100, OutcomeReason: "future-reason",
 			ProjectCount: 3, BrokenProjectCount: 1,
 		},
@@ -446,7 +446,7 @@ func TestRequestHistorySummaryMapping(t *testing.T) {
 	byURI := RequestHistoriesToProto([]entity.RequestHistory{history})[0]
 	assert.Equal(t, byID.Events, byURI.Events)
 	want := &pb.RequestSummary{
-		RequestId: "7", Queue: "queue", ChangeUri: "uri", BaseUri: "base", RequestState: "future-state",
+		RequestId: int64(7), Queue: "queue", ChangeUri: "uri", BaseUri: "base", RequestState: "future-state",
 		StateUpdatedAtMs: 200, AcceptedAtMs: 100, OutcomeReason: "future-reason",
 		ProjectCount: 3, BrokenProjectCount: 1,
 	}

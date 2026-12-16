@@ -32,7 +32,7 @@ func ensureRequestAcceptanceMapping(ctx context.Context, stores storage.Storage,
 	}
 	// This runs even for unchanged summaries: a prior attempt may have persisted only the summary.
 	if err := stores.GetRequestAcceptanceStore().Create(ctx, acceptance); err != nil && !errors.Is(err, storage.ErrAlreadyExists) {
-		return fmt.Errorf("failed to ensure request acceptance mapping request_id=%q: %w", summary.RequestID, err)
+		return fmt.Errorf("failed to ensure request acceptance mapping request_id=%d: %w", summary.RequestID, err)
 	}
 	return nil
 }

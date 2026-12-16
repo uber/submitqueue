@@ -3,7 +3,7 @@
 -- context and optional diagnostics share metadata.
 CREATE TABLE IF NOT EXISTS request_log (
     queue                     VARCHAR(255) NOT NULL,
-    request_id                VARCHAR(255) NOT NULL,
+    request_id                BIGINT NOT NULL,
     log_id                    VARCHAR(255) NOT NULL,
     timestamp_ms              BIGINT       NOT NULL,
     state                     VARCHAR(64)  NOT NULL,

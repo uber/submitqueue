@@ -21,7 +21,6 @@ import (
 	"fmt"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -76,7 +75,7 @@ func (s *requestIssueSummaryStore) Create(ctx context.Context, issue entity.Requ
 	return nil
 }
 
-func (s *requestIssueSummaryStore) Get(ctx context.Context, requestID, taskID, unitID string) (ret entity.RequestIssueSummary, retErr error) {
+func (s *requestIssueSummaryStore) Get(ctx context.Context, requestID int64, taskID, unitID string) (ret entity.RequestIssueSummary, retErr error) {
 	op := metrics.Begin(s.scope, "get", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 	if taskID == "" {
@@ -98,7 +97,7 @@ func (s *requestIssueSummaryStore) Get(ctx context.Context, requestID, taskID, u
 	return ret, nil
 }
 
-func (s *requestIssueSummaryStore) List(ctx context.Context, requestID string, bounds storage.RequestIssueSummaryRange) (ret []entity.RequestIssueSummary, retErr error) {
+func (s *requestIssueSummaryStore) List(ctx context.Context, requestID int64, bounds storage.RequestIssueSummaryRange) (ret []entity.RequestIssueSummary, retErr error) {
 	op := metrics.Begin(s.scope, "list", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 	if bounds.Limit <= 0 {
@@ -136,8 +135,8 @@ func (s *requestIssueSummaryStore) List(ctx context.Context, requestID string, b
 	return issues, nil
 }
 
-func (s *requestIssueSummaryStore) validateKey(requestID, taskID, unitID string) error {
-	if err := id.Validate(requestID); err != nil {
+func (s *requestIssueSummaryStore) validateKey(requestID int64, taskID, unitID string) error {
+	if err := entity.ValidateRequestID(requestID); err != nil {
 		return err
 	}
 	return validateBuildIssueKey(s.queue, "", taskID, unitID)

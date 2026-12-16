@@ -40,7 +40,7 @@ func Persist(
 	case err == nil:
 		metrics.NamedCounter(scope, "record", "fact_created", 1, metrics.TagsFromContext(ctx)...)
 		logger.Debugw("recorded validation fact",
-			"request_id", fact.RequestID,
+			"request_id", entity.FormatRequestID(fact.RequestID),
 			"uri", fact.URI,
 			"project", fact.Project,
 			"degree", fact.Degree,
@@ -57,7 +57,7 @@ func Persist(
 			// Ingest deduplication forbids different requests owning the same immutable fact.
 			metrics.NamedCounter(scope, "record", "invariant_errors", 1, metrics.TagsFromContext(ctx)...)
 			return entity.ValidationFact{}, false, fmt.Errorf(
-				"fact for uri %s and project %q is owned by request %s, not %s", fact.URI, fact.Project, stored.RequestID, fact.RequestID)
+				"fact for uri %s and project %q is owned by request %d, not %d", fact.URI, fact.Project, stored.RequestID, fact.RequestID)
 		}
 		metrics.NamedCounter(scope, "record", "fact_exists", 1, metrics.TagsFromContext(ctx)...)
 		return stored, false, nil

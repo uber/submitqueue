@@ -42,8 +42,8 @@ const (
 type Record struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// id is the request id whose build reached a terminal status. Format:
-	// a canonical positive decimal string (entity.Request.ID).
-	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// a positive ingest ordinal (entity.Request.ID).
+	Id int64 `protobuf:"varint,3,opt,name=id,proto3" json:"id,omitempty"`
 	// queue_name is the name of the queue processing the request, carried so
 	// the consumer can route by queue without loading state first. Empty on
 	// payloads written before the field existed.
@@ -82,11 +82,11 @@ func (*Record) Descriptor() ([]byte, []int) {
 	return file_record_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *Record) GetId() string {
+func (x *Record) GetId() int64 {
 	if x != nil {
 		return x.Id
 	}
-	return ""
+	return 0
 }
 
 func (x *Record) GetQueueName() string {
@@ -100,12 +100,12 @@ var File_record_proto protoreflect.FileDescriptor
 
 const file_record_proto_rawDesc = "" +
 	"\n" +
-	"\frecord.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"C\n" +
+	"\frecord.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"I\n" +
 	"\x06Record\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
+	"\x02id\x18\x03 \x01(\x03R\x02id\x12\x1d\n" +
 	"\n" +
 	"queue_name\x18\x02 \x01(\tR\tqueueName:\n" +
-	"\x8a\xb5\x18\x06recordB}\n" +
+	"\x8a\xb5\x18\x06recordJ\x04\b\x01\x10\x02B}\n" +
 	"+com.uber.submitqueue.stovepipe.messagequeueB\vRecordProtoP\x01Z?github.com/uber/submitqueue/stovepipe/core/messagequeue/protopbb\x06proto3"
 
 var (

@@ -16,8 +16,6 @@ package entity
 
 import (
 	"fmt"
-
-	"github.com/uber/submitqueue/platform/base/id"
 )
 
 // ProjectTrackingPhase identifies the work represented by a project-tracking checkpoint.
@@ -41,7 +39,7 @@ const (
 // ProjectTrackingState is the queue-scoped source boundary and resumable project cursor.
 type ProjectTrackingState struct {
 	// RequestID identifies the current or most recently finished request.
-	RequestID string `json:"request_id"`
+	RequestID int64 `json:"request_id,string"`
 	// CursorProject identifies the current project, revisited on continuation.
 	// Empty starts the current phase's range.
 	CursorProject string `json:"cursor_project"`
@@ -52,7 +50,7 @@ type ProjectTrackingState struct {
 }
 
 func (s ProjectTrackingState) Validate() error {
-	if err := id.Validate(s.RequestID); err != nil {
+	if err := ValidateRequestID(s.RequestID); err != nil {
 		return fmt.Errorf("invalid project tracking request ID: %w", err)
 	}
 

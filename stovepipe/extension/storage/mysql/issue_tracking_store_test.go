@@ -31,7 +31,7 @@ import (
 )
 
 func trackingFixture() entity.IssueTrackingState {
-	return entity.IssueTrackingState{RequestID: "10", BuildID: "build/10", NotificationID: "notification/10", CursorTaskID: "task", CursorUnitID: "unit", Phase: entity.IssueTrackingPhaseFinalizing, Finalize: true, Version: 1}
+	return entity.IssueTrackingState{RequestID: int64(10), BuildID: "build/10", NotificationID: "notification/10", CursorTaskID: "task", CursorUnitID: "unit", Phase: entity.IssueTrackingPhaseFinalizing, Finalize: true, Version: 1}
 }
 
 func TestIssueTrackingStoreGet(t *testing.T) {
@@ -162,7 +162,7 @@ func TestIssueTrackingStoreRejectsInvalidState(t *testing.T) {
 		name   string
 		change func(*entity.IssueTrackingState, *string)
 	}{
-		{"invalid request", func(s *entity.IssueTrackingState, _ *string) { s.RequestID = "invalid" }},
+		{"invalid request", func(s *entity.IssueTrackingState, _ *string) { s.RequestID = int64(-1) }},
 		{"empty notification", func(s *entity.IssueTrackingState, _ *string) { s.NotificationID = "" }},
 		{"oversized notification", func(s *entity.IssueTrackingState, _ *string) { s.NotificationID = strings.Repeat("n", 1021) }},
 		{"oversized task cursor", func(s *entity.IssueTrackingState, _ *string) { s.CursorTaskID = strings.Repeat("t", 256) }},

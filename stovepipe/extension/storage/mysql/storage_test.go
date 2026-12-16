@@ -87,7 +87,7 @@ func TestStorageForQueueMetrics(t *testing.T) {
 			name: "request_store",
 			op:   "get",
 			read: func(bound storage.Storage, _ string) error {
-				_, err := bound.GetRequestStore().Get(context.Background(), "request-id")
+				_, err := bound.GetRequestStore().Get(context.Background(), int64(71))
 				return err
 			},
 		},
@@ -103,7 +103,7 @@ func TestStorageForQueueMetrics(t *testing.T) {
 			name: "request_log_store",
 			op:   "get",
 			read: func(bound storage.Storage, _ string) error {
-				_, err := bound.GetRequestLogStore().Get(context.Background(), "request-id", "log-id")
+				_, err := bound.GetRequestLogStore().Get(context.Background(), int64(71), "log-id")
 				return err
 			},
 		},
@@ -111,7 +111,7 @@ func TestStorageForQueueMetrics(t *testing.T) {
 			name: "request_summary_store",
 			op:   "get",
 			read: func(bound storage.Storage, _ string) error {
-				_, err := bound.GetRequestSummaryStore().Get(context.Background(), "request-id")
+				_, err := bound.GetRequestSummaryStore().Get(context.Background(), int64(71))
 				return err
 			},
 		},
@@ -119,7 +119,7 @@ func TestStorageForQueueMetrics(t *testing.T) {
 			name: "project_log_store",
 			op:   "get",
 			read: func(bound storage.Storage, _ string) error {
-				_, err := bound.GetProjectLogStore().Get(context.Background(), "service", "1")
+				_, err := bound.GetProjectLogStore().Get(context.Background(), "service", 1)
 				return err
 			},
 		},
@@ -222,7 +222,7 @@ func TestStorageForQueueMetrics(t *testing.T) {
 			name: "request_projects_by_issue_store",
 			op:   "list",
 			read: func(bound storage.Storage, _ string) error {
-				_, err := bound.GetRequestProjectsByIssueStore().List(context.Background(), "1", entity.ProjectIssueAttribution{}, 1)
+				_, err := bound.GetRequestProjectsByIssueStore().List(context.Background(), 1, entity.ProjectIssueAttribution{}, 1)
 				return err
 			},
 		},
@@ -230,7 +230,7 @@ func TestStorageForQueueMetrics(t *testing.T) {
 			name: "request_issues_by_project_store",
 			op:   "list",
 			read: func(bound storage.Storage, _ string) error {
-				_, err := bound.GetRequestIssuesByProjectStore().List(context.Background(), "1", "service", entity.ProjectIssueAttribution{}, 1)
+				_, err := bound.GetRequestIssuesByProjectStore().List(context.Background(), 1, "service", entity.ProjectIssueAttribution{}, 1)
 				return err
 			},
 		},
@@ -320,13 +320,13 @@ func TestStorageForQueueMetricsOutcomes(t *testing.T) {
 			require.NoError(t, err)
 			bound, err := s.For("queue-a")
 			require.NoError(t, err)
-			expectation := mock.ExpectExec("INSERT INTO request_uri").WithArgs("queue-a", "change-uri", "request-id", requestURIInitialVersion)
+			expectation := mock.ExpectExec("INSERT INTO request_uri").WithArgs("queue-a", "change-uri", int64(71), requestURIInitialVersion)
 			if tt.err != nil {
 				expectation.WillReturnError(tt.err)
 			} else {
 				expectation.WillReturnResult(sqlmock.NewResult(1, 1))
 			}
-			err = bound.GetRequestURIStore().Create(context.Background(), "change-uri", "request-id")
+			err = bound.GetRequestURIStore().Create(context.Background(), "change-uri", int64(71))
 			if tt.err != nil {
 				require.ErrorIs(t, err, tt.err)
 			} else {

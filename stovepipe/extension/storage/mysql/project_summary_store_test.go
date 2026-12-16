@@ -55,10 +55,10 @@ func TestProjectSummaryStoreCreate(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newProjectSummaryTestStore(t)
-			value := entity.ProjectSummary{Project: "service", Degree: entity.DegreePartial, RequestID: "2", ChangedAtMs: 1000, FirstBrokenRequestID: "1", BrokenSinceMs: 1000, Version: 1}
+			value := entity.ProjectSummary{Project: "service", Degree: entity.DegreePartial, RequestID: int64(2), ChangedAtMs: 1000, FirstBrokenRequestID: int64(1), BrokenSinceMs: 1000, Version: 1}
 			if tt.green {
 				value.Degree = entity.DegreeGreen
-				value.FirstBrokenRequestID = ""
+				value.FirstBrokenRequestID = int64(0)
 				value.BrokenSinceMs = 0
 			}
 			expected := mock.ExpectExec(insertProjectSummarySQL).WithArgs("queue/main", value.Project, value.Degree, value.RequestID, value.ChangedAtMs, value.FirstBrokenRequestID, value.BrokenSinceMs, value.Version)
@@ -90,7 +90,7 @@ func TestProjectSummaryStoreGet(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newProjectSummaryTestStore(t)
-			value := entity.ProjectSummary{Project: "service", Degree: entity.DegreePartial, RequestID: "2", ChangedAtMs: 1000, FirstBrokenRequestID: "1", BrokenSinceMs: 1000, Version: 1}
+			value := entity.ProjectSummary{Project: "service", Degree: entity.DegreePartial, RequestID: int64(2), ChangedAtMs: 1000, FirstBrokenRequestID: int64(1), BrokenSinceMs: 1000, Version: 1}
 			expected := mock.ExpectQuery(getProjectSummarySQL).WithArgs("queue/main", value.Project)
 			if tt.dbErr != nil {
 				expected.WillReturnError(tt.dbErr)
@@ -127,7 +127,7 @@ func TestProjectSummaryStoreUpdate(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newProjectSummaryTestStore(t)
-			value := entity.ProjectSummary{Project: "service", Degree: entity.DegreePartial, RequestID: "2", ChangedAtMs: 1000, FirstBrokenRequestID: "1", BrokenSinceMs: 1000, Version: 1}
+			value := entity.ProjectSummary{Project: "service", Degree: entity.DegreePartial, RequestID: int64(2), ChangedAtMs: 1000, FirstBrokenRequestID: int64(1), BrokenSinceMs: 1000, Version: 1}
 			original := value
 			expected := mock.ExpectExec(updateProjectSummarySQL).WithArgs(value.Degree, value.RequestID, value.ChangedAtMs, value.FirstBrokenRequestID, value.BrokenSinceMs, 7, "queue/main", value.Project, 1)
 			if tt.dbErr != nil {
@@ -149,7 +149,7 @@ func TestProjectSummaryStoreUpdate(t *testing.T) {
 func TestProjectSummaryStoreRejectsInvalidVersions(t *testing.T) {
 	for _, versions := range [][2]int32{{0, 2}, {1, 0}, {-1, 2}, {1, -1}} {
 		_, store := newProjectSummaryTestStore(t)
-		require.Error(t, store.Update(context.Background(), entity.ProjectSummary{Project: "service", Degree: entity.DegreePartial, RequestID: "2", ChangedAtMs: 1000, FirstBrokenRequestID: "1", BrokenSinceMs: 1000, Version: 1}, versions[0], versions[1]))
+		require.Error(t, store.Update(context.Background(), entity.ProjectSummary{Project: "service", Degree: entity.DegreePartial, RequestID: int64(2), ChangedAtMs: 1000, FirstBrokenRequestID: int64(1), BrokenSinceMs: 1000, Version: 1}, versions[0], versions[1]))
 	}
 }
 
@@ -160,7 +160,7 @@ func TestProjectSummaryStoreRejectsInvalidKeys(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, store := newProjectSummaryTestStore(t)
 			store.(*projectSummaryStore).queue = tt.queue
-			value := entity.ProjectSummary{Project: tt.project, RequestID: "1", ChangedAtMs: 1, Version: 1}
+			value := entity.ProjectSummary{Project: tt.project, RequestID: int64(1), ChangedAtMs: 1, Version: 1}
 			require.Error(t, store.Create(context.Background(), value))
 			_, err := store.Get(context.Background(), tt.project)
 			require.Error(t, err)
@@ -174,7 +174,7 @@ func TestProjectSummaryStoreList(t *testing.T) {
 		t.Run("after="+after, func(t *testing.T) {
 			mock, store := newProjectSummaryTestStore(t)
 			query := `SELECT project, degree, request_id, changed_at_ms, first_broken_request_id, broken_since_ms, version FROM project_summary WHERE queue = ? ORDER BY project ASC LIMIT ?`
-			rows := sqlmock.NewRows([]string{"project", "degree", "request_id", "changed_at_ms", "first_broken_request_id", "broken_since_ms", "version"}).AddRow("b", 0, "2", 1000, "", 0, 1).AddRow("c", 1, "2", 1000, "1", 500, 1)
+			rows := sqlmock.NewRows([]string{"project", "degree", "request_id", "changed_at_ms", "first_broken_request_id", "broken_since_ms", "version"}).AddRow("b", 0, 2, 1000, 0, 0, 1).AddRow("c", 1, 2, 1000, 1, 500, 1)
 			if after == "" {
 				mock.ExpectQuery(query).WithArgs("queue/main", 3).WillReturnRows(rows)
 			} else {
@@ -197,7 +197,7 @@ func TestProjectSummaryStoreList(t *testing.T) {
 			} else if test == "scan" {
 				expected.WillReturnRows(sqlmock.NewRows([]string{"wrong"}).AddRow(1))
 			} else {
-				expected.WillReturnRows(sqlmock.NewRows([]string{"project", "degree", "request_id", "changed_at_ms", "first_broken_request_id", "broken_since_ms", "version"}).AddRow("p", 0, "2", 1000, "", 0, 1).RowError(0, assert.AnError))
+				expected.WillReturnRows(sqlmock.NewRows([]string{"project", "degree", "request_id", "changed_at_ms", "first_broken_request_id", "broken_since_ms", "version"}).AddRow("p", 0, 2, 1000, 0, 0, 1).RowError(0, assert.AnError))
 			}
 			got, err := store.List(context.Background(), storage.ProjectSummaryRange{Limit: 1})
 			require.Error(t, err)

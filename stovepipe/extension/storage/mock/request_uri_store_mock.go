@@ -41,7 +41,7 @@ func (m *MockRequestURIStore) EXPECT() *MockRequestURIStoreMockRecorder {
 }
 
 // Create mocks base method.
-func (m *MockRequestURIStore) Create(ctx context.Context, uri, id string) error {
+func (m *MockRequestURIStore) Create(ctx context.Context, uri string, id int64) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Create", ctx, uri, id)
 	ret0, _ := ret[0].(error)
@@ -55,10 +55,10 @@ func (mr *MockRequestURIStoreMockRecorder) Create(ctx, uri, id any) *gomock.Call
 }
 
 // GetIDByURI mocks base method.
-func (m *MockRequestURIStore) GetIDByURI(ctx context.Context, uri string) (string, error) {
+func (m *MockRequestURIStore) GetIDByURI(ctx context.Context, uri string) (int64, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetIDByURI", ctx, uri)
-	ret0, _ := ret[0].(string)
+	ret0, _ := ret[0].(int64)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

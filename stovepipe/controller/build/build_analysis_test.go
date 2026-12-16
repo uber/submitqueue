@@ -68,7 +68,7 @@ func TestBuildAnalysisPipeline(t *testing.T) {
 		history[log.ID] = log
 		return nil
 	}).AnyTimes()
-	historyStore.EXPECT().Get(gomock.Any(), testID, gomock.Any()).DoAndReturn(func(_ context.Context, _ string, id string) (entity.RequestLog, error) {
+	historyStore.EXPECT().Get(gomock.Any(), testID, gomock.Any()).DoAndReturn(func(_ context.Context, _ int64, id string) (entity.RequestLog, error) {
 		log, exists := history[id]
 		if !exists {
 			return entity.RequestLog{}, storage.ErrNotFound
@@ -76,7 +76,7 @@ func TestBuildAnalysisPipeline(t *testing.T) {
 		return log, nil
 	}).AnyTimes()
 
-	m.reqStore.EXPECT().Get(gomock.Any(), testID).DoAndReturn(func(context.Context, string) (entity.Request, error) {
+	m.reqStore.EXPECT().Get(gomock.Any(), testID).DoAndReturn(func(context.Context, int64) (entity.Request, error) {
 		return request, nil
 	}).AnyTimes()
 	m.reqStore.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, value entity.Request, old, next int32) error {

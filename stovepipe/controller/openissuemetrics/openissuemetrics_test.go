@@ -94,7 +94,7 @@ func TestIssueAgeObserve(t *testing.T) {
 func openIssueSummary(task, unit string, age time.Duration) entity.IssueSummary {
 	return entity.IssueSummary{
 		TaskID: task, UnitID: unit, Status: entity.IssueStatusOpen,
-		FirstSeenBuildID: "build/1", BuildID: "build/1", RequestID: "1",
+		FirstSeenBuildID: "build/1", BuildID: "build/1", RequestID: int64(1),
 		ChangedAtMs: time.UnixMilli(_testNowMs).Add(-age).UnixMilli(), Version: 1,
 	}
 }

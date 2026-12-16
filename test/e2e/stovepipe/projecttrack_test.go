@@ -35,7 +35,7 @@ const (
 	projectTrackingDLQQueue = "e2e-stovepipe/project-tracking-dlq"
 )
 
-func (s *StovepipeE2ESuite) awaitProjectTracking(queue, requestID string, phase entity.ProjectTrackingPhase) entity.ProjectTrackingState {
+func (s *StovepipeE2ESuite) awaitProjectTracking(queue string, requestID int64, phase entity.ProjectTrackingPhase) entity.ProjectTrackingState {
 	s.T().Helper()
 	store, err := s.appStorage.For(queue)
 	require.NoError(s.T(), err)
@@ -71,7 +71,7 @@ func (s *StovepipeE2ESuite) TestProjectTracking_DLQRepairsBeforeNextRequest() {
 	store, err := s.appStorage.For(queue)
 	require.NoError(t, err)
 	request := entity.Request{
-		ID: "100", Queue: queue, URI: "git://" + queue + "/failed",
+		ID: 100, Queue: queue, URI: "git://" + queue + "/failed",
 		State:         entity.RequestStateAccepted,
 		BuildStrategy: entity.BuildStrategyFull, Version: 1,
 	}
@@ -107,7 +107,7 @@ func (s *StovepipeE2ESuite) TestProjectTracking_DLQRepairsBeforeNextRequest() {
 	payload, err := stovepipemq.Marshal(&stovepipemq.ProjectTrack{QueueName: queue, RequestId: request.ID})
 	require.NoError(t, err)
 	require.NoError(t, publish.Message(entityqueue.WithQueueName(s.ctx, queue), registry, stovepipemq.TopicKeyProjectTrack, publish.MessageParams{
-		Tenant: queue, ID: publish.IntentID(request.ID, "projects"), Payload: payload, PartitionKey: queue,
+		Tenant: queue, ID: publish.IntentID(entity.FormatRequestID(request.ID), "projects"), Payload: payload, PartitionKey: queue,
 	}))
 	s.awaitProjectTracking(queue, request.ID, entity.ProjectTrackingPhaseAbandoned)
 	repaired, err := store.GetProjectSummaryStore().Get(s.ctx, summary.Project)
@@ -124,7 +124,7 @@ func (s *StovepipeE2ESuite) TestProjectTracking_DLQRepairsBeforeNextRequest() {
 	require.Equal(t, summary.BrokenSinceMs, observed.BrokenSinceMs)
 	require.Equal(t, entity.ProjectStateSourceFact, observed.StateSource)
 
-	request.ID, request.URI = "101", "git://"+queue+"/green"
+	request.ID, request.URI = 101, "git://"+queue+"/green"
 	request.State, request.TerminalBuildID = entity.RequestStateAccepted, ""
 	request.Version = 1
 	require.NoError(t, store.GetRequestStore().Create(s.ctx, request))
@@ -138,7 +138,7 @@ func (s *StovepipeE2ESuite) TestProjectTracking_DLQRepairsBeforeNextRequest() {
 	payload, err = stovepipemq.Marshal(&stovepipemq.ProjectTrack{QueueName: queue, RequestId: request.ID})
 	require.NoError(t, err)
 	require.NoError(t, publish.Message(entityqueue.WithQueueName(s.ctx, queue), registry, stovepipemq.TopicKeyProjectTrack, publish.MessageParams{
-		Tenant: queue, ID: publish.IntentID(request.ID, "projects"), Payload: payload, PartitionKey: queue,
+		Tenant: queue, ID: publish.IntentID(entity.FormatRequestID(request.ID), "projects"), Payload: payload, PartitionKey: queue,
 	}))
 	s.awaitProjectTracking(queue, request.ID, entity.ProjectTrackingPhaseFinalized)
 	recovered, err := store.GetProjectSummaryStore().Get(s.ctx, summary.Project)
@@ -146,7 +146,7 @@ func (s *StovepipeE2ESuite) TestProjectTracking_DLQRepairsBeforeNextRequest() {
 	require.Equal(t, request.ID, recovered.RequestID)
 	require.Zero(t, recovered.Degree)
 	require.Zero(t, recovered.BrokenSinceMs)
-	require.Empty(t, recovered.FirstBrokenRequestID)
+	require.Zero(t, recovered.FirstBrokenRequestID)
 	entries, err := store.GetBrokenProjectStore().List(s.ctx, storage.BrokenProjectRange{Limit: 1})
 	require.NoError(t, err)
 	require.Empty(t, entries)

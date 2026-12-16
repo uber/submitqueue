@@ -331,8 +331,8 @@ func (x *IngestRequest) GetForceFull() bool {
 // IngestResponse is the response for the Ingest method.
 type IngestResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Canonical decimal request ID, unique within the selected queue.
-	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Positive request ID, unique within the selected queue.
+	Id int64 `protobuf:"varint,3,opt,name=id,proto3" json:"id,omitempty"`
 	// Applied decision, or observed state when no decision was supplied.
 	Enablement    *QueueEnablementStatus `protobuf:"bytes,2,opt,name=enablement,proto3" json:"enablement,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -369,11 +369,11 @@ func (*IngestResponse) Descriptor() ([]byte, []int) {
 	return file_stovepipe_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *IngestResponse) GetId() string {
+func (x *IngestResponse) GetId() int64 {
 	if x != nil {
 		return x.Id
 	}
-	return ""
+	return 0
 }
 
 func (x *IngestResponse) GetEnablement() *QueueEnablementStatus {
@@ -388,8 +388,8 @@ type GetRequestHistoryByIDRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Logical queue containing the request.
 	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
-	// Canonical decimal request identifier returned from Ingest.
-	RequestId     string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Positive request identifier returned from Ingest.
+	RequestId     int64 `protobuf:"varint,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -431,11 +431,11 @@ func (x *GetRequestHistoryByIDRequest) GetQueue() string {
 	return ""
 }
 
-func (x *GetRequestHistoryByIDRequest) GetRequestId() string {
+func (x *GetRequestHistoryByIDRequest) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 // GetRequestHistoryByURIRequest selects retained request histories for an exact commit URI.
@@ -1429,8 +1429,8 @@ func (x *HistoryFixDispatchedData) GetFixId() string {
 // RequestHistory identifies one request and contains its ordered events and current summary.
 type RequestHistory struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Queue-scoped decimal request identifier.
-	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Queue-scoped positive request identifier.
+	RequestId int64 `protobuf:"varint,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Events ordered by occurrence time and stable event identity.
 	Events []*HistoryEvent `protobuf:"bytes,2,rep,name=events,proto3" json:"events,omitempty"`
 	// Current materialized lifecycle summary. Always present in successful responses.
@@ -1469,11 +1469,11 @@ func (*RequestHistory) Descriptor() ([]byte, []int) {
 	return file_stovepipe_proto_rawDescGZIP(), []int{17}
 }
 
-func (x *RequestHistory) GetRequestId() string {
+func (x *RequestHistory) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *RequestHistory) GetEvents() []*HistoryEvent {
@@ -1596,8 +1596,8 @@ type GetProjectStatusByIDRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Logical queue containing the validation request.
 	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
-	// Canonical decimal request identifier returned from Ingest.
-	RequestId string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Positive request identifier returned from Ingest.
+	RequestId int64 `protobuf:"varint,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Optional consumer-defined project IDs. Empty returns all recorded project results.
 	Projects []string `protobuf:"bytes,3,rep,name=projects,proto3" json:"projects,omitempty"`
 	// Maximum requested projects to return in one page. Zero selects the server default.
@@ -1645,11 +1645,11 @@ func (x *GetProjectStatusByIDRequest) GetQueue() string {
 	return ""
 }
 
-func (x *GetProjectStatusByIDRequest) GetRequestId() string {
+func (x *GetProjectStatusByIDRequest) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *GetProjectStatusByIDRequest) GetProjects() []string {
@@ -1845,8 +1845,8 @@ func (*ProjectValidation_BreakageDegree) isProjectValidation_Result() {}
 // GetProjectStatusByIDResponse contains the selected validation's current projection.
 type GetProjectStatusByIDResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Queue-scoped decimal identifier of the validation request.
-	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Queue-scoped positive identifier of the validation request.
+	RequestId int64 `protobuf:"varint,11,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Logical queue containing the validation request.
 	Queue string `protobuf:"bytes,2,opt,name=queue,proto3" json:"queue,omitempty"`
 	// VCS-agnostic URI of the commit under validation.
@@ -1903,11 +1903,11 @@ func (*GetProjectStatusByIDResponse) Descriptor() ([]byte, []int) {
 	return file_stovepipe_proto_rawDescGZIP(), []int{23}
 }
 
-func (x *GetProjectStatusByIDResponse) GetRequestId() string {
+func (x *GetProjectStatusByIDResponse) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *GetProjectStatusByIDResponse) GetQueue() string {
@@ -1996,8 +1996,8 @@ func (*GetProjectStatusByIDResponse_RepositoryBreakageDegree) isGetProjectStatus
 // GetProjectStatusByURIResponse contains the selected validation's current projection.
 type GetProjectStatusByURIResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Queue-scoped decimal identifier of the validation request.
-	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Queue-scoped positive identifier of the validation request.
+	RequestId int64 `protobuf:"varint,11,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Logical queue containing the validation request.
 	Queue string `protobuf:"bytes,2,opt,name=queue,proto3" json:"queue,omitempty"`
 	// VCS-agnostic URI of the commit under validation.
@@ -2054,11 +2054,11 @@ func (*GetProjectStatusByURIResponse) Descriptor() ([]byte, []int) {
 	return file_stovepipe_proto_rawDescGZIP(), []int{24}
 }
 
-func (x *GetProjectStatusByURIResponse) GetRequestId() string {
+func (x *GetProjectStatusByURIResponse) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *GetProjectStatusByURIResponse) GetQueue() string {
@@ -2147,8 +2147,8 @@ func (*GetProjectStatusByURIResponse_RepositoryBreakageDegree) isGetProjectStatu
 // RequestSummary contains one request's current materialized lifecycle state.
 type RequestSummary struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Opaque identifier returned from Ingest.
-	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Queue-scoped positive identifier returned from Ingest.
+	RequestId int64 `protobuf:"varint,12,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Queue containing the request.
 	Queue string `protobuf:"bytes,2,opt,name=queue,proto3" json:"queue,omitempty"`
 	// Exact VCS-agnostic URI of the ingested commit.
@@ -2203,11 +2203,11 @@ func (*RequestSummary) Descriptor() ([]byte, []int) {
 	return file_stovepipe_proto_rawDescGZIP(), []int{25}
 }
 
-func (x *RequestSummary) GetRequestId() string {
+func (x *RequestSummary) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *RequestSummary) GetQueue() string {
@@ -2409,7 +2409,7 @@ func (*ListRequest_AcceptedBeforeMs) isListRequest_AcceptedUpperBound() {}
 // ListResponse contains a page in acceptance-time order, not a snapshot across pages.
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Current summaries ordered by acceptance time descending, then bytewise request ID descending.
+	// Current summaries ordered by acceptance time descending, then numeric request ID descending.
 	// Requests with accepted_at_ms = 0 (unknown) are excluded.
 	Requests []*RequestSummary `protobuf:"bytes,1,rep,name=requests,proto3" json:"requests,omitempty"`
 	// Opaque continuation token; empty when no further row was observed.
@@ -2655,7 +2655,7 @@ type IssueSummary struct {
 	// Build where the current or most recent opening was first observed.
 	FirstSeenBuildId string `protobuf:"bytes,4,opt,name=first_seen_build_id,json=firstSeenBuildId,proto3" json:"first_seen_build_id,omitempty"`
 	// Source request of the latest status transition.
-	RequestId string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RequestId int64 `protobuf:"varint,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Source build of the latest status transition.
 	BuildId string `protobuf:"bytes,6,opt,name=build_id,json=buildId,proto3" json:"build_id,omitempty"`
 	// Original transition timestamp in Unix milliseconds.
@@ -2722,11 +2722,11 @@ func (x *IssueSummary) GetFirstSeenBuildId() string {
 	return ""
 }
 
-func (x *IssueSummary) GetRequestId() string {
+func (x *IssueSummary) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *IssueSummary) GetBuildId() string {
@@ -2876,7 +2876,7 @@ type IssueHistoryEvent struct {
 	// Opening build for this occurrence; empty on legacy lifecycle records.
 	FirstSeenBuildId string `protobuf:"bytes,4,opt,name=first_seen_build_id,json=firstSeenBuildId,proto3" json:"first_seen_build_id,omitempty"`
 	// Source request from the acceptance mapping; source-build retention is not required.
-	RequestId string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RequestId int64 `protobuf:"varint,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Validation task that identifies the issue.
 	TaskId string `protobuf:"bytes,6,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	// Validation unit; empty identifies a task-wide issue.
@@ -2943,11 +2943,11 @@ func (x *IssueHistoryEvent) GetFirstSeenBuildId() string {
 	return ""
 }
 
-func (x *IssueHistoryEvent) GetRequestId() string {
+func (x *IssueHistoryEvent) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *IssueHistoryEvent) GetTaskId() string {
@@ -3270,8 +3270,8 @@ type GetIssuesByRequestIDRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Required configured queue.
 	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
-	// Required canonical positive decimal request ID within the queue.
-	RequestId string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Required positive request ID within the queue.
+	RequestId int64 `protobuf:"varint,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Maximum results to return. Zero selects 50; otherwise 1 through 200.
 	PageSize int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// Opaque continuation bound to this queue and request.
@@ -3317,11 +3317,11 @@ func (x *GetIssuesByRequestIDRequest) GetQueue() string {
 	return ""
 }
 
-func (x *GetIssuesByRequestIDRequest) GetRequestId() string {
+func (x *GetIssuesByRequestIDRequest) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *GetIssuesByRequestIDRequest) GetPageSize() int32 {
@@ -3472,8 +3472,8 @@ type ListRequestProjectsByIssueRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Required configured queue.
 	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
-	// Canonical decimal request ID within the queue.
-	RequestId string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Positive request ID within the queue.
+	RequestId int64 `protobuf:"varint,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Required task containing the issue.
 	TaskId string `protobuf:"bytes,3,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	// Required failed unit within the task.
@@ -3523,11 +3523,11 @@ func (x *ListRequestProjectsByIssueRequest) GetQueue() string {
 	return ""
 }
 
-func (x *ListRequestProjectsByIssueRequest) GetRequestId() string {
+func (x *ListRequestProjectsByIssueRequest) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *ListRequestProjectsByIssueRequest) GetTaskId() string {
@@ -3562,8 +3562,8 @@ type ListRequestIssuesByProjectRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Required configured queue.
 	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
-	// Canonical decimal request ID within the queue.
-	RequestId string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Positive request ID within the queue.
+	RequestId int64 `protobuf:"varint,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Required affected project.
 	Project string `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
 	// Maximum pairs per page. Zero selects 50; otherwise 1 through 200.
@@ -3611,11 +3611,11 @@ func (x *ListRequestIssuesByProjectRequest) GetQueue() string {
 	return ""
 }
 
-func (x *ListRequestIssuesByProjectRequest) GetRequestId() string {
+func (x *ListRequestIssuesByProjectRequest) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *ListRequestIssuesByProjectRequest) GetProject() string {
@@ -3830,11 +3830,11 @@ type ProjectSummary struct {
 	// Observed breakage degree in [0, 1]; ListBrokenProjects returns only values greater than zero.
 	Degree float64 `protobuf:"fixed64,2,opt,name=degree,proto3" json:"degree,omitempty"`
 	// Latest applied request in queue admission order.
-	RequestId string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RequestId int64 `protobuf:"varint,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// When this state was first recorded or last changed, in Unix milliseconds.
 	ChangedAtMs int64 `protobuf:"varint,4,opt,name=changed_at_ms,json=changedAtMs,proto3" json:"changed_at_ms,omitempty"`
-	// Request where the current breakage was first observed.
-	FirstBrokenRequestId string `protobuf:"bytes,5,opt,name=first_broken_request_id,json=firstBrokenRequestId,proto3" json:"first_broken_request_id,omitempty"`
+	// Request where the current breakage was first observed, or zero when green.
+	FirstBrokenRequestId int64 `protobuf:"varint,8,opt,name=first_broken_request_id,json=firstBrokenRequestId,proto3" json:"first_broken_request_id,omitempty"`
 	// When the current breakage was first recorded, in Unix milliseconds.
 	BrokenSinceMs int64 `protobuf:"varint,6,opt,name=broken_since_ms,json=brokenSinceMs,proto3" json:"broken_since_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3885,11 +3885,11 @@ func (x *ProjectSummary) GetDegree() float64 {
 	return 0
 }
 
-func (x *ProjectSummary) GetRequestId() string {
+func (x *ProjectSummary) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *ProjectSummary) GetChangedAtMs() int64 {
@@ -3899,11 +3899,11 @@ func (x *ProjectSummary) GetChangedAtMs() int64 {
 	return 0
 }
 
-func (x *ProjectSummary) GetFirstBrokenRequestId() string {
+func (x *ProjectSummary) GetFirstBrokenRequestId() int64 {
 	if x != nil {
 		return x.FirstBrokenRequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *ProjectSummary) GetBrokenSinceMs() int64 {
@@ -4159,15 +4159,15 @@ type ProjectHistoryEntry struct {
 	// Consumer-defined project identity.
 	Project string `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
 	// Source request in queue admission order.
-	RequestId string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RequestId int64 `protobuf:"varint,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Observed breakage degree in [0, 1]; zero is green.
 	Degree float64 `protobuf:"fixed64,3,opt,name=degree,proto3" json:"degree,omitempty"`
 	// When this observation was first retained, in Unix milliseconds.
 	TimestampMs int64 `protobuf:"varint,4,opt,name=timestamp_ms,json=timestampMs,proto3" json:"timestamp_ms,omitempty"`
 	// "project_fact", "baseline_unchanged", or "repository_green".
 	StateSource string `protobuf:"bytes,5,opt,name=state_source,json=stateSource,proto3" json:"state_source,omitempty"`
-	// Opening request associated with this observation; empty when none applies.
-	FirstBrokenRequestId string `protobuf:"bytes,6,opt,name=first_broken_request_id,json=firstBrokenRequestId,proto3" json:"first_broken_request_id,omitempty"`
+	// Opening request associated with this observation; zero when none applies.
+	FirstBrokenRequestId int64 `protobuf:"varint,9,opt,name=first_broken_request_id,json=firstBrokenRequestId,proto3" json:"first_broken_request_id,omitempty"`
 	// First-observed breakage timestamp in Unix milliseconds; zero when none applies.
 	// A recovery observation retains the prior opening even though the current summary clears it.
 	BrokenSinceMs int64 `protobuf:"varint,7,opt,name=broken_since_ms,json=brokenSinceMs,proto3" json:"broken_since_ms,omitempty"`
@@ -4212,11 +4212,11 @@ func (x *ProjectHistoryEntry) GetProject() string {
 	return ""
 }
 
-func (x *ProjectHistoryEntry) GetRequestId() string {
+func (x *ProjectHistoryEntry) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *ProjectHistoryEntry) GetDegree() float64 {
@@ -4240,11 +4240,11 @@ func (x *ProjectHistoryEntry) GetStateSource() string {
 	return ""
 }
 
-func (x *ProjectHistoryEntry) GetFirstBrokenRequestId() string {
+func (x *ProjectHistoryEntry) GetFirstBrokenRequestId() int64 {
 	if x != nil {
 		return x.FirstBrokenRequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *ProjectHistoryEntry) GetBrokenSinceMs() int64 {
@@ -4629,7 +4629,7 @@ func (*FixAttempt_AvailableAtMs) isFixAttempt_Availability() {}
 type ListFixAttemptsByRequestIDRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Queue     string                 `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
-	RequestId string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RequestId int64                  `protobuf:"varint,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Zero selects 50; otherwise 1 through 200.
 	PageSize int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// Opaque continuation bound to the queue and request.
@@ -4675,11 +4675,11 @@ func (x *ListFixAttemptsByRequestIDRequest) GetQueue() string {
 	return ""
 }
 
-func (x *ListFixAttemptsByRequestIDRequest) GetRequestId() string {
+func (x *ListFixAttemptsByRequestIDRequest) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 func (x *ListFixAttemptsByRequestIDRequest) GetPageSize() int32 {
@@ -4769,16 +4769,16 @@ const file_stovepipe_proto_rawDesc = "" +
 	"enablement\x18\x02 \x01(\x0e2+.uber.submitqueue.stovepipe.QueueEnablementR\n" +
 	"enablement\x12\x1d\n" +
 	"\n" +
-	"force_full\x18\x03 \x01(\bR\tforceFull\"s\n" +
+	"force_full\x18\x03 \x01(\bR\tforceFull\"y\n" +
 	"\x0eIngestResponse\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12Q\n" +
+	"\x02id\x18\x03 \x01(\x03R\x02id\x12Q\n" +
 	"\n" +
 	"enablement\x18\x02 \x01(\v21.uber.submitqueue.stovepipe.QueueEnablementStatusR\n" +
-	"enablement\"S\n" +
+	"enablementJ\x04\b\x01\x10\x02\"Y\n" +
 	"\x1cGetRequestHistoryByIDRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tR\trequestId\"G\n" +
+	"request_id\x18\x03 \x01(\x03R\trequestIdJ\x04\b\x02\x10\x03\"G\n" +
 	"\x1dGetRequestHistoryByURIRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x10\n" +
 	"\x03uri\x18\x02 \x01(\tR\x03uri\"\x82\x02\n" +
@@ -4843,25 +4843,25 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\x18HistoryFixDispatchedData\x12\x1f\n" +
 	"\vexecutor_id\x18\x01 \x01(\tR\n" +
 	"executorId\x12\x15\n" +
-	"\x06fix_id\x18\x02 \x01(\tR\x05fixId\"\xc6\x01\n" +
+	"\x06fix_id\x18\x02 \x01(\tR\x05fixId\"\xcc\x01\n" +
 	"\x0eRequestHistory\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x12@\n" +
+	"request_id\x18\x04 \x01(\x03R\trequestId\x12@\n" +
 	"\x06events\x18\x02 \x03(\v2(.uber.submitqueue.stovepipe.HistoryEventR\x06events\x12S\n" +
-	"\x0frequest_summary\x18\x03 \x01(\v2*.uber.submitqueue.stovepipe.RequestSummaryR\x0erequestSummary\"\xb6\x01\n" +
+	"\x0frequest_summary\x18\x03 \x01(\v2*.uber.submitqueue.stovepipe.RequestSummaryR\x0erequestSummaryJ\x04\b\x01\x10\x02\"\xb6\x01\n" +
 	"\x1dGetRequestHistoryByIDResponse\x12@\n" +
 	"\x06events\x18\x01 \x03(\v2(.uber.submitqueue.stovepipe.HistoryEventR\x06events\x12S\n" +
 	"\x0frequest_summary\x18\x02 \x01(\v2*.uber.submitqueue.stovepipe.RequestSummaryR\x0erequestSummary\"j\n" +
 	"\x1eGetRequestHistoryByURIResponse\x12H\n" +
-	"\thistories\x18\x01 \x03(\v2*.uber.submitqueue.stovepipe.RequestHistoryR\thistories\"\xaa\x01\n" +
+	"\thistories\x18\x01 \x03(\v2*.uber.submitqueue.stovepipe.RequestHistoryR\thistories\"\xb0\x01\n" +
 	"\x1bGetProjectStatusByIDRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tR\trequestId\x12\x1a\n" +
+	"request_id\x18\x06 \x01(\x03R\trequestId\x12\x1a\n" +
 	"\bprojects\x18\x03 \x03(\tR\bprojects\x12\x1b\n" +
 	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x05 \x01(\tR\tpageToken\"\xab\x01\n" +
+	"page_token\x18\x05 \x01(\tR\tpageTokenJ\x04\b\x02\x10\x03\"\xab\x01\n" +
 	"\x1cGetProjectStatusByURIRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
@@ -4874,10 +4874,10 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12)\n" +
 	"\x0fbreakage_degree\x18\x02 \x01(\x01H\x00R\x0ebreakageDegree\x12!\n" +
 	"\fproject_type\x18\x03 \x01(\tR\vprojectTypeB\b\n" +
-	"\x06result\"\xd8\x03\n" +
+	"\x06result\"\xde\x03\n" +
 	"\x1cGetProjectStatusByIDResponse\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x12\x14\n" +
+	"request_id\x18\v \x01(\x03R\trequestId\x12\x14\n" +
 	"\x05queue\x18\x02 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
 	"change_uri\x18\x03 \x01(\tR\tchangeUri\x12\x19\n" +
@@ -4889,10 +4889,10 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\x18project_results_complete\x18\a \x01(\bR\x16projectResultsComplete\x12I\n" +
 	"\bprojects\x18\b \x03(\v2-.uber.submitqueue.stovepipe.ProjectValidationR\bprojects\x12&\n" +
 	"\x0fnext_page_token\x18\t \x01(\tR\rnextPageTokenB\x13\n" +
-	"\x11repository_result\"\xd9\x03\n" +
+	"\x11repository_resultJ\x04\b\x01\x10\x02\"\xdf\x03\n" +
 	"\x1dGetProjectStatusByURIResponse\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x12\x14\n" +
+	"request_id\x18\v \x01(\x03R\trequestId\x12\x14\n" +
 	"\x05queue\x18\x02 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
 	"change_uri\x18\x03 \x01(\tR\tchangeUri\x12\x19\n" +
@@ -4904,10 +4904,10 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\x18project_results_complete\x18\a \x01(\bR\x16projectResultsComplete\x12I\n" +
 	"\bprojects\x18\b \x03(\v2-.uber.submitqueue.stovepipe.ProjectValidationR\bprojects\x12&\n" +
 	"\x0fnext_page_token\x18\t \x01(\tR\rnextPageTokenB\x13\n" +
-	"\x11repository_result\"\xe8\x03\n" +
+	"\x11repository_resultJ\x04\b\x01\x10\x02\"\xee\x03\n" +
 	"\x0eRequestSummary\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x12\x14\n" +
+	"request_id\x18\f \x01(\x03R\trequestId\x12\x14\n" +
 	"\x05queue\x18\x02 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
 	"change_uri\x18\x03 \x01(\tR\tchangeUri\x12\x19\n" +
@@ -4919,7 +4919,7 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\rproject_count\x18\t \x01(\x05R\fprojectCount\x120\n" +
 	"\x14broken_project_count\x18\n" +
 	" \x01(\x05R\x12brokenProjectCount\x12o\n" +
-	"\x19project_analysis_decision\x18\v \x01(\x0e23.uber.submitqueue.stovepipe.ProjectAnalysisDecisionR\x17projectAnalysisDecision\"\xf7\x01\n" +
+	"\x19project_analysis_decision\x18\v \x01(\x0e23.uber.submitqueue.stovepipe.ProjectAnalysisDecisionR\x17projectAnalysisDecisionJ\x04\b\x01\x10\x02\"\xf7\x01\n" +
 	"\vListRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x126\n" +
 	"\x17accepted_at_or_after_ms\x18\x02 \x01(\x03H\x00R\x13acceptedAtOrAfterMs\x12.\n" +
@@ -4945,16 +4945,16 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12Q\n" +
 	"\n" +
 	"enablement\x18\x02 \x01(\v21.uber.submitqueue.stovepipe.QueueEnablementStatusR\n" +
-	"enablement\"\xe5\x01\n" +
+	"enablement\"\xeb\x01\n" +
 	"\fIssueSummary\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x17\n" +
 	"\aunit_id\x18\x02 \x01(\tR\x06unitId\x12\x16\n" +
 	"\x06status\x18\x03 \x01(\tR\x06status\x12-\n" +
 	"\x13first_seen_build_id\x18\x04 \x01(\tR\x10firstSeenBuildId\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x05 \x01(\tR\trequestId\x12\x19\n" +
+	"request_id\x18\b \x01(\x03R\trequestId\x12\x19\n" +
 	"\bbuild_id\x18\x06 \x01(\tR\abuildId\x12\"\n" +
-	"\rchanged_at_ms\x18\a \x01(\x03R\vchangedAtMs\"i\n" +
+	"\rchanged_at_ms\x18\a \x01(\x03R\vchangedAtMsJ\x04\b\x05\x10\x06\"i\n" +
 	"\x15ListOpenIssuesRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
@@ -4962,16 +4962,16 @@ const file_stovepipe_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"\x82\x01\n" +
 	"\x16ListOpenIssuesResponse\x12@\n" +
 	"\x06issues\x18\x01 \x03(\v2(.uber.submitqueue.stovepipe.IssueSummaryR\x06issues\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xe7\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xed\x01\n" +
 	"\x11IssueHistoryEvent\x12\x14\n" +
 	"\x05event\x18\x01 \x01(\tR\x05event\x12\x19\n" +
 	"\bbuild_id\x18\x02 \x01(\tR\abuildId\x12!\n" +
 	"\ftimestamp_ms\x18\x03 \x01(\x03R\vtimestampMs\x12-\n" +
 	"\x13first_seen_build_id\x18\x04 \x01(\tR\x10firstSeenBuildId\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x05 \x01(\tR\trequestId\x12\x17\n" +
+	"request_id\x18\b \x01(\x03R\trequestId\x12\x17\n" +
 	"\atask_id\x18\x06 \x01(\tR\x06taskId\x12\x17\n" +
-	"\aunit_id\x18\a \x01(\tR\x06unitId\"\xb5\x02\n" +
+	"\aunit_id\x18\a \x01(\tR\x06unitIdJ\x04\b\x05\x10\x06\"\xb5\x02\n" +
 	"\x17ListIssueHistoryRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x17\n" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12\x17\n" +
@@ -4993,14 +4993,14 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\aunit_id\x18\x02 \x01(\tR\x06unitId\x12\x12\n" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x19\n" +
 	"\bbuild_id\x18\x04 \x01(\tR\abuildId\x12-\n" +
-	"\x13first_seen_build_id\x18\x05 \x01(\tR\x10firstSeenBuildId\"\x8e\x01\n" +
+	"\x13first_seen_build_id\x18\x05 \x01(\tR\x10firstSeenBuildId\"\x94\x01\n" +
 	"\x1bGetIssuesByRequestIDRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tR\trequestId\x12\x1b\n" +
+	"request_id\x18\x05 \x01(\x03R\trequestId\x12\x1b\n" +
 	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x04 \x01(\tR\tpageToken\"\xa7\x01\n" +
+	"page_token\x18\x04 \x01(\tR\tpageTokenJ\x04\b\x02\x10\x03\"\xa7\x01\n" +
 	"\x1cGetIssuesByRequestIDResponse\x12G\n" +
 	"\x06issues\x18\x01 \x03(\v2/.uber.submitqueue.stovepipe.RequestIssueSummaryR\x06issues\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12&\n" +
@@ -5008,24 +5008,24 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\x17ProjectIssueAttribution\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x17\n" +
 	"\aunit_id\x18\x02 \x01(\tR\x06unitId\x12\x18\n" +
-	"\aproject\x18\x03 \x01(\tR\aproject\"\xc6\x01\n" +
+	"\aproject\x18\x03 \x01(\tR\aproject\"\xcc\x01\n" +
 	"!ListRequestProjectsByIssueRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tR\trequestId\x12\x17\n" +
+	"request_id\x18\a \x01(\x03R\trequestId\x12\x17\n" +
 	"\atask_id\x18\x03 \x01(\tR\x06taskId\x12\x17\n" +
 	"\aunit_id\x18\x04 \x01(\tR\x06unitId\x12\x1b\n" +
 	"\tpage_size\x18\x05 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x06 \x01(\tR\tpageToken\"\xae\x01\n" +
+	"page_token\x18\x06 \x01(\tR\tpageTokenJ\x04\b\x02\x10\x03\"\xb4\x01\n" +
 	"!ListRequestIssuesByProjectRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tR\trequestId\x12\x18\n" +
+	"request_id\x18\x06 \x01(\x03R\trequestId\x12\x18\n" +
 	"\aproject\x18\x03 \x01(\tR\aproject\x12\x1b\n" +
 	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x05 \x01(\tR\tpageToken\"\xd6\x01\n" +
+	"page_token\x18\x05 \x01(\tR\tpageTokenJ\x04\b\x02\x10\x03\"\xd6\x01\n" +
 	" ListRequestProjectIssuesResponse\x12W\n" +
 	"\fattributions\x18\x01 \x03(\v23.uber.submitqueue.stovepipe.ProjectIssueAttributionR\fattributions\x121\n" +
 	"\x14attribution_complete\x18\x02 \x01(\bR\x13attributionComplete\x12&\n" +
@@ -5037,15 +5037,15 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\x06fix_id\x18\x03 \x01(\tR\x05fixId\x12!\n" +
 	"\fpayload_json\x18\x04 \x01(\tR\vpayloadJson\x12\x1b\n" +
 	"\treport_id\x18\x05 \x01(\tR\breportId\"\x19\n" +
-	"\x17RecordFixReportResponse\"\xe4\x01\n" +
+	"\x17RecordFixReportResponse\"\xf0\x01\n" +
 	"\x0eProjectSummary\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12\x16\n" +
 	"\x06degree\x18\x02 \x01(\x01R\x06degree\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x03 \x01(\tR\trequestId\x12\"\n" +
+	"request_id\x18\a \x01(\x03R\trequestId\x12\"\n" +
 	"\rchanged_at_ms\x18\x04 \x01(\x03R\vchangedAtMs\x125\n" +
-	"\x17first_broken_request_id\x18\x05 \x01(\tR\x14firstBrokenRequestId\x12&\n" +
-	"\x0fbroken_since_ms\x18\x06 \x01(\x03R\rbrokenSinceMs\"g\n" +
+	"\x17first_broken_request_id\x18\b \x01(\x03R\x14firstBrokenRequestId\x12&\n" +
+	"\x0fbroken_since_ms\x18\x06 \x01(\x03R\rbrokenSinceMsJ\x04\b\x03\x10\x04J\x04\b\x05\x10\x06\"g\n" +
 	"\x13ListProjectsRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
@@ -5061,16 +5061,16 @@ const file_stovepipe_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"\x8c\x01\n" +
 	"\x1aListBrokenProjectsResponse\x12F\n" +
 	"\bprojects\x18\x01 \x03(\v2*.uber.submitqueue.stovepipe.ProjectSummaryR\bprojects\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x8b\x02\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x97\x02\n" +
 	"\x13ProjectHistoryEntry\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tR\trequestId\x12\x16\n" +
+	"request_id\x18\b \x01(\x03R\trequestId\x12\x16\n" +
 	"\x06degree\x18\x03 \x01(\x01R\x06degree\x12!\n" +
 	"\ftimestamp_ms\x18\x04 \x01(\x03R\vtimestampMs\x12!\n" +
 	"\fstate_source\x18\x05 \x01(\tR\vstateSource\x125\n" +
-	"\x17first_broken_request_id\x18\x06 \x01(\tR\x14firstBrokenRequestId\x12&\n" +
-	"\x0fbroken_since_ms\x18\a \x01(\x03R\rbrokenSinceMs\"\x9f\x02\n" +
+	"\x17first_broken_request_id\x18\t \x01(\x03R\x14firstBrokenRequestId\x12&\n" +
+	"\x0fbroken_since_ms\x18\a \x01(\x03R\rbrokenSinceMsJ\x04\b\x02\x10\x03J\x04\b\x06\x10\a\"\x9f\x02\n" +
 	"\x19ListProjectHistoryRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x1b\n" +
@@ -5099,14 +5099,14 @@ const file_stovepipe_proto_rawDesc = "" +
 	"\n" +
 	"submissionB\x12\n" +
 	"\x10report_recordingB\x0e\n" +
-	"\favailability\"\x94\x01\n" +
+	"\favailability\"\x9a\x01\n" +
 	"!ListFixAttemptsByRequestIDRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tR\trequestId\x12\x1b\n" +
+	"request_id\x18\x05 \x01(\x03R\trequestId\x12\x1b\n" +
 	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x04 \x01(\tR\tpageToken\"\x97\x01\n" +
+	"page_token\x18\x04 \x01(\tR\tpageTokenJ\x04\b\x02\x10\x03\"\x97\x01\n" +
 	"\"ListFixAttemptsByRequestIDResponse\x12I\n" +
 	"\ffix_attempts\x18\x01 \x03(\v2&.uber.submitqueue.stovepipe.FixAttemptR\vfixAttempts\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*\x8f\x01\n" +

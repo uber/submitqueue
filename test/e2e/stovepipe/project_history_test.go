@@ -16,7 +16,6 @@ package e2e_test
 
 import (
 	"errors"
-	"strconv"
 
 	"github.com/stretchr/testify/require"
 	pb "github.com/uber/submitqueue/api/stovepipe/protopb"
@@ -37,24 +36,24 @@ func (s *StovepipeE2ESuite) TestListProjectHistory() {
 	store, err := s.appStorage.For(projectHistoryQueue)
 	require.NoError(t, err)
 	logs := store.GetProjectLogStore()
-	acceptedAtByRequest := make(map[string]int64)
+	acceptedAtByRequest := make(map[int64]int64)
 	for _, acceptance := range []entity.RequestAcceptance{
-		{Queue: projectHistoryQueue, RequestID: "101", AcceptedAtMs: 350},
-		{Queue: projectHistoryQueue, RequestID: "100", AcceptedAtMs: 300},
-		{Queue: projectHistoryQueue, RequestID: "10", AcceptedAtMs: 200},
-		{Queue: projectHistoryQueue, RequestID: "9", AcceptedAtMs: 100},
-		{Queue: projectHistoryQueue, RequestID: "8", AcceptedAtMs: 50},
+		{Queue: projectHistoryQueue, RequestID: int64(101), AcceptedAtMs: 350},
+		{Queue: projectHistoryQueue, RequestID: int64(100), AcceptedAtMs: 300},
+		{Queue: projectHistoryQueue, RequestID: int64(10), AcceptedAtMs: 200},
+		{Queue: projectHistoryQueue, RequestID: int64(9), AcceptedAtMs: 100},
+		{Queue: projectHistoryQueue, RequestID: int64(8), AcceptedAtMs: 50},
 	} {
 		require.NoError(t, store.GetRequestAcceptanceStore().Create(s.ctx, acceptance))
 		acceptedAtByRequest[acceptance.RequestID] = acceptance.AcceptedAtMs
 	}
 	for _, entry := range []entity.ProjectLog{
-		{Project: "service", RequestID: "9", Degree: 0.5, TimestampMs: 1000, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: "9", BrokenSinceMs: 1000},
-		{Project: "service", RequestID: "100", TimestampMs: 500, StateSource: entity.ProjectStateSourceBaselineUnchanged, FirstBrokenRequestID: "9", BrokenSinceMs: 1000},
-		{Project: "service", RequestID: "8", TimestampMs: 100, StateSource: entity.ProjectStateSourceFact},
-		{Project: "service", RequestID: "10", Degree: 0.5, TimestampMs: 2000, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: "9", BrokenSinceMs: 1000},
-		{Project: "Service", RequestID: "100", TimestampMs: 100, StateSource: entity.ProjectStateSourceFact},
-		{Project: "service", RequestID: "777", TimestampMs: 100, StateSource: entity.ProjectStateSourceFact},
+		{Project: "service", RequestID: int64(9), Degree: 0.5, TimestampMs: 1000, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: int64(9), BrokenSinceMs: 1000},
+		{Project: "service", RequestID: int64(100), TimestampMs: 500, StateSource: entity.ProjectStateSourceBaselineUnchanged, FirstBrokenRequestID: int64(9), BrokenSinceMs: 1000},
+		{Project: "service", RequestID: int64(8), TimestampMs: 100, StateSource: entity.ProjectStateSourceFact},
+		{Project: "service", RequestID: int64(10), Degree: 0.5, TimestampMs: 2000, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: int64(9), BrokenSinceMs: 1000},
+		{Project: "Service", RequestID: int64(100), TimestampMs: 100, StateSource: entity.ProjectStateSourceFact},
+		{Project: "service", RequestID: int64(777), TimestampMs: 100, StateSource: entity.ProjectStateSourceFact},
 	} {
 		require.NoError(t, logs.Create(s.ctx, entry))
 		if acceptedAtMs := acceptedAtByRequest[entry.RequestID]; acceptedAtMs > 0 {
@@ -63,9 +62,9 @@ func (s *StovepipeE2ESuite) TestListProjectHistory() {
 	}
 	other, err := s.appStorage.For(projectHistoryOtherQueue)
 	require.NoError(t, err)
-	require.NoError(t, other.GetProjectLogStore().Create(s.ctx, entity.ProjectLog{Project: "service", RequestID: "99", TimestampMs: 100, StateSource: entity.ProjectStateSourceFact}))
-	require.NoError(t, other.GetRequestAcceptanceStore().Create(s.ctx, entity.RequestAcceptance{Queue: projectHistoryOtherQueue, RequestID: "99", AcceptedAtMs: 150}))
-	s.seedProjectHistoryEntries(projectHistoryOtherQueue, "service", "99", 150)
+	require.NoError(t, other.GetProjectLogStore().Create(s.ctx, entity.ProjectLog{Project: "service", RequestID: int64(99), TimestampMs: 100, StateSource: entity.ProjectStateSourceFact}))
+	require.NoError(t, other.GetRequestAcceptanceStore().Create(s.ctx, entity.RequestAcceptance{Queue: projectHistoryOtherQueue, RequestID: int64(99), AcceptedAtMs: 150}))
+	s.seedProjectHistoryEntries(projectHistoryOtherQueue, "service", 99, 150)
 
 	first, err := s.client.ListProjectHistory(s.ctx, &pb.ListProjectHistoryRequest{
 		Queue: projectHistoryQueue, Project: "service", PageSize: 2,
@@ -74,8 +73,8 @@ func (s *StovepipeE2ESuite) TestListProjectHistory() {
 	})
 	require.NoError(t, err)
 	require.Len(t, first.GetEntries(), 2)
-	require.True(t, proto.Equal(&pb.ProjectHistoryEntry{Project: "service", RequestId: "100", TimestampMs: 500, StateSource: "baseline_unchanged", FirstBrokenRequestId: "9", BrokenSinceMs: 1000}, first.GetEntries()[0]))
-	require.Equal(t, "10", first.GetEntries()[1].GetRequestId())
+	require.True(t, proto.Equal(&pb.ProjectHistoryEntry{Project: "service", RequestId: int64(100), TimestampMs: 500, StateSource: "baseline_unchanged", FirstBrokenRequestId: int64(9), BrokenSinceMs: 1000}, first.GetEntries()[0]))
+	require.Equal(t, int64(10), first.GetEntries()[1].GetRequestId())
 	require.Equal(t, 0.5, first.GetEntries()[1].GetDegree())
 	require.EqualValues(t, 100, first.GetAcceptedAtOrAfterMs())
 	require.EqualValues(t, 400, first.GetAcceptedBeforeMs())
@@ -90,13 +89,13 @@ func (s *StovepipeE2ESuite) TestListProjectHistory() {
 		_, err := s.client.ListProjectHistory(s.ctx, request)
 		require.Equal(t, codes.InvalidArgument, status.Code(err))
 	}
-	require.NoError(t, logs.Create(s.ctx, entity.ProjectLog{Project: "service", RequestID: "200", TimestampMs: 3000, StateSource: entity.ProjectStateSourceRepositoryGreen}))
-	require.NoError(t, store.GetRequestAcceptanceStore().Create(s.ctx, entity.RequestAcceptance{Queue: projectHistoryQueue, RequestID: "200", AcceptedAtMs: 500}))
-	s.seedProjectHistoryEntries(projectHistoryQueue, "service", "200", 500)
+	require.NoError(t, logs.Create(s.ctx, entity.ProjectLog{Project: "service", RequestID: int64(200), TimestampMs: 3000, StateSource: entity.ProjectStateSourceRepositoryGreen}))
+	require.NoError(t, store.GetRequestAcceptanceStore().Create(s.ctx, entity.RequestAcceptance{Queue: projectHistoryQueue, RequestID: int64(200), AcceptedAtMs: 500}))
+	s.seedProjectHistoryEntries(projectHistoryQueue, "service", 200, 500)
 	last, err := s.client.ListProjectHistory(s.ctx, &pb.ListProjectHistoryRequest{Queue: projectHistoryQueue, Project: "service", PageSize: 1, PageToken: first.GetNextPageToken()})
 	require.NoError(t, err)
 	require.Len(t, last.GetEntries(), 1)
-	require.Equal(t, "9", last.GetEntries()[0].GetRequestId())
+	require.Equal(t, int64(9), last.GetEntries()[0].GetRequestId())
 	require.Equal(t, 0.5, last.GetEntries()[0].GetDegree())
 	require.EqualValues(t, 400, last.GetAcceptedBeforeMs())
 	require.Empty(t, last.GetNextPageToken())
@@ -109,33 +108,33 @@ func (s *StovepipeE2ESuite) TestListProjectHistory() {
 	resumed, err := s.client.ListProjectHistory(s.ctx, &pb.ListProjectHistoryRequest{Queue: projectHistoryQueue, PageSize: 1, PageToken: all.GetNextPageToken()})
 	require.NoError(t, err)
 	require.Len(t, resumed.GetEntries(), 1)
-	require.Equal(t, "100", resumed.GetEntries()[0].GetRequestId())
+	require.Equal(t, int64(100), resumed.GetEntries()[0].GetRequestId())
 	require.Equal(t, "service", resumed.GetEntries()[0].GetProject())
 	require.NotEmpty(t, resumed.GetNextPageToken())
 	rest, err := s.client.ListProjectHistory(s.ctx, &pb.ListProjectHistoryRequest{Queue: projectHistoryQueue, PageToken: resumed.GetNextPageToken()})
 	require.NoError(t, err)
 	require.Len(t, rest.GetEntries(), 3)
-	for i, requestID := range []string{"10", "9", "8"} {
+	for i, requestID := range []int64{10, 9, 8} {
 		require.Equal(t, requestID, rest.GetEntries()[i].GetRequestId())
 	}
 	require.Empty(t, rest.GetNextPageToken())
 
 	for i := range 201 {
-		requestID := strconv.Itoa(1000 + i)
+		requestID := int64(1000 + i)
 		require.NoError(t, store.GetRequestAcceptanceStore().Create(s.ctx, entity.RequestAcceptance{Queue: projectHistoryQueue, RequestID: requestID, AcceptedAtMs: int64(1000 + i)}))
 	}
-	require.NoError(t, store.GetRequestAcceptanceStore().Create(s.ctx, entity.RequestAcceptance{Queue: projectHistoryQueue, RequestID: "750", AcceptedAtMs: 900}))
-	require.NoError(t, logs.Create(s.ctx, entity.ProjectLog{Project: "rare", RequestID: "750", TimestampMs: 9000, StateSource: entity.ProjectStateSourceFact}))
-	s.seedProjectHistoryEntries(projectHistoryQueue, "rare", "750", 900)
+	require.NoError(t, store.GetRequestAcceptanceStore().Create(s.ctx, entity.RequestAcceptance{Queue: projectHistoryQueue, RequestID: int64(750), AcceptedAtMs: 900}))
+	require.NoError(t, logs.Create(s.ctx, entity.ProjectLog{Project: "rare", RequestID: int64(750), TimestampMs: 9000, StateSource: entity.ProjectStateSourceFact}))
+	s.seedProjectHistoryEntries(projectHistoryQueue, "rare", 750, 900)
 	found, err := s.client.ListProjectHistory(s.ctx, &pb.ListProjectHistoryRequest{Queue: projectHistoryQueue, Project: "rare", AcceptedUpperBound: &pb.ListProjectHistoryRequest_AcceptedBeforeMs{AcceptedBeforeMs: 2000}})
 	require.NoError(t, err)
 	require.Len(t, found.GetEntries(), 1)
-	require.Equal(t, "750", found.GetEntries()[0].GetRequestId())
+	require.Equal(t, int64(750), found.GetEntries()[0].GetRequestId())
 	require.EqualValues(t, 9000, found.GetEntries()[0].GetTimestampMs())
 	require.Empty(t, found.GetNextPageToken())
 }
 
-func (s *StovepipeE2ESuite) seedProjectHistoryEntries(queue, project, requestID string, acceptedAtMs int64) {
+func (s *StovepipeE2ESuite) seedProjectHistoryEntries(queue, project string, requestID, acceptedAtMs int64) {
 	s.T().Helper()
 	store, err := s.appStorage.For(queue)
 	require.NoError(s.T(), err)

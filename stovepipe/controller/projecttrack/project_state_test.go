@@ -43,7 +43,7 @@ type projectStateFixture struct {
 	requestSummaries   *storagemock.MockRequestSummaryStore
 	acceptanceEntries  map[entity.ProjectLogByAcceptance]bool
 	acceptanceFailures map[string]error
-	observations       map[string]map[string]entity.ProjectLog
+	observations       map[string]map[int64]entity.ProjectLog
 	controller         *Controller
 	t                  *testing.T
 	mocks              *gomock.Controller
@@ -63,7 +63,7 @@ func newProjectStateFixture(t *testing.T) *projectStateFixture {
 		t: t, mocks: gomock.NewController(t), now: 1000,
 		projects:     map[string]entity.ProjectSummary{},
 		index:        map[string]entity.BrokenProject{},
-		observations: map[string]map[string]entity.ProjectLog{},
+		observations: map[string]map[int64]entity.ProjectLog{},
 	}
 	f.controller = &Controller{scope: tally.NoopScope, nowMs: func() int64 { return f.now }}
 	f.store = storagemock.NewMockStorage(f.mocks)
@@ -77,7 +77,7 @@ func newProjectStateFixture(t *testing.T) *projectStateFixture {
 	f.acceptanceFailures = make(map[string]error)
 	f.store.EXPECT().GetRequestSummaryStore().Return(f.requestSummaries).AnyTimes()
 	f.store.EXPECT().GetProjectLogByAcceptanceStore().Return(acceptanceStore).AnyTimes()
-	f.getRequestSummary = f.requestSummaries.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id string) (entity.RequestSummary, error) {
+	f.getRequestSummary = f.requestSummaries.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id int64) (entity.RequestSummary, error) {
 		return entity.RequestSummary{RequestID: id, AcceptedAtMs: 100}, nil
 	}).AnyTimes()
 	acceptanceStore.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, entry entity.ProjectLogByAcceptance) error {
@@ -100,12 +100,12 @@ func newProjectStateFixture(t *testing.T) *projectStateFixture {
 		}
 		require.NoError(t, log.Validate())
 		if f.observations[log.Project] == nil {
-			f.observations[log.Project] = map[string]entity.ProjectLog{}
+			f.observations[log.Project] = map[int64]entity.ProjectLog{}
 		}
 		f.observations[log.Project][log.RequestID] = log
 		return nil
 	}).AnyTimes()
-	f.getProjectLog = f.projectLogs.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, project, requestID string) (entity.ProjectLog, error) {
+	f.getProjectLog = f.projectLogs.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, project string, requestID int64) (entity.ProjectLog, error) {
 		if log, exists := f.observations[project][requestID]; exists {
 			return log, nil
 		}
@@ -175,7 +175,7 @@ func newProjectStateFixture(t *testing.T) *projectStateFixture {
 		f.index[e.Project] = e
 		return nil
 	}).AnyTimes()
-	f.replaceIndex = f.broken.EXPECT().Replace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, e entity.BrokenProject, opening string) (bool, error) {
+	f.replaceIndex = f.broken.EXPECT().Replace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, e entity.BrokenProject, opening int64) (bool, error) {
 		old, ok := f.index[e.Project]
 		if !ok || old.FirstBrokenRequestID != opening || old == e {
 			return false, nil
@@ -199,18 +199,18 @@ func TestProjectStateTransitions(t *testing.T) {
 	f.checkpoint = entity.ProjectTrackingState{Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 	for i, result := range []struct {
 		name        string
-		requestID   string
+		requestID   int64
 		degree      float64
 		changedAtMs int64
-		firstBroken string
+		firstBroken int64
 		brokenSince int64
 	}{
-		{"initial green", "10", 0, 1000, "", 0},
-		{"first broken", "11", 0.5, 2000, "11", 2000},
-		{"changed degree", "12", 0.75, 3000, "11", 2000},
-		{"same degree", "13", 0.75, 3000, "11", 2000},
-		{"recovered", "14", 0, 5000, "", 0},
-		{"broken again", "15", 1, 6000, "15", 6000},
+		{"initial green", 10, 0, 1000, 0, 0},
+		{"first broken", 11, 0.5, 2000, 11, 2000},
+		{"changed degree", 12, 0.75, 3000, 11, 2000},
+		{"same degree", 13, 0.75, 3000, 11, 2000},
+		{"recovered", 14, 0, 5000, 0, 0},
+		{"broken again", 15, 1, 6000, 15, 6000},
 	} {
 		t.Run(result.name, func(t *testing.T) {
 			f.checkpoint.RequestID = result.requestID
@@ -241,14 +241,14 @@ func TestProjectStateRetriesRepairIndex(t *testing.T) {
 	for _, operation := range []string{"summary create", "index create", "index delete", "index replace"} {
 		t.Run(operation, func(t *testing.T) {
 			f := newProjectStateFixture(t)
-			f.checkpoint = entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+			f.checkpoint = entity.ProjectTrackingState{RequestID: int64(10), Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 			degree := 1.0
 			if operation == "index delete" {
 				f.projects["p"] = entity.ProjectSummary{
-					Project: "p", Degree: 1, RequestID: "9", ChangedAtMs: 100,
-					FirstBrokenRequestID: "9", BrokenSinceMs: 100, Version: 1,
+					Project: "p", Degree: 1, RequestID: int64(9), ChangedAtMs: 100,
+					FirstBrokenRequestID: int64(9), BrokenSinceMs: 100, Version: 1,
 				}
-				f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: "9"}
+				f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: int64(9)}
 				degree = 0
 			}
 			switch operation {
@@ -259,8 +259,8 @@ func TestProjectStateRetriesRepairIndex(t *testing.T) {
 			case "index delete":
 				f.deleteIndex.After(f.broken.EXPECT().Delete(gomock.Any(), gomock.Any()).Return(false, assert.AnError))
 			case "index replace":
-				f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: "1"}
-				f.replaceIndex.After(f.broken.EXPECT().Replace(gomock.Any(), gomock.Any(), "1").Return(false, assert.AnError))
+				f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: int64(1)}
+				f.replaceIndex.After(f.broken.EXPECT().Replace(gomock.Any(), gomock.Any(), int64(1)).Return(false, assert.AnError))
 			}
 			f.now = 1000
 			_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", degree, "project_fact")
@@ -277,7 +277,7 @@ func TestProjectStateRetriesRepairIndex(t *testing.T) {
 			if degree == 0 {
 				require.Empty(t, f.index)
 			} else {
-				require.Equal(t, "10", f.index["p"].FirstBrokenRequestID)
+				require.Equal(t, int64(10), f.index["p"].FirstBrokenRequestID)
 			}
 		})
 	}
@@ -287,12 +287,12 @@ func TestProjectStateRejectsStaleWrites(t *testing.T) {
 	for _, scenario := range []string{"newer summary", "exhausted summary", "exhausted checkpoint", "checkpoint changed"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newProjectStateFixture(t)
-			f.checkpoint = entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+			f.checkpoint = entity.ProjectTrackingState{RequestID: int64(10), Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 			switch scenario {
 			case "newer summary":
-				f.projects["p"] = entity.ProjectSummary{Project: "p", RequestID: "11", ChangedAtMs: 100, Version: 1}
+				f.projects["p"] = entity.ProjectSummary{Project: "p", RequestID: int64(11), ChangedAtMs: 100, Version: 1}
 			case "exhausted summary":
-				f.projects["p"] = entity.ProjectSummary{Project: "p", RequestID: "9", ChangedAtMs: 100, Version: math.MaxInt32}
+				f.projects["p"] = entity.ProjectSummary{Project: "p", RequestID: int64(9), ChangedAtMs: 100, Version: math.MaxInt32}
 			case "exhausted checkpoint":
 				f.checkpoint.Version = math.MaxInt32
 			case "checkpoint changed":
@@ -311,8 +311,8 @@ func TestProjectStateRejectsStaleWrites(t *testing.T) {
 
 func TestFinalizationRemovesOrphanWithoutCreatingSummary(t *testing.T) {
 	f := newProjectStateFixture(t)
-	f.checkpoint = entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseFinalizing, Version: 1}
-	f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: "9"}
+	f.checkpoint = entity.ProjectTrackingState{RequestID: int64(10), Phase: entity.ProjectTrackingPhaseFinalizing, Version: 1}
+	f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: int64(9)}
 	f.now = 1000
 	_, err := f.controller.updateProjectState(context.Background(), f.store, f.checkpoint, "p", 0, "project_fact")
 	require.NoError(t, err)
@@ -326,34 +326,34 @@ func TestBrokenProjectIndexMatchesSummary(t *testing.T) {
 		name          string
 		summaryExists bool
 		degree        float64
-		indexOpening  string
-		wantOpening   string
+		indexOpening  int64
+		wantOpening   int64
 	}{
-		{"both missing", false, 0, "", ""},
-		{"orphan entry", false, 0, "9", ""},
-		{"green without entry", true, 0, "", ""},
-		{"green with old entry", true, 0, "9", ""},
-		{"green with same request entry", true, 0, "10", ""},
-		{"green with newer entry", true, 0, "11", "11"},
-		{"broken without entry", true, 1, "", "9"},
-		{"broken with old entry", true, 1, "8", "9"},
-		{"broken with matching entry", true, 1, "9", "9"},
-		{"broken with newer entry", true, 1, "11", "11"},
+		{"both missing", false, 0, 0, 0},
+		{"orphan entry", false, 0, 9, 0},
+		{"green without entry", true, 0, 0, 0},
+		{"green with old entry", true, 0, 9, 0},
+		{"green with same request entry", true, 0, 10, 0},
+		{"green with newer entry", true, 0, 11, 11},
+		{"broken without entry", true, 1, 0, 9},
+		{"broken with old entry", true, 1, 8, 9},
+		{"broken with matching entry", true, 1, 9, 9},
+		{"broken with newer entry", true, 1, 11, 11},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			f := newProjectStateFixture(t)
 			if scenario.summaryExists {
-				summary := entity.ProjectSummary{Project: "p", RequestID: "10", Degree: scenario.degree, ChangedAtMs: 100, Version: 1}
+				summary := entity.ProjectSummary{Project: "p", RequestID: int64(10), Degree: scenario.degree, ChangedAtMs: 100, Version: 1}
 				if scenario.degree != 0 {
-					summary.FirstBrokenRequestID, summary.BrokenSinceMs = "9", 100
+					summary.FirstBrokenRequestID, summary.BrokenSinceMs = 9, 100
 				}
 				f.projects["p"] = summary
 			}
-			if scenario.indexOpening != "" {
+			if scenario.indexOpening != 0 {
 				f.index["p"] = entity.BrokenProject{Project: "p", FirstBrokenRequestID: scenario.indexOpening}
 			}
 			require.NoError(t, updateBrokenProjectIndex(context.Background(), f.store, "p"))
-			if scenario.wantOpening == "" {
+			if scenario.wantOpening == 0 {
 				require.Empty(t, f.index)
 			} else {
 				require.Equal(t, entity.BrokenProject{Project: "p", FirstBrokenRequestID: scenario.wantOpening}, f.index["p"])

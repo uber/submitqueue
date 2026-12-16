@@ -79,7 +79,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	t := s.T()
 	ctrl := gomock.NewController(t)
 	request := entity.Request{
-		ID: "902", Queue: "e2e-stovepipe/project-analysis-batches", URI: "git://repository/batch/commit",
+		ID: int64(902), Queue: "e2e-stovepipe/project-analysis-batches", URI: "git://repository/batch/commit",
 		State: entity.RequestStateFailed, TerminalBuildID: "build/902", Version: 1,
 	}
 	stores, err := s.appStorage.For(request.Queue)
@@ -99,7 +99,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	original := entity.ValidationFact{URI: request.URI, Project: "Project-000", ProjectType: "original", Degree: 0, RequestID: request.ID, CreatedAt: 10}
 	require.NoError(t, stores.GetValidationFactStore().Create(s.ctx, original))
 	require.NoError(t, stores.GetValidationFactStore().Create(s.ctx, entity.ValidationFact{
-		URI: request.URI, Project: "unrelated", Degree: 1, RequestID: "another-request", CreatedAt: 5,
+		URI: request.URI, Project: "unrelated", Degree: 1, RequestID: int64(41), CreatedAt: 5,
 	}))
 
 	aggregate := storagemock.NewMockStorage(ctrl)
@@ -152,7 +152,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	payload, err := stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: request.ID, QueueName: request.Queue})
 	require.NoError(t, err)
 	delivery := consumermock.NewMockDelivery(ctrl)
-	delivery.EXPECT().Message().Return(entityqueue.Message{ID: request.ID, Tenant: request.Queue, PartitionKey: request.ID, Payload: payload}).AnyTimes()
+	delivery.EXPECT().Message().Return(entityqueue.Message{ID: entity.FormatRequestID(request.ID), Tenant: request.Queue, PartitionKey: entity.FormatRequestID(request.ID), Payload: payload}).AnyTimes()
 	require.ErrorIs(t, controller.Process(s.ctx, delivery), writeErr)
 	require.Zero(t, publications)
 	factsRecorded := requestlog.NewRequestEventLog(request, entity.RequestEventProjectFactsRecorded, "all", nil)
@@ -233,17 +233,17 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisDLQDoesNotResumeRecording() {
 	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: stovepipemq.TopicKeyProjectAnalysis, Name: "projectanalysis", Queue: mq}})
 	require.NoError(t, err)
 	for _, test := range []struct {
-		id     string
+		id     int64
 		state  entity.RequestState
 		reason entity.RequestOutcomeReason
 	}{
-		{"900", entity.RequestStateFailed, entity.RequestOutcomeReasonBuildFailed},
-		{"901", entity.RequestStateSucceeded, entity.RequestOutcomeReasonBuildSucceeded},
+		{900, entity.RequestStateFailed, entity.RequestOutcomeReasonBuildFailed},
+		{901, entity.RequestStateSucceeded, entity.RequestOutcomeReasonBuildSucceeded},
 	} {
 		t.Run(string(test.state), func(t *testing.T) {
-			request := entity.Request{ID: test.id, Queue: projectAnalysisDLQQueue, URI: "git://repository/project-analysis/" + test.id, State: test.state, Version: 1}
+			request := entity.Request{ID: test.id, Queue: projectAnalysisDLQQueue, URI: "git://repository/project-analysis/" + entity.FormatRequestID(test.id), State: test.state, Version: 1}
 			require.NoError(t, stores.GetRequestStore().Create(s.ctx, request))
-			request.TerminalBuildID = "build/" + test.id
+			request.TerminalBuildID = "build/" + entity.FormatRequestID(test.id)
 			require.NoError(t, stores.GetRequestStore().Update(s.ctx, request, request.Version, request.Version+1))
 			request.Version++
 			storedRequest, err := stores.GetRequestStore().Get(s.ctx, request.ID)
@@ -254,7 +254,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisDLQDoesNotResumeRecording() {
 			payload, err := stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: request.ID, QueueName: request.Queue})
 			require.NoError(t, err)
 			require.NoError(t, publish.Message(s.ctx, registry, stovepipemq.TopicKeyProjectAnalysis, publish.MessageParams{
-				Tenant: request.Queue, ID: publish.IntentID(request.ID), Payload: payload, PartitionKey: request.ID,
+				Tenant: request.Queue, ID: publish.IntentID(entity.FormatRequestID(request.ID)), Payload: payload, PartitionKey: entity.FormatRequestID(request.ID),
 			}))
 			// Wait for recovery to acknowledge, not just retain the abandonment event.
 			pollUntil(convergencePollInterval, func() bool {

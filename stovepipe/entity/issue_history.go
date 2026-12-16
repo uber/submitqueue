@@ -41,7 +41,7 @@ type IssueHistoryEntry struct {
 	// Log is the retained issue occurrence.
 	Log IssueLog
 	// RequestID identifies the accepted request whose issue projection references this build.
-	RequestID string
+	RequestID int64
 }
 
 // ListIssueHistoryResult is one page of retained occurrences, not complete coverage.

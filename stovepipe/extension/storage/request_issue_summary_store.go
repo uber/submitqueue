@@ -44,10 +44,10 @@ type RequestIssueSummaryStore interface {
 	// Create returns ErrAlreadyExists without changing a previously recorded result.
 	Create(context.Context, entity.RequestIssueSummary) error
 	// Get returns ErrNotFound when the complete request/task/unit key is absent.
-	Get(ctx context.Context, requestID, taskID, unitID string) (entity.RequestIssueSummary, error)
+	Get(ctx context.Context, requestID int64, taskID, unitID string) (entity.RequestIssueSummary, error)
 	// List returns at most Limit results in ascending bytewise task/unit order.
 	// Results may be added while reconciliation is in progress; completed results are stable.
-	List(ctx context.Context, requestID string, bounds RequestIssueSummaryRange) ([]entity.RequestIssueSummary, error)
+	List(ctx context.Context, requestID int64, bounds RequestIssueSummaryRange) ([]entity.RequestIssueSummary, error)
 	// Update replaces a result if its version matches oldVersion, writing newVersion.
 	// Returns ErrVersionMismatch for a stale or missing result; callers own version arithmetic.
 	Update(ctx context.Context, summary entity.RequestIssueSummary, oldVersion, newVersion int32) error

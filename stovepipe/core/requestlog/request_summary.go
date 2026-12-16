@@ -31,7 +31,7 @@ func materializeRequestSummary(ctx context.Context, stores storage.Storage, log 
 		currentSummary, err := summaryStore.Get(ctx, log.RequestID)
 		if storage.IsNotFound(err) {
 			if log.State == entity.RequestStateUnknown {
-				return entity.RequestSummary{}, fmt.Errorf("request summary required to project event request_id=%q: %w", log.RequestID, err)
+				return entity.RequestSummary{}, fmt.Errorf("request summary required to project event request_id=%d: %w", log.RequestID, err)
 			}
 			initial, createErr := createInitialRequestSummary(ctx, stores.GetRequestStore(), summaryStore, log)
 			if errors.Is(createErr, storage.ErrAlreadyExists) {
@@ -40,7 +40,7 @@ func materializeRequestSummary(ctx context.Context, stores storage.Storage, log 
 			return initial, createErr
 		}
 		if err != nil {
-			return entity.RequestSummary{}, fmt.Errorf("failed to get request summary request_id=%q: %w", log.RequestID, err)
+			return entity.RequestSummary{}, fmt.Errorf("failed to get request summary request_id=%d: %w", log.RequestID, err)
 		}
 
 		updated, updateErr := updateExistingRequestSummary(ctx, summaryStore, currentSummary, log)
@@ -59,16 +59,16 @@ func createInitialRequestSummary(
 ) (entity.RequestSummary, error) {
 	request, err := requestStore.Get(ctx, log.RequestID)
 	if err != nil {
-		return entity.RequestSummary{}, fmt.Errorf("failed to get request for summary request_id=%q: %w", log.RequestID, err)
+		return entity.RequestSummary{}, fmt.Errorf("failed to get request for summary request_id=%d: %w", log.RequestID, err)
 	}
 	if request.ID != log.RequestID || request.Queue != log.Queue {
 		return entity.RequestSummary{}, fmt.Errorf(
-			"request identity conflicts with state log log_request_id=%q request_id=%q log_queue=%q request_queue=%q",
+			"request identity conflicts with state log log_request_id=%d request_id=%d log_queue=%q request_queue=%q",
 			log.RequestID, request.ID, log.Queue, request.Queue,
 		)
 	}
 	if request.URI == "" {
-		return entity.RequestSummary{}, fmt.Errorf("request URI is empty for summary request_id=%q", log.RequestID)
+		return entity.RequestSummary{}, fmt.Errorf("request URI is empty for summary request_id=%d", log.RequestID)
 	}
 
 	initial, err := requestSummaryFromRequestAndLog(request, log)
@@ -77,7 +77,7 @@ func createInitialRequestSummary(
 	}
 	initial.Version = 1
 	if err := summaryStore.Create(ctx, initial); err != nil {
-		return entity.RequestSummary{}, fmt.Errorf("failed to create request summary request_id=%q: %w", log.RequestID, err)
+		return entity.RequestSummary{}, fmt.Errorf("failed to create request summary request_id=%d: %w", log.RequestID, err)
 	}
 	return initial, nil
 }
@@ -98,7 +98,7 @@ func updateExistingRequestSummary(
 	oldVersion := current.Version
 	newVersion := oldVersion + 1
 	if err := summaryStore.Update(ctx, updated, oldVersion, newVersion); err != nil {
-		return entity.RequestSummary{}, fmt.Errorf("failed to update request summary request_id=%q: %w", log.RequestID, err)
+		return entity.RequestSummary{}, fmt.Errorf("failed to update request summary request_id=%d: %w", log.RequestID, err)
 	}
 	updated.Version = newVersion
 	return updated, nil
@@ -116,19 +116,19 @@ func projectRequestSummary(current entity.RequestSummary, log entity.RequestLog)
 func projectRequestSummaryFacts(summary entity.RequestSummary, log entity.RequestLog) (entity.RequestSummary, error) {
 	if summary.RequestID != log.RequestID || summary.Queue != log.Queue {
 		return entity.RequestSummary{}, fmt.Errorf(
-			"request summary identity conflicts with state log log_request_id=%q summary_request_id=%q log_queue=%q summary_queue=%q",
+			"request summary identity conflicts with state log log_request_id=%d summary_request_id=%d log_queue=%q summary_queue=%q",
 			log.RequestID, summary.RequestID, log.Queue, summary.Queue,
 		)
 	}
 	if value, ok := log.Metadata[MetadataKeyProjectAnalysisEnabled]; ok && log.State != entity.RequestStateUnknown {
 		enabled, err := strconv.ParseBool(value)
 		if err != nil {
-			return entity.RequestSummary{}, fmt.Errorf("invalid retained project-analysis decision request_id=%q: %w", log.RequestID, err)
+			return entity.RequestSummary{}, fmt.Errorf("invalid retained project-analysis decision request_id=%d: %w", log.RequestID, err)
 		}
 		if summary.ProjectAnalysisEnabled == nil {
 			summary.ProjectAnalysisEnabled = &enabled
 		} else if *summary.ProjectAnalysisEnabled != enabled {
-			return entity.RequestSummary{}, fmt.Errorf("conflicting retained project-analysis decision request_id=%q", log.RequestID)
+			return entity.RequestSummary{}, fmt.Errorf("conflicting retained project-analysis decision request_id=%d", log.RequestID)
 		}
 	}
 
@@ -137,7 +137,7 @@ func projectRequestSummaryFacts(summary entity.RequestSummary, log entity.Reques
 		return projectRequestSummaryProjectCounts(summary, log)
 	case entity.RequestEventProjectAnalysisCompleted, entity.RequestEventProjectAnalysisAbandoned:
 		if log.TimestampMs <= 0 {
-			return entity.RequestSummary{}, fmt.Errorf("request summary completion time must be positive request_id=%q", log.RequestID)
+			return entity.RequestSummary{}, fmt.Errorf("request summary completion time must be positive request_id=%d", log.RequestID)
 		}
 		// Recording and abandonment can both be retained; the first projected completion stays authoritative.
 		if summary.ProjectResultsCompletedAtMs == 0 {
@@ -146,7 +146,7 @@ func projectRequestSummaryFacts(summary entity.RequestSummary, log entity.Reques
 	}
 	if log.State == entity.RequestStateAccepted {
 		if summary.AcceptedAtMs != 0 && summary.AcceptedAtMs != log.TimestampMs {
-			return entity.RequestSummary{}, fmt.Errorf("request summary acceptance time conflicts with retained log request_id=%q", log.RequestID)
+			return entity.RequestSummary{}, fmt.Errorf("request summary acceptance time conflicts with retained log request_id=%d", log.RequestID)
 		}
 		summary.AcceptedAtMs = log.TimestampMs
 	}
@@ -168,7 +168,7 @@ func projectCounts(log entity.RequestLog) (int32, int32, error) {
 	count, countErr := strconv.ParseInt(log.Metadata[MetadataKeyProjectFactCount], 10, 32)
 	broken, brokenErr := strconv.ParseInt(log.Metadata[MetadataKeyBrokenProjectFactCount], 10, 32)
 	if countErr != nil || brokenErr != nil || count < 0 || broken < 0 || broken > count {
-		return 0, 0, fmt.Errorf("invalid project outcome counts in retained log request_id=%q", log.RequestID)
+		return 0, 0, fmt.Errorf("invalid project outcome counts in retained log request_id=%d", log.RequestID)
 	}
 
 	return int32(count), int32(broken), nil
@@ -183,7 +183,7 @@ func projectRequestSummaryState(summary entity.RequestSummary, log entity.Reques
 	}
 	if log.RequestVersion == summary.RequestVersion {
 		if !requestSummaryStateMatchesLog(summary, log) {
-			return entity.RequestSummary{}, fmt.Errorf("request summary conflicts with state log request_id=%q version=%d", log.RequestID, log.RequestVersion)
+			return entity.RequestSummary{}, fmt.Errorf("request summary conflicts with state log request_id=%d version=%d", log.RequestID, log.RequestVersion)
 		}
 		summary.OutcomeReason = log.OutcomeReason
 		return summary, nil
