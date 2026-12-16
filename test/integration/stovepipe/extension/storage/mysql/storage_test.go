@@ -289,6 +289,10 @@ func TestMySQLStorage(t *testing.T) {
 		testOpenIssueStore(t, ctx, factory)
 	})
 
+	t.Run("ProjectHistoryRecording", func(t *testing.T) {
+		testProjectHistoryRecording(t, ctx, db, factory)
+	})
+
 	t.Run("ProjectLogStore", func(t *testing.T) {
 		resetStorage(t, db)
 		testProjectLogStore(t, ctx, backend)

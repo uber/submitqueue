@@ -29,28 +29,32 @@ import (
 )
 
 type projectStateFixture struct {
-	createSummary    *gomock.Call
-	updateSummary    *gomock.Call
-	createIndex      *gomock.Call
-	deleteIndex      *gomock.Call
-	replaceIndex     *gomock.Call
-	updateTracking   *gomock.Call
-	createProjectLog *gomock.Call
-	getProjectLog    *gomock.Call
+	createSummary     *gomock.Call
+	updateSummary     *gomock.Call
+	createIndex       *gomock.Call
+	deleteIndex       *gomock.Call
+	replaceIndex      *gomock.Call
+	updateTracking    *gomock.Call
+	createProjectLog  *gomock.Call
+	getProjectLog     *gomock.Call
+	getRequestSummary *gomock.Call
 
-	projectLogs  *storagemock.MockProjectLogStore
-	observations map[string]map[string]entity.ProjectLog
-	controller   *Controller
-	t            *testing.T
-	mocks        *gomock.Controller
-	store        *storagemock.MockStorage
-	tracking     *storagemock.MockProjectTrackingStore
-	summaries    *storagemock.MockProjectSummaryStore
-	broken       *storagemock.MockBrokenProjectStore
-	checkpoint   entity.ProjectTrackingState
-	projects     map[string]entity.ProjectSummary
-	index        map[string]entity.BrokenProject
-	now          int64
+	projectLogs        *storagemock.MockProjectLogStore
+	requestSummaries   *storagemock.MockRequestSummaryStore
+	acceptanceEntries  map[entity.ProjectLogByAcceptance]bool
+	acceptanceFailures map[string]error
+	observations       map[string]map[string]entity.ProjectLog
+	controller         *Controller
+	t                  *testing.T
+	mocks              *gomock.Controller
+	store              *storagemock.MockStorage
+	tracking           *storagemock.MockProjectTrackingStore
+	summaries          *storagemock.MockProjectSummaryStore
+	broken             *storagemock.MockBrokenProjectStore
+	checkpoint         entity.ProjectTrackingState
+	projects           map[string]entity.ProjectSummary
+	index              map[string]entity.BrokenProject
+	now                int64
 }
 
 func newProjectStateFixture(t *testing.T) *projectStateFixture {
@@ -67,6 +71,28 @@ func newProjectStateFixture(t *testing.T) *projectStateFixture {
 	f.summaries = storagemock.NewMockProjectSummaryStore(f.mocks)
 	f.broken = storagemock.NewMockBrokenProjectStore(f.mocks)
 	f.projectLogs = storagemock.NewMockProjectLogStore(f.mocks)
+	f.requestSummaries = storagemock.NewMockRequestSummaryStore(f.mocks)
+	acceptanceStore := storagemock.NewMockProjectLogByAcceptanceStore(f.mocks)
+	f.acceptanceEntries = make(map[entity.ProjectLogByAcceptance]bool)
+	f.acceptanceFailures = make(map[string]error)
+	f.store.EXPECT().GetRequestSummaryStore().Return(f.requestSummaries).AnyTimes()
+	f.store.EXPECT().GetProjectLogByAcceptanceStore().Return(acceptanceStore).AnyTimes()
+	f.getRequestSummary = f.requestSummaries.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id string) (entity.RequestSummary, error) {
+		return entity.RequestSummary{RequestID: id, AcceptedAtMs: 100}, nil
+	}).AnyTimes()
+	acceptanceStore.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, entry entity.ProjectLogByAcceptance) error {
+		if err := f.acceptanceFailures[entry.Project]; err != nil {
+			return err
+		}
+		if entry.Project != "" {
+			require.Contains(t, f.observations[entry.Project], entry.RequestID)
+		}
+		if f.acceptanceEntries[entry] {
+			return storage.ErrAlreadyExists
+		}
+		f.acceptanceEntries[entry] = true
+		return nil
+	}).AnyTimes()
 	f.store.EXPECT().GetProjectLogStore().Return(f.projectLogs).AnyTimes()
 	f.createProjectLog = f.projectLogs.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, log entity.ProjectLog) error {
 		if _, exists := f.observations[log.Project][log.RequestID]; exists {

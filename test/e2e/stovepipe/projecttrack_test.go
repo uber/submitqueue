@@ -72,10 +72,13 @@ func (s *StovepipeE2ESuite) TestProjectTracking_DLQRepairsBeforeNextRequest() {
 	require.NoError(t, err)
 	request := entity.Request{
 		ID: "100", Queue: queue, URI: "git://" + queue + "/failed",
-		State: entity.RequestStateFailed, TerminalBuildID: "build/100",
+		State:         entity.RequestStateAccepted,
 		BuildStrategy: entity.BuildStrategyFull, Version: 1,
 	}
 	require.NoError(t, store.GetRequestStore().Create(s.ctx, request))
+	requestMaterializer := requestlog.NewMaterializer(tally.NoopScope)
+	require.NoError(t, requestMaterializer.PersistLog(s.ctx, store, requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonUnknown)))
+	request.State, request.TerminalBuildID = entity.RequestStateFailed, "build/100"
 	require.NoError(t, store.GetRequestStore().Update(s.ctx, request, request.Version, request.Version+1))
 	request.Version++
 	abandonment := requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisAbandoned, "projects", nil)
@@ -122,9 +125,11 @@ func (s *StovepipeE2ESuite) TestProjectTracking_DLQRepairsBeforeNextRequest() {
 	require.Equal(t, entity.ProjectStateSourceFact, observed.StateSource)
 
 	request.ID, request.URI = "101", "git://"+queue+"/green"
-	request.State, request.TerminalBuildID = entity.RequestStateSucceeded, "build/101"
+	request.State, request.TerminalBuildID = entity.RequestStateAccepted, ""
 	request.Version = 1
 	require.NoError(t, store.GetRequestStore().Create(s.ctx, request))
+	require.NoError(t, requestMaterializer.PersistLog(s.ctx, store, requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonUnknown)))
+	request.State, request.TerminalBuildID = entity.RequestStateSucceeded, "build/101"
 	require.NoError(t, store.GetRequestStore().Update(s.ctx, request, request.Version, request.Version+1))
 	request.Version++
 	completion := requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisCompleted, request.TerminalBuildID, nil)

@@ -25,6 +25,7 @@ import (
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/stovepipe/core/loader"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
@@ -97,6 +98,9 @@ func (c *Controller) updateProjectState(ctx context.Context, store storage.Stora
 	if err != nil {
 		return nextCheckpoint, err
 	}
+	if err := materializeProjectLogByAcceptance(ctx, store, log); err != nil {
+		return nextCheckpoint, err
+	}
 	if !summaryMissing && currentSummary.RequestID == log.RequestID && currentSummary.Degree == log.Degree {
 		return nextCheckpoint, updateBrokenProjectIndex(ctx, store, project)
 	}
@@ -146,6 +150,28 @@ func retainProjectLog(ctx context.Context, logs storage.ProjectLogStore, log ent
 		return retained, nil
 	}
 	return log, nil
+}
+
+func materializeProjectLogByAcceptance(ctx context.Context, store storage.Storage, log entity.ProjectLog) error {
+	request, err := loader.ByID(ctx, log.RequestID, store.GetRequestSummaryStore().Get, "project history request")
+	if err != nil {
+		return err
+	}
+	if request.RequestID != log.RequestID || request.AcceptedAtMs <= 0 {
+		return fmt.Errorf("project history request has invalid acceptance metadata")
+	}
+	entry := entity.ProjectLogByAcceptance{
+		Project: log.Project, AcceptedAtMs: request.AcceptedAtMs, RequestID: request.RequestID,
+	}
+	entries := store.GetProjectLogByAcceptanceStore()
+	if err := entries.Create(ctx, entry); err != nil && !errors.Is(err, storage.ErrAlreadyExists) {
+		return fmt.Errorf("create project log by acceptance entry: %w", err)
+	}
+	entry.Project = ""
+	if err := entries.Create(ctx, entry); err != nil && !errors.Is(err, storage.ErrAlreadyExists) {
+		return fmt.Errorf("create project log by acceptance entry with empty project key: %w", err)
+	}
+	return nil
 }
 
 func projectSummaryFromLog(current entity.ProjectSummary, log entity.ProjectLog) entity.ProjectSummary {
