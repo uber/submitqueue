@@ -9,6 +9,7 @@ comes from the system tzdata through `zoneinfo`; no tzdata package is bundled.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 import html
 import json
@@ -20,12 +21,14 @@ import sys
 from typing import Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from agent_roles import canonical_agent_role
 from worktree_control import sdlc_root
 
 WORKING_ICON = "⚙️"
 DORMANT_ICON = "🌴"
 DONE_ICON = "✅"
 AUTHOR_ICON = "🙋"
+ROLE_LABELS = {"investigator": ("I-", "🔎"), "developer": ("D-", "🔨"), "reviewer": ("R-", "🧐")}
 UNKNOWN = "unknown"
 CI_MARKERS = {"pass": "🟢", "pending": "🟡", "fail": "🔴"}
 CHECK_BUCKETS = {"pass", "fail", "pending", "skipping", "cancel"}
@@ -204,10 +207,29 @@ def pr_footnotes(number: str, pr: dict | None, error: str | None) -> list[str]:
     return notes
 
 
-def agent_label(name: str, agent: dict) -> str:
+def agent_display_names(agents: dict) -> dict[str, str]:
+    names = {}
+    for key, agent in agents.items():
+        role = canonical_agent_role(agent.get("role"))
+        prefix, _ = ROLE_LABELS.get(role, ("", ""))
+        slug = key.removesuffix(f"-{role}")
+        if role == "developer" and slug == key:
+            slug = key.removesuffix("-implementer")
+        names[key] = key if not prefix or key.startswith(prefix) else prefix + (slug or key)
+    counts = Counter(names.values())
+    return {
+        key: f"{ROLE_LABELS[canonical_agent_role(agents[key].get('role'))][0]}{key} (legacy key)"
+        if name != key and (name in agents or counts[name] > 1) else name
+        for key, name in names.items()
+    }
+
+
+def agent_label(display_name: str, agent: dict) -> str:
+    _, icon = ROLE_LABELS.get(canonical_agent_role(agent.get("role")), ("", ""))
+    marker = f"{icon} " if icon else ""
     model = markdown_text(agent.get("model")) if agent.get("model") else "model?"
     task = markdown_text(agent.get("task") or "Description not recorded")
-    return f"**{markdown_text(name)}** ({model}) — *{task}*"
+    return f"{marker}**{markdown_text(display_name)}** ({model}) — *{task}*"
 
 
 def agent_numbers(agent: dict) -> list[str]:
@@ -250,15 +272,15 @@ def activity_text(agent: dict, now: datetime, zone: ZoneInfo) -> str:
     return f"{cell_text(agent.get('next_step'))} · {cell_text(agent.get('last_action'))} {format_row_time(agent.get('last_update'), now, zone)}"
 
 
-def render_agent_row(name: str, agent: dict, bound_reviewer: bool, prs: dict, records: dict, cap: int, now: datetime, zone: ZoneInfo) -> list[str]:
-    """A bound reviewer's row omits its PRs and their state, which its implementer's row directly above already shows."""
+def render_agent_row(name: str, display_name: str, agent: dict, bound_reviewer: bool, prs: dict, records: dict, cap: int, now: datetime, zone: ZoneInfo) -> list[str]:
+    """A bound reviewer's row omits its PRs and their state, which its developer's row directly above already shows."""
     items = [] if bound_reviewer else pr_entries(agent, prs, records, cap)
     items += artifact_links(name, agent)
     author = f"{AUTHOR_ICON} " if needs_author(name, agent, prs, records, cap) else ""
     stats = reviewer_stats(name, records) if agent.get("role") == "reviewer" else ""
     return [
         {"working": WORKING_ICON, "idle": DORMANT_ICON, "done": DONE_ICON}.get(agent.get("state"), "❔"),
-        agent_label(name, agent),
+        agent_label(display_name, agent),
         "; ".join(items) or ("" if bound_reviewer else "—"),
         f"{author}{activity_text(agent, now, zone)}{stats}",
     ]
@@ -456,7 +478,7 @@ def agent_display_groups(active: dict) -> list[tuple[str, list[str]]]:
     bound = {
         name: agent["reviews"]
         for name, agent in active.items()
-        if agent.get("role") == "reviewer" and active.get(agent.get("reviews"), {}).get("role") == "implementer"
+        if agent.get("role") == "reviewer" and canonical_agent_role(active.get(agent.get("reviews"), {}).get("role")) == "developer"
     }
     groups = {name: [name] for name in active if name not in bound}
     for reviewer in sorted(sorted(bound), key=last_update_key, reverse=True):
@@ -488,12 +510,13 @@ def render_pew(state: dict, now: datetime, fetch_pr: PRFetcher) -> str:
                     prs[number] = (None, str(error))
 
     groups = agent_display_groups(active)
+    display_names = agent_display_names(agents)
     records = {str(number): record for number, record in (state.get("prs") or {}).items()}
     cap = review_round_cap(state)
 
     local_now = now.astimezone(zone)
     lines = [f"PEW · {local_now.strftime('%Y-%m-%d %H:%M %Z')} · {watch_summary(state.get('watch'), now, zone)}", "", HEADER]
-    rows = [render_agent_row(name, active[name], name in reviewers, prs, records, cap, now, zone) for lead, reviewers in groups for name in (lead, *reviewers)]
+    rows = [render_agent_row(name, display_names[name], active[name], name in reviewers, prs, records, cap, now, zone) for lead, reviewers in groups for name in (lead, *reviewers)]
     lines += ["| " + " | ".join(row) + " |" for row in rows]
 
     actions = user_action_items(state, active, prs, records, cap)

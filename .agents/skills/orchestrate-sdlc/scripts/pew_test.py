@@ -22,7 +22,7 @@ NOW = datetime(2026, 11, 25, 20, 50, tzinfo=timezone.utc)
 
 def agent(**fields) -> dict:
     base = {
-        "role": "implementer",
+        "role": "developer",
         "model": "opus-5.5",
         "issue": "ISSUE-1",
         "task": "Ship a change",
@@ -119,15 +119,53 @@ class RenderPewTest(unittest.TestCase):
 
     def test_status_and_brief_work_are_separate_from_identity(self):
         agents = {
-            "inv-tango-02-implementer": agent(state="working", task="Fix stacked target detection", issue="INV-TANGO-02"),
+            "inv-tango-02-implementer": agent(role="implementer", state="working", task="Fix stacked target detection", issue="INV-TANGO-02"),
             "reviewer": agent(role="reviewer", task="Review target detection"),
         }
         output = render_pew(ledger(agents), NOW, fetcher({}))
         rows = table_rows(output)
-        self.assertEqual(rows[0][:2], ["⚙️", "**inv-tango-02-implementer** (opus-5.5) — *Fix stacked target detection*"])
-        self.assertEqual(rows[1][:2], ["🌴", "**reviewer** (opus-5.5) — *Review target detection*"])
+        self.assertEqual(rows[0][:2], ["⚙️", "🔨 **D-inv-tango-02** (opus-5.5) — *Fix stacked target detection*"])
+        self.assertEqual(rows[1][:2], ["🌴", "🧐 **R-reviewer** (opus-5.5) — *Review target detection*"])
         self.assertNotIn("INV-TANGO-02", output)
         self.assertTrue(all(len(row) == 4 and row[0] in {"⚙️", "🌴"} for row in rows))
+
+    def test_role_labels_use_registry_keys_not_tasks_and_keep_models(self):
+        agents = {
+            "I-source-history": agent(role="investigator", model="actual-investigator", state="working"),
+            "request-retries-implementer": agent(role="implementer", model="actual-legacy"),
+            "D-stovepipe-numeric-request-id": agent(role="developer", model="actual-developer"),
+            "R-uri-foundation": agent(role="reviewer", model=None),
+            "bridge": agent(role="dispatcher"),
+        }
+        state = ledger(agents, parameters={"display_timezone": "UTC", "developer": "configured-only"})
+        original = copy.deepcopy(state)
+        rows = table_rows(render_pew(state, NOW, fetcher({})))
+        self.assertEqual([(row[0], row[1].split(" — ")[0]) for row in rows], [
+            ("🌴", "🔨 **D-stovepipe-numeric-request-id** (actual-developer)"),
+            ("⚙️", "🔎 **I-source-history** (actual-investigator)"),
+            ("🌴", "🧐 **R-uri-foundation** (model?)"),
+            ("🌴", "**bridge** (opus-5.5)"),
+            ("🌴", "🔨 **D-request-retries** (actual-legacy)"),
+        ])
+        self.assertEqual(state, original)
+
+    def test_role_label_collisions_keep_distinct_rows_and_reserve_archived_keys(self):
+        state = ledger({
+            "repo-developer": agent(),
+            "repo-implementer": agent(role="implementer"),
+            "D-archived": agent(archived=True),
+            "D-active": agent(),
+            "active-implementer": agent(role="implementer"),
+            "archived-implementer": agent(role="implementer"),
+        })
+        original = copy.deepcopy(state)
+        output = render_pew(state, NOW, fetcher({}))
+        self.assertEqual([row[1].split("**")[1] for row in table_rows(output)], [
+            "D-active", "D-active-implementer (legacy key)", "D-archived-implementer (legacy key)",
+            "D-repo-developer (legacy key)", "D-repo-implementer (legacy key)",
+        ])
+        self.assertIn("1 archived agent", output)
+        self.assertEqual(state, original)
 
     def test_created_tasks_order_actions_not_activity_or_pr_numbers(self):
         agents = {
@@ -244,7 +282,7 @@ class RenderPewTest(unittest.TestCase):
         output = render_pew(ledger({
             "a*[link]": agent(task="Review *markup* | <tag>\nnext", author_action="Choose [policy]"),
         }, author_actions=[{"text": "Read the plan", "links": ["/tmp/my <plan>#1.md"]}]), NOW, fetcher({}))
-        self.assertIn(r"**a\*\[link\]** (opus-5.5) — *Review \*markup\* \| &lt;tag&gt; next*", output)
+        self.assertIn(r"🔨 **D-a\*\[link\]** (opus-5.5) — *Review \*markup\* \| &lt;tag&gt; next*", output)
         self.assertIn(r"Choose \[policy\]", output)
         self.assertIn("<file:///tmp/my%20%3Cplan%3E%231.md>", output)
         for invalid in ["relative.md", "http://example.com/x", "https://example.com/x#fragment", "https://example.com/a b"]:
@@ -263,7 +301,7 @@ class RenderPewTest(unittest.TestCase):
                 },
                 "pulls": {},
                 "check": lambda rows, notes: self.assertEqual(
-                    [row[1].split()[0].strip("*") for row in rows], ["new", "old", "none"]
+                    [row[1].split("**")[1] for row in rows], ["D-new", "D-old", "D-none"]
                 ),
             },
             {
@@ -273,7 +311,7 @@ class RenderPewTest(unittest.TestCase):
                 "check": lambda rows, notes: self.assertEqual(
                     rows[0],
                     [
-                        "⚙️", "**a** (opus-5.5) — *Ship a change*",
+                        "⚙️", "🔨 **D-a** (opus-5.5) — *Ship a change*",
                         "https://github.com/o/r/pull/7 🟡 Draft · ⚪ skipped",
                         "await review · pushed 10:52",
                     ],
@@ -311,7 +349,7 @@ class RenderPewTest(unittest.TestCase):
                 },
                 "pulls": {},
                 "check": lambda rows, notes: (
-                    self.assertTrue(rows[0][1].startswith("**inv** ")),
+                    self.assertTrue(rows[0][1].startswith("🔎 **I-inv** ")),
                     self.assertEqual(
                         rows[0][2],
                         "<file:///tmp/campaign/X%20report.md>; <file:///tmp/campaign/X-spec.md>",
@@ -331,7 +369,7 @@ class RenderPewTest(unittest.TestCase):
                 "agents": {"live": agent(), "gone1": agent(role="reviewer", archived=True), "gone2": agent(archived=True)},
                 "pulls": {},
                 "check": lambda rows, notes: (
-                    self.assertEqual([row[1].split()[0].strip("*") for row in rows], ["live"]),
+                    self.assertEqual([row[1].split("**")[1] for row in rows], ["D-live"]),
                     self.assertEqual(notes, ["2 archived agents"]),
                 ),
             },
@@ -382,43 +420,43 @@ class RenderPewTest(unittest.TestCase):
         self.assertEqual(len(rows), 3)
         for row in rows:
             self.assertEqual(len(row), 4, row)
-            self.assertRegex(row[1], r"^\*\*\S+\*\* \(opus-5\.5\) — \*Ship a change\*$")
+            self.assertRegex(row[1], r"^(🔎|🔨|🧐) \*\*\S+\*\* \(opus-5\.5\) — \*Ship a change\*$")
             self.assertRegex(row[3], r" · .+ \d\d:\d\d$")
         self.assertIn("fix \\| pipe newline", output)
 
-    def test_bound_reviewers_follow_their_implementer(self):
+    def test_bound_reviewers_follow_their_developer(self):
         t = lambda hour: f"2026-11-25T{hour:02d}:00:00Z"
         url = lambda n: f"https://github.com/o/r/pull/{n}"
         verdict = lambda n: {"owner": "impl", "gate": "ready", "owner_approval": APPROVAL, "review_verdict": {**SATISFIED, "ref": f"{url(n)}#pullrequestreview-{n}"}}
         impl = lambda **f: agent(**{"prs": ["7"], "last_update": t(10), "next_step": "await CI", "last_action": "pushed", **f})
         rev = lambda **f: agent(**{"role": "reviewer", "reviews": "impl", "prs": ["7"], "last_update": t(9), "next_step": "next round", "last_action": "satisfied", **f})
-        impl_row = ["🌴", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "await CI · pushed 02:00"]
+        impl_row = ["🌴", "🔨 **D-impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "await CI · pushed 02:00"]
         cases = [
             (
                 "a bound reviewer row shows neither PR links nor PR state",
-                {"impl": impl(), "rev": rev()},
+                {"impl": impl(role="implementer"), "rev": rev()},
                 {"7": verdict("7")},
-                [impl_row, ["🌴", "**rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 01:00"]],
+                [impl_row, ["🌴", "🧐 **R-rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 01:00"]],
             ),
             (
                 "a bound reviewer row lists only its own artifacts",
                 {"impl": impl(), "rev": rev(state="working", artifacts={"review": {"path": "/a/ISSUE-1-review.md", "at": t(9)}})},
                 {"7": verdict("7")},
-                [impl_row, ["⚙️", "**rev** (opus-5.5) — *Ship a change*", "<file:///a/ISSUE-1-review.md>", "next round · satisfied 01:00"]],
+                [impl_row, ["⚙️", "🧐 **R-rev** (opus-5.5) — *Ship a change*", "<file:///a/ISSUE-1-review.md>", "next round · satisfied 01:00"]],
             ),
             (
                 "several reviewers follow newest first",
                 {"impl": impl(), "old": rev(last_update=t(8)), "new": rev(last_update=t(9))},
                 {"7": verdict("7")},
-                [impl_row, ["🌴", "**new** (opus-5.5) — *Ship a change*", "", "next round · satisfied 01:00"], ["🌴", "**old** (opus-5.5) — *Ship a change*", "", "next round · satisfied 00:00"]],
+                [impl_row, ["🌴", "🧐 **R-new** (opus-5.5) — *Ship a change*", "", "next round · satisfied 01:00"], ["🌴", "🧐 **R-old** (opus-5.5) — *Ship a change*", "", "next round · satisfied 00:00"]],
             ),
             (
-                "author actions mark their own rows and an owner-gate wait marks the implementer",
+                "author actions mark their own rows and an owner-gate wait marks the developer",
                 {"impl": impl(), "rev": rev(author_action="pick a model", author_action_at=t(9))},
                 {"7": {"owner": "impl", "gate": "owner_review", "review_verdict": SATISFIED}},
                 [
-                    ["🌴", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass · 🙋 owner review", "🙋 await CI · pushed 02:00"],
-                    ["🌴", "**rev** (opus-5.5) — *Ship a change*", "", "🙋 next round · satisfied 01:00"],
+                    ["🌴", "🔨 **D-impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass · 🙋 owner review", "🙋 await CI · pushed 02:00"],
+                    ["🌴", "🧐 **R-rev** (opus-5.5) — *Ship a change*", "", "🙋 next round · satisfied 01:00"],
                 ],
             ),
             (
@@ -433,11 +471,11 @@ class RenderPewTest(unittest.TestCase):
                 },
                 {"7": verdict("7")},
                 [
-                    ["🌴", "**inv** (opus-5.5) — *Ship a change*", "—", "await review · pushed 06:00"],
-                    ["🌴", "**loose** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "next round · satisfied 05:00"],
-                    ["🌴", "**orphan** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 04:00"],
-                    ["🌴", "**of-inv** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 03:00"],
-                    ["🌴", "**of-ghost** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 02:00"],
+                    ["🌴", "🔎 **I-inv** (opus-5.5) — *Ship a change*", "—", "await review · pushed 06:00"],
+                    ["🌴", "🧐 **R-loose** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "next round · satisfied 05:00"],
+                    ["🌴", "🧐 **R-orphan** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 04:00"],
+                    ["🌴", "🧐 **R-of-inv** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 03:00"],
+                    ["🌴", "🧐 **R-of-ghost** (opus-5.5) — *Ship a change*", "—", "next round · satisfied 02:00"],
                 ],
             ),
             (
@@ -445,9 +483,9 @@ class RenderPewTest(unittest.TestCase):
                 {"impl": impl(last_update=t(8)), "rev": rev(last_update=t(12)), "other": agent(last_update=t(11))},
                 {"7": verdict("7")},
                 [
-                    ["🌴", "**impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "await CI · pushed 00:00"],
-                    ["🌴", "**rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 04:00"],
-                    ["🌴", "**other** (opus-5.5) — *Ship a change*", "—", "await review · pushed 03:00"],
+                    ["🌴", "🔨 **D-impl** (opus-5.5) — *Ship a change*", f"{url(7)} 🟢 Ready · 🟢 pass", "await CI · pushed 00:00"],
+                    ["🌴", "🧐 **R-rev** (opus-5.5) — *Ship a change*", "", "next round · satisfied 04:00"],
+                    ["🌴", "🔨 **D-other** (opus-5.5) — *Ship a change*", "—", "await review · pushed 03:00"],
                 ],
             ),
         ]
@@ -631,7 +669,7 @@ class RenderPewTest(unittest.TestCase):
         head = state["prs"]["1234"]["head"]
         output = render_pew(state, NOW, fetcher({"1234": {**pull(), "headRefOid": head}}))
         rows = table_rows(output)
-        self.assertEqual([row[1].split()[0].strip("*") for row in rows], ["issue-1-implementer", "issue-1-reviewer"])
+        self.assertEqual([row[1].split("**")[1] for row in rows], ["D-issue-1", "R-issue-1"])
         self.assertEqual([rows[0][2], rows[1][2]], ["https://github.com/o/r/pull/1234 🟢 Ready · 🟢 pass", "<file:///repo/.sdlc/artifact/ISSUE-1-review.md>"])
         self.assertTrue(rows[1][3].endswith(" · 🧐 2 passes, 3 comments"))
         self.assertNotIn("pullrequestreview", output)
@@ -646,7 +684,7 @@ class RenderPewTest(unittest.TestCase):
                 target[path[-1]] = value
             return mutate
 
-        pr, implementer, reviewer = ("prs", "1234"), ("agents", "issue-1-implementer"), ("agents", "issue-1-reviewer")
+        pr, developer, reviewer = ("prs", "1234"), ("agents", "D-issue-1"), ("agents", "R-issue-1")
         cases = [
             ("gate", at((*pr, "gate")), [None, "owner_review"], ["approved", 3]),
             ("review_round", at((*pr, "review_round")), [None, 0], [-1, True, "2"]),
@@ -668,8 +706,8 @@ class RenderPewTest(unittest.TestCase):
             ("outreach", at((*pr, "outreach")), [None, []], [{"action": "enqueue"}]),
             ("outreach action", at((*pr, "outreach", 0, "action")), ["remove"], ["requeue", None]),
             ("outreach at", at((*pr, "outreach", 0, "at")), [], [None, "soon"]),
-            ("agent prs", at((*implementer, "prs")), [None, [], ["1234"]], ["1234", [True]]),
-            ("agent artifacts", at((*implementer, "artifacts")), [None], [["report"]]),
+            ("agent prs", at((*developer, "prs")), [None, [], ["1234"]], ["1234", [True]]),
+            ("agent artifacts", at((*developer, "artifacts")), [None], [["report"]]),
             ("agent reviews", at((*reviewer, "reviews")), [None], ["", 0, False]),
             ("agent author_action", at((*reviewer, "author_action")), [None], [5]),
             ("agent author_action_at", at((*reviewer, "author_action_at")), [None], ["yesterday", 5]),
@@ -701,7 +739,7 @@ class RenderPewTest(unittest.TestCase):
             "mid": agent(last_update=same),
         }
         rows = table_rows(render_pew(ledger(agents), NOW, fetcher({})))
-        self.assertEqual([row[1].split()[0].strip("*") for row in rows], ["alpha", "alpha-rev", "mid", "zeta"])
+        self.assertEqual([row[1].split("**")[1] for row in rows], ["D-alpha", "R-alpha-rev", "D-mid", "D-zeta"])
 
     def test_footnote_text_is_escaped(self):
         state = ledger({"a|b": agent(author_action="x|y\nz")}, author_actions=["a|b\nc"])
@@ -880,7 +918,7 @@ class RenderPewTest(unittest.TestCase):
             with mock.patch.dict("os.environ", {"BUILD_WORKING_DIRECTORY": str(repo / "sub")}), mock.patch("sys.stdout", stdout):
                 code = main(["--now", "2026-11-25T20:50:00Z"], lambda cwd: fetcher({}))
             self.assertEqual(code, 0)
-            self.assertEqual([row[1] for row in table_rows(stdout.getvalue())], ["**a** (opus-5.5) — *Ship a change*"])
+            self.assertEqual([row[1] for row in table_rows(stdout.getvalue())], ["🔨 **D-a** (opus-5.5) — *Ship a change*"])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ from watch_control import format_timestamp
 NOW = datetime(2026, 12, 9, tzinfo=timezone.utc)
 
 
-def ledger(role="implementer"):
+def ledger(role="developer"):
     return {
         "watch": {"phase": "stopped", "run_id": "old"},
         "agents": {
@@ -50,7 +50,7 @@ def control(state, command, now=NOW, **kwargs):
 
 class AgentControlTest(unittest.TestCase):
     def test_automatic_all_prs_and_diffs_must_be_terminal(self):
-        for role in ("implementer", "reviewer"):
+        for role in ("developer", "implementer", "reviewer"):
             with self.subTest(role=role):
                 state = ledger(role)
                 original = copy.deepcopy(state)
@@ -108,8 +108,28 @@ class AgentControlTest(unittest.TestCase):
         inventory["spec_items"] = {"OTHER": {"state": "rejected", "ref": "user"}}
         self.assertNotEqual(control(state, "RECONCILE", facts=facts())["agents"]["worker"]["state"], "done")
 
+    def test_investigator_dispatch_accepts_developer_key_and_rejects_conflicting_fields(self):
+        for dispatch, done in (
+            ({"developer": "D-task"}, True),
+            ({"implementer": "legacy-coder"}, True),
+            ({"developer": "D-task", "implementer": "D-task"}, True),
+            ({"developer": "D-task", "implementer": "legacy-coder"}, False),
+            ({"developer": None, "implementer": "legacy-coder"}, False),
+            ({"developer": "reviewer"}, False),
+        ):
+            with self.subTest(dispatch=dispatch):
+                state = ledger("investigator")
+                state["agents"].update({"D-task": {"role": "developer"}, "legacy-coder": {"role": "implementer"}})
+                state["agents"]["worker"]["completion_inventory"]["spec_items"] = {
+                    "ITEM": {"state": "dispatched", "ref": "dispatch receipt", **dispatch},
+                }
+                result = control(state, "RECONCILE", facts=facts())
+                self.assertEqual(result["agents"]["worker"]["state"] == "done", done)
+                self.assertEqual(result["agents"]["D-task"], state["agents"]["D-task"])
+                self.assertEqual(result["agents"]["legacy-coder"], state["agents"]["legacy-coder"])
+
     def test_manual_done_overrides_open_pr_missing_spec_and_role(self):
-        for role in ("implementer", "investigator", "dispatcher"):
+        for role in ("developer", "implementer", "investigator", "dispatcher"):
             state = ledger(role)
             state["agents"]["worker"].pop("completion_inventory")
             result = control(state, "DONE")
