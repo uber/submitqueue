@@ -275,6 +275,20 @@ func (mr *MockStorageMockRecorder) GetProjectFactByDegreeStore() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProjectFactByDegreeStore", reflect.TypeOf((*MockStorage)(nil).GetProjectFactByDegreeStore))
 }
 
+// GetProjectLogByAcceptanceStore mocks base method.
+func (m *MockStorage) GetProjectLogByAcceptanceStore() storage.ProjectLogByAcceptanceStore {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetProjectLogByAcceptanceStore")
+	ret0, _ := ret[0].(storage.ProjectLogByAcceptanceStore)
+	return ret0
+}
+
+// GetProjectLogByAcceptanceStore indicates an expected call of GetProjectLogByAcceptanceStore.
+func (mr *MockStorageMockRecorder) GetProjectLogByAcceptanceStore() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProjectLogByAcceptanceStore", reflect.TypeOf((*MockStorage)(nil).GetProjectLogByAcceptanceStore))
+}
+
 // GetProjectLogStore mocks base method.
 func (m *MockStorage) GetProjectLogStore() storage.ProjectLogStore {
 	m.ctrl.T.Helper()

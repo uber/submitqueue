@@ -142,6 +142,9 @@ type Storage interface {
 	// GetProjectLogStore returns immutable project breakage history.
 	GetProjectLogStore() ProjectLogStore
 
+	// GetProjectLogByAcceptanceStore returns acceptance-ordered project observation entries.
+	GetProjectLogByAcceptanceStore() ProjectLogByAcceptanceStore
+
 	GetProjectSummaryStore() ProjectSummaryStore
 
 	GetBrokenProjectStore() BrokenProjectStore

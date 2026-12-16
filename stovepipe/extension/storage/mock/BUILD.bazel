@@ -17,6 +17,7 @@ go_library(
         "issue_tracking_store_mock.go",
         "open_issue_store_mock.go",
         "project_fact_by_degree_store_mock.go",
+        "project_log_by_acceptance_store_mock.go",
         "project_log_store_mock.go",
         "project_summary_store_mock.go",
         "project_tracking_store_mock.go",

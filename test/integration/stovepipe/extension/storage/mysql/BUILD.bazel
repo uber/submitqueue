@@ -19,6 +19,7 @@ go_test(
         "open_issue_materializer_test.go",
         "open_issue_test.go",
         "project_fact_by_degree_test.go",
+        "project_log_by_acceptance_test.go",
         "project_log_test.go",
         "project_summary_test.go",
         "project_tracking_test.go",
