@@ -10,6 +10,9 @@ Collects queue-wide snapshots through the shared
 | `oldest_open_issue_timestamp_seconds` | Oldest current opening or reopening, in Unix seconds; zero when none are open |
 | `open_issues_by_age` | Count per mutually exclusive `age_bucket` |
 | `issue_snapshot_timestamp_seconds` | Last successful scan completion, in Unix seconds |
+| `oldest_pending_tracking_timestamp_seconds` | Oldest completed terminal build analysis awaiting issue tracking, in Unix seconds; zero when none is pending |
+
+A fresh snapshot means collection succeeded, not that tracking is caught up. For a positive pending-tracking timestamp, calculate waiting time as query time minus that timestamp. Running validations and unfinished analysis do not contribute. Finalized or abandoned tracking clears pending work. Match backlog and snapshot freshness to the same reporter.
 
 For a positive oldest-issue timestamp, calculate age as
 `max(0, query_time_seconds - timestamp)`. Repeated reports do not reset the

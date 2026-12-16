@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/stovepipe/core/queueconfig"
+	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	configmock "github.com/uber/submitqueue/stovepipe/extension/queueconfig/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -45,6 +46,9 @@ type fixture struct {
 	resolve    *gomock.Call
 	broken     *storagemock.MockBrokenProjectStore
 	summaries  *storagemock.MockProjectSummaryStore
+	requests   *storagemock.MockRequestStore
+	logs       *storagemock.MockRequestLogStore
+	listActive *gomock.Call
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -58,6 +62,16 @@ func newFixture(t *testing.T) *fixture {
 		broken:    storagemock.NewMockBrokenProjectStore(ctrl),
 		summaries: storagemock.NewMockProjectSummaryStore(ctrl),
 	}
+	active := storagemock.NewMockActiveRequestStore(ctrl)
+	f.requests = storagemock.NewMockRequestStore(ctrl)
+	f.logs = storagemock.NewMockRequestLogStore(ctrl)
+	checkpoint := storagemock.NewMockProjectTrackingStore(ctrl)
+	store.EXPECT().GetActiveRequestStore().Return(active).AnyTimes()
+	store.EXPECT().GetRequestStore().Return(f.requests).AnyTimes()
+	store.EXPECT().GetRequestLogStore().Return(f.logs).AnyTimes()
+	store.EXPECT().GetProjectTrackingStore().Return(checkpoint).AnyTimes()
+	checkpoint.EXPECT().Get(gomock.Any()).Return(entity.ProjectTrackingState{}, storage.ErrNotFound).AnyTimes()
+	f.listActive = active.EXPECT().List(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	f.config = queueconfig.QueueConfig{Stages: queueconfig.DefaultStages()}
 	f.config.Stages.ProjectAnalysis.Enabled = true
 	f.readConfig = configs.EXPECT().Get(gomock.Any(), _testQueue).Return(f.config, nil).AnyTimes()
@@ -116,7 +130,7 @@ func TestBrokenProjectAgeDistribution(t *testing.T) {
 	expectProjectPage(f, "", summaries)
 	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
 	snapshot := f.scope.Snapshot()
-	require.Len(t, snapshot.Gauges(), len(_brokenProjectAgeBuckets)+5)
+	require.Len(t, snapshot.Gauges(), len(_brokenProjectAgeBuckets)+6)
 	assertGauge(t, snapshot, "project_analysis_enabled", 1, "")
 	assertGauge(t, snapshot, "broken_projects", float64(len(ages)), "")
 	assertGauge(t, snapshot, "oldest_broken_project_timestamp_seconds", float64(_testNowMs-(60*24*time.Hour).Milliseconds())/1000, "")
@@ -331,4 +345,30 @@ func TestUnnamedQueueIsRejected(t *testing.T) {
 	f := newFixture(t)
 	require.Error(t, f.task.Observe(context.Background(), ""))
 	require.Empty(t, f.scope.Snapshot().Gauges())
+}
+
+func TestProjectTrackingBacklog(t *testing.T) {
+	f := newFixture(t)
+	request := entity.Request{ID: "10", Queue: _testQueue, State: entity.RequestStateFailed, TerminalBuildID: "b"}
+	completion := requestlog.NewRequestEventLog(request, entity.RequestEventProjectAnalysisCompleted, "b", nil)
+	completion.TimestampMs = _testNowMs - time.Hour.Milliseconds()
+	f.listActive.Return([]string{"10"}, nil)
+	f.requests.EXPECT().Get(gomock.Any(), "10").Return(request, nil)
+	f.logs.EXPECT().Get(gomock.Any(), "10", completion.ID).Return(completion, nil)
+	expectProjectPage(f, "", nil)
+	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+	assertGauge(t, f.scope.Snapshot(), "oldest_pending_tracking_timestamp_seconds", float64(completion.TimestampMs)/1000, "")
+
+	f.listActive.Return(nil, nil)
+	expectProjectPage(f, "", nil)
+	require.NoError(t, f.task.Observe(context.Background(), _testQueue))
+	assertGauge(t, f.scope.Snapshot(), "oldest_pending_tracking_timestamp_seconds", 0, "")
+
+	before := f.scope.Snapshot().Gauges()
+	f.listActive.Return(nil, assert.AnError)
+	f.task.now = func() time.Time { return time.UnixMilli(_testNowMs).Add(time.Hour) }
+	require.ErrorIs(t, f.task.Observe(context.Background(), _testQueue), assert.AnError)
+	for key, gauge := range before {
+		assert.Equal(t, gauge.Value(), f.scope.Snapshot().Gauges()[key].Value(), key)
+	}
 }

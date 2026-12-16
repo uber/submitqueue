@@ -11,6 +11,7 @@ go_library(
         "//platform/metrics:go_default_library",
         "//stovepipe/controller/periodicmetrics:go_default_library",
         "//stovepipe/core/requestlog:go_default_library",
+        "//stovepipe/core/trackingprogress:go_default_library",
         "//stovepipe/entity:go_default_library",
         "//stovepipe/extension/buildrunner:go_default_library",
         "//stovepipe/extension/queueconfig:go_default_library",

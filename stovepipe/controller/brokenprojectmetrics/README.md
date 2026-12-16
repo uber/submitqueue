@@ -11,6 +11,9 @@ Collects queue-wide snapshots through the shared
 | `broken_projects` | Number of currently broken projects |
 | `oldest_broken_project_timestamp_seconds` | Oldest current breakage start, in Unix seconds; zero when none are broken |
 | `broken_projects_by_age` | Count per mutually exclusive `age_bucket` |
+| `oldest_pending_tracking_timestamp_seconds` | Oldest completed project analysis awaiting project tracking, in Unix seconds; zero when none is pending |
+
+A fresh snapshot means collection succeeded, not that tracking is caught up. For a positive pending-tracking timestamp, calculate waiting time as query time minus that timestamp. Running validations and unfinished analysis do not contribute. Finalized or abandoned tracking clears pending work. This gauge is collected only while project analysis is enabled.
 
 Each observation reads the queue's project-analysis setting. When disabled, it reports enablement and successful-observation time without reading project storage or updating project-health gauges. When enabled, it reports enablement and observation time only after successfully collecting project health. Configuration failures and failed or canceled scans leave the previous observation unchanged.
 

@@ -8,6 +8,7 @@ go_library(
     deps = [
         "//platform/metrics:go_default_library",
         "//stovepipe/controller/periodicmetrics:go_default_library",
+        "//stovepipe/core/trackingprogress:go_default_library",
         "//stovepipe/entity:go_default_library",
         "//stovepipe/extension/storage:go_default_library",
         "@com_github_uber_go_tally//:go_default_library",
@@ -19,6 +20,7 @@ go_test(
     srcs = ["openissuemetrics_test.go"],
     embed = [":go_default_library"],
     deps = [
+        "//stovepipe/core/requestlog:go_default_library",
         "//stovepipe/entity:go_default_library",
         "//stovepipe/extension/storage:go_default_library",
         "//stovepipe/extension/storage/mock:go_default_library",

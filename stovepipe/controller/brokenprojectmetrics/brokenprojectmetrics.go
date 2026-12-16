@@ -23,6 +23,7 @@ import (
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/controller/periodicmetrics"
+	"github.com/uber/submitqueue/stovepipe/core/trackingprogress"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/queueconfig"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -124,6 +125,11 @@ func (c *task) observeProjects(ctx context.Context, queue string, stores storage
 	op := metrics.Begin(c.scope.SubScope(_metricsName), "project_snapshot", metrics.StorageLatencyBuckets, queueTag)
 	defer func() { op.Complete(retErr) }()
 
+	pendingAtMs, err := trackingprogress.OldestPendingProjectAnalysis(ctx, stores, queue)
+	if err != nil {
+		return err
+	}
+
 	now := c.now()
 	brokenProjects := stores.GetBrokenProjectStore()
 	summaries := stores.GetProjectSummaryStore()
@@ -180,6 +186,7 @@ func (c *task) observeProjects(ctx context.Context, queue string, stores storage
 	}
 
 	c.reportProjectAges(snapshot, queueTag)
+	metrics.NamedGauge(c.scope, _metricsName, "oldest_pending_tracking_timestamp_seconds", float64(pendingAtMs)/1000, queueTag)
 	return nil
 }
 
