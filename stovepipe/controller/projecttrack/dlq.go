@@ -252,6 +252,9 @@ func (c *DLQController) reconcileCursorProject(ctx context.Context, store storag
 				return checkpoint, err
 			}
 		}
+		if err := materializeProjectLogByAcceptance(ctx, store, observation); err != nil {
+			return checkpoint, err
+		}
 		next := projectSummaryFromLog(currentSummary, observation)
 		if summaryMissing {
 			err = summaries.Create(ctx, next)

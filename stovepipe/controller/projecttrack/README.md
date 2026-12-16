@@ -37,7 +37,7 @@ recovery. Retain requests, analysis history, source facts, and cursor observatio
 
 ## Degree history
 
-Each processed project retains one immutable degree observation per request, including unchanged green or broken degrees. The observation records its source, first-retained timestamp, and associated breakage opening. It is persisted before the summary; retries reuse the original observation to finish the summary and index. A green observation retains the prior opening even though the summary clears it. No event labels are recorded or derived.
+Each processed project retains one immutable degree observation per request, including unchanged green or broken degrees. The observation records its source, first-retained timestamp, and associated breakage opening. It and its acceptance-ordered entries are persisted before the summary; normal processing and recovery reuse the original observation to repair incomplete writes. A green observation retains the prior opening even though the summary clears it. No event labels are recorded or derived.
 
 Recovery seals the cursor's observation key before abandoning the request, so a paused writer cannot create different history after later requests advance. Only that cursor is completed; unvisited projects receive no observations. Existing orphan index entries are repaired without inventing project history. The history table must exist before these controllers are deployed; older requests are not backfilled.
 

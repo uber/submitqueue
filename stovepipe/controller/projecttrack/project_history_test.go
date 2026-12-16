@@ -50,8 +50,100 @@ func TestProjectHistoryRecordsEveryRequestAndPreservesOpening(t *testing.T) {
 		f.complete(requestID)
 		require.Equal(t, recorded, f.observations["p"][requestID])
 		require.Equal(t, requestID, f.projects["p"].RequestID)
+		require.Contains(t, f.acceptanceEntries, entity.ProjectLogByAcceptance{Project: "p", AcceptedAtMs: 100, RequestID: requestID})
+		require.Contains(t, f.acceptanceEntries, entity.ProjectLogByAcceptance{AcceptedAtMs: 100, RequestID: requestID})
 	}
 	require.Len(t, f.observations["p"], 8)
+	require.Len(t, f.acceptanceEntries, 16)
+}
+
+func TestProjectHistoryAcceptanceWritesRepairOnRetry(t *testing.T) {
+	for _, project := range []string{"p", ""} {
+		t.Run(project, func(t *testing.T) {
+			f := newFixture(t)
+			f.request("10", entity.RequestStateFailed)
+			f.fact("10", "p", 1)
+			f.acceptanceFailures[project] = assert.AnError
+			_, err := f.deliver(f.controller, "10")
+			require.ErrorIs(t, err, assert.AnError)
+			require.Empty(t, f.projects)
+			require.Equal(t, "p", f.checkpoint.CursorProject)
+			require.Equal(t, entity.ProjectTrackingPhaseRefreshing, f.checkpoint.Phase)
+			retained := f.observations["p"]["10"]
+			if project == "" {
+				require.Len(t, f.acceptanceEntries, 1)
+			} else {
+				require.Empty(t, f.acceptanceEntries)
+			}
+			delete(f.acceptanceFailures, project)
+			f.now = 9000
+			f.complete("10")
+			f.complete("10")
+			require.Equal(t, retained, f.observations["p"]["10"])
+			require.Equal(t, retained.TimestampMs, f.projects["p"].ChangedAtMs)
+			require.Equal(t, map[entity.ProjectLogByAcceptance]bool{
+				{Project: "p", AcceptedAtMs: 100, RequestID: "10"}: true,
+				{AcceptedAtMs: 100, RequestID: "10"}:               true,
+			}, f.acceptanceEntries)
+		})
+	}
+}
+
+func TestProjectHistoryAcceptanceRequiresOriginalTimestamp(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		summary entity.RequestSummary
+		err     error
+	}{
+		{name: "read failure", err: assert.AnError},
+		{name: "missing request", err: storage.ErrNotFound},
+		{name: "wrong identity", summary: entity.RequestSummary{RequestID: "11", AcceptedAtMs: 100}},
+		{name: "unknown time", summary: entity.RequestSummary{RequestID: "10"}},
+		{name: "negative time", summary: entity.RequestSummary{RequestID: "10", AcceptedAtMs: -1}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.request("10", entity.RequestStateFailed)
+			f.fact("10", "p", 1)
+			f.getRequestSummary.After(f.requestSummaries.EXPECT().Get(gomock.Any(), "10").Return(test.summary, test.err))
+			_, err := f.deliver(f.controller, "10")
+			require.Error(t, err)
+			if test.err != nil {
+				require.ErrorIs(t, err, test.err)
+			}
+			require.Empty(t, f.acceptanceEntries)
+			require.Empty(t, f.projects)
+			f.complete("10")
+			require.Len(t, f.acceptanceEntries, 2)
+		})
+	}
+}
+
+func TestProjectHistoryRecoveryRepairsAcceptanceEntries(t *testing.T) {
+	for _, project := range []string{"p", ""} {
+		t.Run(project, func(t *testing.T) {
+			f := newFixture(t)
+			f.request("10", entity.RequestStateFailed)
+			f.fact("10", "p", 1)
+			f.acceptanceFailures[project] = assert.AnError
+			_, err := f.deliver(f.controller, "10")
+			require.ErrorIs(t, err, assert.AnError)
+			retained := f.observations["p"]["10"]
+			_, err = f.deliver(f.recovery, "10")
+			require.ErrorIs(t, err, assert.AnError)
+			require.Equal(t, entity.ProjectTrackingPhaseAbandoning, f.checkpoint.Phase)
+			require.Empty(t, f.projects)
+			delete(f.acceptanceFailures, project)
+			f.now = 9000
+			_, err = f.deliver(f.recovery, "10")
+			require.NoError(t, err)
+			require.Equal(t, entity.ProjectTrackingPhaseAbandoned, f.checkpoint.Phase)
+			require.Equal(t, retained, f.observations["p"]["10"])
+			require.Contains(t, f.acceptanceEntries, entity.ProjectLogByAcceptance{Project: "p", AcceptedAtMs: 100, RequestID: "10"})
+			require.Contains(t, f.acceptanceEntries, entity.ProjectLogByAcceptance{AcceptedAtMs: 100, RequestID: "10"})
+			require.Len(t, f.acceptanceEntries, 2)
+		})
+	}
 }
 
 func TestProjectHistorySurvivesSummaryAndIndexFailures(t *testing.T) {
@@ -133,6 +225,8 @@ func TestProjectHistoryRecordsInferredRecoveryAndRepositoryAuthority(t *testing.
 			require.Equal(t, "10", log.FirstBrokenRequestID)
 			require.Equal(t, int64(1000), log.BrokenSinceMs)
 			require.Equal(t, expectedSource, log.StateSource)
+			require.Contains(t, f.acceptanceEntries, entity.ProjectLogByAcceptance{Project: "p", AcceptedAtMs: 100, RequestID: "11"})
+			require.Contains(t, f.acceptanceEntries, entity.ProjectLogByAcceptance{AcceptedAtMs: 100, RequestID: "11"})
 			require.Zero(t, f.projects["p"].Degree)
 			require.Empty(t, f.projects["p"].FirstBrokenRequestID)
 			require.Len(t, f.observations["p"], 2)
@@ -225,6 +319,7 @@ func TestRecoveryCannotFinishBeforeCursorHistoryIsRetained(t *testing.T) {
 	require.Equal(t, entity.ProjectTrackingPhaseAbandoning, f.checkpoint.Phase)
 	require.Empty(t, f.projects)
 	require.Empty(t, f.observations)
+	require.Empty(t, f.acceptanceEntries)
 	f.request("11", entity.RequestStateFailed)
 	held, err := f.deliver(f.controller, "11")
 	require.NoError(t, err)
