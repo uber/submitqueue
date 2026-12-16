@@ -185,7 +185,7 @@ func (c *projectStatusController) GetProjectStatus(ctx context.Context, req enti
 }
 
 func validateProjectStatusRequest(req entity.GetProjectStatusRequest) error {
-	if err := validateHistoryIdentifier("queue", req.Queue); err != nil {
+	if err := validateQueueName(req.Queue); err != nil {
 		return fmt.Errorf("GetProjectStatus invalid queue=%q: %w", req.Queue, err)
 	}
 	if (req.RequestID == "") == (req.ChangeURI == "") {

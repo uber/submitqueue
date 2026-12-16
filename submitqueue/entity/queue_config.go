@@ -20,7 +20,7 @@ package entity
 // implementations, which are constructed per integrator deployment — the system
 // hands a factory only the queue name. Immutable after creation.
 type QueueConfig struct {
-	// Name uniquely identifies this queue within the system.
+	// Name is the unique queue slug (1–64 ASCII characters from [a-z0-9_-]).
 	// Referenced by Request.Queue.
 	Name string `json:"name" yaml:"name"`
 }

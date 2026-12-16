@@ -121,7 +121,7 @@ func (s *StovepipeIntegrationSuite) TestPingAPI() {
 func (s *StovepipeIntegrationSuite) TestIngestAPI() {
 	t := s.T()
 
-	const queue = "monorepo/main"
+	const queue = "monorepo-main"
 
 	resp, err := s.client.Ingest(s.ctx, &pb.IngestRequest{Queue: queue, Enablement: pb.QueueEnablement_QUEUE_ENABLEMENT_ENABLED})
 	require.NoError(t, err, "Ingest failed")
@@ -165,7 +165,7 @@ func (s *StovepipeIntegrationSuite) TestIngestEmptyQueue() {
 func (s *StovepipeIntegrationSuite) TestRequestHistoryAPIs() {
 	t := s.T()
 	const (
-		queue     = "history-api/main"
+		queue     = "history-api-main"
 		requestID = "7"
 		uri       = "git://history-api/main/abc123"
 	)
@@ -226,14 +226,14 @@ func (s *StovepipeIntegrationSuite) TestRequestHistoryAPIs() {
 func (s *StovepipeIntegrationSuite) TestRequestHistoryAbsence() {
 	t := s.T()
 	const (
-		queue      = "history-api-absence/main"
+		queue      = "history-api-absence-main"
 		mappedID   = "1"
 		mappedURI  = "git://history-api-absence/main/mapped"
 		scopedID   = "2"
 		scopedURI  = "git://history-api-absence/main/scoped"
 		missingID  = "999"
 		missingURI = "git://history-api-absence/main/missing"
-		wrongQueue = "history-api-absence/other"
+		wrongQueue = "history-api-absence-other"
 	)
 
 	_, err := s.db.Exec(
@@ -305,7 +305,7 @@ func (s *StovepipeIntegrationSuite) TestRequestHistoryAbsence() {
 func (s *StovepipeIntegrationSuite) TestProjectStatusAPI() {
 	t := s.T()
 	const (
-		queue = "project-status-api/main"
+		queue = "project-status-api-main"
 		id    = "7"
 		uri   = "git://project-status-api/main/commit"
 	)
@@ -424,7 +424,7 @@ func (s *StovepipeIntegrationSuite) TestAbandonedProjectAnalysisCompletesProject
 			name = "partial"
 		}
 		s.T().Run(name, func(t *testing.T) {
-			queue, id := "project-status-abandoned/"+name, "1"
+			queue, id := "project-status-abandoned-"+name, "1"
 			uri := "git://project-status-abandoned/" + name + "/commit"
 			_, err := s.db.Exec(`INSERT INTO request_summary
 				(queue, request_id, uri, base_uri, state, request_version, state_timestamp_ms, version)
@@ -482,7 +482,7 @@ func (s *StovepipeIntegrationSuite) TestAbandonedProjectAnalysisCompletesProject
 
 func (s *StovepipeIntegrationSuite) TestUnindexedFactsRemainAvailableByExplicitProject() {
 	t := s.T()
-	const queue, id, uri = "fresh-index/main", "9", "git://fresh-index/main/older-commit"
+	const queue, id, uri = "fresh-index-main", "9", "git://fresh-index/main/older-commit"
 	_, err := s.db.Exec(`INSERT INTO request_summary
 		(queue, request_id, uri, base_uri, state, request_version, state_timestamp_ms, version)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, queue, id, uri, "", "succeeded", 1, 1000, 1)

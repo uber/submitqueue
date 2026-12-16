@@ -18,6 +18,7 @@ go_library(
     deps = [
         "//api/base/hook:go_default_library",
         "//api/submitqueue/orchestrator/protopb:go_default_library",
+        "//platform/base/identifier:go_default_library",
         "//platform/buildkite:go_default_library",
         "//platform/conduit:go_default_library",
         "//platform/errs:go_default_library",

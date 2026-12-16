@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/platform/base/identifier"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/queueconfig"
 	qcmock "github.com/uber/submitqueue/submitqueue/extension/queueconfig/mock"
@@ -48,7 +49,7 @@ func TestGetQueueStatus(t *testing.T) {
 		{name: "paused with multiline message", queue: "main", pause: entity.QueuePause{RejectLands: true, FreezeProcessing: true, Reason: "**Maintenance**\n\nPlease wait for [updates](https://status.example/)."}},
 		{name: "running with stored message", queue: "main", pause: entity.QueuePause{Reason: "Previous maintenance"}},
 		{name: "empty queue", wantErr: ErrInvalidRequest},
-		{name: "overlong queue", queue: strings.Repeat("q", maxQueueIdentifierBytes+1), wantErr: ErrInvalidRequest},
+		{name: "overlong queue", queue: strings.Repeat("q", identifier.MaxQueueNameLength+1), wantErr: ErrInvalidRequest},
 		{name: "unknown queue", queue: "unknown", configErr: queueconfig.ErrNotFound},
 		{name: "configuration unavailable", queue: "main", configErr: backendErr, wantErr: backendErr},
 		{name: "pause unavailable", queue: "main", pauseErr: backendErr, wantErr: backendErr},

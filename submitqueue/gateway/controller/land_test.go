@@ -25,6 +25,7 @@ import (
 	"github.com/uber-go/tally"
 	basehook "github.com/uber/submitqueue/api/base/hook"
 	"github.com/uber/submitqueue/platform/base/change"
+	"github.com/uber/submitqueue/platform/base/identifier"
 	"github.com/uber/submitqueue/platform/base/mergestrategy"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
@@ -202,14 +203,19 @@ func TestLand_ReturnsErrorOnEmptyQueue(t *testing.T) {
 	assert.True(t, IsInvalidRequest(err))
 }
 
-func TestLand_ValidatesQueueLengthBeforeAllocatingSqid(t *testing.T) {
+func TestLand_ValidatesQueueNameBeforeAllocatingSqid(t *testing.T) {
 	tests := []struct {
 		name      string
 		queue     string
 		wantError bool
 	}{
-		{name: "maximum length", queue: strings.Repeat("q", maxQueueIdentifierBytes)},
-		{name: "over maximum", queue: strings.Repeat("q", maxQueueIdentifierBytes+1), wantError: true},
+		{name: "valid alphabet", queue: "q_0-main"},
+		{name: "maximum length", queue: strings.Repeat("q", identifier.MaxQueueNameLength)},
+		{name: "empty name", wantError: true},
+		{name: "uppercase", queue: "Main", wantError: true},
+		{name: "slash", queue: "repo/main", wantError: true},
+		{name: "not ASCII", queue: "é", wantError: true},
+		{name: "over maximum", queue: strings.Repeat("q", identifier.MaxQueueNameLength+1), wantError: true},
 	}
 
 	for _, tt := range tests {

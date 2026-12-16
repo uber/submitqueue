@@ -8,6 +8,7 @@ go_library(
     ],
     importpath = "github.com/uber/submitqueue/service/messagequeue",
     visibility = ["//visibility:public"],
+    deps = ["//platform/base/identifier:go_default_library"],
 )
 
 go_test(

@@ -9,7 +9,7 @@ services:
       STOVEPIPE_URL: http://stovepipe-service:8080
       STOVEPIPE_ALLOW_PLAINTEXT: "true"
       STOVEPIPE_WEB_TOKEN: ${STOVEPIPE_WEB_TOKEN:-test}
-      STOVEPIPE_WEB_QUEUES: ${STOVEPIPE_WEB_QUEUES:-[{"name":"monorepo/main"},{"name":"monorepo/release"},{"name":"monorepo/slow"}]}
+      STOVEPIPE_WEB_QUEUES: ${STOVEPIPE_WEB_QUEUES:-[{"name":"monorepo-main"},{"name":"monorepo-release"},{"name":"monorepo-slow"}]}
     depends_on:
       stovepipe-service:
         condition: service_started

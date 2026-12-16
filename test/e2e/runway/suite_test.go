@@ -62,11 +62,11 @@ import (
 )
 
 var runwayTestTenants = []string{
-	"e2e-runway/merge",
-	"e2e-runway/check",
-	"e2e-runway/failed",
-	"e2e-runway/dlq",
-	"e2e-runway/undecodable",
+	"e2e-runway-merge",
+	"e2e-runway-check",
+	"e2e-runway-failed",
+	"e2e-runway-dlq",
+	"e2e-runway-undecodable",
 }
 
 type RunwayE2ESuite struct {
@@ -148,7 +148,7 @@ func (s *RunwayE2ESuite) TearDownSuite() {
 // the client's per-queue ordering survives the round trip.
 func (s *RunwayE2ESuite) TestMerge_HappyPath_PublishesMergedResult() {
 	t := s.T()
-	const queue = "e2e-runway/merge"
+	const queue = "e2e-runway-merge"
 
 	request := s.mergeRequest(queue,
 		step("base", baseURI),
@@ -178,7 +178,7 @@ func (s *RunwayE2ESuite) TestMerge_HappyPath_PublishesMergedResult() {
 // committing merge is that a check commits nothing, so it reports no outputs.
 func (s *RunwayE2ESuite) TestMergeConflictCheck_HappyPath_PublishesMergeableResult() {
 	t := s.T()
-	const queue = "e2e-runway/check"
+	const queue = "e2e-runway-check"
 
 	request := s.mergeRequest(queue, step("candidate", baseURI))
 	s.publish(topicCheck, request)
@@ -221,7 +221,7 @@ func (s *RunwayE2ESuite) TestTerminalFailure_AcksAndSignalsFailed() {
 		for _, tt := range tests {
 			s.Run(topic.name+"/"+tt.name, func() {
 				t := s.T()
-				queue := "e2e-runway/failed"
+				queue := "e2e-runway-failed"
 
 				request := s.mergeRequest(queue, step("candidate", markedURI(tt.marker)))
 				s.publish(topic.inbound, request)
@@ -248,7 +248,7 @@ func (s *RunwayE2ESuite) TestTerminalFailure_AcksAndSignalsFailed() {
 // resolves it, republishing a FAILED result to the same signal topic.
 func (s *RunwayE2ESuite) TestUnexpectedFailure_ReconcilesFromDLQ() {
 	t := s.T()
-	const queue = "e2e-runway/dlq"
+	const queue = "e2e-runway-dlq"
 
 	request := s.mergeRequest(queue, step("candidate", markedURI(markerError)))
 	s.publish(topicMerge, request)
@@ -273,7 +273,7 @@ func (s *RunwayE2ESuite) TestUnexpectedFailure_ReconcilesFromDLQ() {
 // partition of the same signal topic.
 func (s *RunwayE2ESuite) TestUndecodablePayload_DropsWithoutSignalling() {
 	t := s.T()
-	const queue = "e2e-runway/undecodable"
+	const queue = "e2e-runway-undecodable"
 
 	mark := s.mergeSignal.mark()
 
@@ -293,10 +293,10 @@ func (s *RunwayE2ESuite) TestUndecodablePayload_DropsWithoutSignalling() {
 
 func (s *RunwayE2ESuite) TestTenantPayloadMismatch_DropsWithoutSignalling() {
 	t := s.T()
-	const tenant = "e2e-runway/undecodable"
+	const tenant = "e2e-runway-undecodable"
 
 	mark := s.mergeSignal.mark()
-	mismatched := s.mergeRequest("e2e-runway/merge", step("candidate", baseURI))
+	mismatched := s.mergeRequest("e2e-runway-merge", step("candidate", baseURI))
 	payload, err := runwaymq.Marshal(mismatched)
 	require.NoError(t, err)
 	s.publishRaw(topicMerge, mismatched.GetId(), tenant, payload)

@@ -31,8 +31,8 @@ import (
 )
 
 const (
-	projectTrackingQueue    = "e2e-stovepipe/project-tracking"
-	projectTrackingDLQQueue = "e2e-stovepipe/project-tracking-dlq"
+	projectTrackingQueue    = "e2e-stovepipe-project-tracking"
+	projectTrackingDLQQueue = "e2e-stovepipe-project-tracking-dlq"
 )
 
 func (s *StovepipeE2ESuite) awaitProjectTracking(queue, requestID string, phase entity.ProjectTrackingPhase) entity.ProjectTrackingState {

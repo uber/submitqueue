@@ -105,7 +105,11 @@ func (f *fakeSourceControlFactory) For(cfg sourcecontrol.Config) (sourcecontrol.
 	if source, ok := f.sources[cfg.QueueName]; ok {
 		return source, nil
 	}
-	source := sourcecontrolfake.New(cfg, []string{fmt.Sprintf("git://%s/HEAD", cfg.QueueName)})
+	headURI := fmt.Sprintf("git://%s/HEAD", cfg.QueueName)
+	if cfg.QueueName == "monorepo-slow" {
+		headURI += "?buildrunner-fake=build-slow"
+	}
+	source := sourcecontrolfake.New(cfg, []string{headURI})
 	f.sources[cfg.QueueName] = source
 	return source, nil
 }
@@ -180,7 +184,7 @@ func run(configPath string) error {
 	}
 	defer logger.Sync()
 
-	tenants, err := servicemq.ParseRequiredTenants(os.Getenv("MQ_TENANTS"))
+	tenants, err := servicemq.ParseRequiredQueueTenants(os.Getenv("MQ_TENANTS"))
 	if err != nil {
 		return fmt.Errorf("failed to configure queue subscribers: %w", err)
 	}

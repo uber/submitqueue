@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/uber/submitqueue/platform/base/identifier"
+
 	yamlv3 "gopkg.in/yaml.v3"
 
 	mergestrategypb "github.com/uber/submitqueue/api/base/mergestrategy/protopb"
@@ -189,8 +191,8 @@ func (c *mergeConfig) normalizeAndValidate() error {
 
 	for i := range c.Queues {
 		q := &c.Queues[i]
-		if q.Name == "" {
-			return fmt.Errorf("queue entry %d has an empty name", i)
+		if err := identifier.ValidateQueueName(q.Name); err != nil {
+			return fmt.Errorf("queue entry %d has invalid name: %w", i, err)
 		}
 		if seen[q.Name] {
 			return fmt.Errorf("queue %q appears more than once", q.Name)

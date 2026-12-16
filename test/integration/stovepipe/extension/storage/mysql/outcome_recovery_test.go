@@ -53,7 +53,7 @@ func testEarlierStageOutcomeRecovery(t *testing.T, stores storage.Factory) {
 	} {
 		t.Run(stage.name, func(t *testing.T) {
 			ctx := t.Context()
-			queue := "outcome-recovery/" + stage.name
+			queue := "outcome-recovery-" + stage.name
 			store, err := stores.For(storage.Config{QueueName: queue})
 			require.NoError(t, err)
 			request := entity.Request{ID: "1", Queue: queue, URI: "git://repository/commit", State: entity.RequestStateProcessing, BuildID: "build-1", Version: 2}

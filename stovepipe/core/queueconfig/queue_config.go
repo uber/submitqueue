@@ -14,11 +14,15 @@
 
 package queueconfig
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/uber/submitqueue/platform/base/identifier"
+)
 
 // QueueConfig is an immutable, resolved configuration for a validation queue.
 type QueueConfig struct {
-	// Name uniquely identifies this queue within the system.
+	// Name is the unique queue slug (1–64 ASCII characters from [a-z0-9_-]).
 	Name string `json:"name" yaml:"name"`
 
 	// Stages contains configuration grouped by pipeline stage.
@@ -27,8 +31,8 @@ type QueueConfig struct {
 
 // Validate checks queue identity and stage configuration constraints.
 func (c QueueConfig) Validate() error {
-	if c.Name == "" {
-		return fmt.Errorf("queue name must not be empty")
+	if err := identifier.ValidateQueueName(c.Name); err != nil {
+		return fmt.Errorf("invalid queue name: %w", err)
 	}
 
 	if err := c.Stages.Validate(); err != nil {

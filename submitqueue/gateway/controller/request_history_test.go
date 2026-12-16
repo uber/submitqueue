@@ -35,16 +35,16 @@ func TestGetRequestHistoryByID(t *testing.T) {
 	logStore := storagemock.NewMockRequestLogStore(ctrl)
 	uriStore := storagemock.NewMockRequestURIStore(ctrl)
 	retained := []entity.RequestLog{
-		{RequestID: "1", TimestampMs: 10, Status: entity.RequestStatusAccepted, Metadata: map[string]string{}},
-		{RequestID: "1", TimestampMs: 20, Status: entity.RequestStatusStarted, LastError: "retry", Metadata: map[string]string{"attempt": "1"}},
-		{RequestID: "1", TimestampMs: 20, Status: entity.RequestStatusStarted, LastError: "retry", Metadata: map[string]string{"attempt": "1"}},
-		{RequestID: "1", TimestampMs: 30, Type: entity.RequestLogTypeEvent, Event: entity.RequestEventBuildFailed, Metadata: map[string]string{"build_id": "build/1", "path_id": "path/1", "attempt": "1", "build_url": "https://ci.example.com/build/1"}},
-		{RequestID: "1", TimestampMs: 40, Type: entity.RequestLogTypeEvent, Event: entity.RequestEventBuildCancelled, Metadata: map[string]string{"build_id": "build/2", "path_id": "path/1", "attempt": "2"}},
+		{RequestID: "req_01-alpha", TimestampMs: 10, Status: entity.RequestStatusAccepted, Metadata: map[string]string{}},
+		{RequestID: "req_01-alpha", TimestampMs: 20, Status: entity.RequestStatusStarted, LastError: "retry", Metadata: map[string]string{"attempt": "req_01-alpha"}},
+		{RequestID: "req_01-alpha", TimestampMs: 20, Status: entity.RequestStatusStarted, LastError: "retry", Metadata: map[string]string{"attempt": "req_01-alpha"}},
+		{RequestID: "req_01-alpha", TimestampMs: 30, Type: entity.RequestLogTypeEvent, Event: entity.RequestEventBuildFailed, Metadata: map[string]string{"build_id": "build/1", "path_id": "path/1", "attempt": "req_01-alpha", "build_url": "https://ci.example.com/build/1"}},
+		{RequestID: "req_01-alpha", TimestampMs: 40, Type: entity.RequestLogTypeEvent, Event: entity.RequestEventBuildCancelled, Metadata: map[string]string{"build_id": "build/2", "path_id": "path/1", "attempt": "2"}},
 	}
-	logStore.EXPECT().List(gomock.Any(), "1").Return(retained, nil)
+	logStore.EXPECT().List(gomock.Any(), "req_01-alpha").Return(retained, nil)
 
 	controller := NewRequestHistoryController(zap.NewNop().Sugar(), tally.NoopScope, readModelFactory(ctrl, nil, logStore, uriStore))
-	events, err := controller.GetRequestHistoryByID(context.Background(), entity.GetRequestHistoryByIDRequest{ID: "1", Queue: "queue"})
+	events, err := controller.GetRequestHistoryByID(context.Background(), entity.GetRequestHistoryByIDRequest{ID: "req_01-alpha", Queue: "queue"})
 
 	require.NoError(t, err)
 	assert.Equal(t, retained, events)
@@ -55,24 +55,26 @@ func TestGetRequestHistoryByChangeURI(t *testing.T) {
 	logStore := storagemock.NewMockRequestLogStore(ctrl)
 	uriStore := storagemock.NewMockRequestURIStore(ctrl)
 	uriStore.EXPECT().ListByURI(gomock.Any(), "uri", 101).Return([]entity.RequestURI{
-		{ChangeURI: "uri", RequestID: "10"},
-		{ChangeURI: "uri", RequestID: "2"},
-		{ChangeURI: "uri", RequestID: "3"},
-		{ChangeURI: "uri", RequestID: "1"},
-		{ChangeURI: "uri", RequestID: "4"},
+		{ChangeURI: "uri", RequestID: "z_latest", ReceivedAtMs: 40},
+		{ChangeURI: "uri", RequestID: "no-logs", ReceivedAtMs: 20},
+		{ChangeURI: "uri", RequestID: "2", ReceivedAtMs: 20},
+		{ChangeURI: "uri", RequestID: "10", ReceivedAtMs: 20},
+		{ChangeURI: "uri", RequestID: "a_first", ReceivedAtMs: 10},
 	}, nil)
-	logStore.EXPECT().List(gomock.Any(), "10").Return([]entity.RequestLog{{RequestID: "10", TimestampMs: 10, Status: entity.RequestStatusLanded}}, nil)
-	logStore.EXPECT().List(gomock.Any(), "2").Return([]entity.RequestLog{{RequestID: "2", TimestampMs: 2, Status: entity.RequestStatusStarted}}, nil)
-	logStore.EXPECT().List(gomock.Any(), "3").Return(nil, basestorage.ErrNotFound)
-	logStore.EXPECT().List(gomock.Any(), "1").Return([]entity.RequestLog{{RequestID: "1", TimestampMs: 1, Status: entity.RequestStatusAccepted}}, nil)
-	logStore.EXPECT().List(gomock.Any(), "4").Return([]entity.RequestLog{{RequestID: "4", TimestampMs: 4, Status: entity.RequestStatusError}}, nil)
+	logStore.EXPECT().List(gomock.Any(), "z_latest").Return([]entity.RequestLog{{RequestID: "z_latest", TimestampMs: 10, Status: entity.RequestStatusLanded}}, nil)
+	logStore.EXPECT().List(gomock.Any(), "10").Return([]entity.RequestLog{{RequestID: "10", TimestampMs: 2, Status: entity.RequestStatusStarted}}, nil)
+	logStore.EXPECT().List(gomock.Any(), "no-logs").Return(nil, basestorage.ErrNotFound)
+	logStore.EXPECT().List(gomock.Any(), "a_first").Return([]entity.RequestLog{{RequestID: "a_first", TimestampMs: 100, Status: entity.RequestStatusAccepted}, {RequestID: "a_first", TimestampMs: 200, Status: entity.RequestStatusStarted}}, nil)
+	logStore.EXPECT().List(gomock.Any(), "2").Return([]entity.RequestLog{{RequestID: "2", TimestampMs: 4, Status: entity.RequestStatusError}}, nil)
 
 	controller := NewRequestHistoryController(zap.NewNop().Sugar(), tally.NoopScope, readModelFactory(ctrl, nil, logStore, uriStore))
 	histories, err := controller.GetRequestHistoryByChangeURI(context.Background(), entity.GetRequestHistoryByChangeURIRequest{ChangeURI: "uri", Queue: "queue"})
 
 	require.NoError(t, err)
 	require.Len(t, histories, 4)
-	assert.Equal(t, []string{"1", "2", "4", "10"}, []string{
+	assert.Equal(t, int64(100), histories[0].Events[0].TimestampMs)
+	assert.Equal(t, int64(200), histories[0].Events[1].TimestampMs)
+	assert.Equal(t, []string{"a_first", "10", "2", "z_latest"}, []string{
 		histories[0].RequestID,
 		histories[1].RequestID,
 		histories[2].RequestID,
@@ -89,7 +91,6 @@ func TestHistoryErrors(t *testing.T) {
 		wantInvalid  bool
 		wantNotFound bool
 		wantTooMany  bool
-		wantInternal bool
 		wantUser     bool
 	}{
 		{
@@ -114,6 +115,15 @@ func TestHistoryErrors(t *testing.T) {
 			name: "empty change URI",
 			call: func(c RequestHistoryController) error {
 				_, err := c.GetRequestHistoryByChangeURI(context.Background(), entity.GetRequestHistoryByChangeURIRequest{})
+				return err
+			},
+			wantInvalid: true,
+			wantUser:    true,
+		},
+		{
+			name: "sqid with a non-ASCII rune",
+			call: func(c RequestHistoryController) error {
+				_, err := c.GetRequestHistoryByID(context.Background(), entity.GetRequestHistoryByIDRequest{ID: "req_é", Queue: "queue"})
 				return err
 			},
 			wantInvalid: true,
@@ -178,17 +188,6 @@ func TestHistoryErrors(t *testing.T) {
 			wantNotFound: true,
 			wantUser:     true,
 		},
-		{
-			name: "mapped sqid malformed",
-			setup: func(_ *storagemock.MockRequestLogStore, uriStore *storagemock.MockRequestURIStore) {
-				uriStore.EXPECT().ListByURI(gomock.Any(), "uri", 101).Return([]entity.RequestURI{{RequestID: "malformed"}}, nil)
-			},
-			call: func(c RequestHistoryController) error {
-				_, err := c.GetRequestHistoryByChangeURI(context.Background(), entity.GetRequestHistoryByChangeURIRequest{ChangeURI: "uri", Queue: "queue"})
-				return err
-			},
-			wantInternal: true,
-		},
 	}
 
 	for _, tt := range tests {
@@ -209,7 +208,6 @@ func TestHistoryErrors(t *testing.T) {
 			}
 			assert.Equal(t, tt.wantNotFound, IsRequestNotFound(err))
 			assert.Equal(t, tt.wantTooMany, IsTooManyChangeRequests(err))
-			assert.Equal(t, tt.wantInternal, IsInternalConsistency(err))
 			assert.Equal(t, tt.wantUser, errs.IsUserError(err))
 		})
 	}

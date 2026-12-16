@@ -76,7 +76,7 @@ type Request struct {
 	// Immutable fields, fixed at request entity creation
 	// ****************
 
-	// ID is the canonical decimal request identifier, unique within Queue.
+	// ID is the opaque request identifier, unique within Queue.
 	ID string `json:"id"`
 	// Queue is the name of the queue processing the land request. Queue name is defined in the configuration and should be unique within the system.
 	Queue string `json:"queue"`

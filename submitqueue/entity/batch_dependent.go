@@ -27,7 +27,7 @@ package entity
 //   - BatchID=2 → Dependents=[] (nothing depends on it)
 //   - BatchID=3 → Dependents=[] (nothing depends on it)
 type BatchDependent struct {
-	// BatchID is the canonical decimal identifier of the upstream batch.
+	// BatchID is the opaque identifier of the upstream batch.
 	BatchID string
 
 	// Dependents is a list of batch IDs that depend on this batch (i.e. batches whose Dependencies list contains BatchID).

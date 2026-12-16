@@ -126,7 +126,7 @@ The gate is **not** tied to `process` returning; a slot taken at admit is held u
 4. **Coalesce-to-latest except explicit full requests.** When a slot frees, an eligible waiting request is admitted.
 5. **The cycle repeats** for whatever accumulated during the previous validation.
 
-**Worked example** — Queue `monorepo/main`, `max_concurrent = 1`, poller reporting heads A→F:
+**Worked example** — Queue `monorepo-main`, `max_concurrent = 1`, poller reporting heads A→F:
 
 1. **A** admitted (`in_flight_count = 1`), published to `build`.
 2. While A runs, **B**, **C**, **D** are ingested (`latest_request_id = D.id`).
@@ -198,7 +198,7 @@ Runtime coordination only — fields the pipeline writes under CAS:
 
 | Field | Role | Written by |
 |---|---|---|
-| `name` | Stable logical id (`monorepo/main`); the string ingest accepts | ingest (create) |
+| `name` | Stable logical id (`monorepo-main`); the string ingest accepts | ingest (create) |
 | `last_green_uri` | Bookmark; empty until first green | buildsignal |
 | `in_flight_count` | Active Phase 1 validations | process (+1), record/DLQ (−1) |
 | `latest_request_id` | Request id of the newest head ingest accepted | ingest |
@@ -248,7 +248,7 @@ Nothing is admitted to `build` until the gate opens.
 
 **Partition behavior.** A postponed message is a barrier: the queue's partition waits with the held head, and later process messages for the same queue deliver only after it redelivers, in order. Coalescing does not depend on those later deliveries running promptly — `latest_request_id` is stamped by ingest, not by queue consumption, so the waking head reads the Queue row and supersedes itself when a newer head arrived; the intermediates then supersede on sight as the partition drains behind it.
 
-**Walkthrough** — Queue `monorepo/main`, `max_concurrent = 1`, heads A→F:
+**Walkthrough** — Queue `monorepo-main`, `max_concurrent = 1`, heads A→F:
 
 1. **A** admitted, published to `build` (`in_flight_count = 1`). `process` returns (acks); A continues through `build → buildsignal → record`.
 2. **B**, **C** ingested. Their deliveries run behind A's in-flight validation (not behind a gate wait yet) → superseded on sight (step 5), acked.
