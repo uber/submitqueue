@@ -56,7 +56,7 @@ func NewRecordFixReportController(stores storage.Factory, configuredQueues []str
 
 func (c *recordFixReportController) RecordFixReport(ctx context.Context, report entity.FixReport) error {
 	if report.Queue == "" || len(report.Queue) > 255 {
-		return fmt.Errorf("queue must be nonempty and at most 255 bytes: %w", ErrInvalidRequest)
+		return fmt.Errorf("invalid queue name: %w", ErrInvalidRequest)
 	}
 	if _, ok := c.queues[report.Queue]; !ok {
 		return fmt.Errorf("queue %q is not configured: %w", report.Queue, ErrInvalidRequest)

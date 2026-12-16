@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -57,7 +58,7 @@ func testFixAvailableHistory(t *testing.T, factory storage.Factory) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
-			queue := tt.name
+			queue := strings.ReplaceAll(tt.name, " ", "-")
 			scoped, err := factory.For(storage.Config{QueueName: queue})
 			require.NoError(t, err)
 			store := scoped.GetFixReportStore()

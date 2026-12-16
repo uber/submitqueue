@@ -5,7 +5,7 @@
 -- project is empty for a whole-repository fact and names a narrower scope otherwise; it is
 -- part of the key rather than a nullable attribute so both kinds of fact coexist per commit.
 CREATE TABLE IF NOT EXISTS validation_fact (
-    queue       VARCHAR(255) NOT NULL,
+    queue       VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     uri         VARCHAR(255) NOT NULL,
     project     VARCHAR(255) NOT NULL DEFAULT '',
     degree      DOUBLE       NOT NULL,

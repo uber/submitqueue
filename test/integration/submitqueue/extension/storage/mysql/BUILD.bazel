@@ -2,12 +2,20 @@ load("@rules_go//go:def.bzl", "go_test")
 
 go_test(
     name = "go_default_test",
-    srcs = ["storage_test.go"],
+    srcs = [
+        "identifier_migration_test.go",
+        "storage_test.go",
+    ],
     data = [
         "docker-compose.yml",
+        "//platform/extension/counter/mysql/schema",
+        "//stovepipe/extension/storage/mysql/schema",
+        "//submitqueue/extension/conflict/tango/mysql/schema",
         "//submitqueue/gateway/extension/storage/mysql/schema",
         "//submitqueue/orchestrator/extension/storage/mysql/schema",
+        "//tool/identifier-migration",
     ],
+    env = {"IDENTIFIER_MIGRATION_CLI": "$(rootpath //tool/identifier-migration)"},
     tags = [
         "integration",
         "requires-network",
@@ -22,6 +30,7 @@ go_test(
         "//test/integration/submitqueue/extension/storage:go_default_library",
         "//test/testutil:go_default_library",
         "@com_github_go_sql_driver_mysql//:go_default_library",
+        "@com_github_stretchr_testify//assert:go_default_library",
         "@com_github_stretchr_testify//require:go_default_library",
         "@com_github_stretchr_testify//suite:go_default_library",
         "@com_github_uber_go_tally//:go_default_library",

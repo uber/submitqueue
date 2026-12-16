@@ -194,11 +194,9 @@ This keeps all request-log writes in one service: the orchestrator stays a pipel
 
 ## Resource IDs
 
-A request or batch ID is the canonical decimal string of a positive value from the durable counter extension (`platform/extension/counter`), scoped to `(queue, domain)`, where the domain is `request` or `batch`. The gateway mints the request ID in `Land`, and `batch` mints the batch ID when it creates a batch. Stovepipe mints its request IDs the same way against its own storage. Stores accept the caller's ID and never generate one.
+A domain queue name is a case-sensitive slug of 1–64 ASCII characters from `[a-z0-9_-]`. A SubmitQueue request or batch ID is an opaque slug of 1–32 characters from the same alphabet. An ID must be unique within its queue and kind; it need not be decimal, sequential, consecutive, or ordered. The same value can identify requests in different queues, or a request and a batch in one queue. Carry the queue separately, and use the original value verbatim on the wire, in storage, and in URLs. The field or resource kind supplies the remaining scope.
 
-An ID is unique only within its queue and kind, so `42` can name a request in two queues, or both a request and a batch in one. APIs, messages, and storage keys therefore carry the queue separately, and the queue leads every primary key; the field or message type supplies the kind. An ID never embeds its scope, so forms such as `demo-queue/42` and `demo-queue/batch/7` are rejected. `platform/base/id` owns the format: it accepts only the canonical decimal form of a positive int64, with no sign or leading zeros, and compares IDs numerically, never lexicographically.
-
-The first value is `1`. Values are never reused, and a failed write may leave a gap. IDs are strings in storage and on the wire; only the counter stores integers. Change URIs ([change-uri.md](../change-uri.md)), build IDs, message IDs, and hook IDs are not counter-generated and keep their own contracts.
+The built-in gateway and orchestrator allocate decimal strings using the durable counter extension (`platform/extension/counter`). The allocation policy is not the ID format; readers and extension implementations must not infer creation order from an ID. Storage extensions never allocate or normalize IDs. Change URIs ([change-uri.md](../change-uri.md)), build IDs, message IDs, and hook IDs have separate contracts.
 
 Rejected alternatives:
 

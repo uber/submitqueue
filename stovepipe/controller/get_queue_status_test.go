@@ -53,7 +53,7 @@ func newQueueStatusFixture(t *testing.T) *queueStatusFixture {
 		logStore: storagemock.NewMockQueueLogStore(ctrl), scFactory: scmock.NewMockFactory(ctrl), logs: make(map[string]entity.QueueLog)}
 	factory := storagemock.NewMockFactory(ctrl)
 	stores := storagemock.NewMockStorage(ctrl)
-	factory.EXPECT().For(storage.Config{QueueName: "repo/main"}).Return(stores, nil).AnyTimes()
+	factory.EXPECT().For(storage.Config{QueueName: "repo-main"}).Return(stores, nil).AnyTimes()
 	stores.EXPECT().GetQueueSummaryStore().Return(f.store).AnyTimes()
 	stores.EXPECT().GetQueueLogStore().Return(f.logStore).AnyTimes()
 	f.c = NewGetQueueStatusController(tally.NoopScope, factory, f.scFactory).(*getQueueStatusController)
@@ -81,13 +81,13 @@ func newQueueStatusFixture(t *testing.T) *queueStatusFixture {
 }
 func (f *queueStatusFixture) addState(state entity.QueueEnablement, boundary string) {
 	version := f.current.Version + 1
-	f.current = entity.QueueState{Queue: "repo/main", State: state, EffectiveFromCommitURI: boundary, ChangedAtMs: version * 1000, Version: version}
+	f.current = entity.QueueState{Queue: "repo-main", State: state, EffectiveFromCommitURI: boundary, ChangedAtMs: version * 1000, Version: version}
 	id := entity.QueueLogID(version)
 	f.logs[id] = entity.QueueLog{ID: id, Queue: f.current.Queue, State: state, EffectiveFromCommitURI: boundary, TimestampMs: f.current.ChangedAtMs, QueueStateVersion: version}
 }
 func (f *queueStatusFixture) expectLinearSourceControl() {
-	f.scFactory.EXPECT().For(sourcecontrol.Config{QueueName: "repo/main"}).
-		Return(scfake.New(sourcecontrol.Config{QueueName: "repo/main"}, []string{"G", "F", "E", "D", "C", "B", "A", "before"}), nil)
+	f.scFactory.EXPECT().For(sourcecontrol.Config{QueueName: "repo-main"}).
+		Return(scfake.New(sourcecontrol.Config{QueueName: "repo-main"}, []string{"G", "F", "E", "D", "C", "B", "A", "before"}), nil)
 }
 
 func TestGetQueueStatusResolvesIntermediateCommitsAndBoundaries(t *testing.T) {
@@ -107,11 +107,11 @@ func TestGetQueueStatusResolvesIntermediateCommitsAndBoundaries(t *testing.T) {
 			f.addState(entity.QueueEnablementDisabled, "D")
 			f.addState(entity.QueueEnablementEnabled, "G")
 			// Ignore history newer than the summary.
-			f.logs[entity.QueueLogID(5)] = entity.QueueLog{ID: entity.QueueLogID(5), Queue: "repo/main", QueueStateVersion: 5, TimestampMs: 5000, State: entity.QueueEnablementDisabled, EffectiveFromCommitURI: "G"}
+			f.logs[entity.QueueLogID(5)] = entity.QueueLog{ID: entity.QueueLogID(5), Queue: "repo-main", QueueStateVersion: 5, TimestampMs: 5000, State: entity.QueueEnablementDisabled, EffectiveFromCommitURI: "G"}
 			f.expectLinearSourceControl()
-			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo/main", ChangeURI: tt.commit})
+			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo-main", ChangeURI: tt.commit})
 			require.NoError(t, err)
-			require.Equal(t, "repo/main", result.Queue)
+			require.Equal(t, "repo-main", result.Queue)
 			require.Equal(t, f.logs[entity.QueueLogID(tt.revision)].Snapshot(), result.Enablement)
 			require.Equal(t, tt.state, result.Enablement.State)
 		})
@@ -127,7 +127,7 @@ func TestGetQueueStatusNeverEnabledAndSameBoundary(t *testing.T) {
 				f.addState(entity.QueueEnablementDisabled, "A")
 			}
 			f.expectLinearSourceControl()
-			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo/main", ChangeURI: "C"})
+			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo-main", ChangeURI: "C"})
 			require.NoError(t, err)
 			require.Equal(t, f.current, result.Enablement)
 			require.Equal(t, entity.QueueEnablementDisabled, result.Enablement.State)
@@ -138,7 +138,7 @@ func TestGetQueueStatusNeverEnabledAndSameBoundary(t *testing.T) {
 func TestGetQueueStatusCurrentOnlyNeedsNoSourceControl(t *testing.T) {
 	f := newQueueStatusFixture(t)
 	f.addState(entity.QueueEnablementEnabled, "A")
-	result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo/main"})
+	result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo-main"})
 	require.NoError(t, err)
 	require.Equal(t, f.logs[entity.QueueLogID(2)].Snapshot(), result.Enablement)
 }
@@ -146,12 +146,12 @@ func TestGetQueueStatusCurrentOnlyNeedsNoSourceControl(t *testing.T) {
 func TestGetQueueStatusPinsStateAcrossConcurrentUpdate(t *testing.T) {
 	f := newQueueStatusFixture(t)
 	f.addState(entity.QueueEnablementEnabled, "A")
-	sc := scfake.New(sourcecontrol.Config{QueueName: "repo/main"}, []string{"G", "F", "D", "C", "A"})
+	sc := scfake.New(sourcecontrol.Config{QueueName: "repo-main"}, []string{"G", "F", "D", "C", "A"})
 	f.scFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(sourcecontrol.Config) (sourcecontrol.SourceControl, error) {
 		f.addState(entity.QueueEnablementDisabled, "D")
 		return sc, nil
 	})
-	result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo/main", ChangeURI: "F"})
+	result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo-main", ChangeURI: "F"})
 	require.NoError(t, err)
 	require.Equal(t, f.logs[entity.QueueLogID(2)].Snapshot(), result.Enablement)
 	require.Equal(t, int64(3), f.current.Version)
@@ -211,7 +211,7 @@ func TestGetQueueStatusFailuresNeverReturnDisabled(t *testing.T) {
 			if tt.name == "unknown commit" {
 				commit = "unknown"
 			}
-			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo/main", ChangeURI: commit})
+			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo-main", ChangeURI: commit})
 			require.ErrorIs(t, err, tt.want)
 			require.Equal(t, entity.GetQueueStatusResult{}, result)
 		})
@@ -251,7 +251,7 @@ func TestGetQueueStatusRejectsIncomparableCommits(t *testing.T) {
 				sc.EXPECT().IsAncestor(gomock.Any(), "C", "A").Return(false, nil),
 			)
 			gomock.InOrder(calls...)
-			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo/main", ChangeURI: "C"})
+			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo-main", ChangeURI: "C"})
 			require.ErrorIs(t, err, ErrCommitStateUnresolved)
 			require.Equal(t, entity.GetQueueStatusResult{}, result)
 		})
@@ -281,7 +281,7 @@ func TestGetQueueStatusAncestryFailuresArePreserved(t *testing.T) {
 				expected = append(expected, call)
 			}
 			gomock.InOrder(expected...)
-			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo/main", ChangeURI: "F"})
+			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo-main", ChangeURI: "F"})
 			require.ErrorIs(t, err, dependency)
 			require.NotErrorIs(t, err, ErrCommitStateUnresolved)
 			require.Equal(t, entity.GetQueueStatusResult{}, result)
@@ -290,7 +290,7 @@ func TestGetQueueStatusAncestryFailuresArePreserved(t *testing.T) {
 }
 
 func TestGetQueueStatusValidationAndCancellation(t *testing.T) {
-	for _, req := range []entity.GetQueueStatusRequest{{}, {Queue: strings.Repeat("x", 256)}, {Queue: "repo/main", ChangeURI: strings.Repeat("x", 256)}} {
+	for _, req := range []entity.GetQueueStatusRequest{{}, {Queue: strings.Repeat("x", 256)}, {Queue: "repo-main", ChangeURI: strings.Repeat("x", 256)}} {
 		f := newQueueStatusFixture(t)
 		_, err := f.c.GetQueueStatus(context.Background(), req)
 		require.ErrorIs(t, err, ErrInvalidRequest)
@@ -298,7 +298,7 @@ func TestGetQueueStatusValidationAndCancellation(t *testing.T) {
 	for _, cancelErr := range []error{context.Canceled, context.DeadlineExceeded} {
 		f := newQueueStatusFixture(t)
 		f.scFactory.EXPECT().For(gomock.Any()).Return(nil, cancelErr)
-		result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo/main", ChangeURI: "C"})
+		result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo-main", ChangeURI: "C"})
 		require.ErrorIs(t, err, cancelErr)
 		require.Equal(t, entity.GetQueueStatusResult{}, result)
 	}
@@ -308,7 +308,7 @@ func TestGetQueueStatusCurrentOnlyPreservesCancellation(t *testing.T) {
 	f := newQueueStatusFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	result, err := f.c.GetQueueStatus(ctx, entity.GetQueueStatusRequest{Queue: "repo/main"})
+	result, err := f.c.GetQueueStatus(ctx, entity.GetQueueStatusRequest{Queue: "repo-main"})
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, entity.GetQueueStatusResult{}, result)
 }
@@ -317,7 +317,7 @@ func TestGetQueueStatusMissingCurrentHistoryDoesNotWrite(t *testing.T) {
 	f := newQueueStatusFixture(t)
 	f.addState(entity.QueueEnablementEnabled, "A")
 	delete(f.logs, entity.QueueLogID(f.current.Version))
-	result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo/main"})
+	result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo-main"})
 	require.ErrorIs(t, err, queuelog.ErrInconsistentHistory)
 	require.Equal(t, entity.GetQueueStatusResult{}, result)
 	require.Len(t, f.logs, 1)
@@ -335,7 +335,7 @@ func TestGetQueueStatusStorageFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newQueueStatusFixture(t)
 			tc.setup(f)
-			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo/main"})
+			result, err := f.c.GetQueueStatus(context.Background(), entity.GetQueueStatusRequest{Queue: "repo-main"})
 			require.ErrorIs(t, err, failure)
 			require.Equal(t, entity.GetQueueStatusResult{}, result)
 		})

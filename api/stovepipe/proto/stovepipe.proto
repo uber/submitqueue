@@ -601,7 +601,7 @@ message ListRequestProjectIssuesResponse {
 
 // RecordFixReportRequest carries an executor’s asynchronous report for a submitted fix.
 message RecordFixReportRequest {
-    // Configured queue for the fix submission (at most 255 bytes).
+    // Configured queue for the fix submission.
     string queue = 1;
     // Executor identifier from the fix submission (at most 128 bytes).
     string executor_id = 2;

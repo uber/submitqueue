@@ -2,7 +2,7 @@
 -- state and event is populated; core lifecycle fields remain columns, while occurrence-specific
 -- context and optional diagnostics share metadata.
 CREATE TABLE IF NOT EXISTS request_log (
-    queue                     VARCHAR(255) NOT NULL,
+    queue                     VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     request_id                VARCHAR(255) NOT NULL,
     log_id                    VARCHAR(255) NOT NULL,
     timestamp_ms              BIGINT       NOT NULL,

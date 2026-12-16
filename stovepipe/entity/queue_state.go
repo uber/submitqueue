@@ -28,7 +28,7 @@ const (
 
 // QueueState describes applied enablement, independent of storage row versions.
 type QueueState struct {
-	// Queue is the stable repo-and-ref namespace, at most 255 bytes.
+	// Queue is the stable repo-and-ref slug.
 	Queue string
 	// State is enabled or disabled.
 	State QueueEnablement

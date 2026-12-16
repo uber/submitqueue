@@ -14,7 +14,7 @@
 
 package entity
 
-// Queue holds per-queue pipeline coordination state for a named repo+ref (e.g. "monorepo/main").
+// Queue holds per-queue pipeline coordination state for a named repo+ref (e.g. "monorepo-main").
 type Queue struct {
 	// ****************
 	// Immutable fields, fixed at queue entity creation

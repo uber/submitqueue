@@ -23,8 +23,7 @@ type ChangeRecord struct {
 	// Example: "github://github.example.com/uber/submitqueue/pull/123/c3a4d5e6f7890123456789abcdef0123456789ab".
 	URI string `json:"uri"`
 
-	// RequestID is the owning land request that claimed this URI.
-	// Format matches entity.Request.ID: a canonical positive decimal string.
+	// RequestID is the opaque ID of the land request that claimed this URI.
 	//
 	// RequestID participates in the change-store primary key so that concurrent claims
 	// by different requests on the same URI coexist as distinct rows. Same-request

@@ -122,7 +122,7 @@ func run() error {
 		return fmt.Errorf("failed to configure queue database pool: %w", err)
 	}
 
-	tenants, err := servicemq.ParseRequiredTenants(os.Getenv("MQ_TENANTS"))
+	tenants, err := servicemq.ParseRequiredQueueTenants(os.Getenv("MQ_TENANTS"))
 	if err != nil {
 		return fmt.Errorf("failed to configure queue subscribers: %w", err)
 	}

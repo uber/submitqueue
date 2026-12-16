@@ -14,6 +14,9 @@
 
 package entity
 
+// MaxBatchIDLength is the maximum byte length of a SubmitQueue batch ID.
+const MaxBatchIDLength = 32
+
 // BatchState defines the possible states of a batch.
 type BatchState string
 
@@ -131,7 +134,7 @@ func DependencyBatchStates() []BatchState {
 
 // Batch represents a group of requests to land on the source control repository's target branch.
 type Batch struct {
-	// ID is the canonical decimal batch identifier, unique within Queue.
+	// ID is the opaque batch identifier, unique within Queue.
 	ID string
 
 	// Queue is the name of the queue processing the land request. Queue name is defined in the configuration and should be unique within the system.

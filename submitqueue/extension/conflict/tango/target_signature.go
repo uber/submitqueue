@@ -21,7 +21,7 @@ type TargetSignature struct {
 	// Queue is the queue the batch belongs to. Unique together with BatchID.
 	Queue string
 
-	// BatchID is the canonical decimal batch identifier, unique within Queue.
+	// BatchID is the opaque batch identifier, unique within Queue.
 	BatchID string
 
 	// BaseRevision is the commit SHA the changed targets were computed against.

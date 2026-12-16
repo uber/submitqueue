@@ -36,11 +36,11 @@ import (
 )
 
 const (
-	listPaginationQueue = "e2e-stovepipe/list-pagination"
-	listTimeBoundsQueue = "e2e-stovepipe/list-time-bounds"
-	listPrimaryQueue    = "e2e-stovepipe/list-primary"
-	listOtherQueue      = "e2e-stovepipe/list-other"
-	listValidationQueue = "e2e-stovepipe/list-validation"
+	listPaginationQueue = "e2e-stovepipe-list-pagination"
+	listTimeBoundsQueue = "e2e-stovepipe-list-time-bounds"
+	listPrimaryQueue    = "e2e-stovepipe-list-primary"
+	listOtherQueue      = "e2e-stovepipe-list-other"
+	listValidationQueue = "e2e-stovepipe-list-validation"
 )
 
 type StovepipeE2ESuite struct {
@@ -63,7 +63,7 @@ func (s *StovepipeE2ESuite) SetupSuite() {
 	s.ctx = context.Background()
 	s.log = testutil.NewTestLogger(t)
 	t.Setenv("MQ_TENANTS", strings.Join([]string{
-		"monorepo/main", "monorepo/release", "monorepo/slow?buildrunner-fake=build-slow",
+		"monorepo-main", "monorepo-release", "monorepo-slow",
 		listPaginationQueue, listTimeBoundsQueue, listPrimaryQueue, listOtherQueue, listValidationQueue, queueStateTestQueue,
 		issueTrackingQueue, issueTrackingDLQQueue, projectTrackingQueue, projectTrackingDLQQueue, openIssuesQueue, brokenProjectsQueue, projectHistoryQueue, projectHistoryOtherQueue, requestIssuesQueue, projectIssuesQueue, projectAnalysisQueue, projectAnalysisDLQQueue, projectAnalysisDisabledQueue,
 	}, ","))

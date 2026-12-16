@@ -2,7 +2,7 @@
 -- request version identifies the winning lifecycle state; version guards concurrent projection
 -- writers. queue leads the primary key so the table remains shardable by queue.
 CREATE TABLE IF NOT EXISTS request_summary (
-    queue                           VARCHAR(255) NOT NULL,
+    queue                           VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     request_id                      VARCHAR(255) NOT NULL,
     uri                             VARCHAR(255) NOT NULL,
     base_uri                        VARCHAR(255) NOT NULL,

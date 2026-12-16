@@ -19,6 +19,7 @@ go_library(
     deps = [
         "//api/submitqueue/gateway/protopb:go_default_library",
         "//platform/base/id:go_default_library",
+        "//platform/base/identifier:go_default_library",
         "//platform/consumer:go_default_library",
         "//platform/errs:go_default_library",
         "//platform/extension/counter:go_default_library",
@@ -56,6 +57,7 @@ go_test(
         "//api/base/hook:go_default_library",
         "//api/submitqueue/gateway/protopb:go_default_library",
         "//platform/base/change:go_default_library",
+        "//platform/base/identifier:go_default_library",
         "//platform/base/mergestrategy:go_default_library",
         "//platform/base/messagequeue:go_default_library",
         "//platform/consumer:go_default_library",

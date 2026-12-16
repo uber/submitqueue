@@ -9,7 +9,7 @@ beforeEach(() => {
   vi.stubEnv("STOVEPIPE_ALLOW_PLAINTEXT", "true");
   vi.stubEnv(
     "STOVEPIPE_WEB_QUEUES",
-    '[{"name":"repo/main"}]',
+    '[{"name":"repo-main"}]',
   );
   vi.stubEnv("STOVEPIPE_WEB_TOKEN", "test");
   ping.mockReset().mockResolvedValue({});

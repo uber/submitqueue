@@ -72,7 +72,7 @@ services:
       - LOG_FORMAT=${LOG_FORMAT:-console}
       # Queue log level; info by default, and it can only raise the level above LOG_LEVEL.
       - QUEUE_LOG_LEVEL=${QUEUE_LOG_LEVEL:-}
-      - MQ_TENANTS=${MQ_TENANTS:-monorepo/main,monorepo/release,monorepo/slow?buildrunner-fake=build-slow}
+      - MQ_TENANTS=${MQ_TENANTS:-monorepo-main,monorepo-release,monorepo-slow}
       - HOSTNAME=stovepipe-dev
     depends_on:
       mysql-app:

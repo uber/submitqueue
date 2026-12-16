@@ -141,7 +141,7 @@ export const LandRequestSchema: GenMessage<LandRequest> = /*@__PURE__*/
  */
 export type LandResponse = Message<"uber.submitqueue.gateway.LandResponse"> & {
   /**
-   * Canonical decimal identifier for the land request, unique within its queue.
+   * Opaque request identifier, unique within its queue.
    *
    * @generated from field: string sqid = 1;
    */
@@ -162,7 +162,7 @@ export const LandResponseSchema: GenMessage<LandResponse> = /*@__PURE__*/
  */
 export type CancelRequest = Message<"uber.submitqueue.gateway.CancelRequest"> & {
   /**
-   * Canonical decimal identifier of the land request to cancel, returned by a prior Land call.
+   * Opaque identifier of the land request to cancel, returned by a prior Land call.
    *
    * @generated from field: string sqid = 1;
    */
@@ -217,7 +217,7 @@ export const CancelResponseSchema: GenMessage<CancelResponse> = /*@__PURE__*/
  */
 export type RequestSummary = Message<"uber.submitqueue.gateway.RequestSummary"> & {
   /**
-   * Queue-scoped decimal request identifier. This is request_id in internal storage.
+   * Opaque request identifier, unique within its queue.
    *
    * @generated from field: string sqid = 1;
    */
@@ -287,7 +287,7 @@ export const RequestSummarySchema: GenMessage<RequestSummary> = /*@__PURE__*/
  */
 export type GetRequestSummaryByIDRequest = Message<"uber.submitqueue.gateway.GetRequestSummaryByIDRequest"> & {
   /**
-   * Canonical decimal identifier for the request, resolved within queue.
+   * Opaque identifier for the request, resolved within queue.
    *
    * @generated from field: string sqid = 1;
    */
@@ -626,7 +626,7 @@ export const GetQueueStatusResponseSchema: GenMessage<GetQueueStatusResponse> = 
  */
 export type GetRequestHistoryByIDRequest = Message<"uber.submitqueue.gateway.GetRequestHistoryByIDRequest"> & {
   /**
-   * Canonical decimal identifier for the request, resolved within queue.
+   * Opaque identifier for the request, resolved within queue.
    *
    * @generated from field: string sqid = 1;
    */
@@ -763,7 +763,7 @@ export const GetRequestHistoryByChangeURIRequestSchema: GenMessage<GetRequestHis
  */
 export type RequestHistory = Message<"uber.submitqueue.gateway.RequestHistory"> & {
   /**
-   * Queue-scoped decimal request identifier.
+   * Opaque request identifier, unique within its queue.
    *
    * @generated from field: string sqid = 1;
    */
@@ -785,7 +785,8 @@ export const RequestHistorySchema: GenMessage<RequestHistory> = /*@__PURE__*/
   messageDesc(file_api_submitqueue_gateway_proto_gateway, 22);
 
 /**
- * GetRequestHistoryByChangeURIResponse contains retained histories ordered by numeric sqid counter ascending.
+ * GetRequestHistoryByChangeURIResponse contains retained histories ordered by request receipt time ascending.
+ * Equal times have a stable, implementation-defined order.
  *
  * @generated from message uber.submitqueue.gateway.GetRequestHistoryByChangeURIResponse
  */
