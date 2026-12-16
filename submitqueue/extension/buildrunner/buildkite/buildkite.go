@@ -238,9 +238,6 @@ func (r *runner) decodeMetadata(env map[string]string) entity.BuildMetadata {
 
 // mapState maps a Buildkite build state to a BuildStatus.
 func mapState(state string) entity.BuildStatus {
-	if state == "canceling" {
-		return entity.BuildStatusRunning
-	}
 	switch platformbuildkite.ParseState(state) {
 	case platformbuildkite.StateAccepted:
 		return entity.BuildStatusAccepted

@@ -173,8 +173,8 @@ const (
 	// StateAccepted means the build has been accepted for execution but has
 	// not started running yet (Buildkite: creating, scheduled).
 	StateAccepted State = "accepted"
-	// StateRunning means the build is currently executing, including while
-	// blocked on a manual block step (Buildkite: running, blocked).
+	// StateRunning covers execution, manual blocking, and pending cancellation
+	// (Buildkite: running, blocked, canceling).
 	StateRunning State = "running"
 	// StateSucceeded means the build completed successfully (Buildkite:
 	// passed).
@@ -182,8 +182,7 @@ const (
 	// StateFailed means the build did not produce a passing result
 	// (Buildkite: failed, not_run, skipped).
 	StateFailed State = "failed"
-	// StateCancelled means the build was cancelled, or is in the process of
-	// being cancelled (Buildkite: canceling, canceled).
+	// StateCancelled means cancellation is complete (Buildkite: canceled).
 	StateCancelled State = "cancelled"
 )
 
@@ -194,13 +193,13 @@ func ParseState(raw string) State {
 	switch raw {
 	case "creating", "scheduled":
 		return StateAccepted
-	case "running", "blocked":
+	case "running", "blocked", "canceling":
 		return StateRunning
 	case "passed":
 		return StateSucceeded
 	case "failed", "not_run", "skipped":
 		return StateFailed
-	case "canceling", "canceled":
+	case "canceled":
 		return StateCancelled
 	default:
 		return StateUnknown

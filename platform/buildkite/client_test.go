@@ -200,7 +200,7 @@ func TestParseState(t *testing.T) {
 		{"failed", StateFailed},
 		{"not_run", StateFailed},
 		{"skipped", StateFailed},
-		{"canceling", StateCancelled},
+		{"canceling", StateRunning},
 		{"canceled", StateCancelled},
 		{"some_future_state", StateUnknown},
 		{"", StateUnknown},
