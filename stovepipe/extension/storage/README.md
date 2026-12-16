@@ -12,9 +12,16 @@ Entities that support concurrent mutation (`Request`, `Build`, `IssueState`, `Is
 
 ## Project history
 
-`ProjectLogStore` retains immutable degree observations under `(queue, project, request_id)`. Each project has at most one retained observation per request. Degree, timestamp, and state source are payload, not identity; duplicate creates never replace the original values. Records carry an optional breakage opening: green observations may have none, while an observation that ends a breakage preserves its opening after the current summary clears it. Timestamps describe observed tracking state and may be skewed, not the original defect's onset. No event labels are stored or derived.
+`ProjectLogStore` retains immutable degree observations under `(queue, request_id, project)`. Each project has at most one retained observation per request. Degree, timestamp, and state source are payload, not identity; duplicate creates never replace the original values. Records carry an optional breakage opening: green observations may have none, while an observation that ends a breakage preserves its opening after the current summary clears it. Timestamps describe observed tracking state and may be skewed, not the original defect's onset. No event labels are stored or derived.
 
 Reads do not depend on retained request rows or validation facts. MySQL uses byte-exact string keys and a signed 64-bit source request ID. Apply `mysql/schema/project_log.sql` before enabling writers. Observation recording, backfill, and a history API are outside this storage contract.
+
+
+### Acceptance ordering
+
+Key: `(queue, project, accepted_at_ms, request_id)`.
+
+`ProjectLogByAcceptanceStore` identifies requests with recorded observations without duplicating their payloads. Each such request needs an entry with an empty project key and one entry per observed project. Entries are immutable and use the original request acceptance time. Persist observations first, then create entries independently; retries must repair missing entries even when an observation already exists. Retain the source project logs at least as long as these entries.
 
 ## Project summaries
 

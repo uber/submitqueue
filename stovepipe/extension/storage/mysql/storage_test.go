@@ -140,6 +140,13 @@ func TestStorageForQueueMetrics(t *testing.T) {
 			},
 		},
 		{
+			name: "project_log_by_acceptance_store", op: "list",
+			read: func(bound storage.Storage, _ string) error {
+				_, err := bound.GetProjectLogByAcceptanceStore().List(context.Background(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1, Limit: 1})
+				return err
+			},
+		},
+		{
 			name: "request_acceptance_store",
 			op:   "list",
 			read: func(bound storage.Storage, _ string) error {

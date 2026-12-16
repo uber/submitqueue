@@ -28,6 +28,7 @@ go_library(
         "project_issue_attribution.go",
         "project_issues.go",
         "project_log.go",
+        "project_log_by_acceptance.go",
         "project_status.go",
         "project_summary.go",
         "project_tracking_state.go",
