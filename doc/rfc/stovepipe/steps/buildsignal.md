@@ -73,8 +73,8 @@ For a delivery carrying build id `B`:
    - successful or failed outcomes reach record through completed build analysis
      and project analysis, not directly from this poll.
    - stable handoff IDs make republishing safe.
-   - publication failures return raw; DLQ recovery repairs the handoff without
-     polling the runner again.
+   - publication failures return raw; primary redelivery retries the handoff,
+     while DLQ recovery reconciles terminal state and history without resuming it.
 
 8. Else hold the delivery for delayMs (postpone: the same message redelivers after the delay):
    - delayMs = pollDelay(status): shorter while running, longer while accepted.
@@ -122,7 +122,7 @@ Each delivery resolves these settings through the queue configuration provider. 
 
 ## Error classification
 
-Per `platform/errs`'s non-retryable-by-default rule (see [platform/errs/README.md](../../../../platform/errs/README.md)), a plain returned error is already non-retryable and rejects straight to DLQ, where the fail-closed path forces a conservative terminal `failed` so a Request never wedges its Queue's slot ([workflow.md](../workflow.md#fail-closed-on-unprocessable-work)). So this section documents only the departures from that default, not every failure the algorithm can hit:
+Per `platform/errs`'s non-retryable-by-default rule (see [platform/errs/README.md](../../../../platform/errs/README.md)), a plain returned error is already non-retryable and rejects straight to DLQ. Recovery preserves a recorded terminal build verdict, or forces a conservative terminal `failed` when no verdict is available, so a Request never wedges its Queue's slot ([workflow.md](../workflow.md#fail-closed-on-unprocessable-work)). So this section documents only the departures from that default, not every failure the algorithm can hit:
 
 | Failure | Disposition | Why |
 |---|---|---|
@@ -142,7 +142,9 @@ Two things keep a blip from stalling a queue, and a backend needs both:
 - **The backend classifies its own failures.** Transport errors and 5xx/429/408 responses are `errs.NewRetryableDependencyError`. A 4xx about the request itself — unknown build, forbidden — is `errs.NewDependencyError`. Only the layer that sees the status code can tell these apart, which is why the table above leaves the call to it.
 - **The retry budget is worth something.** Retryable means nack, and a nacked message comes back on the next poll, so `Retry.MaxAttempts` counts attempts rather than time — the default three are spent in a few hundred milliseconds. Raising `MaxAttempts` on this subscription buys a little more, but each attempt is another request at a dependency that is already failing, so it does not stretch to cover a proxy restart. Until nacks are spaced by the configured retry backoff, it is the reconciler below rather than the retry budget that keeps a longer outage from costing the queue a slot.
 
-When the budget does run out the message dead-letters, and the buildsignal DLQ reconciler (`stovepipe/controller/dlq/buildsignal.go`) is what makes that recoverable: it maps the build back to its request, releases the slot, and marks the request `failed`. A deployment that registers the primary consumers but not that reconciler has no fail-closed path for this stage, and loses a slot for good every time this happens.
+When the budget does run out the message dead-letters, and the buildsignal DLQ reconciler maps the build back to its request and releases the slot before reconciling the request's terminal outcome. A recorded terminal build verdict determines the request's state, terminal build identity, and outcome reason; only a build without a terminal verdict forces `failed` with `build_polling_exhausted`. A competing terminal request winner is preserved. A deployment that registers the primary consumers but not that reconciler has no fail-closed path for this stage, and loses a slot for good every time this happens.
+
+Recovery retries a matching terminal outcome's state log without repeating the state write or slot release. It leaves the build unchanged and does not poll the runner, enqueue analysis or recording, advance the last-green bookmark, or invoke hooks directly. This is terminal state and history reconciliation, not resumption of the normal workflow; downstream validation facts and promotion remain subject to their existing primary paths.
 
 ## Idempotency
 

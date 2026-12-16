@@ -235,14 +235,199 @@ func TestBuildSignalTopicKey(t *testing.T) {
 }
 
 func TestBuildSignalRecoveryPreservesAnotherFailureReason(t *testing.T) {
+	for _, status := range []entity.BuildStatus{entity.BuildStatusRunning, entity.BuildStatusSucceeded} {
+		t.Run(string(status), func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			c, m := newBuildSignalController(t, ctrl)
+			request := requestWithState(entity.RequestStateFailed)
+			retained := requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonProcessingFailed)
+			retained.TimestampMs = 1
+			m.retainedLogs[retained.ID] = retained
+			b := build()
+			b.Status = status
+			m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(b, nil)
+			m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
+			m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, retained).Return(nil)
+			require.NoError(t, c.Process(queueContext(), delivery(t, ctrl, buildSignalPayload(t, testBuildID), "")))
+		})
+	}
+}
+
+func TestBuildSignalRecoveryPreservesTerminalBuildOutcome(t *testing.T) {
+	tests := []struct {
+		status entity.BuildStatus
+		state  entity.RequestState
+		reason entity.RequestOutcomeReason
+	}{
+		{entity.BuildStatusSucceeded, entity.RequestStateSucceeded, entity.RequestOutcomeReasonBuildSucceeded},
+		{entity.BuildStatusFailed, entity.RequestStateFailed, entity.RequestOutcomeReasonBuildFailed},
+		{entity.BuildStatusCancelled, entity.RequestStateCancelled, entity.RequestOutcomeReasonBuildCancelled},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.status), func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			c, m := newBuildSignalController(t, ctrl)
+			b := build()
+			b.Status = tt.status
+			m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(b, nil).Times(2)
+			request := requestWithState(entity.RequestStateProcessing)
+			request.BuildID = testBuildID
+			updated := request
+			updated.State = tt.state
+			updated.TerminalBuildID = testBuildID
+			updated.OutcomeReason = tt.reason
+			retained := updated
+			retained.Version++
+			gomock.InOrder(
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil),
+				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{
+					Name: testQueue, InFlightCount: 1, Version: 5,
+				}, nil),
+				m.queueStore.EXPECT().Update(gomock.Any(), entity.Queue{
+					Name: testQueue, InFlightCount: 0, Version: 5,
+				}, int32(5), int32(6)).Return(nil),
+				m.reqStore.EXPECT().Update(gomock.Any(), updated, request.Version, retained.Version).Return(nil),
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(retained, nil),
+			)
+			log := requestlog.NewRequestStateLog(retained, tt.reason)
+			log.Metadata[requestlog.MetadataKeyBuildID] = testBuildID
+			gomock.InOrder(
+				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, log).Return(assert.AnError),
+				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, log).Return(nil),
+			)
+			d := delivery(t, ctrl, buildSignalPayload(t, testBuildID))
+			require.ErrorIs(t, c.Process(queueContext(), d), assert.AnError)
+			require.NoError(t, c.Process(queueContext(), d))
+		})
+	}
+}
+
+func TestBuildSignalRecoveryPreservesTerminalRequestWinner(t *testing.T) {
+	tests := []struct {
+		name    string
+		request entity.Request
+	}{
+		{"failed by another build", entity.Request{
+			State: entity.RequestStateFailed, TerminalBuildID: "other-build", OutcomeReason: entity.RequestOutcomeReasonBuildFailed,
+		}},
+		{"cancelled by another build", entity.Request{
+			State: entity.RequestStateCancelled, TerminalBuildID: "other-build", OutcomeReason: entity.RequestOutcomeReasonBuildCancelled,
+		}},
+		{"succeeded with another build", entity.Request{
+			State: entity.RequestStateSucceeded, TerminalBuildID: "other-build", OutcomeReason: entity.RequestOutcomeReasonBuildSucceeded,
+		}},
+		{"superseded", entity.Request{
+			State: entity.RequestStateSuperseded, OutcomeReason: entity.RequestOutcomeReasonSupersededByNewerHead,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			c, m := newBuildSignalController(t, ctrl)
+			b := build()
+			b.Status = entity.BuildStatusSucceeded
+			request := tt.request
+			request.ID, request.Queue, request.Version = testID, testQueue, 3
+			m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(b, nil)
+			m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
+			require.NoError(t, c.Process(queueContext(), delivery(t, ctrl, buildSignalPayload(t, testBuildID))))
+		})
+	}
+}
+
+func TestBuildSignalRecoveryPreservesConcurrentTerminalWinner(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	c, m := newBuildSignalController(t, ctrl)
-	request := requestWithState(entity.RequestStateFailed)
-	retained := requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonProcessingFailed)
-	retained.TimestampMs = 1
-	m.retainedLogs[retained.ID] = retained
-	m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(), nil)
-	m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
-	m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, retained).Return(nil)
-	require.NoError(t, c.Process(queueContext(), delivery(t, ctrl, buildSignalPayload(t, testBuildID), "")))
+	b := build()
+	b.Status = entity.BuildStatusSucceeded
+	m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(b, nil).Times(2)
+	request := requestWithState(entity.RequestStateProcessing)
+	winner := request
+	winner.State = entity.RequestStateCancelled
+	winner.TerminalBuildID = "other-build"
+	winner.OutcomeReason = entity.RequestOutcomeReasonBuildCancelled
+	winner.Version++
+	gomock.InOrder(
+		m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil),
+		m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{
+			Name: testQueue, InFlightCount: 1, Version: 5,
+		}, nil),
+		m.queueStore.EXPECT().Update(gomock.Any(), gomock.Any(), int32(5), int32(6)).Return(nil),
+		m.reqStore.EXPECT().Update(gomock.Any(), gomock.Any(), request.Version, winner.Version).Return(storage.ErrVersionMismatch),
+		m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(winner, nil),
+	)
+	d := delivery(t, ctrl, buildSignalPayload(t, testBuildID))
+	require.ErrorIs(t, c.Process(queueContext(), d), storage.ErrVersionMismatch)
+	require.NoError(t, c.Process(queueContext(), d))
+}
+
+func TestBuildSignalTerminalRecoveryFailures(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   func(buildSignalDLQMocks)
+		wantErr bool
+	}{
+		{
+			name: "missing request is acknowledged",
+			setup: func(m buildSignalDLQMocks) {
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(entity.Request{}, storage.ErrNotFound)
+			},
+		},
+		{
+			name: "request read failure is retried",
+			setup: func(m buildSignalDLQMocks) {
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(entity.Request{}, assert.AnError)
+			},
+			wantErr: true,
+		},
+		{
+			name: "request from another queue is not changed",
+			setup: func(m buildSignalDLQMocks) {
+				request := requestWithState(entity.RequestStateProcessing)
+				request.Queue = "other-queue"
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
+			},
+			wantErr: true,
+		},
+		{
+			name: "unadmitted request is not changed",
+			setup: func(m buildSignalDLQMocks) {
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateAccepted), nil)
+			},
+			wantErr: true,
+		},
+		{
+			name: "slot release failure prevents the outcome write",
+			setup: func(m buildSignalDLQMocks) {
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateProcessing), nil)
+				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{}, assert.AnError)
+			},
+			wantErr: true,
+		},
+		{
+			name: "outcome write failure prevents history publication",
+			setup: func(m buildSignalDLQMocks) {
+				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(requestWithState(entity.RequestStateProcessing), nil)
+				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue}, nil)
+				m.reqStore.EXPECT().Update(gomock.Any(), gomock.Any(), int32(2), int32(3)).Return(assert.AnError)
+			},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			c, m := newBuildSignalController(t, ctrl)
+			b := build()
+			b.Status = entity.BuildStatusSucceeded
+			m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(b, nil)
+			tt.setup(m)
+			err := c.Process(queueContext(), delivery(t, ctrl, buildSignalPayload(t, testBuildID)))
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
 }
