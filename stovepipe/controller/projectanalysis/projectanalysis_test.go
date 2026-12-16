@@ -32,6 +32,8 @@ import (
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/platform/progress"
+	progressmock "github.com/uber/submitqueue/platform/progress/mock"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	requestlogmock "github.com/uber/submitqueue/stovepipe/core/requestlog/mock"
@@ -236,12 +238,26 @@ func newFixture(t *testing.T) *fixture {
 	}).AnyTimes()
 	attributers := projectissuesmock.NewMockAttributerFactory(ctrl)
 	attributer := projectissuesmock.NewMockAttributer(ctrl)
+	reporters := projectissuesmock.NewMockAttributionReporterFactory(ctrl)
+	reporters.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (progress.Reporter, error) {
+		if err := f.fail("reporter/new"); err != nil {
+			return nil, err
+		}
+		reporter := progressmock.NewMockReporter(ctrl)
+		reporter.EXPECT().Checkpoint(gomock.Any()).DoAndReturn(func(context.Context) error {
+			return f.fail("checkpoint")
+		}).AnyTimes()
+		return reporter, nil
+	}).AnyTimes()
 	attributers.EXPECT().For(projectissues.AttributerConfig{QueueName: testQueue}).DoAndReturn(func(projectissues.AttributerConfig) (projectissues.Attributer, error) {
 		return attributer, f.fail("attributer/for")
 	}).AnyTimes()
-	attributer.EXPECT().Attribute(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, request entity.Request) ([]projectissues.Attribution, error) {
+	attributer.EXPECT().Attribute(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, request entity.Request, reporter progress.Reporter) ([]projectissues.Attribution, error) {
 		require.Equal(t, f.request, request)
 		f.attributerCalls++
+		if err := reporter.Checkpoint(ctx); err != nil {
+			return nil, err
+		}
 		return f.attributions, f.fail("attribute")
 	}).AnyTimes()
 	publisher := queuemock.NewMockPublisher(ctrl)
@@ -274,7 +290,7 @@ func newFixture(t *testing.T) *fixture {
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
-	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
+	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, reporters, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
 	return f
 }
@@ -315,6 +331,49 @@ func (f *fixture) deliver(ctx context.Context, msg entityqueue.Message) error {
 	delivery := consumermock.NewMockDelivery(f.ctrl)
 	delivery.EXPECT().Message().Return(msg)
 	return f.controller.Process(ctx, delivery)
+}
+
+func TestProcessPassesDeliveryReporterToSharedAttributer(t *testing.T) {
+	f := newFixture(t)
+	factory := projectissuesmock.NewMockAttributerFactory(f.ctrl)
+	attributer := projectissuesmock.NewMockAttributer(f.ctrl)
+	reporters := projectissuesmock.NewMockAttributionReporterFactory(f.ctrl)
+	f.controller.attributers = factory
+	f.controller.reporters = reporters
+	factory.EXPECT().For(projectissues.AttributerConfig{QueueName: testQueue}).Return(attributer, nil).Times(2)
+
+	ctx := context.Background()
+	for _, checkpointErr := range []error{assert.AnError, context.Canceled} {
+		delivery := consumermock.NewMockDelivery(f.ctrl)
+		delivery.EXPECT().Message().Return(f.message(t))
+		reporter := progressmock.NewMockReporter(f.ctrl)
+		reporters.EXPECT().For(delivery).Return(reporter, nil)
+		reporter.EXPECT().Checkpoint(ctx).Return(checkpointErr)
+		attributer.EXPECT().Attribute(ctx, f.request, reporter).DoAndReturn(func(ctx context.Context, _ entity.Request, reporter progress.Reporter) ([]projectissues.Attribution, error) {
+			return nil, reporter.Checkpoint(ctx)
+		})
+
+		err := f.controller.Process(ctx, delivery)
+
+		require.ErrorIs(t, err, checkpointErr)
+		require.Empty(t, f.source)
+		require.Empty(t, f.reverse)
+		require.NotContains(t, f.logs, f.completion().ID)
+	}
+}
+
+func TestProcessRejectsMissingReporter(t *testing.T) {
+	f := newFixture(t)
+	reporters := projectissuesmock.NewMockAttributionReporterFactory(f.ctrl)
+	f.controller.reporters = reporters
+	reporters.EXPECT().For(gomock.Any()).Return(nil, nil)
+
+	err := f.deliver(context.Background(), f.message(t))
+
+	require.Error(t, err)
+	require.Empty(t, f.source)
+	require.Empty(t, f.reverse)
+	require.NotContains(t, f.logs, f.completion().ID)
 }
 
 func TestProcessRecordsProjectStatuses(t *testing.T) {
@@ -386,7 +445,7 @@ func TestProcessRecordsProjectStatuses(t *testing.T) {
 
 func TestProcessRetriesPartialWork(t *testing.T) {
 	for _, operation := range []string{
-		"storage/for", "request/get", "abandonment/get", "completion/get", "analysis/get", "resolver/for", "resolve", "attributer/for", "attribute",
+		"storage/for", "request/get", "abandonment/get", "completion/get", "analysis/get", "resolver/for", "resolve", "reporter/new", "attributer/for", "attribute", "checkpoint",
 		"source/create", "reverse/create", "fact/create", "fact/create/b", "fact/list", "index/create", "index/create/b", "log/project_facts_recorded", "log/project_issues_recorded", "log/project_analysis_completed", "retained-completion/get", "hook/publish", "record/publish",
 	} {
 		t.Run(operation, func(t *testing.T) {
@@ -405,7 +464,7 @@ func TestProcessRetriesPartialWork(t *testing.T) {
 				require.Equal(t, f.source, f.reverse)
 				projectIssuesRecordedLog := requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectIssuesRecorded, f.request.TerminalBuildID, nil)
 				require.Contains(t, f.logs, projectIssuesRecordedLog.ID)
-			case "attributer/for", "attribute", "source/create", "reverse/create", "log/project_issues_recorded":
+			case "reporter/new", "attributer/for", "attribute", "checkpoint", "source/create", "reverse/create", "log/project_issues_recorded":
 				require.Zero(t, f.resolverCalls)
 				require.Empty(t, f.facts)
 				require.Empty(t, f.indexes)
@@ -427,6 +486,7 @@ func TestProcessRetriesPartialWork(t *testing.T) {
 				require.Equal(t, fact, f.facts[project])
 			}
 			resolverCalls, attributerCalls := f.resolverCalls, f.attributerCalls
+			f.failures["reporter/new"] = assert.AnError
 			require.NoError(t, f.deliver(context.Background(), msg))
 			require.Equal(t, resolverCalls, f.resolverCalls)
 			require.Equal(t, attributerCalls, f.attributerCalls)
@@ -554,6 +614,7 @@ func TestProcessSkipsProjectResultsForIncompleteValidation(t *testing.T) {
 				f.request.State = state
 				analysis := requestlog.NewRequestEventLog(f.request, entity.RequestEventBuildAnalysisCompleted, f.request.TerminalBuildID, test.metadata)
 				f.logs[analysis.ID] = analysis
+				f.failures["reporter/new"] = assert.AnError
 				f.failures["attributer/for"] = assert.AnError
 				f.failures["resolver/for"] = assert.AnError
 
