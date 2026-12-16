@@ -40,7 +40,7 @@ For a delivery carrying build id `B`:
      release a build slot the request never claimed, since superseding consumes none.
    - mirrors submitqueue's halted-batch short-circuit in buildsignal.go.
 
-4. Resolve the build-runner: buildRunner = Factory.For(Config{QueueName: R.Queue}).
+4. If Build.Status is terminal, use the stored verdict and continue at step 7 without resolving or polling the build-runner. Otherwise resolve the build-runner: buildRunner = Factory.For(Config{QueueName: R.Queue}).
    - lookup failure -> non-retryable (config error, same as build stage).
 
 5. Poll: status, metadata, err := buildRunner.Status(ctx, entity.BuildID{ID: B})
@@ -90,9 +90,9 @@ For a delivery carrying build id `B`:
 
 **Why `buildsignal` releases the slot rather than `record`**: the gate `process` claims is a *build* slot — it exists to bound concurrent builds per Queue — and once the build is terminal the build is over. Releasing here also keeps the invariant *a terminal `Request` has already released its slot*, which is what makes the DLQ reconciler's early-return on terminal requests safe.
 
-**Why `record` hears only terminal signals**: `record` has no non-terminal work — by its own contract a non-terminal signal would be a pure no-op — and step 7 already branches on terminality to decide whether to keep polling, so gating the publish costs nothing and spares `record` a no-op delivery on every poll tick of every running build. Crash-safety is unaffected: a crash between the terminal `Update` and the publish redelivers the message; step 5 re-polls (the runner reports the same terminal status), step 6 no-ops, step 7 publishes. This is a deliberate divergence from SubmitQueue, whose buildsignal republishes to `speculate` on every tick — sound there because speculate is a state machine that may act on any signal; stovepipe has no such consumer.
+**Why `record` hears only terminal signals**: `record` has no non-terminal work — by its own contract a non-terminal signal would be a pure no-op — and step 7 already branches on terminality to decide whether to keep polling, so gating the publish costs nothing and spares `record` a no-op delivery on every poll tick of every running build. A crash between the terminal `Update` and the publish redelivers the message; step 4 uses the stored verdict without contacting the runner, and step 7 retries the terminal handoff. This is a deliberate divergence from SubmitQueue, whose buildsignal republishes to `speculate` on every tick — sound there because speculate is a state machine that may act on any signal; stovepipe has no such consumer.
 
-**Why step 6 guards on status and makes terminal write-once**: an unchanged status skips the CAS write entirely, so a long build being polled every couple of seconds doesn't churn `Build.Version` on every tick — the version only advances on a real state transition. The write-once rule exists because CAS alone cannot provide it: optimistic locking defends against *concurrent* writers, but a later delivery that polls a flaky backend and sees a different terminal status would CAS cleanly against the current version and overwrite (see Edge cases). A given `Build` has a single poll partition (see [Partitioning](build.md#partitioning)), so the only writer racing the CAS is a redelivery of the same message (e.g. after a lapsed visibility lease); `ErrVersionMismatch` carries a retryable classification and converges on redelivery.
+**Status writes**: an unchanged status skips the CAS write, so polling a long-running build does not churn `Build.Version`. Once terminal, the stored verdict bypasses polling and further build writes. A stale concurrent delivery loses its status CAS and retries from storage; `ErrVersionMismatch` carries a retryable classification. A given `Build` has a single poll partition (see [Partitioning](build.md#partitioning)), so the racing writer is a redelivery of the same message, for example after a lapsed visibility lease.
 
 ## Status: shaped like SubmitQueue's, not shared code
 
@@ -151,8 +151,8 @@ Recovery retries a matching terminal outcome's state log without repeating the s
 Every branch is safe under at-least-once redelivery:
 
 - **Build not found** — non-retryable; storage's read-after-write guarantee means a miss here is a storage defect, not a lag condition to retry through.
-- **Status already persisted** — a redelivery re-runs the whole algorithm from step 1, including a redundant `Status` poll (harmless — the runner reports the same thing); step 6 no-ops on the unchanged status, and the delivery proceeds to hold for the next poll (non-terminal) or retry the terminal-analysis handoff (terminal, idempotent). No corruption.
-- **Terminal already published** — a redelivery reloads, re-polls, no-ops at step 6, retries the same terminal-analysis handoff (idempotent), and acks. Harmless.
+- **Nonterminal status already persisted** — redelivery polls again; an unchanged result skips the status write and holds for the next poll.
+- **Terminal result already persisted or published** — redelivery skips runner lookup and polling, resumes terminal bookkeeping, and retries the same idempotent handoff. A request that already carries an outcome is not transitioned again and its slot is not released again.
 - **Postpone write failed** — the framework abandons the delivery; the visibility timeout lapses into a normal redelivery, which re-runs from step 1 and no-ops at step 6. The poll loop's continuation is framework-owned.
 
 The window to guard is between persisting status (step 6) and ack (steps 7–8); because status writes are CAS-guarded, monotonic, and write-once at terminal, a redelivery always observes a consistent row.
@@ -160,7 +160,7 @@ The window to guard is between persisting status (step 6) and ack (steps 7–8);
 ## Edge cases
 
 - **Runner has no record of this build id** (runner restarted without persisting in-flight state; a foreign id leaked in). `Status` returns an error, not a status value — non-retryable by default, unless the classifier has a domain sentinel for "unknown build" it chooses to treat as retryable (a restart may self-resolve). Left to the classifier, not hardcoded, per [build-runner.md](../../submitqueue/build-runner.md#error-classification).
-- **A later `Status` returns a *different* terminal status than what's stored** (a flaky backend flipping `succeeded`→`failed` between polls). CAS is *not* the defense here: the earlier delivery already committed its write and acked, so a later delivery would CAS cleanly against the current version — optimistic locking guards concurrent writers, not sequential overwrites. The defense is step 6's write-once rule: a stored terminal status is never overwritten, the delivery proceeds with the stored value, and `record` only ever hears one verdict per build. First terminal wins by design; a backend that flip-flops terminal states is broken in a way consumer-side ordering cannot repair, so a deterministic verdict is the most the pipeline can offer.
+- **Runner changes its verdict after a terminal result is stored** — redelivery does not contact the runner, so the stored result remains authoritative. A concurrent delivery that polled a different verdict before observing the terminal write loses its CAS and adopts the stored verdict on retry.
 
 ## Fail-closed interaction
 
