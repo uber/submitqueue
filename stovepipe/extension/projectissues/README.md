@@ -10,6 +10,10 @@ Each result identifies a unit-level build issue by task and unit and lists its a
 
 A completed assessment returns all results in one call, with one entry per distinct build issue, including an empty project list when none apply. The noop implementation returns no results when attribution is unconfigured.
 
+## Progress
+
+The controller accepts a separate reporter factory and passes a delivery-specific reporter to attribution. Implementations checkpoint completed work and propagate checkpoint errors. The reporter defines the response to progress.
+
 ## Errors and concurrency
 
 Attribution is all-or-nothing: any task-wide failure, incomplete validation evidence, or dependency failure returns an error for the entire validation. Callers must discard results returned alongside an error.

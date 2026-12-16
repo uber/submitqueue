@@ -29,6 +29,7 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/hook"
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/platform/progress"
 	"github.com/uber/submitqueue/platform/publish"
 	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	"github.com/uber/submitqueue/stovepipe/core/loader"
@@ -52,6 +53,7 @@ type Controller struct {
 	projectIssueMaterializer projectissuescore.Materializer
 	resolvers                projectstatus.ResolverFactory
 	attributers              projectissues.AttributerFactory
+	reporters                projectissues.AttributionReporterFactory
 	registry                 consumer.TopicRegistry
 	topicKey                 consumer.TopicKey
 	consumerGroup            string
@@ -64,6 +66,7 @@ func NewController(
 	requestLogMaterializer requestlog.Materializer,
 	resolvers projectstatus.ResolverFactory,
 	attributers projectissues.AttributerFactory,
+	reporters projectissues.AttributionReporterFactory,
 	registry consumer.TopicRegistry,
 	topicKey consumer.TopicKey,
 	consumerGroup string,
@@ -76,6 +79,7 @@ func NewController(
 		projectIssueMaterializer: projectissuescore.NewMaterializer(scope),
 		resolvers:                resolvers,
 		attributers:              attributers,
+		reporters:                reporters,
 		registry:                 registry,
 		topicKey:                 topicKey,
 		consumerGroup:            consumerGroup,
@@ -151,7 +155,14 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 	}
 
 	if buildAnalysis.Metadata[requestlog.MetadataKeyValidationComplete] == "true" {
-		if err := c.recordIssueAttribution(ctx, store, request); err != nil {
+		reporter, err := c.reporters.For(delivery)
+		if err != nil {
+			return fmt.Errorf("create attribution progress reporter: %w", err)
+		}
+		if reporter == nil {
+			return fmt.Errorf("attribution progress reporter is required")
+		}
+		if err := c.recordIssueAttribution(ctx, store, request, reporter); err != nil {
 			return err
 		}
 		if err := c.recordProjectStatuses(ctx, store, request); err != nil {
@@ -289,12 +300,12 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 	return nil
 }
 
-func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.Storage, request entity.Request) error {
+func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.Storage, request entity.Request, reporter progress.Reporter) error {
 	attributer, err := c.attributers.For(projectissues.AttributerConfig{QueueName: request.Queue})
 	if err != nil {
 		return fmt.Errorf("resolve project issue attributer: %w", err)
 	}
-	attributions, err := attributer.Attribute(ctx, request)
+	attributions, err := attributer.Attribute(ctx, request, reporter)
 	if err != nil {
 		return fmt.Errorf("attribute issues for request %q: %w", request.ID, err)
 	}

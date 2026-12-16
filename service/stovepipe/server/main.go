@@ -46,6 +46,7 @@ import (
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queueMySQL "github.com/uber/submitqueue/platform/extension/messagequeue/mysql"
 	platformhook "github.com/uber/submitqueue/platform/hook"
+	"github.com/uber/submitqueue/platform/progress"
 	"github.com/uber/submitqueue/service/logging"
 	servicemq "github.com/uber/submitqueue/service/messagequeue"
 	"github.com/uber/submitqueue/service/stovepipe/server/handler"
@@ -117,6 +118,16 @@ type fakeBuildRunnerFactory struct{}
 func (fakeBuildRunnerFactory) For(cfg buildrunner.Config) (buildrunner.BuildRunner, error) {
 	return buildrunnerfake.New(cfg), nil
 }
+
+type noopReporterFactory struct{}
+
+func (noopReporterFactory) For(consumer.Delivery) (progress.Reporter, error) {
+	return noopReporter{}, nil
+}
+
+type noopReporter struct{}
+
+func (noopReporter) Checkpoint(context.Context) error { return nil }
 
 type noopRepairExecutorFactory struct{}
 
@@ -590,7 +601,7 @@ func registerPrimaryControllers(
 	}
 	count++
 
-	projectController := projectanalysis.NewController(logger, scope, store, materializer, projectstatusnoop.New(), projectissuesnoop.New(), registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
+	projectController := projectanalysis.NewController(logger, scope, store, materializer, projectstatusnoop.New(), projectissuesnoop.New(), noopReporterFactory{}, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	if err := c.Register(projectController); err != nil {
 		return count, fmt.Errorf("failed to register projectanalysis controller: %w", err)
 	}

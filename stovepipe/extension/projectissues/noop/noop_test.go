@@ -19,12 +19,15 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	progressmock "github.com/uber/submitqueue/platform/progress/mock"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/projectissues"
+	"go.uber.org/mock/gomock"
 )
 
 func TestAttributerSkipsAttribution(t *testing.T) {
-	attributer, err := New().For(projectissues.AttributerConfig{QueueName: "example"})
+	factory := New()
+	attributer, err := factory.For(projectissues.AttributerConfig{QueueName: "example"})
 	require.NoError(t, err)
 	request := entity.Request{
 		ID: "1", Queue: "example", URI: "git://example/head",
@@ -32,7 +35,9 @@ func TestAttributerSkipsAttribution(t *testing.T) {
 		State: entity.RequestStateFailed, BuildID: "build-1", TerminalBuildID: "build-1",
 	}
 
-	attributions, err := attributer.Attribute(context.Background(), request)
+	reporter := progressmock.NewMockReporter(gomock.NewController(t))
+
+	attributions, err := attributer.Attribute(context.Background(), request, reporter)
 
 	require.NoError(t, err)
 	require.Empty(t, attributions)

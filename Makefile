@@ -647,6 +647,7 @@ GO_GENERATE_PACKAGES := \
 	./platform/extension/counter/... \
 	./platform/extension/hook/... \
 	./platform/extension/messagequeue/... \
+	./platform/progress/... \
 	./runway/extension/merger/... \
 	./stovepipe/controller/... \
 	./stovepipe/core/queuestate/... \
