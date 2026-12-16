@@ -148,6 +148,18 @@ export interface RequestIssuesModel {
   /** Opaque continuation URL; null on the final page. */
   nextHref: string | null;
 }
+export interface FixAttemptsModel {
+  attempts: {
+    executorId: string;
+    fixId: string;
+    submittedAtMs: string | null;
+    reportRecordedAtMs: string | null;
+    availableAtMs: string | null;
+    changeHref: string | null;
+  }[];
+  /** Opaque continuation; empty on the final page. */
+  nextPageToken: string;
+}
 export interface IssueProjectsModel {
   /** Projects affected by the selected issue on this page. */
   projects: string[];
@@ -286,6 +298,7 @@ export type StovepipePageModel = PageBase &
         history: ReadResult<RequestHistoryModel>;
         projectStatus: ReadResult<ProjectStatusModel>;
         requestIssues: ReadResult<RequestIssuesModel> | null;
+        fixAttempts: ReadResult<FixAttemptsModel> | null;
         issueProjects: IssueProjectsSelection | null;
         projectIssues: ProjectIssuesSelection | null;
       }

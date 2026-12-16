@@ -713,6 +713,38 @@ message ListProjectHistoryResponse {
     int64 accepted_before_ms = 4;
 }
 
+// FixAttempt is the retained milestone summary for one executor and fix within a request.
+message FixAttempt {
+    string executor_id = 1;
+    string fix_id = 2;
+    // Unix milliseconds, absent until the corresponding milestone is recorded.
+    optional int64 submitted_at_ms = 3;
+    // When tracking information was recorded in request history, in Unix milliseconds.
+    // This can lag callback receipt and does not mark execution start.
+    optional int64 report_recorded_at_ms = 4;
+    // First verified change availability, not evidence of merge or issue resolution.
+    optional int64 available_at_ms = 5;
+    // The first verified change URL. May refer to a pre-existing change.
+    string change_url = 6;
+}
+
+message ListFixAttemptsByRequestIDRequest {
+    string queue = 1;
+    string request_id = 2;
+    // Zero selects 50; otherwise 1 through 200.
+    int32 page_size = 3;
+    // Opaque continuation bound to the queue and request.
+    string page_token = 4;
+}
+
+message ListFixAttemptsByRequestIDResponse {
+    // Ordered by bytewise executor ID then fix ID. Pages are not a snapshot.
+    // Older history was not backfilled. Rows with invalid UTF-8 identities are skipped,
+    // so a page can be empty even with a continuation.
+    repeated FixAttempt fix_attempts = 1;
+    string next_page_token = 2;
+}
+
 // Stovepipe provides the Stovepipe API.
 service Stovepipe {
     // Ping returns a response indicating the service is alive
@@ -752,4 +784,7 @@ service Stovepipe {
     rpc ListBrokenProjects(ListBrokenProjectsRequest) returns (ListBrokenProjectsResponse) {}
     // ListProjectHistory returns retained observations across accepted requests, optionally filtered to one project.
     rpc ListProjectHistory(ListProjectHistoryRequest) returns (ListProjectHistoryResponse) {}
+    // ListFixAttemptsByRequestID returns retained fix milestones for one request.
+    // Returns NOT_FOUND when the request summary is not retained in the selected queue.
+    rpc ListFixAttemptsByRequestID(ListFixAttemptsByRequestIDRequest) returns (ListFixAttemptsByRequestIDResponse) {}
 }

@@ -15,6 +15,7 @@ const model: StovepipePageModel = {
   showLatestLink: false,
   loadedAtMs: 1000,
   requestIssues: null,
+  fixAttempts: null,
   issueProjects: null,
   projectIssues: null,
   projectStatus: {
@@ -356,7 +357,40 @@ it.each([
   expect(within(navigation).getByRole("link", { name: label })).toHaveAttribute("aria-current", "page");
   const section = screen.getByRole("region", { name: label });
   expect(section).toBeVisible();
-  if (view === "fix-attempts") expect(within(section).getByText("Coming soon")).toBeVisible();
+});
+
+it("renders fix milestone evidence, change links, and a shareable continuation", () => {
+  const key = "/repo%2Fmain/request/7?view=fix-attempts&projects=another&fixes=old";
+  const attemptPage = (viewModel: StovepipePageModel) => <WebNavigationProvider value={{
+    Link: ({ href, children }) => <a href={href} data-host-link="true">{children}</a>,
+  }}><StovepipeApp model={viewModel} /></WebNavigationProvider>;
+  const { rerender } = render(attemptPage({ ...model, key, fixAttempts: { ok: true, data: {
+    nextPageToken: "next+/=",
+    attempts: [
+      { executorId: "repair-a", fixId: "run/1", submittedAtMs: "1000", reportRecordedAtMs: null, availableAtMs: null, changeHref: null },
+      { executorId: "repair-b", fixId: "run/1", submittedAtMs: "1000", reportRecordedAtMs: "2000", availableAtMs: null, changeHref: null },
+      { executorId: "repair-b", fixId: "run/2", submittedAtMs: null, reportRecordedAtMs: null, availableAtMs: "3000", changeHref: "https://example.test/pull/1" },
+    ],
+  } } }));
+  const table = screen.getByRole("table", { name: "Recorded fix attempts" });
+  const submitted = within(table).getByRole("row", { name: /repair-a/u });
+  const reported = within(table).getByRole("row", { name: /repair-b.*run\/1/u });
+  const available = within(table).getByRole("row", { name: /repair-b.*run\/2/u });
+  expect(within(submitted).getByText("Submitted", { exact: true })).toBeVisible();
+  expect(within(reported).getByText("Report recorded", { exact: true })).toBeVisible();
+  expect(within(available).getByText("Change available", { exact: true })).toBeVisible();
+  expect(available.querySelectorAll("time")).toHaveLength(1);
+  const change = within(available).getByRole("link", { name: "https://example.test/pull/1" });
+  expect(change).toHaveAttribute("href", "https://example.test/pull/1");
+  expect(change).not.toHaveAttribute("data-host-link");
+  expect(within(reported).queryByRole("link")).toBeNull();
+  expect(screen.getByRole("link", { name: "First fix attempts" })).toHaveAttribute("href", "/repo%2Fmain/request/7?view=fix-attempts&projects=another");
+  const next = screen.getByRole("link", { name: "Next fix attempts →" });
+  expect(next).toHaveAttribute("href", "/repo%2Fmain/request/7?view=fix-attempts&projects=another&fixes=next%2B%2F%3D");
+  expect(next).toHaveAttribute("data-host-link", "true");
+  rerender(attemptPage({ ...model, key: "/repo%2Fmain/request/7?view=fix-attempts", fixAttempts: { ok: true, data: { attempts: [], nextPageToken: "" } } }));
+  expect(screen.getByText(/^No fix attempts recorded for this request/)).toBeVisible();
+  expect(screen.queryByRole("table", { name: "Recorded fix attempts" })).toBeNull();
 });
 
 it("renders request issues and retains them on a same-page refresh failure", () => {

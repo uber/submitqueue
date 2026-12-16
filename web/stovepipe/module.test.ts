@@ -31,6 +31,7 @@ function createPageTestContext(options: Pick<StovepipeWebOptions, "resolveBuildU
     listRequestIssuesByProject: vi.fn().mockResolvedValue({ attributions: [], attributionComplete: true, nextPageToken: "" }),
     listRequestProjectsByIssue: vi.fn().mockResolvedValue({ attributions: [], attributionComplete: true, nextPageToken: "" }),
     getIssuesByRequestID: vi.fn().mockResolvedValue({ issues: [], status: "complete", nextPageToken: "" }),
+    listFixAttemptsByRequestID: vi.fn().mockResolvedValue({ fixAttempts: [], nextPageToken: "" }),
     listOpenIssues: vi.fn().mockResolvedValue({ issues: [], nextPageToken: "" }),
     list: vi
       .fn()
@@ -697,6 +698,40 @@ it.each(["open", "reported"])("loads request issues with %s events and preserves
   } } } });
 });
 
+it("loads fix attempts only on their tab, preserving milestones, opaque IDs and continuation", async () => {
+  const { app, service, paths } = createPageTestContext();
+  const path = paths.request(summary.queue, summary.requestId);
+  await app.handle({ path, search: new URLSearchParams({ view: "history", fixes: "ignored" }) });
+  expect(service.listFixAttemptsByRequestID).not.toHaveBeenCalled();
+  vi.mocked(service.listFixAttemptsByRequestID).mockResolvedValue({
+    fixAttempts: [
+      { executorId: "repair", fixId: "run/1?x#y", availableAtMs: 9007199254740993n, changeUrl: "https://example.test/pull/1" },
+      { executorId: "repair", fixId: "2", reportRecordedAtMs: 10n, changeUrl: "" },
+      { executorId: "other", fixId: "2", submittedAtMs: 9n, availableAtMs: 20n, changeUrl: "javascript:alert(1)" },
+    ],
+    nextPageToken: "next+/=",
+  });
+  const signal = new AbortController().signal;
+  const search = new URLSearchParams({ view: "fix-attempts", fixes: "opaque+/=" });
+  const result = await app.handle({ path, search, signal });
+  expect(service.listFixAttemptsByRequestID).toHaveBeenCalledExactlyOnceWith(
+    { queue: summary.queue, requestId: summary.requestId, pageSize: 50, pageToken: "opaque+/=" }, { signal },
+  );
+  expect(result).toMatchObject({ kind: "render", model: { fixAttempts: { ok: true, data: {
+    attempts: [
+      { executorId: "repair", fixId: "run/1?x#y", submittedAtMs: null, reportRecordedAtMs: null, availableAtMs: "9007199254740993", changeHref: "https://example.test/pull/1" },
+      { executorId: "repair", fixId: "2", reportRecordedAtMs: "10", availableAtMs: null, changeHref: null },
+      { executorId: "other", fixId: "2", submittedAtMs: "9", availableAtMs: "20", changeHref: null },
+    ],
+    nextPageToken: "next+/=",
+  } } } });
+  vi.mocked(service.listFixAttemptsByRequestID).mockRejectedValue(new Error("private failure"));
+  expect(await app.handle({ path, search })).toMatchObject({ kind: "render", model: {
+    history: { ok: true }, projectStatus: { ok: true },
+    fixAttempts: { ok: false, error: expect.not.stringContaining("private failure") },
+  } });
+});
+
 it("keeps request history and project results when the request issues read fails", async () => {
   const { app, service, paths } = createPageTestContext();
   vi.mocked(service.getIssuesByRequestID).mockRejectedValue(new Error("backend details"));
@@ -822,6 +857,7 @@ it("rejects a unit without a history task and authorizes before reading history"
 
 it.each([
   ["request-issues", { issues: "cursor+/=" }, "getIssuesByRequestID"],
+  ["fix-attempts", { fixes: "cursor+/=" }, "listFixAttemptsByRequestID"],
   ["issue-projects", { issueTask: "test", issueUnit: "//pkg:unit", affectedProjects: "cursor+/=" }, "listRequestProjectsByIssue"],
   ["project-issues", { project: "project/one?#", projectIssues: "cursor+/=" }, "listRequestIssuesByProject"],
 ] as const)("reads only the %s section", async (kind, search, target) => {
@@ -851,14 +887,16 @@ it("reads a project results page without fetching request history or issues", as
 
 it("authorizes standalone section reads and rejects an incomplete selection", async () => {
   const { service, paths } = createPageTestContext();
-  const authorize = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const authorize = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(true);
   const app = createStovepipeWeb({ service, paths, queues: [{ name: "repo/main" }], authorize });
   const principal = { name: "reader" };
   const request = { path: paths.request("repo/main", summary.requestId), search: new URLSearchParams(), principal };
   await expect(app.readRequestSection(request, "request-issues")).resolves.toEqual({ kind: "forbidden" });
+  await expect(app.readRequestSection(request, "fix-attempts")).resolves.toEqual({ kind: "forbidden" });
   expect(authorize).toHaveBeenCalledWith(principal, "repo/main");
   await expect(app.readRequestSection(request, "project-issues")).resolves.toEqual({ kind: "invalid" });
   expect(service.getIssuesByRequestID).not.toHaveBeenCalled();
+  expect(service.listFixAttemptsByRequestID).not.toHaveBeenCalled();
   expect(service.listRequestIssuesByProject).not.toHaveBeenCalled();
 });
 

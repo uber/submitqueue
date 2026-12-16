@@ -17,6 +17,7 @@ import { ProjectResults, RecordedResult } from "./projects.js";
 import { ProjectHistory } from "./project-history.js";
 import { TrackedProjects } from "./tracked-projects.js";
 import { BrokenProjects } from "./broken-projects.js";
+import { FixAttempts } from "./fix-attempts.js";
 import { ViewSection, viewSectionHref, useViewLinks, useViewSearch, useViewSection } from "./view-sections.js";
 import { StovepipeLogo } from "./stovepipe-logo.js";
 
@@ -189,7 +190,7 @@ function RequestContent({ model }: { model: Extract<StovepipePageModel, { kind: 
               {page.retry && <Button size="compact" onClick={page.retry}>Retry project results</Button>}
             </> : tab.id === "issues" ? <RequestIssuesView model={model} active={tab.selected} />
               : tab.id === "history" ? history && <History events={history.events} />
-                : <ParagraphSmall color="contentSecondary">Coming soon</ParagraphSmall>}
+                : <FixAttempts routeKey={model.key} initial={model.fixAttempts} active={tab.selected} />}
           </section>
         ))}
       </Block>;

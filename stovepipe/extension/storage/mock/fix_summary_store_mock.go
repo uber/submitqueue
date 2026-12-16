@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	entity "github.com/uber/submitqueue/stovepipe/entity"
+	storage "github.com/uber/submitqueue/stovepipe/extension/storage"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -68,6 +69,21 @@ func (m *MockFixSummaryStore) Get(ctx context.Context, requestID, executorID, fi
 func (mr *MockFixSummaryStoreMockRecorder) Get(ctx, requestID, executorID, fixID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockFixSummaryStore)(nil).Get), ctx, requestID, executorID, fixID)
+}
+
+// List mocks base method.
+func (m *MockFixSummaryStore) List(ctx context.Context, requestID string, bounds storage.FixSummaryRange) ([]entity.FixSummary, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "List", ctx, requestID, bounds)
+	ret0, _ := ret[0].([]entity.FixSummary)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// List indicates an expected call of List.
+func (mr *MockFixSummaryStoreMockRecorder) List(ctx, requestID, bounds any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockFixSummaryStore)(nil).List), ctx, requestID, bounds)
 }
 
 // Update mocks base method.

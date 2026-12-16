@@ -1,10 +1,12 @@
-import type { IssueProjectsModel, ProjectIssuesModel, ProjectStatusModel, RequestIssuesModel } from "../entity/index.js";
+import type { FixAttemptsModel, IssueProjectsModel, ProjectIssuesModel, ProjectStatusModel, RequestIssuesModel } from "../entity/index.js";
 
 export interface RequestSections {
   /** Recorded project results on the selected page. */
   "project-results": ProjectStatusModel;
   /** Recorded issues for the selected request. */
   "request-issues": RequestIssuesModel;
+  /** Retained fix milestones for the selected request. */
+  "fix-attempts": FixAttemptsModel;
   /** Projects attributed to the selected issue. */
   "issue-projects": IssueProjectsModel;
   /** Issues attributed to the selected project. */

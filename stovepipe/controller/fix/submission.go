@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"unicode/utf8"
 
 	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/platform/hook"
@@ -105,6 +106,8 @@ func (c *Controller) recordRepairSubmissions(ctx context.Context, store storage.
 			validationErr = fmt.Errorf("receipt must contain exactly one of fix ID or skip reason")
 		case len(submission.FixID) > 255 || len(submission.SkipReason) > 255:
 			validationErr = fmt.Errorf("fix ID and skip reason must be at most 255 bytes")
+		case !utf8.ValidString(submission.FixID):
+			validationErr = fmt.Errorf("fix ID must be valid UTF-8")
 		}
 		if validationErr != nil {
 			failures = append(failures, fmt.Errorf("invalid repair submission for task %q unit %q: %w", submission.Issue.TaskID, submission.Issue.UnitID, validationErr))

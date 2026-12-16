@@ -152,6 +152,8 @@ Analysis and repair events do not advance Request state or alter validation fact
 
 The versioned `fix_summary` projection retains the submission, tracking-receipt, and verified availability milestones by queue, request, executor, and fix. The first successful projection write for each submission and availability milestone increments `request_log_materializer.fix.submitted` and `request_log_materializer.fix.available`, respectively. The write that first completes the pair emits `request_log_materializer.fix.submit_to_available`. All three metrics are tagged by `queue` and `executor`. Replays converge on the same summary; later timestamps and duplicate URLs do not resample the metric. A correction from an earlier retained milestone can change the summary without revising an emitted sample. Existing history is not backfilled, and the projection is not a guarantee of delivery to the metrics backend.
 
+`ListFixAttemptsByRequestID` reads this projection in executor/fix key order within one queue and request. Continuations follow the immutable key, not the milestone times. The response exposes `report_recorded_at_ms`, when tracking information was recorded in request history, not when the callback was accepted or execution started. It returns the first verified change link, not a terminal outcome. A missing request summary returns `NOT_FOUND`; a retained summary with no matching fix projections returns an empty page. Per-issue submission decisions and all retained verified change occurrences remain in request history.
+
 ### Evolution
 
 State and event strings never change meaning or get reused. A new event must satisfy the scope rule and update required-field validation, storage mapping, public projection, and compatibility tests.

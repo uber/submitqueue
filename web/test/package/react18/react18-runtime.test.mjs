@@ -71,6 +71,9 @@ test("renders and hydrates packaged pages with React 18 and host themes", { time
     getIssuesByRequestID: async () => ({ issues: [
       { taskId: "buildtest", unitId: "unit-1", kind: "open", buildId: "build/1", firstSeenBuildId: "build/1" },
     ], status: "complete", nextPageToken: "" }),
+    listFixAttemptsByRequestID: async () => ({ fixAttempts: [
+      { executorId: "repair", fixId: "run/1", submittedAtMs: 100n, availableAtMs: 300n, changeUrl: "https://example.test/pull/1" },
+    ], nextPageToken: "" }),
     listRequestProjectsByIssue: async () => ({ attributions: [{ taskId: "buildtest", unitId: "unit-1", project: "example-project" }], attributionComplete: true, nextPageToken: "" }),
     listRequestIssuesByProject: async () => ({ attributions: [{ taskId: "buildtest", unitId: "unit-1", project: "example-project" }], attributionComplete: true, nextPageToken: "" }),
     list: async () => ({ requests: [], nextPageToken: "" }),
@@ -82,7 +85,7 @@ test("renders and hydrates packaged pages with React 18 and host themes", { time
     }),
     getRequestHistoryByID: async () => ({ requestSummary: { requestId: "1", queue: "repo/main", changeUri: "git://repo/main/sha", baseUri: "", requestState: "accepted", stateUpdatedAtMs: 100n, acceptedAtMs: 100n, outcomeReason: "", projectCount: 0, brokenProjectCount: 0, projectAnalysisDecision: ProjectAnalysisDecision.UNKNOWN }, events: [] }),
   } });
-  for (const href of ["/repo%2Fmain?view=issue-history&task=buildtest&unit=unit-1", "/repo%2Fmain", "/repo%2Fmain/request/1", "/repo%2Fmain/request/1?view=history", "/repo%2Fmain/request/1?view=issues", "/repo%2Fmain/request/1?view=issues&issueTask=buildtest&issueUnit=unit-1", "/repo%2Fmain/request/1?project=example-project"]) {
+  for (const href of ["/repo%2Fmain?view=issue-history&task=buildtest&unit=unit-1", "/repo%2Fmain", "/repo%2Fmain/request/1", "/repo%2Fmain/request/1?view=history", "/repo%2Fmain/request/1?view=issues", "/repo%2Fmain/request/1?view=issues&issueTask=buildtest&issueUnit=unit-1", "/repo%2Fmain/request/1?project=example-project", "/repo%2Fmain/request/1?view=fix-attempts"]) {
     const url = new URL(href, "https://submitqueue.test");
     const result = await stovepipe.handle({ path: url.pathname, search: url.searchParams });
     assert.equal(result.kind, "render");

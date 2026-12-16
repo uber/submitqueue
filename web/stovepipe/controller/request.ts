@@ -1,15 +1,9 @@
 import type { HistoryEventModel, RequestHistoryModel } from "../entity/index.js";
 import type { HistoryEvent, StovepipeService } from "../extension/service/index.js";
 import type { StovepipePaths } from "../core/paths.js";
-import { mapRequestSummary } from "./mapping.js";
+import { httpLink, mapRequestSummary } from "./mapping.js";
 
 export type BuildUrlResolver = (input: { queue: string; buildId: string }) => string | undefined;
-
-function httpLink(href: string | undefined): { href?: string } {
-  if (!href || !URL.canParse(href)) return {};
-  const { protocol } = new URL(href);
-  return protocol === "https:" || protocol === "http:" ? { href } : {};
-}
 
 function mapHistoryBuildDetails(
   buildId: string,

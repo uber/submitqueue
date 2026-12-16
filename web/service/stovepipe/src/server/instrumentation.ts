@@ -43,6 +43,7 @@ export function instrumentStovepipeWeb(
                 result.model.history,
                 result.model.projectStatus,
                 result.model.requestIssues,
+                result.model.fixAttempts,
                 result.model.issueProjects?.result,
                 result.model.projectIssues?.result,
               ].some((section) => section != null && !section.ok);

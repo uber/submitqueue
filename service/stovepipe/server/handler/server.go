@@ -49,6 +49,7 @@ type StovepipeServer struct {
 	queueStatusController    controller.GetQueueStatusController
 	issueHistoryController   controller.ListIssueHistoryController
 	fixReportController      controller.RecordFixReportController
+	fixAttemptsController    controller.ListFixAttemptsByRequestIDController
 }
 
 // NewStovepipeServer creates a gRPC service handler from Stovepipe controllers.
@@ -67,6 +68,7 @@ func NewStovepipeServer(
 	projectsController controller.ListProjectsController,
 	brokenProjectsController controller.ListBrokenProjectsController,
 	projectHistoryController controller.ListProjectHistoryController,
+	fixAttemptsController controller.ListFixAttemptsByRequestIDController,
 ) *StovepipeServer {
 	return &StovepipeServer{
 		pingController:           pingController,
@@ -83,6 +85,7 @@ func NewStovepipeServer(
 		queueStatusController:    queueStatusController,
 		issueHistoryController:   issueHistoryController,
 		fixReportController:      fixReportController,
+		fixAttemptsController:    fixAttemptsController,
 	}
 }
 
@@ -270,6 +273,24 @@ func (s *StovepipeServer) GetIssuesByRequestID(ctx context.Context, req *pb.GetI
 		}
 	}
 	return mapper.GetIssuesByRequestIDResultToProto(result), nil
+}
+
+// ListFixAttemptsByRequestID returns retained fix milestones for one request.
+func (s *StovepipeServer) ListFixAttemptsByRequestID(ctx context.Context, req *pb.ListFixAttemptsByRequestIDRequest) (*pb.ListFixAttemptsByRequestIDResponse, error) {
+	result, err := s.fixAttemptsController.ListFixAttemptsByRequestID(ctx, mapper.ProtoToListFixAttemptsByRequestIDRequest(req))
+	if err != nil {
+		switch {
+		case controller.IsInvalidRequest(err):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case storage.IsNotFound(err):
+			return nil, status.Error(codes.NotFound, err.Error())
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			return nil, status.FromContextError(err).Err()
+		default:
+			return nil, err
+		}
+	}
+	return mapper.ListFixAttemptsByRequestIDResultToProto(result), nil
 }
 
 func (s *StovepipeServer) ListRequestProjectsByIssue(ctx context.Context, req *pb.ListRequestProjectsByIssueRequest) (*pb.ListRequestProjectIssuesResponse, error) {

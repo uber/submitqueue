@@ -24,6 +24,7 @@ go_test(
         "get_issues_by_request_id_test.go",
         "issue_history_test.go",
         "list_broken_projects_test.go",
+        "list_fix_attempts_by_request_id_test.go",
         "list_open_issues_test.go",
         "list_projects_test.go",
         "list_test.go",
@@ -47,6 +48,7 @@ go_test(
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//peer:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
+        "@org_golang_google_protobuf//proto:go_default_library",
         "@org_uber_go_mock//gomock:go_default_library",
     ],
 )

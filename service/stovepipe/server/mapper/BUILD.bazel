@@ -8,6 +8,7 @@ go_library(
         "issue_history.go",
         "list.go",
         "list_broken_projects.go",
+        "list_fix_attempts_by_request_id.go",
         "list_open_issues.go",
         "list_projects.go",
         "project_history.go",
@@ -23,6 +24,7 @@ go_library(
         "//api/stovepipe/protopb:go_default_library",
         "//stovepipe/core/requestlog:go_default_library",
         "//stovepipe/entity:go_default_library",
+        "@org_golang_google_protobuf//proto:go_default_library",
     ],
 )
 

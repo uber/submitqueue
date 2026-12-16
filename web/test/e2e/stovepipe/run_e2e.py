@@ -71,6 +71,22 @@ def _pagination_fixture_sql() -> str:
             "INSERT INTO request_log VALUES "
             f"('web/pagination','51','{event_id}',{1100+index},'{state}','{event}',1,'','{json.dumps(metadata)}');"
         )
+    submitted = 1796688000000
+    for i in range(1, 53):
+        executor = "repair" if i <= 51 else "repair-secondary"
+        fix_id = f"run/{i if i <= 51 else 1:02d}"
+        received = submitted + 60000 if i in (1, 2) else 0
+        available = submitted + 180000 if i == 1 else 0
+        change_url = "https://example.test/pull/1" if available else ""
+        statements.append(
+            "INSERT INTO fix_summary (queue,request_id,executor_id,fix_id,submitted_at_ms,dispatched_at_ms,available_at_ms,change_url,version) "
+            f"VALUES ('web/pagination','51','{executor}','{fix_id}',{submitted},{received},{available},'{change_url}',1);"
+        )
+    statements.append(
+        "INSERT INTO fix_summary (queue,request_id,executor_id,fix_id,submitted_at_ms,dispatched_at_ms,available_at_ms,change_url,version) "
+        f"VALUES ('web/pagination','49',X'612fff','old',{submitted},0,0,'',1),"
+        f"('web/pagination','49','repair','retained',{submitted},{submitted+900000},0,'',1);"
+    )
     uri = "git://web/pagination/51?file=src%2Fmain#fragment"
     statements.append(
         f"INSERT INTO validation_fact (queue,uri,project,degree,request_id,created_at) VALUES ('web/pagination','{uri}','',0.25,'51',2000);"
