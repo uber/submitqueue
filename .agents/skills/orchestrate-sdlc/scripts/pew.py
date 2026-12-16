@@ -217,11 +217,7 @@ def agent_display_names(agents: dict) -> dict[str, str]:
             slug = key.removesuffix("-implementer")
         names[key] = key if not prefix or key.startswith(prefix) else prefix + (slug or key)
     counts = Counter(names.values())
-    return {
-        key: f"{ROLE_LABELS[canonical_agent_role(agents[key].get('role'))][0]}{key} (legacy key)"
-        if name != key and (name in agents or counts[name] > 1) else name
-        for key, name in names.items()
-    }
+    return {key: key if name in agents or counts[name] > 1 else name for key, name in names.items()}
 
 
 def agent_label(display_name: str, agent: dict) -> str:
@@ -516,8 +512,16 @@ def render_pew(state: dict, now: datetime, fetch_pr: PRFetcher) -> str:
 
     local_now = now.astimezone(zone)
     lines = [f"PEW · {local_now.strftime('%Y-%m-%d %H:%M %Z')} · {watch_summary(state.get('watch'), now, zone)}", "", HEADER]
-    rows = [render_agent_row(name, display_names[name], active[name], name in reviewers, prs, records, cap, now, zone) for lead, reviewers in groups for name in (lead, *reviewers)]
-    lines += ["| " + " | ".join(row) + " |" for row in rows]
+    legacy_keys = []
+    for lead, reviewers in groups:
+        for key in (lead, *reviewers):
+            name = display_names[key]
+            row = render_agent_row(key, name, active[key], key in reviewers, prs, records, cap, now, zone)
+            lines.append("| " + " | ".join(row) + " |")
+            if name != key:
+                legacy_keys.append(f"{markdown_text(name)} → {markdown_text(key)}")
+    if legacy_keys:
+        lines += ["", "Registered keys for lifecycle commands: " + "; ".join(legacy_keys)]
 
     actions = user_action_items(state, active, prs, records, cap)
     lines += ["", "## Waiting for you", ""]

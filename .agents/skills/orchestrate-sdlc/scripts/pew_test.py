@@ -127,6 +127,12 @@ class RenderPewTest(unittest.TestCase):
         self.assertEqual(rows[0][:2], ["⚙️", "🔨 **D-inv-tango-02** (opus-5.5) — *Fix stacked target detection*"])
         self.assertEqual(rows[1][:2], ["🌴", "🧐 **R-reviewer** (opus-5.5) — *Review target detection*"])
         self.assertNotIn("INV-TANGO-02", output)
+        self.assertNotIn("inv-tango-02-implementer", rows[0][1])
+        self.assertIn(
+            "\n\nRegistered keys for lifecycle commands: D-inv-tango-02 → inv-tango-02-implementer; R-reviewer → reviewer\n\n## Waiting for you\n",
+            output,
+        )
+        self.assertEqual(user_actions(output), [])
         self.assertTrue(all(len(row) == 4 and row[0] in {"⚙️", "🌴"} for row in rows))
 
     def test_role_labels_use_registry_keys_not_tasks_and_keep_models(self):
@@ -149,10 +155,22 @@ class RenderPewTest(unittest.TestCase):
         ])
         self.assertEqual(state, original)
 
+    def test_unchanged_and_archived_names_do_not_need_a_registered_key_note(self):
+        state = ledger({
+            "D-owner": agent(),
+            "inert": agent(role="dispatcher"),
+            "previous-implementer": agent(role="implementer", archived=True),
+        })
+        output = render_pew(state, NOW, fetcher({}))
+        self.assertNotIn("Registered keys for lifecycle commands:", output)
+        self.assertNotIn("previous-implementer", output)
+        self.assertEqual([row[1].split("**")[1] for row in table_rows(output)], ["D-owner", "inert"])
+
     def test_role_label_collisions_keep_distinct_rows_and_reserve_archived_keys(self):
         state = ledger({
             "repo-developer": agent(),
             "repo-implementer": agent(role="implementer"),
+            "D-repo-implementer (legacy key)": agent(),
             "D-archived": agent(archived=True),
             "D-active": agent(),
             "active-implementer": agent(role="implementer"),
@@ -161,9 +179,10 @@ class RenderPewTest(unittest.TestCase):
         original = copy.deepcopy(state)
         output = render_pew(state, NOW, fetcher({}))
         self.assertEqual([row[1].split("**")[1] for row in table_rows(output)], [
-            "D-active", "D-active-implementer (legacy key)", "D-archived-implementer (legacy key)",
-            "D-repo-developer (legacy key)", "D-repo-implementer (legacy key)",
+            "D-active", "D-repo-implementer (legacy key)", "active-implementer", "archived-implementer",
+            "repo-developer", "repo-implementer",
         ])
+        self.assertNotIn("Registered keys for lifecycle commands:", output)
         self.assertIn("1 archived agent", output)
         self.assertEqual(state, original)
 
@@ -283,6 +302,7 @@ class RenderPewTest(unittest.TestCase):
             "a*[link]": agent(task="Review *markup* | <tag>\nnext", author_action="Choose [policy]"),
         }, author_actions=[{"text": "Read the plan", "links": ["/tmp/my <plan>#1.md"]}]), NOW, fetcher({}))
         self.assertIn(r"🔨 **D-a\*\[link\]** (opus-5.5) — *Review \*markup\* \| &lt;tag&gt; next*", output)
+        self.assertIn(r"Registered keys for lifecycle commands: D-a\*\[link\] → a\*\[link\]", output)
         self.assertIn(r"Choose \[policy\]", output)
         self.assertIn("<file:///tmp/my%20%3Cplan%3E%231.md>", output)
         for invalid in ["relative.md", "http://example.com/x", "https://example.com/x#fragment", "https://example.com/a b"]:
