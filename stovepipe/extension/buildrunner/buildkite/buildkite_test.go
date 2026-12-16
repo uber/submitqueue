@@ -205,7 +205,7 @@ func TestStatus_StateMapping(t *testing.T) {
 		{"failed", entity.BuildStatusFailed},
 		{"not_run", entity.BuildStatusFailed},
 		{"skipped", entity.BuildStatusFailed},
-		{"canceling", entity.BuildStatusCancelled},
+		{"canceling", entity.BuildStatusRunning},
 		{"canceled", entity.BuildStatusCancelled},
 		// Unrecognised states map to the non-terminal Unknown, not Failed, so a
 		// state this code doesn't know about doesn't terminally fail a build.
@@ -229,6 +229,30 @@ func TestStatus_ReturnsLiveBuildkiteState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, entity.BuildStatusRunning, status)
 	assert.Equal(t, "https://buildkite.com/test-org/my-pipeline/builds/7", meta["url"])
+}
+
+func TestStatus_WaitsForConfirmedCancellation(t *testing.T) {
+	tests := []struct {
+		state    string
+		want     entity.BuildStatus
+		terminal bool
+	}{
+		{"canceling", entity.BuildStatusRunning, false},
+		{"canceled", entity.BuildStatusCancelled, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.state, func(t *testing.T) {
+			r := newTestRunner(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(buildJSON(7, tt.state, ""))
+			}))
+
+			status, _, err := r.Status(context.Background(), entity.BuildID{ID: platformbuildkite.EncodeBuildNumber(7)})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, status)
+			assert.Equal(t, tt.terminal, status.IsTerminal())
+		})
+	}
 }
 
 func TestStatus_MalformedBuildID(t *testing.T) {
