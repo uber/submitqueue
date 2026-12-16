@@ -210,6 +210,14 @@ def _pagination_fixture_sql() -> str:
         "INSERT INTO project_summary VALUES ('web/pagination','//services/analytics:api?foo=1&bar=2#unit',0,'51',1796688000000,'',0,1);",
         "INSERT INTO project_log VALUES ('web/pagination','//services/analytics:api?foo=1&bar=2#unit','51',0,1796688000000,'project_fact','',0);",
     ])
+    statements.extend([
+        "INSERT INTO project_log_by_acceptance (queue,project,accepted_at_ms,request_id) "
+        "SELECT l.queue,l.project,r.accepted_at_ms,l.request_id FROM project_log l "
+        "JOIN request_summary r ON r.queue=l.queue AND r.request_id=l.request_id;",
+        "INSERT INTO project_log_by_acceptance (queue,project,accepted_at_ms,request_id) "
+        "SELECT DISTINCT l.queue,'',r.accepted_at_ms,l.request_id FROM project_log l "
+        "JOIN request_summary r ON r.queue=l.queue AND r.request_id=l.request_id;",
+    ])
     closed_issue_count = 500
     for i in range(closed_issue_count + 1):
         closed = i < closed_issue_count

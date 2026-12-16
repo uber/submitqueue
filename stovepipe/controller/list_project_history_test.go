@@ -35,9 +35,9 @@ import (
 )
 
 type projectHistoryFixture struct {
-	c        *listProjectHistoryController
-	requests *storagemock.MockRequestAcceptanceStore
-	logs     *storagemock.MockProjectLogStore
+	c       *listProjectHistoryController
+	history *storagemock.MockProjectLogByAcceptanceStore
+	logs    *storagemock.MockProjectLogStore
 }
 
 func newProjectHistoryFixture(t *testing.T) projectHistoryFixture {
@@ -46,30 +46,30 @@ func newProjectHistoryFixture(t *testing.T) projectHistoryFixture {
 	factory := storagemock.NewMockFactory(mocks)
 	store := storagemock.NewMockStorage(mocks)
 	f := projectHistoryFixture{
-		c:        NewListProjectHistoryController(zap.NewNop().Sugar(), tally.NoopScope, factory, []string{"queue"}).(*listProjectHistoryController),
-		requests: storagemock.NewMockRequestAcceptanceStore(mocks),
-		logs:     storagemock.NewMockProjectLogStore(mocks),
+		c:       NewListProjectHistoryController(zap.NewNop().Sugar(), tally.NoopScope, factory, []string{"queue"}).(*listProjectHistoryController),
+		history: storagemock.NewMockProjectLogByAcceptanceStore(mocks),
+		logs:    storagemock.NewMockProjectLogStore(mocks),
 	}
 	f.c.now = func() time.Time { return time.UnixMilli(1000) }
 	factory.EXPECT().For(storage.Config{QueueName: "queue"}).Return(store, nil).AnyTimes()
-	store.EXPECT().GetRequestAcceptanceStore().Return(f.requests).AnyTimes()
+	store.EXPECT().GetProjectLogByAcceptanceStore().Return(f.history).AnyTimes()
 	store.EXPECT().GetProjectLogStore().Return(f.logs).AnyTimes()
 	return f
 }
 
 func TestProjectHistoryPagination(t *testing.T) {
 	f := newProjectHistoryFixture(t)
-	requests := []entity.RequestAcceptance{
-		{Queue: "queue", RequestID: "3", AcceptedAtMs: 300},
-		{Queue: "queue", RequestID: "2", AcceptedAtMs: 200},
-		{Queue: "queue", RequestID: "1", AcceptedAtMs: 100},
+	requests := []entity.ProjectLogByAcceptance{
+		{RequestID: "3", AcceptedAtMs: 300},
+		{RequestID: "2", AcceptedAtMs: 200},
+		{RequestID: "1", AcceptedAtMs: 100},
 	}
 	logs := []entity.ProjectLog{
 		{Project: "service", RequestID: "3", TimestampMs: 10, StateSource: entity.ProjectStateSourceBaselineUnchanged, FirstBrokenRequestID: "1", BrokenSinceMs: 20},
 		{Project: "service", RequestID: "2", Degree: 0.5, TimestampMs: 30, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: "1", BrokenSinceMs: 20},
 		{Project: "service", RequestID: "1", Degree: 0.5, TimestampMs: 20, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: "1", BrokenSinceMs: 20},
 	}
-	f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 3}).Return(requests, nil)
+	f.history.EXPECT().ListByProject(gomock.Any(), "service", storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 3}).Return(requests, nil)
 	for _, log := range logs {
 		f.logs.EXPECT().Get(gomock.Any(), "service", log.RequestID).Return(log, nil)
 	}
@@ -81,7 +81,7 @@ func TestProjectHistoryPagination(t *testing.T) {
 	require.EqualValues(t, 0, first.AcceptedAtOrAfterMs)
 	require.EqualValues(t, 1000, first.AcceptedBeforeMs)
 	f.c.now = func() time.Time { return time.UnixMilli(2000) }
-	f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 200, RequestID: "2"}, Limit: 3}).Return(requests[2:], nil)
+	f.history.EXPECT().ListByProject(gomock.Any(), "service", storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 200, RequestID: "2"}, Limit: 3}).Return(requests[2:], nil)
 	req.PageToken = first.NextPageToken
 	last, err := f.c.ListProjectHistory(context.Background(), req)
 	require.NoError(t, err)
@@ -90,22 +90,29 @@ func TestProjectHistoryPagination(t *testing.T) {
 	require.EqualValues(t, 1000, last.AcceptedBeforeMs)
 }
 
-func TestProjectHistoryBoundsSkippedRequests(t *testing.T) {
+func TestProjectHistoryBoundsMissingObservations(t *testing.T) {
 	for _, project := range []string{"service", ""} {
 		for _, count := range []int{0, 50, 51, 200, 201, 401} {
 			t.Run(fmt.Sprintf("%s/%d", project, count), func(t *testing.T) {
 				f := newProjectHistoryFixture(t)
-				requests := make([]entity.RequestAcceptance, count)
+				requests := make([]entity.ProjectLogByAcceptance, count)
 				for i := range requests {
-					requests[i] = entity.RequestAcceptance{Queue: "queue", RequestID: strconv.Itoa(900 - i), AcceptedAtMs: int64(900 - i)}
+					requests[i] = entity.ProjectLogByAcceptance{RequestID: strconv.Itoa(900 - i), AcceptedAtMs: int64(900 - i)}
 				}
-				f.requests.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, bounds storage.RequestAcceptanceRange) ([]entity.RequestAcceptance, error) {
+				readEntries := func(_ context.Context, bounds storage.RequestAcceptanceRange) ([]entity.ProjectLogByAcceptance, error) {
 					start := 0
 					if bounds.Before.AcceptedAtMs > 0 {
 						start = 901 - int(bounds.Before.AcceptedAtMs)
 					}
 					return requests[start:min(start+bounds.Limit, len(requests))], nil
-				}).AnyTimes()
+				}
+				if project == "" {
+					f.history.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(readEntries).AnyTimes()
+				} else {
+					f.history.EXPECT().ListByProject(gomock.Any(), project, gomock.Any()).DoAndReturn(func(ctx context.Context, _ string, b storage.RequestAcceptanceRange) ([]entity.ProjectLogByAcceptance, error) {
+						return readEntries(ctx, b)
+					}).AnyTimes()
+				}
 				lastID := strconv.Itoa(901 - count)
 				log := entity.ProjectLog{Project: "service", RequestID: lastID, TimestampMs: 2000, StateSource: entity.ProjectStateSourceRepositoryGreen}
 				if project != "" {
@@ -150,7 +157,7 @@ func TestProjectHistoryAllProjectsPagination(t *testing.T) {
 	for _, pageSize := range []int32{1, 2, maxListPageSize} {
 		t.Run(strconv.Itoa(int(pageSize)), func(t *testing.T) {
 			f := newProjectHistoryFixture(t)
-			requests := []entity.RequestAcceptance{{Queue: "queue", RequestID: "3", AcceptedAtMs: 300}, {Queue: "queue", RequestID: "2", AcceptedAtMs: 300}, {Queue: "queue", RequestID: "1", AcceptedAtMs: 100}}
+			requests := []entity.ProjectLogByAcceptance{{RequestID: "3", AcceptedAtMs: 300}, {RequestID: "2", AcceptedAtMs: 300}, {RequestID: "1", AcceptedAtMs: 100}}
 			logs := map[string][]entity.ProjectLog{}
 			for _, project := range []string{"A", "a", "b"} {
 				logs["3"] = append(logs["3"], entity.ProjectLog{Project: project, RequestID: "3", TimestampMs: 1, StateSource: entity.ProjectStateSourceFact})
@@ -158,8 +165,8 @@ func TestProjectHistoryAllProjectsPagination(t *testing.T) {
 			for i := range 205 {
 				logs["1"] = append(logs["1"], entity.ProjectLog{Project: fmt.Sprintf("p%03d", i), RequestID: "1", TimestampMs: 2000, StateSource: entity.ProjectStateSourceFact})
 			}
-			f.requests.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, bounds storage.RequestAcceptanceRange) ([]entity.RequestAcceptance, error) {
-				var rows []entity.RequestAcceptance
+			f.history.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, bounds storage.RequestAcceptanceRange) ([]entity.ProjectLogByAcceptance, error) {
+				var rows []entity.ProjectLogByAcceptance
 				for _, request := range requests {
 					if bounds.Before.RequestID == "" || request.AcceptedAtMs < bounds.Before.AcceptedAtMs || (request.AcceptedAtMs == bounds.Before.AcceptedAtMs && request.RequestID < bounds.Before.RequestID) {
 						rows = append(rows, request)
@@ -205,7 +212,13 @@ func TestProjectHistoryErrorsDoNotReturnPartialPages(t *testing.T) {
 			if stage == "requests" {
 				requestErr = assert.AnError
 			}
-			f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 51}).Return([]entity.RequestAcceptance{{RequestID: "2", AcceptedAtMs: 200}, {RequestID: "1", AcceptedAtMs: 100}}, requestErr)
+			requests := []entity.ProjectLogByAcceptance{{RequestID: "2", AcceptedAtMs: 200}, {RequestID: "1", AcceptedAtMs: 100}}
+			bounds := storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 51}
+			if stage == "list" {
+				f.history.EXPECT().List(gomock.Any(), bounds).Return(requests, requestErr)
+			} else {
+				f.history.EXPECT().ListByProject(gomock.Any(), "service", bounds).Return(requests, requestErr)
+			}
 			req := entity.ListProjectHistoryRequest{Queue: "queue", Project: "service"}
 			if stage != "requests" {
 				first := entity.ProjectLog{Project: "service", RequestID: "2", TimestampMs: 1, StateSource: entity.ProjectStateSourceFact}
@@ -263,7 +276,7 @@ func TestProjectHistoryStorageAndContextErrors(t *testing.T) {
 
 func TestProjectHistoryRequestWindow(t *testing.T) {
 	f := newProjectHistoryFixture(t)
-	f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedAtOrAfterMs: 100, AcceptedBeforeMs: 400, Limit: 51}).Return([]entity.RequestAcceptance{{RequestID: "3", AcceptedAtMs: 300}, {RequestID: "1", AcceptedAtMs: 100}}, nil)
+	f.history.EXPECT().ListByProject(gomock.Any(), "service", storage.RequestAcceptanceRange{AcceptedAtOrAfterMs: 100, AcceptedBeforeMs: 400, Limit: 51}).Return([]entity.ProjectLogByAcceptance{{RequestID: "3", AcceptedAtMs: 300}, {RequestID: "1", AcceptedAtMs: 100}}, nil)
 	f.logs.EXPECT().Get(gomock.Any(), "service", "3").Return(entity.ProjectLog{}, storage.ErrNotFound)
 	log := entity.ProjectLog{Project: "service", RequestID: "1", TimestampMs: 9000, StateSource: entity.ProjectStateSourceRepositoryGreen}
 	f.logs.EXPECT().Get(gomock.Any(), "service", "1").Return(log, nil)
@@ -284,6 +297,9 @@ func TestProjectHistoryInvalidRequests(t *testing.T) {
 		func(p *projectHistoryPageToken) { p.Before.AcceptedAtMs = 0 },
 		func(p *projectHistoryPageToken) { p.Before.AcceptedAtMs = 1000 },
 		func(p *projectHistoryPageToken) { p.Before.RequestID = "" },
+		func(p *projectHistoryPageToken) { p.Before.RequestID = "01" },
+		func(p *projectHistoryPageToken) { p.Before.RequestID = "request/1" },
+		func(p *projectHistoryPageToken) { p.Before.RequestID = "9223372036854775808" },
 		func(p *projectHistoryPageToken) { p.Before.RequestID = strings.Repeat("r", 1021) },
 		func(p *projectHistoryPageToken) { p.Version = 0 },
 		func(p *projectHistoryPageToken) { p.AcceptedAtOrAfterMs = -1 },
@@ -326,34 +342,4 @@ func TestProjectHistoryInvalidRequests(t *testing.T) {
 	require.NoError(t, err)
 	_, err = resolveProjectHistoryPageToken(entity.ListProjectHistoryRequest{Queue: "queue", PageToken: base64.RawURLEncoding.EncodeToString(data)}, 1000)
 	require.ErrorIs(t, err, ErrInvalidRequest)
-}
-
-func TestProjectHistoryContinuesPastLegacyRequestIDs(t *testing.T) {
-	f := newProjectHistoryFixture(t)
-	requests := make([]entity.RequestAcceptance, 201)
-	for i := range requests {
-		requests[i] = entity.RequestAcceptance{Queue: "queue", RequestID: fmt.Sprintf("legacy/%d", i), AcceptedAtMs: int64(900 - i)}
-	}
-	requests = append(requests, entity.RequestAcceptance{Queue: "queue", RequestID: "1", AcceptedAtMs: 100})
-	f.requests.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, bounds storage.RequestAcceptanceRange) ([]entity.RequestAcceptance, error) {
-		var rows []entity.RequestAcceptance
-		for _, request := range requests {
-			if bounds.Before.RequestID == "" || request.AcceptedAtMs < bounds.Before.AcceptedAtMs {
-				rows = append(rows, request)
-			}
-		}
-		return rows[:min(len(rows), bounds.Limit)], nil
-	}).AnyTimes()
-	log := entity.ProjectLog{Project: "service", RequestID: "1", TimestampMs: 2000, StateSource: entity.ProjectStateSourceFact}
-	f.logs.EXPECT().Get(gomock.Any(), "service", "1").Return(log, nil)
-	req := entity.ListProjectHistoryRequest{Queue: "queue", Project: "service"}
-	first, err := f.c.ListProjectHistory(context.Background(), req)
-	require.NoError(t, err)
-	require.Empty(t, first.Entries)
-	require.NotEmpty(t, first.NextPageToken)
-	req.PageToken = first.NextPageToken
-	last, err := f.c.ListProjectHistory(context.Background(), req)
-	require.NoError(t, err)
-	require.Equal(t, []entity.ProjectLog{log}, last.Entries)
-	require.Empty(t, last.NextPageToken)
 }
