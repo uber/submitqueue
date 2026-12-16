@@ -375,6 +375,19 @@ describe("Stovepipe page loading", () => {
       },
     });
   });
+  it("shows a recorded fix report with the retained time and fix identity", async () => {
+    const { app, service, paths } = createPageTestContext();
+    vi.mocked(service.getRequestHistoryByID).mockResolvedValue({ requestSummary: summary, events: [{
+      eventId: "dispatch", timestampMs: 175n, occurrence: { case: "event", value: "fix_dispatched" },
+      outcomeReason: "", data: { payload: { case: "fixDispatched", value: { executorId: "repair", fixId: "fix/7?attempt=2" } } },
+    }] });
+    const result = await app.handle({ path: paths.request(summary.queue, summary.requestId), search: new URLSearchParams({ view: "history" }) });
+    expect(result).toMatchObject({ model: { history: { data: { events: [{
+      label: "Fix dispatched", timestampMs: "175", details: [
+        { label: "Executor ID", value: "repair" }, { label: "Fix ID", value: "fix/7?attempt=2" },
+      ],
+    }] } } } });
+  });
   it.each([
     { changeUrl: "https://example.com/pull/7", reused: true, label: "Reused change", clickable: true },
     { changeUrl: "javascript:alert(1)", reused: false, label: "Published change", clickable: false },
