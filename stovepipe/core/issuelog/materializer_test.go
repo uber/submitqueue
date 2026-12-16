@@ -36,6 +36,8 @@ type logKey struct {
 }
 
 type materializerFixture struct {
+	acceptedRequests           map[string]entity.RequestSummary
+	entries                    map[entity.IssueLogByAcceptance]bool
 	requestSummaries           map[string]entity.RequestIssueSummary
 	m                          Materializer
 	stores                     *storagemock.MockStorage
@@ -54,6 +56,44 @@ func newMaterializerFixture(t *testing.T) *materializerFixture {
 	ctrl := gomock.NewController(t)
 	f := &materializerFixture{requestSummaries: map[string]entity.RequestIssueSummary{}, m: NewMaterializer(tally.NoopScope), stores: storagemock.NewMockStorage(ctrl),
 		logs: make(map[logKey]entity.IssueLog), failures: make(map[string]error)}
+	f.acceptedRequests = map[string]entity.RequestSummary{
+		"9":  {RequestID: "9", AcceptedAtMs: 100},
+		"10": {RequestID: "10", AcceptedAtMs: 200},
+		"11": {RequestID: "11", AcceptedAtMs: 300},
+	}
+	f.entries = make(map[entity.IssueLogByAcceptance]bool)
+	requests := storagemock.NewMockRequestSummaryStore(ctrl)
+	f.stores.EXPECT().GetRequestSummaryStore().Return(requests).AnyTimes()
+	requests.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id string) (entity.RequestSummary, error) {
+		if err := f.failures["acceptance/get"]; err != nil {
+			return entity.RequestSummary{}, err
+		}
+		request, ok := f.acceptedRequests[id]
+		if !ok {
+			return entity.RequestSummary{}, storage.ErrNotFound
+		}
+		return request, nil
+	}).AnyTimes()
+	entriesStore := storagemock.NewMockIssueLogByAcceptanceStore(ctrl)
+	f.stores.EXPECT().GetIssueLogByAcceptanceStore().Return(entriesStore).AnyTimes()
+	entriesStore.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, entry entity.IssueLogByAcceptance) error {
+		step := "acceptance/create-nonempty-task"
+		if entry.TaskID == "" {
+			step = "acceptance/create-empty-task"
+		}
+		if err := f.failures[step]; err != nil {
+			return err
+		}
+		// Every published entry must have a durable selected source.
+		if entry.TaskID != "" {
+			require.Contains(t, f.requestSummaries, entry.RequestID+":"+entry.TaskID+":"+entry.UnitID)
+		}
+		if f.entries[entry] {
+			return storage.ErrAlreadyExists
+		}
+		f.entries[entry] = true
+		return nil
+	}).AnyTimes()
 	requestSummaries := storagemock.NewMockRequestIssueSummaryStore(ctrl)
 	f.stores.EXPECT().GetRequestIssueSummaryStore().Return(requestSummaries).AnyTimes()
 	requestSummaries.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, req, task, unit string) (entity.RequestIssueSummary, error) {
@@ -619,6 +659,90 @@ func TestLegacyHistoryDoesNotInventRequestSummary(t *testing.T) {
 	require.NoError(t, f.m.PersistLog(context.Background(), f.stores, log, log.BuildID))
 	require.Equal(t, entity.IssueStatusOpen, f.summary.Status)
 	require.Empty(t, f.requestSummaries)
+	require.Empty(t, f.entries)
+}
+
+func TestIssueLogByAcceptanceEntriesRepairOnReplay(t *testing.T) {
+	for _, step := range []string{"request-summary/create", "acceptance/get", "acceptance/create-nonempty-task", "acceptance/create-empty-task"} {
+		t.Run(step, func(t *testing.T) {
+			f := newMaterializerFixture(t)
+			log := testIssueLog("build/z", entity.IssueStatusOpen)
+			issue := entity.IssueLogByAcceptance{TaskID: log.TaskID, UnitID: log.UnitID, AcceptedAtMs: 100, RequestID: "9"}
+			queue := entity.IssueLogByAcceptance{AcceptedAtMs: 100, RequestID: "9"}
+			f.failures[step] = assert.AnError
+			require.ErrorIs(t, f.m.PersistLog(context.Background(), f.stores, log, log.BuildID), assert.AnError)
+			if step == "acceptance/create-empty-task" {
+				require.Equal(t, map[entity.IssueLogByAcceptance]bool{issue: true}, f.entries)
+			} else {
+				require.Empty(t, f.entries)
+			}
+			delete(f.failures, step)
+			// A later retry clock must not change either acceptance ordering or the retained event.
+			log.TimestampMs += 9999
+			for range 2 {
+				require.NoError(t, f.m.PersistLog(context.Background(), f.stores, log, log.BuildID))
+			}
+			require.Equal(t, map[entity.IssueLogByAcceptance]bool{issue: true, queue: true}, f.entries)
+		})
+	}
+}
+
+func TestIssueLogByAcceptanceEntriesIncludeEveryEventKind(t *testing.T) {
+	f := newMaterializerFixture(t)
+	opened := testIssueLog("build/z", entity.IssueStatusOpen)
+	reported := testIssueLog("build/a", entity.IssueStatusOpen)
+	reported.Event = entity.IssueEventReported
+	closed := testIssueLog("build/m", entity.IssueStatusClosed)
+	for _, log := range []entity.IssueLog{opened, reported, closed} {
+		require.NoError(t, f.m.PersistLog(context.Background(), f.stores, log, opened.BuildID))
+	}
+	require.Len(t, f.entries, 6)
+	for id, request := range f.acceptedRequests {
+		require.Contains(t, f.entries, entity.IssueLogByAcceptance{AcceptedAtMs: request.AcceptedAtMs, RequestID: id})
+		require.Contains(t, f.entries, entity.IssueLogByAcceptance{
+			TaskID: opened.TaskID, UnitID: opened.UnitID, AcceptedAtMs: request.AcceptedAtMs, RequestID: id})
+	}
+}
+
+func TestIssueLogByAcceptanceEntriesShareQueueEntryAcrossIssues(t *testing.T) {
+	f := newMaterializerFixture(t)
+	// Reports do not require this fixture's single lifecycle-summary slot.
+	for _, unit := range []string{"", "unit", "other"} {
+		log := entity.IssueLog{TaskID: "validation", UnitID: unit, BuildID: "build/z", Event: entity.IssueEventReported}
+		require.NoError(t, f.m.PersistLog(context.Background(), f.stores, log, "build/a"))
+		require.Contains(t, f.entries, entity.IssueLogByAcceptance{
+			TaskID: log.TaskID, UnitID: unit, AcceptedAtMs: 100, RequestID: "9"})
+	}
+	require.Len(t, f.entries, 4)
+	require.Contains(t, f.entries, entity.IssueLogByAcceptance{AcceptedAtMs: 100, RequestID: "9"})
+}
+
+func TestIssueLogByAcceptanceEntriesRequireOriginalAcceptanceMetadata(t *testing.T) {
+	for _, scenario := range []string{"missing request", "wrong identity", "unknown acceptance", "negative acceptance"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newMaterializerFixture(t)
+			request := f.acceptedRequests["9"]
+			switch scenario {
+			case "missing request":
+				delete(f.acceptedRequests, "9")
+			case "wrong identity":
+				request.RequestID = "10"
+			case "unknown acceptance":
+				request.AcceptedAtMs = 0
+			case "negative acceptance":
+				request.AcceptedAtMs = -1
+			}
+			if scenario != "missing request" {
+				f.acceptedRequests["9"] = request
+			}
+			log := testIssueLog("build/z", entity.IssueStatusOpen)
+			require.Error(t, f.m.PersistLog(context.Background(), f.stores, log, log.BuildID))
+			require.Empty(t, f.entries)
+			f.acceptedRequests["9"] = entity.RequestSummary{RequestID: "9", AcceptedAtMs: 100}
+			require.NoError(t, f.m.PersistLog(context.Background(), f.stores, log, log.BuildID))
+			require.Len(t, f.entries, 2)
+		})
+	}
 }
 
 func TestMaterializerLifecycleMetrics(t *testing.T) {

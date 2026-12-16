@@ -35,6 +35,8 @@ func testOpenIssueMaterialization(t *testing.T, ctx context.Context, factory sto
 		{ID: "build/m", RequestID: "11", Status: entity.BuildStatusFailed, Version: 1},
 	} {
 		require.NoError(t, stores.GetBuildStore().Create(ctx, build))
+		require.NoError(t, stores.GetRequestSummaryStore().Create(ctx, entity.RequestSummary{
+			Queue: "open-issue-materialization/main", RequestID: build.RequestID, AcceptedAtMs: 500, Version: 1}))
 	}
 	materializer := issuelog.NewMaterializer(tally.NoopScope)
 	openIssues := stores.GetOpenIssueStore()

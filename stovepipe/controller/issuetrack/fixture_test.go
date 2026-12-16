@@ -51,6 +51,7 @@ type logKey struct {
 }
 
 type fixture struct {
+	entries        map[entity.IssueLogByAcceptance]bool
 	requestHistory map[string]entity.RequestLog
 	requestIssues  map[string]map[issueKey]entity.RequestIssueSummary
 	materializer   requestlog.Materializer
@@ -91,6 +92,31 @@ func newFixture(t *testing.T) *fixture {
 	f.source("older", "1", entity.BuildStatusSucceeded)
 	store := storagemock.NewMockStorage(f.mocks)
 	f.store = store
+	f.entries = make(map[entity.IssueLogByAcceptance]bool)
+	requestSummaries := storagemock.NewMockRequestSummaryStore(f.mocks)
+	store.EXPECT().GetRequestSummaryStore().Return(requestSummaries).AnyTimes()
+	requestSummaries.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id string) (entity.RequestSummary, error) {
+		if _, ok := f.requests[id]; !ok {
+			return entity.RequestSummary{}, storage.ErrNotFound
+		}
+		return entity.RequestSummary{RequestID: id, Queue: testQueue, AcceptedAtMs: 100}, nil
+	}).AnyTimes()
+	entriesStore := storagemock.NewMockIssueLogByAcceptanceStore(f.mocks)
+	store.EXPECT().GetIssueLogByAcceptanceStore().Return(entriesStore).AnyTimes()
+	entriesStore.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, entry entity.IssueLogByAcceptance) error {
+		step := "acceptance/create-nonempty-task"
+		if entry.TaskID == "" {
+			step = "acceptance/create-empty-task"
+		}
+		if err := f.fail(step); err != nil {
+			return err
+		}
+		if f.entries[entry] {
+			return storage.ErrAlreadyExists
+		}
+		f.entries[entry] = true
+		return nil
+	}).AnyTimes()
 	states := storagemock.NewMockIssueStateStore(f.mocks)
 	history := storagemock.NewMockIssueLogStore(f.mocks)
 	summaries := storagemock.NewMockIssueSummaryStore(f.mocks)

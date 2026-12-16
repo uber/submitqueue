@@ -233,3 +233,40 @@ func TestOpenIssueFailureKeepsTheCursorForRetry(t *testing.T) {
 	require.Equal(t, accepted.FirstSeenBuildID, f.openIssues[issueKey{"task", "unit"}].FirstSeenBuildID)
 	require.Len(t, f.logs, 1)
 }
+
+func TestIssueLogByAcceptanceFailureKeepsTheCursorForRetry(t *testing.T) {
+	for _, step := range []string{"acceptance/create-nonempty-task", "acceptance/create-empty-task"} {
+		t.Run(step, func(t *testing.T) {
+			f := newFixture(t)
+			f.source("build/100", "100", entity.BuildStatusRunning)
+			f.reportIssue("build/100", "task", "unit")
+			f.retain(currentCursor())
+			f.failures[step] = 1
+			msg := f.message("build/100", false)
+
+			require.ErrorIs(t, f.deliver(msg, false), assert.AnError)
+			require.Equal(t, entity.IssueTrackingPhaseRefreshing, f.progress.Phase)
+			require.Equal(t, "task", f.progress.CursorTaskID)
+			require.Equal(t, "unit", f.progress.CursorUnitID)
+			applied := f.states[issueKey{"task", "unit"}]
+			require.Contains(t, f.requestIssues["100"], issueKey{"task", "unit"})
+
+			require.NoError(t, f.deliver(msg, false))
+			require.Equal(t, applied, f.states[issueKey{"task", "unit"}])
+			require.Equal(t, entity.IssueTrackingPhaseRefreshed, f.progress.Phase)
+			require.Contains(t, f.entries, entity.IssueLogByAcceptance{
+				TaskID: "task", UnitID: "unit", AcceptedAtMs: 100, RequestID: "100"})
+			require.Contains(t, f.entries, entity.IssueLogByAcceptance{AcceptedAtMs: 100, RequestID: "100"})
+		})
+	}
+}
+
+func TestRequestWithoutIssueUpdatesDoesNotCreateIssueLogByAcceptanceEntries(t *testing.T) {
+	f := newFixture(t)
+	f.source("build/100", "100", entity.BuildStatusSucceeded)
+	msg := f.message("build/100", true)
+	require.NoError(t, f.deliver(msg, true))
+	require.NoError(t, f.deliver(msg, false))
+	require.Equal(t, entity.IssueTrackingPhaseFinalized, f.progress.Phase)
+	require.Empty(t, f.entries)
+}
