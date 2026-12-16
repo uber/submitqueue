@@ -142,7 +142,7 @@ func (c *listProjectHistoryController) ListProjectHistory(ctx context.Context, r
 
 type projectHistoryPageScan struct {
 	entries      []entity.ProjectLog
-	last         entity.RequestAcceptance // Last examined request, even if skipped.
+	last         entity.ProjectLogByAcceptance // Last examined entry, even if skipped.
 	afterProject string
 	hasMore      bool
 }
@@ -152,7 +152,7 @@ func scanProjectHistoryPage(ctx context.Context, store storage.Storage, project 
 		entries:      make([]entity.ProjectLog, 0, pageSize),
 		afterProject: afterProject,
 	}
-	requests := store.GetRequestAcceptanceStore()
+	projectLogsByAcceptance := store.GetProjectLogByAcceptanceStore()
 	inspected := 0
 	inspectedEntries := 0
 
@@ -163,13 +163,19 @@ func scanProjectHistoryPage(ctx context.Context, store storage.Storage, project 
 
 		want := min(pageSize-len(scan.entries), maxProjectHistoryRequests-inspected)
 		bounds.Limit = want + 1
-		batch, err := requests.List(ctx, bounds)
+		var batch []entity.ProjectLogByAcceptance
+		var err error
+		if project == "" {
+			batch, err = projectLogsByAcceptance.List(ctx, bounds)
+		} else {
+			batch, err = projectLogsByAcceptance.ListByProject(ctx, project, bounds)
+		}
 		if err != nil {
 			return projectHistoryPageScan{}, fmt.Errorf("read project history requests: %w", err)
 		}
 		if scan.afterProject != "" {
 			// Before normally excludes this request; a partial project page must resume within it first.
-			batch = append([]entity.RequestAcceptance{{RequestID: bounds.Before.RequestID, AcceptedAtMs: bounds.Before.AcceptedAtMs}}, batch...)
+			batch = append([]entity.ProjectLogByAcceptance{{RequestID: bounds.Before.RequestID, AcceptedAtMs: bounds.Before.AcceptedAtMs}}, batch...)
 		}
 
 		for i, request := range batch[:min(len(batch), want)] {
@@ -225,10 +231,6 @@ func scanRequestProjectHistory(ctx context.Context, store storage.Storage, reque
 	var scan requestProjectHistoryScan
 	if err := ctx.Err(); err != nil {
 		return scan, err
-	}
-	// Acceptance mappings may contain legacy IDs that cannot identify a project log.
-	if id.Validate(requestID) != nil {
-		return scan, nil
 	}
 	logs := store.GetProjectLogStore()
 	limit := min(pageSize, budget)
@@ -327,7 +329,7 @@ func resolveProjectHistoryPageToken(req entity.ListProjectHistoryRequest, nowMs 
 		token.Before.AcceptedAtMs <= 0 ||
 		token.Before.AcceptedAtMs < token.AcceptedAtOrAfterMs ||
 		token.Before.AcceptedAtMs >= token.AcceptedBeforeMs ||
-		token.Before.RequestID == "" || len(token.Before.RequestID) > 1020 {
+		id.Validate(token.Before.RequestID) != nil {
 		return token, fmt.Errorf("invalid project history request position: %w", ErrInvalidRequest)
 	}
 
