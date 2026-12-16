@@ -718,9 +718,9 @@ it("loads fix attempts only on their tab, preserving milestones, opaque IDs and 
   expect(service.listFixAttemptsByRequestID).not.toHaveBeenCalled();
   vi.mocked(service.listFixAttemptsByRequestID).mockResolvedValue({
     fixAttempts: [
-      { executorId: "repair", fixId: "run/1?x#y", availableAtMs: 9007199254740993n, changeUrl: "https://example.test/pull/1" },
-      { executorId: "repair", fixId: "2", reportRecordedAtMs: 10n, changeUrl: "" },
-      { executorId: "other", fixId: "2", submittedAtMs: 9n, availableAtMs: 20n, changeUrl: "javascript:alert(1)" },
+      { executorId: "repair", fixId: "run/1?x#y", availability: { case: "availableAtMs", value: 9007199254740993n }, submission: { case: undefined }, reportRecording: { case: undefined }, changeUrl: "https://example.test/pull/1" },
+      { executorId: "repair", fixId: "2", reportRecording: { case: "reportRecordedAtMs", value: 10n }, submission: { case: undefined }, availability: { case: undefined }, changeUrl: "" },
+      { executorId: "other", fixId: "2", submission: { case: "submittedAtMs", value: 9n }, availability: { case: "availableAtMs", value: 20n }, reportRecording: { case: undefined }, changeUrl: "javascript:alert(1)" },
     ],
     nextPageToken: "next+/=",
   });

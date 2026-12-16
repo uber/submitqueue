@@ -72,7 +72,7 @@ test("renders and hydrates packaged pages with React 18 and host themes", { time
       { taskId: "buildtest", unitId: "unit-1", kind: "open", buildId: "build/1", firstSeenBuildId: "build/1" },
     ], status: "complete", nextPageToken: "" }),
     listFixAttemptsByRequestID: async () => ({ fixAttempts: [
-      { executorId: "repair", fixId: "run/1", submittedAtMs: 100n, availableAtMs: 300n, changeUrl: "https://example.test/pull/1" },
+      { executorId: "repair", fixId: "run/1", submission: { case: "submittedAtMs", value: 100n }, availability: { case: "availableAtMs", value: 300n }, reportRecording: { case: undefined }, changeUrl: "https://example.test/pull/1" },
     ], nextPageToken: "" }),
     listRequestProjectsByIssue: async () => ({ attributions: [{ taskId: "buildtest", unitId: "unit-1", project: "example-project" }], attributionComplete: true, nextPageToken: "" }),
     listRequestIssuesByProject: async () => ({ attributions: [{ taskId: "buildtest", unitId: "unit-1", project: "example-project" }], attributionComplete: true, nextPageToken: "" }),

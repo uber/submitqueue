@@ -341,7 +341,8 @@ test("pages past unreadable fix identities and returns recorded milestones over 
 
   const second = await client.listFixAttemptsByRequestID({ ...request, pageToken: first.nextPageToken });
   expect(second.fixAttempts).toMatchObject([{ executorId: "repair", fixId: "retained",
-    submittedAtMs: 1796688000000n, reportRecordedAtMs: 1796688900000n }]);
+    submission: { case: "submittedAtMs", value: 1796688000000n },
+    reportRecording: { case: "reportRecordedAtMs", value: 1796688900000n }, availability: { case: undefined } }]);
   expect(second.nextPageToken).toBe("");
 });
 

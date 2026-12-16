@@ -145,9 +145,9 @@ export interface StovepipeService {
     fixAttempts: {
       executorId: string;
       fixId: string;
-      submittedAtMs?: bigint | undefined;
-      reportRecordedAtMs?: bigint | undefined;
-      availableAtMs?: bigint | undefined;
+      submission: { case: "submittedAtMs"; value: bigint } | { case: undefined; value?: undefined };
+      reportRecording: { case: "reportRecordedAtMs"; value: bigint } | { case: undefined; value?: undefined };
+      availability: { case: "availableAtMs"; value: bigint } | { case: undefined; value?: undefined };
       changeUrl: string;
     }[];
     nextPageToken: string;

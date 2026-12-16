@@ -12,10 +12,10 @@ export async function loadFixAttempts(
     attempts: result.fixAttempts.map(attempt => ({
       executorId: attempt.executorId,
       fixId: attempt.fixId,
-      submittedAtMs: attempt.submittedAtMs?.toString() ?? null,
-      reportRecordedAtMs: attempt.reportRecordedAtMs?.toString() ?? null,
-      availableAtMs: attempt.availableAtMs?.toString() ?? null,
-      changeHref: attempt.availableAtMs === undefined ? null : httpLink(attempt.changeUrl).href ?? null,
+      submittedAtMs: attempt.submission.value?.toString() ?? null,
+      reportRecordedAtMs: attempt.reportRecording.value?.toString() ?? null,
+      availableAtMs: attempt.availability.value?.toString() ?? null,
+      changeHref: attempt.availability.case === undefined ? null : httpLink(attempt.changeUrl).href ?? null,
     })),
     nextPageToken: result.nextPageToken,
   };
