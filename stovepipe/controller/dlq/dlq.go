@@ -60,29 +60,9 @@ func TopicKey(main consumer.TopicKey) consumer.TopicKey {
 	return consumer.TopicKey(string(main) + topicSuffix)
 }
 
-// failRequest transitions request to RequestStateFailed if it is not already
-// in a terminal state. If the request had reached RequestStateProcessing — meaning process's
-// admit step already CAS-incremented the queue's in_flight_count for it and no terminal
-// outcome has released it yet — the queue's
-// slot is released first.
-//
-// Processing is the only non-terminal state that can own a slot, so the condition is not a
-// narrowing of some broader set: process CAS-marks accepted→processing before it counts the
-// slot, and the exits from processing are the terminal outcomes, which release the slot
-// themselves. Widening the release to accepted would decrement for a request that never
-// counted a slot, over-admitting against MaxConcurrent.
-//
-// Queue and Request are separate entities with no cross-entity
-// transaction, so the two writes cannot be atomic and the ordering picks which crash
-// failure mode we accept: a crash between the writes leaves the request non-terminal,
-// redelivery re-runs reconciliation, and releaseSlot (which tracks no per-request slot
-// ownership) decrements again — transiently over-admitting by one slot until the
-// under-count re-converges at releaseSlot's zero clamp. The reverse order would leak
-// the slot instead: redelivery skips terminal requests, permanently shrinking the
-// queue's capacity toward a wedge. Over-admission is the failure mode we prefer. See
-// doc/rfc/stovepipe/steps/process.md#in_flight_count-integrity for the broader
-// counter-drift story.
-func failRequest(
+// reconcileRequest preserves a recorded build outcome or fails unrecoverable work.
+// Slot-release ordering follows doc/rfc/stovepipe/steps/process.md#in_flight_count-integrity.
+func reconcileRequest(
 	ctx context.Context,
 	store storage.Storage,
 	materializer requestlog.Materializer,
@@ -105,11 +85,29 @@ func failRequest(
 		if request.State == entity.RequestStateFailed && request.TerminalBuildID == "" {
 			return persistRetainedFailureLog(ctx, store, materializer, request, reason)
 		}
+		if request.State.HasBuildOutcome() && request.TerminalBuildID != "" {
+			return persistBuildOutcomeLog(ctx, store, materializer, request)
+		}
 		logger.Infow("dlq reconcile: request already terminal, skipping",
 			"request_id", requestID,
 			"state", string(request.State),
 		)
 		return nil
+	}
+
+	if request.BuildID != "" {
+		build, err := store.GetBuildStore().Get(ctx, request.BuildID)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return fmt.Errorf("failed to get build %s: %w", request.BuildID, err)
+		}
+		if err == nil {
+			if build.ID != request.BuildID || build.RequestID != request.ID {
+				return fmt.Errorf("build %s does not belong to request %s", request.BuildID, request.ID)
+			}
+			if build.Status.IsTerminal() {
+				return reconcileBuildOutcome(ctx, store, materializer, logger, request, build, reason)
+			}
+		}
 	}
 
 	if request.State == entity.RequestStateProcessing {
@@ -134,6 +132,71 @@ func failRequest(
 		"previous_state", string(request.State),
 	)
 	return nil
+}
+
+func reconcileBuildOutcome(ctx context.Context, store storage.Storage, materializer requestlog.Materializer, logger *zap.SugaredLogger, request entity.Request, build entity.Build, fallbackReason entity.RequestOutcomeReason) error {
+	var state entity.RequestState
+	switch build.Status {
+	case entity.BuildStatusSucceeded:
+		state = entity.RequestStateSucceeded
+	case entity.BuildStatusFailed:
+		state = entity.RequestStateFailed
+	case entity.BuildStatusCancelled:
+		state = entity.RequestStateCancelled
+	default:
+		return fmt.Errorf("build %s has no terminal outcome to reconcile", build.ID)
+	}
+
+	if request.State.IsTerminal() {
+		if request.State == entity.RequestStateFailed && request.TerminalBuildID == "" {
+			return persistRetainedFailureLog(ctx, store, materializer, request, fallbackReason)
+		}
+		if request.State != state || request.TerminalBuildID != build.ID {
+			return nil
+		}
+	} else {
+		if request.State != entity.RequestStateProcessing {
+			return fmt.Errorf("request %s has no admitted validation to reconcile", request.ID)
+		}
+		// Release before the terminal CAS, matching reconcileRequest's cross-entity ordering.
+		if err := releaseSlot(ctx, store, logger, request.Queue); err != nil {
+			return fmt.Errorf("failed to release queue slot for request %s: %w", request.ID, err)
+		}
+		updated := request
+		updated.State = state
+		updated.TerminalBuildID = build.ID
+		updated.OutcomeReason = buildOutcomeReason(state)
+		newVersion := request.Version + 1
+		if err := store.GetRequestStore().Update(ctx, updated, request.Version, newVersion); err != nil {
+			return fmt.Errorf("failed to reconcile request %s with build %s: %w", request.ID, build.ID, err)
+		}
+		updated.Version = newVersion
+		request = updated
+	}
+
+	return persistBuildOutcomeLog(ctx, store, materializer, request)
+}
+
+func persistBuildOutcomeLog(ctx context.Context, store storage.Storage, materializer requestlog.Materializer, request entity.Request) error {
+	log := requestlog.NewRequestStateLog(request, buildOutcomeReason(request.State))
+	log.Metadata[requestlog.MetadataKeyBuildID] = request.TerminalBuildID
+	if err := materializer.PersistLog(ctx, store, log); err != nil {
+		return fmt.Errorf("failed to record build outcome for request %s: %w", request.ID, err)
+	}
+	return nil
+}
+
+func buildOutcomeReason(state entity.RequestState) entity.RequestOutcomeReason {
+	switch state {
+	case entity.RequestStateSucceeded:
+		return entity.RequestOutcomeReasonBuildSucceeded
+	case entity.RequestStateFailed:
+		return entity.RequestOutcomeReasonBuildFailed
+	case entity.RequestStateCancelled:
+		return entity.RequestOutcomeReasonBuildCancelled
+	default:
+		return entity.RequestOutcomeReasonUnknown
+	}
 }
 
 func persistRetainedFailureLog(ctx context.Context, store storage.Storage, materializer requestlog.Materializer, request entity.Request, reason entity.RequestOutcomeReason) error {
