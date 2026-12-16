@@ -118,6 +118,9 @@ type Storage interface {
 	// GetIssueLogStore returns the IssueLogStore instance.
 	GetIssueLogStore() IssueLogStore
 
+	// GetIssueLogByAcceptanceStore returns queue and issue history request directories.
+	GetIssueLogByAcceptanceStore() IssueLogByAcceptanceStore
+
 	// GetIssueSummaryStore returns the IssueSummaryStore instance.
 	GetIssueSummaryStore() IssueSummaryStore
 

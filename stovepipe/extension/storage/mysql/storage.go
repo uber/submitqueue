@@ -62,6 +62,7 @@ func (s *Storage) For(queueName string) (storage.Storage, error) {
 		buildIssueStore:             NewBuildIssueStore(s.db, queueScope.SubScope("build_issue_store"), queueName),
 		requestIssueSummaryStore:    NewRequestIssueSummaryStore(s.db, queueScope.SubScope("request_issue_summary_store"), queueName),
 		issueStateStore:             NewIssueStateStore(s.db, queueScope.SubScope("issue_state_store"), queueName),
+		issueLogByAcceptanceStore:   NewIssueLogByAcceptanceStore(s.db, queueScope.SubScope("issue_log_by_acceptance_store"), queueName),
 		issueLogStore:               NewIssueLogStore(s.db, queueScope.SubScope("issue_log_store"), queueName),
 		issueSummaryStore:           NewIssueSummaryStore(s.db, queueScope.SubScope("issue_summary_store"), queueName),
 		openIssueStore:              NewOpenIssueStore(s.db, queueScope.SubScope("open_issue_store"), queueName),
@@ -100,6 +101,7 @@ type mysqlStorage struct {
 	buildIssueStore             storage.BuildIssueStore
 	requestIssueSummaryStore    storage.RequestIssueSummaryStore
 	issueStateStore             storage.IssueStateStore
+	issueLogByAcceptanceStore   storage.IssueLogByAcceptanceStore
 	issueLogStore               storage.IssueLogStore
 	issueSummaryStore           storage.IssueSummaryStore
 	openIssueStore              storage.OpenIssueStore
@@ -234,4 +236,8 @@ func (f *mysqlStorage) GetBrokenProjectStore() storage.BrokenProjectStore {
 
 func (f *mysqlStorage) GetProjectTrackingStore() storage.ProjectTrackingStore {
 	return f.projectTrackingStore
+}
+
+func (f *mysqlStorage) GetIssueLogByAcceptanceStore() storage.IssueLogByAcceptanceStore {
+	return f.issueLogByAcceptanceStore
 }

@@ -51,6 +51,7 @@ func TestNewStorage(t *testing.T) {
 	assert.NotNil(t, bound.GetBuildIssueStore())
 	assert.NotNil(t, bound.GetIssueStateStore())
 	assert.NotNil(t, bound.GetIssueLogStore())
+	assert.NotNil(t, bound.GetIssueLogByAcceptanceStore())
 	assert.NotNil(t, bound.GetIssueSummaryStore())
 	assert.NotNil(t, bound.GetOpenIssueStore())
 	assert.NotNil(t, bound.GetProjectLogStore())
