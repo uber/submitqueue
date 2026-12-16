@@ -128,6 +128,7 @@ def _pagination_fixture_sql() -> str:
                 f"INSERT INTO {table} (queue,request_id,task_id,unit_id,project) "
                 f"VALUES ('web/pagination','51','expensive','//packages/extra-{i:02d}:test','project-01');"
             )
+    history_entries = set()
     for unit, count in (("", 51), ("//packages/test-01:go_default_test", 4)):
         opening_build = ""
         for i in range(count):
@@ -145,6 +146,8 @@ def _pagination_fixture_sql() -> str:
                 "INSERT INTO issue_log (queue,task_id,unit_id,build_id,event,timestamp_ms,first_seen_build_id) "
                 f"VALUES ('web/pagination','buildtest','{unit}','{build}','{event}',{4000+i},'{opening_build}');"
             )
+            history_entries.add(("buildtest", unit, 1000 + request_id, request_id))
+            history_entries.add(("", "", 1000 + request_id, request_id))
             if request_id == 51:
                 statements.append(
                     f"UPDATE request_issue_summary SET kind='{event}',build_id='{build}',first_seen_build_id='{opening_build}' "
@@ -164,6 +167,11 @@ def _pagination_fixture_sql() -> str:
         statements.append(
             f"UPDATE open_issue SET first_seen_build_id='{opening_build}' "
             f"WHERE queue='web/pagination' AND task_id='buildtest' AND unit_id='{unit}';"
+        )
+    for task, unit, accepted_at_ms, request_id in sorted(history_entries):
+        statements.append(
+            "INSERT INTO issue_log_by_acceptance (queue,task_id,unit_id,accepted_at_ms,request_id) "
+            f"VALUES ('web/pagination','{task}','{unit}',{accepted_at_ms},'{request_id}');"
         )
     for i in range(1, 52):
         degree = 1 if i <= 25 or i >= 29 else 0

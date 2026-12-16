@@ -36,7 +36,7 @@ import (
 
 type issueHistoryFixture struct {
 	c         *listIssueHistoryController
-	requests  *storagemock.MockRequestAcceptanceStore
+	history   *storagemock.MockIssueLogByAcceptanceStore
 	summaries *storagemock.MockRequestIssueSummaryStore
 	logs      *storagemock.MockIssueLogStore
 }
@@ -49,13 +49,13 @@ func newIssueHistoryFixture(t *testing.T) issueHistoryFixture {
 	store := storagemock.NewMockStorage(mocks)
 	f := issueHistoryFixture{
 		c:         NewListIssueHistoryController(zap.NewNop().Sugar(), tally.NoopScope, factory, []string{"queue"}).(*listIssueHistoryController),
-		requests:  storagemock.NewMockRequestAcceptanceStore(mocks),
+		history:   storagemock.NewMockIssueLogByAcceptanceStore(mocks),
 		summaries: storagemock.NewMockRequestIssueSummaryStore(mocks),
 		logs:      storagemock.NewMockIssueLogStore(mocks),
 	}
 	f.c.now = func() time.Time { return time.UnixMilli(1000) }
 	factory.EXPECT().For(storage.Config{QueueName: "queue"}).Return(store, nil).AnyTimes()
-	store.EXPECT().GetRequestAcceptanceStore().Return(f.requests).AnyTimes()
+	store.EXPECT().GetIssueLogByAcceptanceStore().Return(f.history).AnyTimes()
 	store.EXPECT().GetRequestIssueSummaryStore().Return(f.summaries).AnyTimes()
 	store.EXPECT().GetIssueLogStore().Return(f.logs).AnyTimes()
 
@@ -64,17 +64,17 @@ func newIssueHistoryFixture(t *testing.T) issueHistoryFixture {
 
 func TestIssueHistoryPagination(t *testing.T) {
 	f := newIssueHistoryFixture(t)
-	requests := []entity.RequestAcceptance{
-		{Queue: "queue", RequestID: "3", AcceptedAtMs: 300},
-		{Queue: "queue", RequestID: "2", AcceptedAtMs: 200},
-		{Queue: "queue", RequestID: "1", AcceptedAtMs: 100},
+	requests := []entity.IssueLogByAcceptance{
+		{RequestID: "3", AcceptedAtMs: 300},
+		{RequestID: "2", AcceptedAtMs: 200},
+		{RequestID: "1", AcceptedAtMs: 100},
 	}
 	rows := []entity.IssueLog{
 		{TaskID: "task", UnitID: "unit", BuildID: "a", Event: entity.IssueEventClosed, TimestampMs: 900, FirstSeenBuildID: "c"},
 		{TaskID: "task", UnitID: "unit", BuildID: "b", Event: entity.IssueEventReported, TimestampMs: 100, FirstSeenBuildID: "c"},
 		{TaskID: "task", UnitID: "unit", BuildID: "c", Event: entity.IssueEventOpened, TimestampMs: 5000, FirstSeenBuildID: "c"},
 	}
-	f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 3}).Return(requests, nil)
+	f.history.EXPECT().ListByIssue(gomock.Any(), "task", "unit", storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 3}).Return(requests, nil)
 	for i, row := range rows {
 		f.summaries.EXPECT().Get(gomock.Any(), requests[i].RequestID, "task", "unit").Return(entity.RequestIssueSummary{BuildID: row.BuildID, Kind: entity.RequestIssueKind(row.Event)}, nil)
 		f.logs.EXPECT().Get(gomock.Any(), "task", "unit", row.BuildID, row.Event).Return(row, nil)
@@ -89,7 +89,7 @@ func TestIssueHistoryPagination(t *testing.T) {
 	require.EqualValues(t, 0, first.AcceptedAtOrAfterMs)
 	require.EqualValues(t, 1000, first.AcceptedBeforeMs)
 	f.c.now = func() time.Time { return time.UnixMilli(2000) }
-	f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{
+	f.history.EXPECT().ListByIssue(gomock.Any(), "task", "unit", storage.RequestAcceptanceRange{
 		AcceptedBeforeMs: 1000, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 200, RequestID: "2"}, Limit: 3,
 	}).Return(requests[2:], nil)
 	req.PageToken = first.NextPageToken
@@ -101,15 +101,15 @@ func TestIssueHistoryPagination(t *testing.T) {
 	require.EqualValues(t, 1000, last.AcceptedBeforeMs)
 }
 
-func TestIssueHistoryBoundsSkippedRequestWork(t *testing.T) {
+func TestIssueHistoryBoundsMissingSummaryWork(t *testing.T) {
 	for _, count := range []int{0, defaultListPageSize, defaultListPageSize + 1, maxIssueHistoryRequests, maxIssueHistoryRequests + 1} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			f := newIssueHistoryFixture(t)
-			requests := make([]entity.RequestAcceptance, count)
+			requests := make([]entity.IssueLogByAcceptance, count)
 			for i := range requests {
-				requests[i] = entity.RequestAcceptance{Queue: "queue", RequestID: strconv.Itoa(900 - i), AcceptedAtMs: int64(900 - i)}
+				requests[i] = entity.IssueLogByAcceptance{RequestID: strconv.Itoa(900 - i), AcceptedAtMs: int64(900 - i)}
 			}
-			f.requests.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, bounds storage.RequestAcceptanceRange) ([]entity.RequestAcceptance, error) {
+			f.history.EXPECT().ListByIssue(gomock.Any(), "task", "", gomock.Any()).DoAndReturn(func(_ context.Context, _, _ string, bounds storage.RequestAcceptanceRange) ([]entity.IssueLogByAcceptance, error) {
 				start := 0
 				if bounds.Before.AcceptedAtMs > 0 {
 					start = 901 - int(bounds.Before.AcceptedAtMs)
@@ -146,18 +146,18 @@ func TestIssueHistoryBoundsSkippedRequestWork(t *testing.T) {
 
 func TestIssueHistoryFillsPageAcrossSkippedRequests(t *testing.T) {
 	f := newIssueHistoryFixture(t)
-	requests := []entity.RequestAcceptance{
-		{Queue: "queue", RequestID: "5", AcceptedAtMs: 500},
-		{Queue: "queue", RequestID: "4", AcceptedAtMs: 400},
-		{Queue: "queue", RequestID: "3", AcceptedAtMs: 300},
-		{Queue: "queue", RequestID: "2", AcceptedAtMs: 200},
-		{Queue: "queue", RequestID: "1", AcceptedAtMs: 100},
+	requests := []entity.IssueLogByAcceptance{
+		{RequestID: "5", AcceptedAtMs: 500},
+		{RequestID: "4", AcceptedAtMs: 400},
+		{RequestID: "3", AcceptedAtMs: 300},
+		{RequestID: "2", AcceptedAtMs: 200},
+		{RequestID: "1", AcceptedAtMs: 100},
 	}
 	gomock.InOrder(
-		f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 3}).Return(requests[:3], nil),
-		f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 400, RequestID: "4"}, Limit: 2}).Return(requests[2:4], nil),
-		f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 300, RequestID: "3"}, Limit: 2}).Return(requests[3:], nil),
-		f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 200, RequestID: "2"}, Limit: 3}).Return(requests[4:], nil),
+		f.history.EXPECT().ListByIssue(gomock.Any(), "task", "", storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 3}).Return(requests[:3], nil),
+		f.history.EXPECT().ListByIssue(gomock.Any(), "task", "", storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 400, RequestID: "4"}, Limit: 2}).Return(requests[2:4], nil),
+		f.history.EXPECT().ListByIssue(gomock.Any(), "task", "", storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 300, RequestID: "3"}, Limit: 2}).Return(requests[3:], nil),
+		f.history.EXPECT().ListByIssue(gomock.Any(), "task", "", storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 200, RequestID: "2"}, Limit: 3}).Return(requests[4:], nil),
 	)
 	f.summaries.EXPECT().Get(gomock.Any(), "5", "task", "").Return(entity.RequestIssueSummary{}, storage.ErrNotFound)
 	for _, requestID := range []string{"4", "3", "2", "1"} {
@@ -188,8 +188,8 @@ func TestIssueHistoryFillsPageAcrossSkippedRequests(t *testing.T) {
 
 func TestIssueHistoryExhaustsFullEventPage(t *testing.T) {
 	f := newIssueHistoryFixture(t)
-	requests := []entity.RequestAcceptance{{Queue: "queue", RequestID: "2", AcceptedAtMs: 200}, {Queue: "queue", RequestID: "1", AcceptedAtMs: 100}}
-	f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 3}).Return(requests, nil)
+	requests := []entity.IssueLogByAcceptance{{RequestID: "2", AcceptedAtMs: 200}, {RequestID: "1", AcceptedAtMs: 100}}
+	f.history.EXPECT().ListByIssue(gomock.Any(), "task", "", storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 3}).Return(requests, nil)
 	for _, request := range requests {
 		f.summaries.EXPECT().Get(gomock.Any(), request.RequestID, "task", "").Return(entity.RequestIssueSummary{Kind: entity.RequestIssueKindReported, BuildID: request.RequestID}, nil)
 		f.logs.EXPECT().Get(gomock.Any(), "task", "", request.RequestID, entity.IssueEventReported).Return(entity.IssueLog{BuildID: request.RequestID, Event: entity.IssueEventReported}, nil)
@@ -203,11 +203,11 @@ func TestIssueHistoryExhaustsFullEventPage(t *testing.T) {
 
 func TestIssueHistoryRequestWindowAndMissingProjections(t *testing.T) {
 	f := newIssueHistoryFixture(t)
-	f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedAtOrAfterMs: 100, AcceptedBeforeMs: 400, Limit: defaultListPageSize + 1}).Return([]entity.RequestAcceptance{
-		{Queue: "queue", RequestID: "4", AcceptedAtMs: 350},
-		{Queue: "queue", RequestID: "3", AcceptedAtMs: 300},
-		{Queue: "queue", RequestID: "2", AcceptedAtMs: 200},
-		{Queue: "queue", RequestID: "1", AcceptedAtMs: 100},
+	f.history.EXPECT().ListByIssue(gomock.Any(), "task", "", storage.RequestAcceptanceRange{AcceptedAtOrAfterMs: 100, AcceptedBeforeMs: 400, Limit: defaultListPageSize + 1}).Return([]entity.IssueLogByAcceptance{
+		{RequestID: "4", AcceptedAtMs: 350},
+		{RequestID: "3", AcceptedAtMs: 300},
+		{RequestID: "2", AcceptedAtMs: 200},
+		{RequestID: "1", AcceptedAtMs: 100},
 	}, nil)
 	f.summaries.EXPECT().Get(gomock.Any(), "4", "task", "").Return(entity.RequestIssueSummary{Kind: "unknown", BuildID: "unsupported"}, nil)
 	f.summaries.EXPECT().Get(gomock.Any(), "3", "task", "").Return(entity.RequestIssueSummary{}, storage.ErrNotFound)
@@ -235,8 +235,8 @@ func TestIssueHistoryErrorsDoNotReturnPartialPages(t *testing.T) {
 			if stage == "requests" {
 				requestErr = assert.AnError
 			}
-			f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: defaultListPageSize + 1}).Return([]entity.RequestAcceptance{
-				{Queue: "queue", RequestID: "2", AcceptedAtMs: 200}, {Queue: "queue", RequestID: "1", AcceptedAtMs: 100},
+			f.history.EXPECT().ListByIssue(gomock.Any(), "task", "", storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: defaultListPageSize + 1}).Return([]entity.IssueLogByAcceptance{
+				{RequestID: "2", AcceptedAtMs: 200}, {RequestID: "1", AcceptedAtMs: 100},
 			}, requestErr)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -350,7 +350,7 @@ func TestIssueHistoryAcrossQueue(t *testing.T) {
 	for _, pageSize := range []int32{1, 2, 3, 4, 5} {
 		t.Run(strconv.Itoa(int(pageSize)), func(t *testing.T) {
 			f := newIssueHistoryFixture(t)
-			requests := []entity.RequestAcceptance{
+			requests := []entity.IssueLogByAcceptance{
 				{RequestID: "3", AcceptedAtMs: 300},
 				{RequestID: "2", AcceptedAtMs: 200},
 				{RequestID: "1", AcceptedAtMs: 100},
@@ -363,8 +363,8 @@ func TestIssueHistoryAcrossQueue(t *testing.T) {
 				},
 				"1": {{TaskID: "test", UnitID: "a", Kind: entity.RequestIssueKindOpened, BuildID: "oldest"}},
 			}
-			f.requests.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, bounds storage.RequestAcceptanceRange) ([]entity.RequestAcceptance, error) {
-				var rows []entity.RequestAcceptance
+			f.history.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, bounds storage.RequestAcceptanceRange) ([]entity.IssueLogByAcceptance, error) {
+				var rows []entity.IssueLogByAcceptance
 				for _, request := range requests {
 					if bounds.Before.RequestID == "" || request.AcceptedAtMs < bounds.Before.AcceptedAtMs {
 						rows = append(rows, request)
@@ -426,8 +426,8 @@ func TestIssueHistoryRefillsWithinRequest(t *testing.T) {
 			for _, task := range []string{"f", "g"}[:remaining] {
 				rows = append(rows, entity.RequestIssueSummary{TaskID: task, Kind: entity.RequestIssueKindReported, BuildID: "build"})
 			}
-			f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 3}).
-				Return([]entity.RequestAcceptance{{RequestID: "1", AcceptedAtMs: 100}}, nil)
+			f.history.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 3}).
+				Return([]entity.IssueLogByAcceptance{{RequestID: "1", AcceptedAtMs: 100}}, nil)
 			gomock.InOrder(
 				f.summaries.EXPECT().List(gomock.Any(), "1", storage.RequestIssueSummaryRange{Limit: 3}).Return(rows[:3], nil),
 				f.summaries.EXPECT().List(gomock.Any(), "1", storage.RequestIssueSummaryRange{After: storage.RequestIssueSummaryCursor{TaskID: "b"}, Limit: 3}).Return(rows[2:5], nil),
@@ -454,7 +454,7 @@ func TestIssueHistoryRefillsWithinRequest(t *testing.T) {
 			require.NotEmpty(t, first.NextPageToken)
 
 			req.PageToken = first.NextPageToken
-			f.requests.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{
+			f.history.EXPECT().List(gomock.Any(), storage.RequestAcceptanceRange{
 				AcceptedBeforeMs: 1000, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 100, RequestID: "1"}, Limit: 3,
 			}).Return(nil, nil)
 			f.summaries.EXPECT().List(gomock.Any(), "1", storage.RequestIssueSummaryRange{After: storage.RequestIssueSummaryCursor{TaskID: "e"}, Limit: 3}).Return(rows[5:], nil)
@@ -477,7 +477,7 @@ func TestIssueHistoryBoundsQueueSummaryWork(t *testing.T) {
 	for _, pageSize := range []int32{1, maxListPageSize} {
 		t.Run(strconv.Itoa(int(pageSize)), func(t *testing.T) {
 			f := newIssueHistoryFixture(t)
-			f.requests.EXPECT().List(gomock.Any(), gomock.Any()).Return([]entity.RequestAcceptance{{RequestID: "1", AcceptedAtMs: 100}}, nil)
+			f.history.EXPECT().List(gomock.Any(), gomock.Any()).Return([]entity.IssueLogByAcceptance{{RequestID: "1", AcceptedAtMs: 100}}, nil)
 			rows := make([]entity.RequestIssueSummary, maxIssueHistorySummaries+1)
 			for i := range rows {
 				rows[i] = entity.RequestIssueSummary{TaskID: fmt.Sprintf("task-%03d", i), Kind: entity.RequestIssueKindReported, BuildID: "build"}
@@ -498,7 +498,7 @@ func TestIssueHistoryBoundsQueueSummaryWork(t *testing.T) {
 			require.NotEmpty(t, first.NextPageToken)
 
 			req.PageToken = first.NextPageToken
-			f.requests.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, nil)
+			f.history.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, nil)
 			log := entity.IssueLog{TaskID: rows[maxIssueHistorySummaries].TaskID, BuildID: "build", Event: entity.IssueEventReported}
 			f.logs.EXPECT().Get(gomock.Any(), log.TaskID, "", "build", entity.IssueEventReported).Return(log, nil)
 

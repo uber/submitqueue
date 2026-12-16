@@ -150,7 +150,7 @@ func (c *listIssueHistoryController) ListIssueHistory(ctx context.Context, req e
 
 type issueHistoryPageScan struct {
 	events     []entity.IssueHistoryEntry
-	last       entity.RequestAcceptance // Last examined request, even if skipped.
+	last       entity.IssueLogByAcceptance // Last examined entry, even if skipped.
 	afterIssue storage.RequestIssueSummaryCursor
 	hasMore    bool
 }
@@ -160,7 +160,7 @@ func scanIssueHistoryPage(ctx context.Context, store storage.Storage, taskID, un
 		events:     make([]entity.IssueHistoryEntry, 0, pageSize),
 		afterIssue: afterIssue,
 	}
-	requests := store.GetRequestAcceptanceStore()
+	issueLogsByAcceptance := store.GetIssueLogByAcceptanceStore()
 	inspected := 0
 	inspectedIssues := 0
 
@@ -171,13 +171,19 @@ func scanIssueHistoryPage(ctx context.Context, store storage.Storage, taskID, un
 
 		want := min(pageSize-len(scan.events), maxIssueHistoryRequests-inspected)
 		bounds.Limit = want + 1
-		batch, err := requests.List(ctx, bounds)
+		var batch []entity.IssueLogByAcceptance
+		var err error
+		if taskID == "" {
+			batch, err = issueLogsByAcceptance.List(ctx, bounds)
+		} else {
+			batch, err = issueLogsByAcceptance.ListByIssue(ctx, taskID, unitID, bounds)
+		}
 		if err != nil {
 			return issueHistoryPageScan{}, fmt.Errorf("read issue history requests: %w", err)
 		}
 		if scan.afterIssue.TaskID != "" {
 			// Before normally excludes this request; a partial issue page must resume within it first.
-			batch = append([]entity.RequestAcceptance{{RequestID: bounds.Before.RequestID, AcceptedAtMs: bounds.Before.AcceptedAtMs}}, batch...)
+			batch = append([]entity.IssueLogByAcceptance{{RequestID: bounds.Before.RequestID, AcceptedAtMs: bounds.Before.AcceptedAtMs}}, batch...)
 		}
 
 		for i, request := range batch[:min(len(batch), want)] {
