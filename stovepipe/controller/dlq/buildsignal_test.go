@@ -138,12 +138,15 @@ func TestBuildSignalProcess(t *testing.T) {
 			},
 		},
 		{
-			name: "already terminal request is a no-op",
+			name: "already terminal request repairs its outcome log without releasing a slot",
 			setup: func(m buildSignalDLQMocks) {
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(), nil)
 				request := requestWithState(entity.RequestStateSucceeded)
 				request.TerminalBuildID = testBuildID
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
+				log := requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonBuildSucceeded)
+				log.Metadata[requestlog.MetadataKeyBuildID] = testBuildID
+				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, log).Return(nil)
 			},
 		},
 		{
