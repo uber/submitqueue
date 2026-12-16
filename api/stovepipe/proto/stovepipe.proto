@@ -729,12 +729,18 @@ message FixAttempt {
     string executor_id = 1;
     string fix_id = 2;
     // Unix milliseconds, absent until the corresponding milestone is recorded.
-    optional int64 submitted_at_ms = 3;
+    oneof submission {
+        int64 submitted_at_ms = 3;
+    }
     // When tracking information was recorded in request history, in Unix milliseconds.
     // This can lag callback receipt and does not mark execution start.
-    optional int64 report_recorded_at_ms = 4;
+    oneof report_recording {
+        int64 report_recorded_at_ms = 4;
+    }
     // First verified change availability, not evidence of merge or issue resolution.
-    optional int64 available_at_ms = 5;
+    oneof availability {
+        int64 available_at_ms = 5;
+    }
     // The first verified change URL. May refer to a pre-existing change.
     string change_url = 6;
 }

@@ -27,7 +27,6 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 )
 
 func TestListFixAttemptsByRequestID(t *testing.T) {
@@ -57,8 +56,8 @@ func TestListFixAttemptsByRequestID(t *testing.T) {
 			if tc.code == codes.OK {
 				require.Equal(t, "next", response.GetNextPageToken())
 				require.Equal(t, []*pb.FixAttempt{
-					{ExecutorId: "repair", FixId: "run/1", SubmittedAtMs: proto.Int64(12), ReportRecordedAtMs: proto.Int64(13)},
-					{ExecutorId: "repair", FixId: "run/2", AvailableAtMs: proto.Int64(14), ChangeUrl: "https://example.test/pull/1"},
+					{ExecutorId: "repair", FixId: "run/1", Submission: &pb.FixAttempt_SubmittedAtMs{SubmittedAtMs: 12}, ReportRecording: &pb.FixAttempt_ReportRecordedAtMs{ReportRecordedAtMs: 13}},
+					{ExecutorId: "repair", FixId: "run/2", Availability: &pb.FixAttempt_AvailableAtMs{AvailableAtMs: 14}, ChangeUrl: "https://example.test/pull/1"},
 				}, response.GetFixAttempts())
 			}
 		})
