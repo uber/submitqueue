@@ -70,7 +70,9 @@ type labView struct {
 	BrowserURL   string            `json:"browser_url,omitempty"`
 	Queue        string            `json:"queue"`
 	SandboxBase  string            `json:"sandbox_base,omitempty"`
+	SandboxTip   string            `json:"sandbox_tip,omitempty"`
 	ImageDigests map[string]string `json:"image_digests,omitempty"`
+	GateScopes   []gateScope       `json:"gate_scopes,omitempty"`
 	Capabilities []string          `json:"capabilities,omitempty"`
 	Actionable   bool              `json:"actionable"`
 	Diagnostic   string            `json:"diagnostic,omitempty"`

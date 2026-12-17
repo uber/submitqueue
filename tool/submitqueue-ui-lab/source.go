@@ -77,12 +77,16 @@ func pinnedGit() (string, error) {
 }
 
 func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return gitOutputWithLease(ctx, dir, nil, args...)
+}
+
+func gitOutputWithLease(ctx context.Context, dir string, lease *os.File, args ...string) ([]byte, error) {
 	git, err := pinnedGit()
 	if err != nil {
 		return nil, err
 	}
 	env := gitexec.Env(gitexec.EnvOptions{Literal: []string{"PATH=" + filepath.Dir(git), "GIT_EXEC_PATH=" + filepath.Dir(git), "GIT_OPTIONAL_LOCKS=0"}})
-	return captureCommand(ctx, git, dir, env, nil, append([]string{"-c", "core.fsmonitor=false"}, args...)...)
+	return captureLeasedCommand(ctx, git, dir, env, nil, lease, append([]string{"-c", "core.fsmonitor=false"}, args...)...)
 }
 
 func snapshotSource(ctx context.Context, root string, includeDirty bool) (sourceIdentity, error) {

@@ -28,6 +28,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +77,9 @@ func runCommand(ctx context.Context, opts commandOptions, out, diagnostic io.Wri
 	m, err := readManifest(dir)
 	if err != nil {
 		return err
+	}
+	if isTrafficCommand(opts.name) {
+		return runTrafficCommand(ctx, os.Stdin, out, dir, opts, m)
 	}
 	switch opts.name {
 	case "inspect":
@@ -165,28 +169,44 @@ func inspectLab(ctx context.Context, dir string, m manifest) labView {
 		return view
 	}
 	view.Actionable, view.BrowserURL = true, m.BrowserURL
+	if slices.Contains(m.Capabilities, scopedTraffic) {
+		if tip, err := gitOutput(ctx, sandboxRepo(dir), "rev-parse", "--verify", "refs/heads/main^{commit}"); err == nil {
+			view.SandboxTip = strings.TrimSpace(string(tip))
+		}
+	}
 	return view
 }
 
-func verifyLiveLab(ctx context.Context, dir string, m manifest) error {
+func verifyLabResources(ctx context.Context, dir string, m manifest) (dockerClient, ownedResources, error) {
 	d, err := newDockerClient(ctx, dir, true)
 	if err != nil {
-		return err
+		return d, ownedResources{}, err
 	}
 	r, err := d.ownedResources(ctx, m)
 	if err != nil {
-		return err
+		return d, ownedResources{}, err
 	}
 	if err := verifyLiveNetworks(r, m); err != nil {
-		return err
+		return d, ownedResources{}, err
 	}
 	urls, err := verifyLabContainerPorts(r, m, true)
 	if err != nil {
-		return err
+		return d, ownedResources{}, err
 	}
 	if urls[0] != m.BrowserURL {
-		return errors.New("live UI endpoint does not match this generation")
+		return d, ownedResources{}, errors.New("live UI endpoint does not match this generation")
 	}
+	return d, r, nil
+}
+
+func verifyLiveLab(ctx context.Context, dir string, m manifest) error {
+	if _, _, err := verifyLabResources(ctx, dir, m); err != nil {
+		return err
+	}
+	return confirmReadyGeneration(dir, m)
+}
+
+func confirmReadyGeneration(dir string, m manifest) error {
 	fresh, err := readManifest(dir)
 	if err != nil || fresh.Generation != m.Generation || fresh.State != stateReady || fresh.Owner != m.Owner {
 		return errors.New("lab is no longer ready")
@@ -430,7 +450,10 @@ func startLab(parent context.Context, root string, opts commandOptions, out, dia
 		return err
 	}
 	m.State, m.ReadyAtMs = stateReady, time.Now().UnixMilli()
-	m.Capabilities = []string{"authenticated-browser", "empty-start"}
+	m.Capabilities = []string{"authenticated-browser", "empty-start", scopedTraffic}
+	for _, name := range gateGroups {
+		m.GateScopes = append(m.GateScopes, gateScope{Group: name, Tenant: labQueue, Partition: labQueue})
+	}
 	if err := writeManifest(dir, m); err != nil {
 		return err
 	}
@@ -489,6 +512,9 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 		return fmt.Errorf("%w; see private build log for %s", err, m.ID)
 	}
 	_, _ = fmt.Fprintf(diagnostic, "%s build complete (%s)\n", m.ID, time.Since(t0).Round(time.Millisecond))
+	if err := stageLabClient(dir); err != nil {
+		return err
+	}
 	if err := os.WriteFile(filepath.Join(dir, "generation"), []byte(m.Generation), 0o444); err != nil {
 		return err
 	}
@@ -609,6 +635,12 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 		return err
 	}
 	m.BrowserURL = urls[0]
+	probeGateway, finishGateway := context.WithTimeout(ctx, rpcLimit)
+	list, gatewayErr := runLabGateway(probeGateway, dir, d, r, gatewayOperation{Generation: m.Generation, Action: "requests", Limit: 1})
+	finishGateway()
+	if gatewayErr != nil || list.State != "ok" || list.Requests == nil || len(list.Requests) != 0 {
+		return errors.Join(gatewayErr, errors.New("mounted lab client did not observe an empty sandbox queue"))
+	}
 	if len(urls) > 1 {
 		addrs, err := net.InterfaceAddrs()
 		if err != nil {
@@ -781,7 +813,7 @@ func stopLab(ctx context.Context, dir string, m manifest, ownerLease *os.File) e
 	}
 	if err == nil {
 		err = removeLabBazelOutput(dir)
-		for _, name := range []string{"password", "compose.json", "build", "git", "gates", "providers", "pause", "schema", "source-compose", "docker-cli", "web-image.tar", "mysql-image.tar", "gitsandbox"} {
+		for _, name := range []string{"password", "compose.json", "build", "git", "gates", "providers", "pause", "schema", "source-compose", "docker-cli", "web-image.tar", "mysql-image.tar", "gitsandbox", "client", "generation", "changes", "land-operations"} {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, name)))
 		}
 	}

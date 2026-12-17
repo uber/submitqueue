@@ -16,7 +16,7 @@ Build the CLI from the tooling checkout and run the built binary directly in the
 
 ```sh
 ./tool/bazel build //tool/submitqueue-ui-lab
-LAB="$PWD/bazel-bin/tool/submitqueue-ui-lab/submitqueue-ui-lab_/submitqueue-ui-lab"
+LAB="$PWD/$(./tool/bazel cquery --output=files //tool/submitqueue-ui-lab)"
 "$LAB" start --worktree /absolute/path/to/existing/checkout
 ```
 
@@ -29,3 +29,11 @@ When running over SSH, use the command printed in the terminal (also available a
 Use `Ctrl+C` in the owning terminal to stop. If that owner died, run `"$LAB" cleanup SESSION` only after inspecting the exact session. Unverifiable ownership, a different Docker daemon process, or labels that do not match the session prevent cleanup. If a daemon-side startup operation was interrupted and cannot be confirmed complete, cleanup remains unavailable; a trusted Docker administrator must reconcile that generation before it can be considered stopped. Discovery does not adopt or signal an owner. Any restart uses a new empty generation.
 
 State, per-generation Bazel output, and the private build log default to `$HOME/.local/state/submitqueue-ui-lab`. Optionally set an absolute `XDG_STATE_HOME` outside the checkout to choose a different base; relative overrides are rejected. Use the same override for all commands addressing that session. The lab creates an owner-private application directory below the chosen base. Shared caches default to `submitqueue-ui-lab` under `XDG_CACHE_HOME` or `$HOME/.cache`; optionally set `SUBMITQUEUE_UI_LAB_BUILD_ROOT` to a separate private directory. No live output or staged archive is shared. The tool builds without writing Bazel convenience links or a module lockfile into the selected checkout. It resolves from checked-in module inputs, not a potentially stale local ignored lockfile. No remote preview, tunneling, provider authentication, or automatic traffic is part of startup.
+
+## Exercise the sandbox
+
+`inspect SESSION --json` lists the exact queue and supported Runway scopes. All traffic commands require `--json`. To make a local pinned change, send one JSON value to `change SESSION --json` on stdin, for example `{"base":"sandbox","files":[{"path":"example/notes.txt","contents":"one edit\n"}]}`. Start from `sandbox` to reuse the original pin, or supply a change ID from this same session as the base of an ordered stack. A change never submits itself. The Git ref and commit returned by the tool belong only to the lab's private repo.
+
+`land SESSION --queue QUEUE --change ID --json` submits one real request; repeat `--change ID` to include multiple ordered pins in that one request. For independent requests, call Land separately. A known receipt returns an opaque request ID and UI link. An `unknown` outcome may have reached the gateway; inspect `requests SESSION --queue QUEUE --json` or use `--request SQID` for exact summary and most recent history. The recorded local operation ID is not a server idempotency key. Do not reissue an unknown submission automatically.
+
+Use `gate SESSION list --json` to inspect configured holds and observed parked deliveries. Close an explicit `--group`, `--tenant`, and `--partition` before delivering work you intend it to hold. To open, supply the same selector and the `--hold ID` returned by your close. Park timestamps are observations, not proof that a delivery still exists; an open gate and an already observed park can legitimately be visible together while the message awaits redelivery.
