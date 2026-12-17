@@ -23,6 +23,7 @@ import (
 
 	yamlv3 "gopkg.in/yaml.v3"
 
+	"github.com/uber/submitqueue/service/githubauth"
 	"github.com/uber/submitqueue/submitqueue/extension/conflict/tango/tangoclient"
 )
 
@@ -197,12 +198,21 @@ type gitProviderConfig struct {
 	TokenEnv string `yaml:"tokenEnv"`
 	// TokenUser is the username the credential is presented under.
 	TokenUser string `yaml:"tokenUser"`
+	// GitHubApp authenticates as a GitHub App installation instead of with
+	// the token TokenEnv names, for a remote hosted on GitHub. Its
+	// installation tokens expire within the hour and are minted again before
+	// each fetch that needs one. Mutually exclusive with TokenEnv.
+	GitHubApp *githubauth.AppConfig `yaml:"githubApp"`
 }
 
 // githubProviderConfig configures the GitHub change provider.
 type githubProviderConfig struct {
-	// TokenEnv names the environment variable holding the API token.
+	// TokenEnv names the environment variable holding the API token. Defaults
+	// to GITHUB_TOKEN unless GitHubApp is set.
 	TokenEnv string `yaml:"tokenEnv"`
+	// GitHubApp authenticates as a GitHub App installation instead of with a
+	// token. Mutually exclusive with TokenEnv.
+	GitHubApp *githubauth.AppConfig `yaml:"githubApp"`
 	// BaseURL is the GitHub API root, for GitHub Enterprise.
 	BaseURL string `yaml:"baseUrl"`
 	// Timeout bounds each API call, as a Go duration ("30s").
@@ -223,6 +233,9 @@ type validatorConfig struct {
 	Type string `yaml:"type"`
 	// TokenEnv names the environment variable holding the API token (github only).
 	TokenEnv string `yaml:"tokenEnv"`
+	// GitHubApp authenticates as a GitHub App installation instead of with a
+	// token (github only). Mutually exclusive with TokenEnv.
+	GitHubApp *githubauth.AppConfig `yaml:"githubApp"`
 	// BaseURL is the GitHub API root, for GitHub Enterprise (github only).
 	BaseURL string `yaml:"baseUrl"`
 	// Host is the GitHub instance change URIs must name (github only).
@@ -235,6 +248,9 @@ type buildRunnerConfig struct {
 	Type string `yaml:"type"`
 	// TokenEnv names the environment variable holding the API token.
 	TokenEnv string `yaml:"tokenEnv"`
+	// GitHubApp authenticates as a GitHub App installation instead of with a
+	// token (githubactions only). Mutually exclusive with TokenEnv.
+	GitHubApp *githubauth.AppConfig `yaml:"githubApp"`
 	// BaseURL is the API root. For githubactions it defaults to the public
 	// GitHub API; for buildkite it is the pipeline's builds endpoint and is
 	// required, since a Buildkite client is bound to one pipeline by its URL.
@@ -552,7 +568,9 @@ func (c *changeProviderConfig) normalizeAndValidate(where string) error {
 	case changeProviderTypeGit:
 		return c.ensureGit(where)
 	case changeProviderTypeGitHub:
-		c.ensureGitHub()
+		if err := c.ensureGitHub(where); err != nil {
+			return err
+		}
 	case changeProviderTypePhabricator:
 		if err := c.ensurePhabricator(where); err != nil {
 			return err
@@ -564,7 +582,9 @@ func (c *changeProviderConfig) normalizeAndValidate(where string) error {
 			return fmt.Errorf("%s: routing change provider needs a github or phabricator block", where)
 		}
 		if c.GitHub != nil {
-			c.ensureGitHub()
+			if err := c.ensureGitHub(where); err != nil {
+				return err
+			}
 		}
 		if c.Phabricator != nil {
 			if err := c.ensurePhabricator(where); err != nil {
@@ -599,19 +619,23 @@ func (c *changeProviderConfig) ensureGit(where string) error {
 	if c.Git.RepoPath == "" {
 		return fmt.Errorf("%s: git change provider requires repoPath", where)
 	}
-	return nil
+	return validateGitHubCredential(c.Git.TokenEnv, c.Git.GitHubApp, where, "git change provider")
 }
 
-func (c *changeProviderConfig) ensureGitHub() {
+func (c *changeProviderConfig) ensureGitHub(where string) error {
 	if c.GitHub == nil {
 		c.GitHub = &githubProviderConfig{}
 	}
-	if c.GitHub.TokenEnv == "" {
+	if err := validateGitHubCredential(c.GitHub.TokenEnv, c.GitHub.GitHubApp, where, "github change provider"); err != nil {
+		return err
+	}
+	if c.GitHub.TokenEnv == "" && c.GitHub.GitHubApp == nil {
 		c.GitHub.TokenEnv = defaultGitHubTokenEnv
 	}
 	if c.GitHub.BaseURL == "" {
 		c.GitHub.BaseURL = defaultGitHubBaseURL
 	}
+	return nil
 }
 
 func (c *changeProviderConfig) ensurePhabricator(where string) error {
@@ -635,7 +659,10 @@ func (v *validatorConfig) normalizeAndValidate(where string) error {
 	case validatorTypeFake:
 		return nil
 	case validatorTypeGitHub:
-		if v.TokenEnv == "" {
+		if err := validateGitHubCredential(v.TokenEnv, v.GitHubApp, where, "github validator"); err != nil {
+			return err
+		}
+		if v.TokenEnv == "" && v.GitHubApp == nil {
 			v.TokenEnv = defaultGitHubTokenEnv
 		}
 		if v.BaseURL == "" {
@@ -661,7 +688,10 @@ func (b *buildRunnerConfig) normalizeAndValidate(where string) error {
 		if b.Owner == "" || b.Repo == "" || b.Workflow == "" {
 			return fmt.Errorf("%s: githubactions build runner requires owner, repo, and workflow", where)
 		}
-		if b.TokenEnv == "" {
+		if err := validateGitHubCredential(b.TokenEnv, b.GitHubApp, where, "githubactions build runner"); err != nil {
+			return err
+		}
+		if b.TokenEnv == "" && b.GitHubApp == nil {
 			b.TokenEnv = defaultGitHubTokenEnv
 		}
 		if b.BaseURL == "" {
@@ -675,6 +705,9 @@ func (b *buildRunnerConfig) normalizeAndValidate(where string) error {
 		}
 		if b.TokenEnv == "" {
 			return fmt.Errorf("%s: buildkite build runner requires tokenEnv", where)
+		}
+		if b.GitHubApp != nil {
+			return fmt.Errorf("%s: buildkite build runner does not take githubApp", where)
 		}
 	default:
 		return fmt.Errorf("%s: unknown build runner type %q", where, b.Type)
@@ -831,6 +864,23 @@ func timeoutOr(value string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return d
+}
+
+// validateGitHubCredential checks a block's choice between a token named by
+// tokenEnv and a GitHub App installation: at most one may be set, and an app
+// must be complete. It runs before tokenEnv is defaulted, so the default
+// applies only to a block that chose neither.
+func validateGitHubCredential(tokenEnv string, app *githubauth.AppConfig, where, what string) error {
+	if app == nil {
+		return nil
+	}
+	if tokenEnv != "" {
+		return fmt.Errorf("%s: %s takes tokenEnv or githubApp, not both", where, what)
+	}
+	if err := app.NormalizeAndValidate(); err != nil {
+		return fmt.Errorf("%s: %s: %w", where, what, err)
+	}
+	return nil
 }
 
 // tokenFrom reads the credential the named environment variable holds,

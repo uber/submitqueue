@@ -56,6 +56,7 @@ import (
 	gitmerger "github.com/uber/submitqueue/runway/extension/merger/git"
 	githubmerger "github.com/uber/submitqueue/runway/extension/merger/github"
 	"github.com/uber/submitqueue/runway/extension/merger/noop"
+	"github.com/uber/submitqueue/service/githubauth"
 	"github.com/uber/submitqueue/service/logging"
 	servicemq "github.com/uber/submitqueue/service/messagequeue"
 	"go.uber.org/zap"
@@ -501,6 +502,30 @@ type mergerBuilder struct {
 	// seq is the process-wide counter the noop mergers mint revision ids from,
 	// held here so ids stay unique across every queue.
 	seq *atomic.Uint64
+	// appTokens are the installation token sources by GitHub App block, so
+	// targets authenticating as the same installation share one cached token
+	// rather than each minting its own.
+	appTokens map[githubauth.AppConfig]oauth2.TokenSource
+}
+
+// credential returns the source of the token cfg presents, or nil when it
+// names none.
+func (b *mergerBuilder) credential(cfg mergerConfig) (oauth2.TokenSource, error) {
+	if cfg.GitHubApp == nil {
+		return cfg.envCredential(), nil
+	}
+	if source, ok := b.appTokens[*cfg.GitHubApp]; ok {
+		return source, nil
+	}
+	source, err := cfg.GitHubApp.TokenSource()
+	if err != nil {
+		return nil, err
+	}
+	if b.appTokens == nil {
+		b.appTokens = make(map[githubauth.AppConfig]oauth2.TokenSource)
+	}
+	b.appTokens[*cfg.GitHubApp] = source
+	return source, nil
 }
 
 func (b *mergerBuilder) build(cfg mergerConfig, where string) (merger.Factory, error) {
@@ -515,9 +540,20 @@ func (b *mergerBuilder) build(cfg mergerConfig, where string) (merger.Factory, e
 		return existing, nil
 	}
 
+	var auth gitmerger.Auth
 	if cfg.provisions() {
-		if err := provisionCheckout(b.ctx, b.logger.Sugar(), b.runtime, cfg); err != nil {
+		source, err := b.credential(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", where, err)
+		}
+		if err := provisionCheckout(b.ctx, b.logger.Sugar(), b.runtime, cfg, source); err != nil {
 			return nil, fmt.Errorf("%s: failed to provision checkout: %w", where, err)
+		}
+		// The merger refreshes the credential before each command reaching
+		// the remote, which is what keeps an expiring installation token
+		// current. A token from the environment rides the same path.
+		if cfg.needsHTTPCredential() {
+			auth = checkoutAuth{cfg: cfg, source: source}
 		}
 	}
 
@@ -542,6 +578,7 @@ func (b *mergerBuilder) build(cfg mergerConfig, where string) (merger.Factory, e
 		AllowUnrelatedHistories: cfg.AllowUnrelatedHistories,
 		Logger:                  b.logger.Sugar(),
 		MetricsScope:            b.scope,
+		Auth:                    auth,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%s: failed to build git merger: %w", where, err)
@@ -584,8 +621,15 @@ func (b *mergerBuilder) buildGitHub(cfg mergerConfig, where string) (merger.Fact
 		timeout = defaultGitHubHTTPTimeout
 	}
 	httpClient.Timeout = timeout
-	if cfg.TokenEnv != "" {
-		token, ok := cfg.token()
+	switch {
+	case cfg.GitHubApp != nil:
+		source, err := b.credential(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", where, err)
+		}
+		httpClient.Transport = &oauth2.Transport{Source: source, Base: httpClient.Transport}
+	case cfg.TokenEnv != "":
+		token, ok := os.LookupEnv(cfg.TokenEnv)
 		if !ok || token == "" {
 			return nil, fmt.Errorf("%s: github merger needs %s to be set", where, cfg.TokenEnv)
 		}

@@ -17,7 +17,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,8 +24,10 @@ import (
 	"strings"
 
 	"go.uber.org/zap"
+	"golang.org/x/oauth2"
 
 	gitlocal "github.com/uber/submitqueue/platform/extension/gitworkspace/local"
+	"github.com/uber/submitqueue/platform/git/credential"
 	gitexec "github.com/uber/submitqueue/platform/git/exec"
 )
 
@@ -50,7 +51,9 @@ const credentialFile = "submitqueue-credentials.config"
 // It is idempotent: an existing checkout has its remote URL and credential
 // brought back in line rather than being recreated, so a restart against a
 // persisted volume costs nothing and a rotated token takes effect.
-func provisionCheckout(ctx context.Context, logger *zap.SugaredLogger, runtime gitlocal.Runtime, cfg mergerConfig) error {
+//
+// source supplies the remote's token, nil when it needs none.
+func provisionCheckout(ctx context.Context, logger *zap.SugaredLogger, runtime gitlocal.Runtime, cfg mergerConfig, source oauth2.TokenSource) error {
 	if err := os.MkdirAll(cfg.CheckoutPath, 0o755); err != nil {
 		return fmt.Errorf("create checkout dir %q: %w", cfg.CheckoutPath, err)
 	}
@@ -62,7 +65,7 @@ func provisionCheckout(ctx context.Context, logger *zap.SugaredLogger, runtime g
 
 	// Written before the first fetch, because a private remote cannot be read
 	// without it.
-	if err := writeCredential(cfg); err != nil {
+	if err := writeCredential(cfg, source); err != nil {
 		return err
 	}
 	if err := configureRemote(ctx, runtime, cfg); err != nil {
@@ -138,31 +141,16 @@ func configureRemote(ctx context.Context, runtime gitlocal.Runtime, cfg mergerCo
 // reprinted into logs and dead-letter payloads by any failed fetch. It is kept
 // out of the command line for the same reason — a header written by this
 // process into a file it owns is visible to neither.
-func writeCredential(cfg mergerConfig) error {
-	path := filepath.Join(cfg.CheckoutPath, ".git", credentialFile)
-
+func writeCredential(cfg mergerConfig, source oauth2.TokenSource) error {
 	if !cfg.needsHTTPCredential() {
 		// A local path or SSH remote authenticates by other means. Remove any
 		// fragment a previous configuration left, so a target that stops using
 		// a token stops carrying one.
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove stale credential %q: %w", path, err)
-		}
-		return nil
+		return credential.Remove(credentialPath(cfg))
 	}
 
-	token, ok := cfg.token()
-	if !ok {
-		return fmt.Errorf("environment variable %q named by tokenEnv is not set", cfg.TokenEnv)
-	}
-	if token == "" {
-		return fmt.Errorf("environment variable %q named by tokenEnv is empty", cfg.TokenEnv)
-	}
-
-	basic := base64.StdEncoding.EncodeToString([]byte(cfg.TokenUser + ":" + token))
-	fragment := fmt.Sprintf("[http %q]\n\textraheader = Authorization: Basic %s\n", cfg.RemoteURL, basic)
-	if err := os.WriteFile(path, []byte(fragment), 0o600); err != nil {
-		return fmt.Errorf("write credential %q: %w", path, err)
+	if err := storeCredential(cfg, source); err != nil {
+		return err
 	}
 
 	// include.path resolves relative to the config file holding it, which is
@@ -171,6 +159,39 @@ func writeCredential(cfg mergerConfig) error {
 		return err
 	}
 	return nil
+}
+
+// storeCredential writes the remote's current token into the credential
+// fragment, leaving it alone when it already holds that token.
+func storeCredential(cfg mergerConfig, source oauth2.TokenSource) error {
+	if source == nil {
+		return fmt.Errorf("remote %q needs a credential but none is configured", cfg.RemoteURL)
+	}
+	token, err := source.Token()
+	if err != nil {
+		return err
+	}
+	_, err = credential.Write(credentialPath(cfg), cfg.RemoteURL, cfg.TokenUser, token.AccessToken)
+	return err
+}
+
+func credentialPath(cfg mergerConfig) string {
+	return filepath.Join(cfg.CheckoutPath, ".git", credentialFile)
+}
+
+// checkoutAuth is the git merger's Auth for a provisioned checkout: before
+// each command that reaches the remote, it brings the checkout's credential
+// fragment up to date. The token source decides whether that means a new
+// token — an installation token is replaced shortly before it expires — and
+// the fragment is rewritten only when the token changed, so most calls cost a
+// cache lookup and a file comparison.
+type checkoutAuth struct {
+	cfg    mergerConfig
+	source oauth2.TokenSource
+}
+
+func (a checkoutAuth) Refresh(context.Context) error {
+	return storeCredential(a.cfg, a.source)
 }
 
 // setLocalConfig sets a repository-local config key, replacing any previous
