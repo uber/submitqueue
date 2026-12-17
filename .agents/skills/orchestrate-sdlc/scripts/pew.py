@@ -233,19 +233,13 @@ def agent_numbers(agent: dict) -> list[str]:
     return [str(number) for number in agent.get("prs") or []]
 
 
-def local_file_link(path: Path, repo_root: Path | None = None) -> str:
-    target = path.as_uri()
-    if repo_root is not None and ".." not in path.parts and path.is_relative_to(repo_root):
-        return f"[{markdown_text(path.relative_to(repo_root).as_posix())}]({target})"
-    return f"<{target}>"
-
-
-def artifact_links(name: str, agent: dict, repo_root: Path | None = None) -> list[str]:
+def artifact_links(name: str, agent: dict) -> list[str]:
     links = []
     for kind, artifact in sorted((agent.get("artifacts") or {}).items()):
         if not isinstance(artifact, dict) or not Path(artifact.get("path") or "").is_absolute():
             raise ValueError(f"agent {name}: artifact {kind} must be an object with an absolute path")
-        links.append(local_file_link(Path(artifact["path"]), repo_root))
+        # as_uri percent-encodes spaces, angle brackets and '#', which would otherwise end the autolink or start a fragment.
+        links.append(f"<{Path(artifact['path']).as_uri()}>")
     return links
 
 
@@ -289,11 +283,14 @@ def render_agent_row(name: str, display_name: str, agent: dict, bound_reviewer: 
     ]
 
 
-def action_reference(value: str, titles_by_url: dict[str, str], repo_root: Path | None = None) -> str:
+def action_link(value: str) -> str:
+    return f"<{Path(value).as_uri()}>" if Path(value).is_absolute() else value
+
+
+def action_reference(value: str, titles_by_url: dict[str, str]) -> str:
     match = PR_ACTION_URL.fullmatch(value)
     if not match:
-        path = Path(value)
-        return local_file_link(path, repo_root) if path.is_absolute() else value
+        return action_link(value)
     title = titles_by_url.get(match[1].lower())
     destination = html.escape(value, quote=False)
     if "(" in destination or ")" in destination:
@@ -329,7 +326,7 @@ def owner_approval_pr_url(number: str, pr: dict, record: dict) -> str | None:
     return url
 
 
-def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: int, repo_root: Path | None) -> list[str]:
+def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: int) -> list[str]:
     """Order decisions by immutable task creation, never dashboard activity."""
     agents = state.get("agents") or {}
     issues = state.get("issues") or {}
@@ -362,7 +359,7 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
     for name, entry in active.items():
         if entry.get("author_action"):
             links = [pr_action_reference(n, prs[n][0], records.get(n) or {}, titles_by_url) for n in agent_numbers(entry)]
-            links += artifact_links(name, entry, repo_root)
+            links += artifact_links(name, entry)
             add(markdown_text(entry["author_action"]) + author_action_reevaluation(entry, prs), name, links)
         for n in agent_numbers(entry):
             record, pr = records.get(n) or {}, prs[n][0]
@@ -381,7 +378,7 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
             add(f"{reference} — {action}", name, [])
     for entry in state.get("author_actions") or []:
         entry = {"text": entry} if isinstance(entry, str) else entry
-        add(markdown_text(entry["text"]), entry.get("agent"), [action_reference(ref, titles_by_url, repo_root) for ref in entry.get("links") or []], entry.get("created_at"), entry.get("issue"))
+        add(markdown_text(entry["text"]), entry.get("agent"), [action_reference(ref, titles_by_url) for ref in entry.get("links") or []], entry.get("created_at"), entry.get("issue"))
     text_counts = {}
     for _, text, _, _ in actions.values():
         text_counts[text] = text_counts.get(text, 0) + 1
@@ -536,7 +533,7 @@ def agent_display_groups(active: dict) -> list[tuple[str, list[str]]]:
     return [(lead, groups[lead][1:]) for lead in leads]
 
 
-def render_pew(state: dict, now: datetime, fetch_pr: PRFetcher, repo_root: Path | None = None) -> str:
+def render_pew(state: dict, now: datetime, fetch_pr: PRFetcher) -> str:
     validate_ledger(state)
     zone_name = (state.get("parameters") or {}).get("display_timezone")
     if not zone_name:
@@ -576,7 +573,7 @@ def render_pew(state: dict, now: datetime, fetch_pr: PRFetcher, repo_root: Path 
     if legacy_keys:
         lines += ["", "Registered keys for lifecycle commands: " + "; ".join(legacy_keys)]
 
-    actions = user_action_items(state, active, prs, records, cap, repo_root)
+    actions = user_action_items(state, active, prs, records, cap)
     lines += ["", "## Waiting for you", ""]
     lines += [f"{index}. {action}" for index, action in enumerate(actions, 1)] if actions else ["None."]
     notes = []
@@ -596,15 +593,6 @@ def render_pew(state: dict, now: datetime, fetch_pr: PRFetcher, repo_root: Path 
     return "\n".join(lines) + "\n"
 
 
-def checkout_root_for_state(cwd: Path, path: Path) -> Path | None:
-    for directory in (path.parent, cwd):
-        try:
-            return sdlc_root(directory).parent
-        except (OSError, ValueError):
-            continue
-    return None
-
-
 def main(argv: list[str] | None = None, fetcher_factory: Callable[[Path], PRFetcher] = gh_pr_fetcher) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path, help="campaign ledger path; defaults to <main checkout>/.sdlc/campaign.json")
@@ -612,17 +600,12 @@ def main(argv: list[str] | None = None, fetcher_factory: Callable[[Path], PRFetc
     args = parser.parse_args(argv)
     cwd = Path(os.environ.get("BUILD_WORKING_DIRECTORY", os.getcwd()))
     try:
-        if args.state is None:
-            sdlc = sdlc_root(cwd)
-            path, repo_root = sdlc / "campaign.json", sdlc.parent
-        else:
-            path = cwd / args.state
-            repo_root = checkout_root_for_state(cwd, path)
+        path = sdlc_root(cwd) / "campaign.json" if args.state is None else cwd / args.state
         state = json.loads(path.read_text())
         if not isinstance(state, dict):
             raise ValueError("campaign ledger must be a JSON object")
         now = parse_timestamp(args.now) if args.now else datetime.now(timezone.utc)
-        sys.stdout.write(render_pew(state, now, fetcher_factory(cwd), repo_root))
+        sys.stdout.write(render_pew(state, now, fetcher_factory(cwd)))
     except (OSError, ValueError, KeyError) as error:
         print(f"pew: {error}", file=sys.stderr)
         return 1
