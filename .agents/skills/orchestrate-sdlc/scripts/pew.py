@@ -309,6 +309,23 @@ def pr_action_reference(number: str, pr: dict | None, record: dict, titles_by_ur
     return action_reference(url, titles_by_url) if isinstance(url, str) else f"#{number}"
 
 
+def owner_approval_pr_url(number: str, pr: dict, record: dict) -> str | None:
+    url, head = pr.get("url"), pr.get("headRefOid")
+    live = PR_ACTION_URL.fullmatch(url) if isinstance(url, str) else None
+    if not live or not isinstance(head, str) or not FULL_SHA.fullmatch(head):
+        return None
+    numeric = number.isascii() and number.isdigit()
+    if numeric and number != live[2]:
+        return None
+    for reference in (None if numeric else number, record.get("url")):
+        if reference is None or reference == "":
+            continue
+        known = PR_ACTION_URL.fullmatch(reference) if isinstance(reference, str) else None
+        if not known or known[1].lower() != live[1].lower():
+            return None
+    return url
+
+
 def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: int) -> list[str]:
     """Order decisions by immutable task creation, never dashboard activity."""
     agents = state.get("agents") or {}
@@ -345,11 +362,20 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
             links += artifact_links(name, entry)
             add(markdown_text(entry["author_action"]) + author_action_reevaluation(entry, prs), name, links)
         for n in agent_numbers(entry):
-            if (records.get(n) or {}).get("owner") != name:
+            record, pr = records.get(n) or {}, prs[n][0]
+            if record.get("owner") != name or pr is None:
                 continue
-            action = owner_gate(prs[n][0], records.get(n) or {}, cap)[1]
-            if action:
-                add(f"{pr_action_reference(n, prs[n][0], records.get(n) or {}, titles_by_url)} — {action}", name, [])
+            action = owner_gate(pr, record, cap)[1]
+            if not action:
+                continue
+            if record.get("gate") in ("owner_review", "owner_approved"):
+                url = owner_approval_pr_url(n, pr, record)
+                if url is None:
+                    continue
+                reference = action_reference(url, titles_by_url)
+            else:
+                reference = pr_action_reference(n, pr, record, titles_by_url)
+            add(f"{reference} — {action}", name, [])
     for entry in state.get("author_actions") or []:
         entry = {"text": entry} if isinstance(entry, str) else entry
         add(markdown_text(entry["text"]), entry.get("agent"), [action_reference(ref, titles_by_url) for ref in entry.get("links") or []], entry.get("created_at"), entry.get("issue"))

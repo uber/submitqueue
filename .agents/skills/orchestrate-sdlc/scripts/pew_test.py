@@ -610,6 +610,36 @@ class RenderPewTest(unittest.TestCase):
         ])
         get_pr.assert_called_once_with("7")
 
+    def test_approval_actions_link_and_name_the_head_of_the_same_pr(self):
+        live_url = "https://github.com/o/r/pull/7"
+        unrelated_url = "https://github.com/other/repo/pull/7"
+        matched_url = "https://github.com/O/R/pull/7/?tab=files"
+        for gate, action in (("owner_review", "waiting for your review at"), ("owner_approved", "head moved to")):
+            for number, recorded, fetched, head, visible in (
+                ("7", matched_url, live_url, HEAD, True),
+                (live_url, None, live_url, HEAD, True),
+                ("7", unrelated_url, live_url, HEAD, False),
+                (unrelated_url, None, live_url, HEAD, False),
+                ("8", None, live_url, HEAD, False),
+                ("7", matched_url, None, HEAD, False),
+                ("7", matched_url, live_url, None, False),
+            ):
+                with self.subTest(gate=gate, number=number, recorded=recorded, fetched=fetched, head=head):
+                    state = ledger({"a": agent(prs=[number], author_action="Check policy")}, prs={
+                        number: {"owner": "a", "url": recorded, "gate": gate, "owner_approval": {**APPROVAL, "head": OLD_HEAD}},
+                    })
+                    get_pr = mock.Mock(side_effect=fetcher({number: {**pull(title="Matching title"), "url": fetched, "headRefOid": head}}))
+                    output = render_pew(state, NOW, get_pr)
+                    actions = user_actions(output)
+                    self.assertEqual(len(actions), 2 if visible else 1)
+                    self.assertTrue(actions[0].startswith("Check policy"))
+                    if visible:
+                        self.assertTrue(actions[1].startswith(f"[#7]({live_url}) — Matching title — {action} abcdef1"))
+                    if recorded == unrelated_url:
+                        self.assertEqual(actions, [f"Check policy · [#7]({unrelated_url})"])
+                    self.assertIn("🙋 owner review" if gate == "owner_review" else "🙋 re-approval", table_rows(output)[0][2])
+                    get_pr.assert_called_once_with(number)
+
     def test_pr_reference_falls_back_without_guessing_metadata(self):
         url = "https://github.com/other/repo/pull/7"
         for record_url, fetched, expected in (
