@@ -10,17 +10,21 @@ go_library(
     name = "go_default_library",
     srcs = [
         "artifacts.go",
+        "change.go",
         "compose.go",
         "docker.go",
         "docker_peer_linux.go",
         "docker_peer_unsupported.go",
+        "gates.go",
         "lifecycle.go",
         "main.go",
         "password_linux.go",
         "password_unsupported.go",
         "process.go",
+        "rpc.go",
         "source.go",
         "state.go",
+        "traffic.go",
     ],
     data = [
         ":git_runtime",
@@ -29,8 +33,18 @@ go_library(
     importpath = "github.com/uber/submitqueue/tool/submitqueue-ui-lab",
     visibility = ["//visibility:private"],
     deps = [
+        "//api/base/mergestrategy/protopb:go_default_library",
+        "//platform/base/change/git:go_default_library",
+        "//platform/base/messagequeue:go_default_library",
+        "//platform/extension/consumergate:go_default_library",
+        "//platform/extension/consumergate/file:go_default_library",
         "//platform/git/exec:go_default_library",
+        "//submitqueue/client:go_default_library",
         "@in_gopkg_yaml_v3//:go_default_library",
+        "@org_golang_google_grpc//codes:go_default_library",
+        "@org_golang_google_grpc//status:go_default_library",
+        "@org_golang_google_protobuf//encoding/protojson:go_default_library",
+        "@org_golang_google_protobuf//proto:go_default_library",
         "@org_golang_x_term//:go_default_library",
         "@rules_go//go/runfiles:go_default_library",
     ] + select({
@@ -47,6 +61,7 @@ go_library(
 go_binary(
     name = "submitqueue-ui-lab",
     embed = [":go_default_library"],
+    pure = "on",
     visibility = ["//visibility:public"],
 )
 
@@ -56,13 +71,21 @@ go_test(
         "lifecycle_test.go",
         "password_linux_test.go",
         "process_test.go",
+        "traffic_test.go",
     ],
     data = ["@git"],
     embed = [":go_default_library"],
     env = {"SUBMITQUEUE_TEST_GIT": "$(location @git//:git)"},
     deps = [
+        "//api/submitqueue/gateway/protopb:go_default_library",
+        "//platform/extension/consumergate:go_default_library",
+        "//platform/extension/consumergate/file:go_default_library",
+        "//submitqueue/client:go_default_library",
         "@com_github_stretchr_testify//assert:go_default_library",
         "@com_github_stretchr_testify//require:go_default_library",
+        "@org_golang_google_grpc//:go_default_library",
+        "@org_golang_google_grpc//codes:go_default_library",
+        "@org_golang_google_grpc//status:go_default_library",
     ] + select({
         "@rules_go//go/platform:android": [
             "@org_golang_x_sys//unix:go_default_library",
