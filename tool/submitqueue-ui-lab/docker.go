@@ -1,0 +1,407 @@
+// Copyright (c) 2026 Uber Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+const (
+	projectLabel    = "com.docker.compose.project"
+	generationLabel = "submitqueue.ui-lab.generation"
+	serviceLabel    = "com.docker.compose.service"
+)
+
+type dockerIdentity struct {
+	Socket string `json:"socket"`
+	ID     string `json:"id"`
+}
+
+type dockerClient struct {
+	executable string
+	configDir  string
+	identity   dockerIdentity
+	rootless   bool
+	ownerLease *os.File
+}
+
+func localDockerSocket(ctx context.Context, executable string) (string, error) {
+	host := os.Getenv("DOCKER_HOST")
+	if envContext := os.Getenv("DOCKER_CONTEXT"); envContext != "" || host == "" {
+		if envContext != "" && host != "" {
+			return "", errors.New("set only one of DOCKER_CONTEXT and DOCKER_HOST")
+		}
+		args := []string{"context", "inspect", "--format", "{{(index .Endpoints \"docker\").Host}}"}
+		if envContext != "" {
+			args = append(args, envContext)
+		}
+		output, err := captureCommand(ctx, executable, "", inheritedEnv("PATH", "HOME", "DOCKER_CONFIG", "XDG_CONFIG_HOME"), nil, args...)
+		if err != nil {
+			return "", fmt.Errorf("resolve selected Docker context: %w", err)
+		}
+		host = strings.TrimSpace(string(output))
+	}
+	path, local := strings.CutPrefix(host, "unix://")
+	if !local || !filepath.IsAbs(path) {
+		return "", errors.New("Submitqueue UI Lab requires an explicitly local Unix Docker socket; remote Docker is unsupported")
+	}
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return "", errors.New("selected Docker endpoint is not a Unix socket")
+	}
+	if _, err := localDockerPeer(ctx, path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (dockerClient, error) {
+	var d dockerClient
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		return d, errors.New("Submitqueue UI Lab requires Linux amd64 for the selected service images")
+	}
+	exe, err := exec.LookPath("docker")
+	if err != nil {
+		return d, err
+	}
+	socket, err := localDockerSocket(ctx, exe)
+	if err != nil {
+		return d, err
+	}
+	d.executable, d.identity.Socket = exe, socket
+	d.configDir = filepath.Join(dir, "docker-cli")
+	if err := verifyDockerCLIConfig(d.configDir); err != nil {
+		return d, err
+	}
+	out, err := d.output(ctx, "", nil, nil, "info", "--format", "{{json .}}")
+	if err != nil {
+		return d, fmt.Errorf("query local Docker daemon: %w", err)
+	}
+	var info struct {
+		ID, ServerVersion, OSType, Architecture string
+		SecurityOptions                         []string
+	}
+	if err := json.Unmarshal(out, &info); err != nil {
+		return d, err
+	}
+	if info.ID == "" || info.OSType != "linux" || (info.Architecture != "amd64" && info.Architecture != "x86_64") {
+		return d, errors.New("unsupported or unidentified Docker daemon")
+	}
+	if requirePublishing && !supportsLoopbackPublishing(info.ServerVersion) {
+		return d, fmt.Errorf("Docker Engine %s does not guarantee loopback port isolation; Engine 28 or newer is required", info.ServerVersion)
+	}
+	d.identity.ID = info.ID
+	if requirePublishing {
+		pid, err := localDockerPeer(ctx, socket)
+		if err != nil {
+			return d, err
+		}
+		if err := verifyDockerRoutingPolicy(pid, info.ServerVersion); err != nil {
+			return d, err
+		}
+		if _, err := d.output(ctx, "", nil, nil, "compose", "version", "--short"); err != nil {
+			return d, fmt.Errorf("Docker Compose v2 is required: %w", err)
+		}
+	}
+	for _, opt := range info.SecurityOptions {
+		d.rootless = d.rootless || opt == "name=rootless"
+	}
+	return d, nil
+}
+
+func supportsLoopbackPublishing(version string) bool {
+	major, minorAndPatch, ok := strings.Cut(version, ".")
+	if !ok {
+		return false
+	}
+	minor, patch, ok := strings.Cut(minorAndPatch, ".")
+	if !ok {
+		return false
+	}
+	patch, _, _ = strings.Cut(patch, "+")
+	if _, _, prerelease := strings.Cut(patch, "-"); prerelease {
+		return false
+	}
+	m, errMajor := strconv.Atoi(major)
+	_, errMinor := strconv.ParseUint(minor, 10, 16)
+	_, errPatch := strconv.ParseUint(patch, 10, 16)
+	return errMajor == nil && errMinor == nil && errPatch == nil && m >= 28
+}
+
+func verifyDockerCLIConfig(dir string) error {
+	if err := privateDirectory(dir); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "config.json")
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 64 {
+		return errors.New("lab Docker client config is not empty")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(bytes.TrimSpace(b), []byte("{}")) {
+		return errors.New("lab Docker client config must not contain proxies or credentials")
+	}
+	return nil
+}
+
+func verifyDockerRoutingPolicy(pid int, version string) error {
+	f, err := os.Open(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+	if err != nil {
+		return errors.New("cannot read local dockerd startup policy")
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 65537))
+	if err != nil || len(data) == 65537 || !safeDockerRoutingFlags(strings.Split(string(data), "\x00"), version) {
+		return errors.New("dockerd must verifiably disable direct routing and enable the iptables firewall in its startup flags")
+	}
+	return nil
+}
+
+func safeDockerRoutingFlags(args []string, version string) bool {
+	if len(args) == 0 || filepath.Base(args[0]) != "dockerd" {
+		return false
+	}
+	major, _, _ := strings.Cut(version, ".")
+	required := map[string]string{"--allow-direct-routing": "false", "--iptables": "true"}
+	if major != "28" {
+		required["--firewall-backend"] = "iptables"
+	}
+	seen := make(map[string]bool)
+	for _, arg := range args[1:] {
+		key, value, _ := strings.Cut(arg, "=")
+		if key == "--firewall-backend" && value != "iptables" {
+			return false
+		}
+		if expected, relevant := required[key]; relevant {
+			if value != expected || seen[key] {
+				return false
+			}
+			seen[key] = true
+		}
+	}
+	return len(seen) == len(required)
+}
+
+func (d dockerClient) output(ctx context.Context, dir string, env []string, input io.Reader, args ...string) ([]byte, error) {
+	base := []string{"--config", d.configDir, "--host", "unix://" + d.identity.Socket}
+	clean := append(inheritedEnv("PATH"), "HOME="+d.configDir, "XDG_CONFIG_HOME="+d.configDir)
+	return captureLeasedCommand(ctx, d.executable, dir, append(clean, env...), input, d.ownerLease, append(base, args...)...)
+}
+
+func (d dockerClient) compose(ctx context.Context, dir, id string, args ...string) ([]byte, error) {
+	prefix := []string{"compose", "--env-file", os.DevNull, "--project-name", id, "-f", filepath.Join(dir, "compose.json")}
+	return d.output(ctx, dir, nil, nil, append(prefix, args...)...)
+}
+
+func labImage(id, service string) string { return id + "-" + service + ":latest" }
+
+type ownedResources struct {
+	containers []dockerContainer
+	networks   []dockerNetwork
+	volumes    []dockerVolume
+}
+
+type dockerContainer struct {
+	ID              string
+	Image           string
+	State           struct{ Running bool }
+	Config          struct{ Labels map[string]string }
+	HostConfig      struct{ PortBindings map[string][]dockerPort }
+	NetworkSettings struct {
+		Networks map[string]json.RawMessage
+		Ports    map[string][]dockerPort
+	}
+}
+
+type dockerPort struct{ HostIP, HostPort string }
+
+type dockerNetwork struct {
+	ID, Name, Driver     string
+	Internal, EnableIPv6 bool
+	Labels, Options      map[string]string
+}
+
+type dockerVolume struct {
+	Name   string
+	Labels map[string]string
+}
+
+func inspectResources[T any](ctx context.Context, d dockerClient, id, kind string, list ...string) ([]T, error) {
+	args := append(list, "--filter", "label="+projectLabel+"="+id, "--quiet")
+	out, err := d.output(ctx, "", nil, nil, args...)
+	if err != nil {
+		return nil, err
+	}
+	keys := strings.Fields(string(out))
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	if len(keys) > 16 {
+		return nil, errors.New("unexpected number of resources carrying lab project identity")
+	}
+	for _, key := range keys {
+		if strings.HasPrefix(key, "-") {
+			return nil, errors.New("invalid resource identity")
+		}
+	}
+	out, err = d.output(ctx, "", nil, nil, append([]string{kind, "inspect", "--"}, keys...)...)
+	if err != nil {
+		return nil, err
+	}
+	var resources []T
+	if err := json.Unmarshal(out, &resources); err != nil {
+		return nil, err
+	}
+	return resources, nil
+}
+
+func (d dockerClient) ownedResources(ctx context.Context, m manifest) (ownedResources, error) {
+	var r ownedResources
+	if d.identity != m.Docker {
+		return r, errors.New("selected Docker daemon does not match the recorded lab daemon")
+	}
+	matches := func(labels map[string]string) bool {
+		return labels[projectLabel] == m.ID && labels[generationLabel] == m.Generation
+	}
+	containers, err := inspectResources[dockerContainer](ctx, d, m.ID, "container", "container", "ls", "--all")
+	if err != nil {
+		return r, err
+	}
+	networks, err := inspectResources[dockerNetwork](ctx, d, m.ID, "network", "network", "ls")
+	if err != nil {
+		return r, err
+	}
+	volumes, err := inspectResources[dockerVolume](ctx, d, m.ID, "volume", "volume", "ls")
+	if err != nil {
+		return r, err
+	}
+	for _, c := range containers {
+		if !matches(c.Config.Labels) {
+			return r, errors.New("container ownership labels do not match")
+		}
+	}
+	for _, n := range networks {
+		if !matches(n.Labels) {
+			return r, errors.New("network ownership labels do not match")
+		}
+	}
+	for _, v := range volumes {
+		if !matches(v.Labels) {
+			return r, errors.New("volume ownership labels do not match")
+		}
+	}
+	return ownedResources{containers: containers, networks: networks, volumes: volumes}, nil
+}
+
+func (d dockerClient) imageID(ctx context.Context, tag string) (string, error) {
+	out, err := d.output(ctx, "", nil, nil, "image", "ls", "--no-trunc", "--quiet", "--filter", "reference="+tag)
+	if err != nil {
+		return "", err
+	}
+	ids := strings.Fields(string(out))
+	if len(ids) == 0 {
+		return "", nil
+	}
+	if len(ids) != 1 || !strings.HasPrefix(ids[0], "sha256:") {
+		return "", errors.New("unexpected image identity")
+	}
+	return ids[0], nil
+}
+
+func (d dockerClient) removeLabResources(ctx context.Context, m manifest) error {
+	r, err := d.ownedResources(ctx, m)
+	if err != nil {
+		return err
+	}
+	var result error
+	for _, c := range r.containers {
+		if c.State.Running {
+			_, err := d.output(ctx, "", nil, nil, "container", "stop", "--time", "5", "--", c.ID)
+			result = errors.Join(result, err)
+		}
+		_, err := d.output(ctx, "", nil, nil, "container", "rm", "--", c.ID)
+		result = errors.Join(result, err)
+	}
+	for _, n := range r.networks {
+		_, err := d.output(ctx, "", nil, nil, "network", "rm", "--", n.ID)
+		result = errors.Join(result, err)
+	}
+	for _, v := range r.volumes {
+		_, err := d.output(ctx, "", nil, nil, "volume", "rm", "--", v.Name)
+		result = errors.Join(result, err)
+	}
+	for _, service := range []string{"gateway-service", "orchestrator-service", "runway-service", "web-service"} {
+		tag := labImage(m.ID, service)
+		id, err := d.imageID(ctx, tag)
+		if err != nil {
+			result = errors.Join(result, err)
+			continue
+		}
+		if id == "" {
+			continue
+		}
+		if id != m.Images[service] {
+			if m.Images[service] != "" || service == webService || !d.hasImageGeneration(ctx, id, m.Generation) {
+				result = errors.Join(result, fmt.Errorf("image %s has no matching recorded identity; refusing removal", tag))
+				continue
+			}
+		}
+		_, err = d.output(ctx, "", nil, nil, "image", "rm", "--", tag)
+		result = errors.Join(result, err)
+	}
+	if result == nil {
+		remaining, err := d.ownedResources(ctx, m)
+		if err != nil {
+			return err
+		}
+		if len(remaining.containers)+len(remaining.networks)+len(remaining.volumes) != 0 {
+			return errors.New("lab resources remain after verified removal attempt")
+		}
+	}
+
+	return result
+}
+
+func (d dockerClient) hasImageGeneration(ctx context.Context, id, generation string) bool {
+	out, err := d.output(ctx, "", nil, nil, "image", "inspect", "--format", "{{index .Config.Labels \""+generationLabel+"\"}}", "--", id)
+	return err == nil && strings.TrimSpace(string(out)) == generation
+}

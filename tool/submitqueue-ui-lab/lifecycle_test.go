@@ -1,0 +1,335 @@
+// Copyright (c) 2026 Uber Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	gitexectest "github.com/uber/submitqueue/platform/git/exectest"
+)
+
+func TestCheckoutSnapshotProtectsDirtyInputs(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("Git is required for the lab")
+	}
+	if os.Getenv(gitexectest.GitEnv) != "" {
+		git = gitexectest.Git(t)
+		t.Setenv("PATH", filepath.Dir(git)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	ctx := context.Background()
+	repo := t.TempDir()
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, git, args...)
+		cmd.Dir = repo
+		cmd.Env = append(inheritedEnv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+	}
+	gitRun("init", "-b", "main")
+	write := func(path, content string) {
+		t.Helper()
+		absolute := filepath.Join(repo, path)
+		require.NoError(t, os.MkdirAll(filepath.Dir(absolute), 0o755))
+		require.NoError(t, os.WriteFile(absolute, []byte(content), 0o644))
+	}
+	for _, name := range []string{".bazelversion", "MODULE.bazel", "tool/bazel", "service/submitqueue/docker-compose.yml"} {
+		write(name, "checked-in input")
+	}
+	write(".gitignore", "ignored\n")
+	gitRun("add", ".")
+	gitRun("-c", "user.name=Lab Test", "-c", "user.email=lab@example.invalid", "commit", "-m", "test")
+	clean, err := snapshotSource(ctx, repo, false)
+	require.NoError(t, err)
+	assert.False(t, clean.Dirty)
+	assert.Equal(t, "main", clean.Branch)
+
+	write("ignored", "never included")
+	require.NoError(t, verifySourceSnapshot(ctx, clean, false))
+	write("tracked", "stage this")
+	gitRun("add", "tracked")
+	write("tracked", "then edit the worktree")
+	write("untracked", "optional input")
+	_, err = snapshotSource(ctx, repo, false)
+	require.Error(t, err)
+	dirty, err := snapshotSource(ctx, repo, true)
+	require.NoError(t, err)
+	assert.True(t, dirty.Dirty)
+	assert.Equal(t, clean.Head, dirty.Head)
+	require.NoError(t, verifySourceSnapshot(ctx, dirty, true))
+	write("untracked", "content changed without changing porcelain status")
+	require.Error(t, verifySourceSnapshot(ctx, dirty, true))
+
+	gitRun("checkout", "--detach", "HEAD")
+	detached, err := snapshotSource(ctx, repo, true)
+	require.NoError(t, err)
+	assert.Empty(t, detached.Branch)
+}
+
+func TestLabStorageNeverCreatesFilesUnderSource(t *testing.T) {
+	source, outside := t.TempDir(), t.TempDir()
+	link := filepath.Join(outside, "linked-source")
+	require.NoError(t, os.Symlink(source, link))
+	for _, root := range []string{source, link} {
+		t.Run(root, func(t *testing.T) {
+			_, err := createExternalDirectory(filepath.Join(root, "not-created"), source)
+			require.Error(t, err)
+			assert.NoDirExists(t, filepath.Join(source, "not-created"))
+		})
+	}
+}
+
+func TestOwnerMustMatchBothProcessAndLease(t *testing.T) {
+	top := t.TempDir()
+	dir := filepath.Join(top, "lab-0123456789abcdef01234567")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	owner, err := identifyProcess(os.Getpid())
+	require.NoError(t, err)
+	m := manifest{Version: protocolVersion, Owner: owner, labView: labView{ID: filepath.Base(dir), Generation: "generation", State: stateStarting}}
+	require.NoError(t, writeManifest(dir, m))
+	f, err := lockSession(context.Background(), dir, "owner.lock")
+	require.NoError(t, err)
+	live, err := ownerIsLive(dir, m)
+	require.NoError(t, err)
+	assert.True(t, live)
+	otherGeneration := m
+	otherGeneration.Owner.StartTicks += "0"
+	_, err = ownerIsLive(dir, otherGeneration)
+	require.Error(t, err)
+	require.Error(t, cleanupStaleLab(context.Background(), dir, m))
+	require.NoError(t, f.Close())
+	_, err = ownerIsLive(dir, m)
+	require.Error(t, err, "process identity without its lease cannot authorize actions or cleanup")
+	require.Error(t, cleanupStaleLab(context.Background(), dir, otherGeneration))
+	require.NoError(t, writeManifest(dir, otherGeneration))
+	require.NoError(t, cleanupStaleLab(context.Background(), dir, otherGeneration))
+	fresh, err := readManifest(dir)
+	require.NoError(t, err)
+	assert.Equal(t, stateStopped, fresh.State)
+	require.NoError(t, cleanupStaleLab(context.Background(), dir, fresh))
+}
+
+func TestUIReadyRequiresAuthenticationAndObservedEmptyGatewayList(t *testing.T) {
+	for _, tt := range []struct {
+		name, payload             string
+		enforceAuth, render, want bool
+	}{
+		{"empty authenticated queue", `{"requests":[],"nextHref":null}`, true, true, true},
+		{"not an empty queue", `{"requests":[{"sqid":"demo-queue/1"}]}`, true, true, false},
+		{"missing gateway result", `{}`, true, true, false},
+		{"more gateway rows", `{"requests":[],"nextHref":"/next"}`, true, true, false},
+		{"public requests endpoint", `{"requests":[]}`, false, true, false},
+		{"missing queue deep link", `{"requests":[]}`, true, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if user, pass, ok := r.BasicAuth(); tt.enforceAuth && (!ok || user != "test" || pass != "local-test-token") {
+					w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				switch r.URL.Path {
+				case "/api/queue/demo-queue/requests":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, tt.payload)
+				case "/queue/demo-queue":
+					if !tt.render {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					w.Header().Set("Content-Type", "text/html")
+					_, _ = io.WriteString(w, "<html><title>Demo queue</title></html>")
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			err := checkEmptyUI(context.Background(), srv.Client(), srv.URL, "local-test-token")
+			if tt.want {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
+func TestComposeDropsOriginalPortPublicationAndExternalEdges(t *testing.T) {
+	selected := composeFile{Services: map[string]composeService{}}
+	for _, service := range labServices {
+		selected.Services[service] = composeService{
+			Image: "mysql:8.0", Health: json.RawMessage(`{"test":["CMD","true"]}`),
+			Env:      map[string]string{"UNAUTHORIZED_URL": "https://external.invalid"},
+			Ports:    []composePort{{Target: 3306, Published: "3306", HostIP: "0.0.0.0"}},
+			Networks: map[string]json.RawMessage{"external": nil},
+		}
+	}
+	m := manifest{labView: labView{ID: "lab-0123456789abcdef01234567", Generation: "generation"}}
+	plan, err := labCompose(selected, t.TempDir(), m, "token", true)
+	require.NoError(t, err)
+	for _, service := range labServices {
+		assert.NotContains(t, plan.Services[service].Env, "UNAUTHORIZED_URL")
+		assert.NotContains(t, plan.Services[service].Networks, "external")
+		if service != webService {
+			assert.Empty(t, plan.Services[service].Ports)
+		}
+	}
+	for _, tc := range []struct {
+		name, service string
+		change        func(*composeService)
+	}{
+		{"exposed gateway", "gateway-service", func(s *composeService) { s.Ports = []composePort{{Target: 8080}} }},
+		{"wide web bind", webService, func(s *composeService) {
+			s.Ports = []composePort{{Target: 3000, Published: "0", HostIP: "0.0.0.0", Protocol: "tcp"}}
+		}},
+		{"fixed web bind", webService, func(s *composeService) {
+			s.Ports = []composePort{{Target: 3000, Published: "3000", HostIP: "127.0.0.1", Protocol: "tcp"}}
+		}},
+		{"processing egress", "runway-service", func(s *composeService) {
+			s.Networks = map[string]json.RawMessage{privateNetwork: nil, edgeNetwork: nil}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := plan.Services[tc.service]
+			s := original
+			tc.change(&s)
+			plan.Services[tc.service] = s
+			require.Error(t, verifyComposeIsolation(plan, m.Generation))
+			plan.Services[tc.service] = original
+		})
+	}
+}
+
+func TestLoopbackPublishingRequiresSupportedEngine(t *testing.T) {
+	for _, tt := range []struct {
+		version string
+		want    bool
+	}{
+		{"27.5.1", false}, {"28.0.0", true}, {"29.1.2+packaging", true}, {"28", false}, {"28.bad.1", false}, {"9.9.9", false},
+	} {
+		t.Run(tt.version, func(t *testing.T) { assert.Equal(t, tt.want, supportsLoopbackPublishing(tt.version)) })
+	}
+}
+
+func TestWebArchiveDoesNotLoadASharedTag(t *testing.T) {
+	var src bytes.Buffer
+	w := tar.NewWriter(&src)
+	for _, entry := range []struct{ name, content string }{
+		{"manifest.json", `[{"Config":"config.json","Layers":["layer.tar"],"RepoTags":["shared:latest"]}]`},
+		{"repositories", `{"shared":{"latest":"external"}}`}, {"config.json", "{}"}, {"layer.tar", "image layer"},
+	} {
+		require.NoError(t, w.WriteHeader(&tar.Header{Name: entry.name, Mode: 0o644, Size: int64(len(entry.content))}))
+		_, err := io.WriteString(w, entry.content)
+		require.NoError(t, err)
+	}
+	require.NoError(t, w.Close())
+	metadata, err := readDockerArchiveManifest(bytes.NewReader(src.Bytes()), "private:latest")
+	require.NoError(t, err)
+	var tagged bytes.Buffer
+	require.NoError(t, writeTaggedDockerArchive(bytes.NewReader(src.Bytes()), &tagged, metadata))
+	r := tar.NewReader(&tagged)
+	entries := map[string]string{}
+	for {
+		h, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		b, err := io.ReadAll(r)
+		require.NoError(t, err)
+		entries[h.Name] = string(b)
+	}
+	assert.NotContains(t, entries, "repositories")
+	assert.NotContains(t, entries["manifest.json"], "shared:latest")
+	assert.Contains(t, entries["manifest.json"], "private:latest")
+	assert.Equal(t, "image layer", entries["layer.tar"])
+}
+
+func TestReadyProtocolKeepsPrivateOwnerAndDaemonOutOfStdout(t *testing.T) {
+	view := publicView(manifest{labView: labView{ID: "lab-0123456789abcdef01234567", State: stateUnavailable, BrowserURL: "stale-url"},
+		Owner: processIdentity{PID: 4321, BootID: "private-boot", StartTicks: "1"}, Docker: dockerIdentity{Socket: "private-socket", ID: "private-id"}})
+	var out bytes.Buffer
+	require.NoError(t, showLab(&out, true, view))
+	assert.Equal(t, 1, strings.Count(out.String(), "\n"))
+	assert.NotContains(t, out.String(), "private-")
+	assert.NotContains(t, out.String(), "stale-url")
+}
+
+func TestDockerSocketRejectsNonDaemonPeersWithoutContactingDockerAPI(t *testing.T) {
+	dir, err := os.MkdirTemp("", "lab-peer-")
+	require.NoError(t, err)
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "docker.sock")
+	listener, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	defer listener.Close()
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_HOST", "unix://"+socket)
+	_, err = localDockerSocket(context.Background(), "not-executed")
+	require.Error(t, err)
+	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
+	_, err = localDockerSocket(context.Background(), "not-executed")
+	require.Error(t, err)
+}
+
+func TestInterruptedDaemonOperationIsNotReportedStopped(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "lab-0123456789abcdef01234567")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	m := manifest{Version: protocolVersion, DaemonMutationPending: true, Assets: true, labView: labView{
+		ID: filepath.Base(dir), Generation: "generation", State: stateStarting,
+	}}
+	require.Error(t, settleLabOnExit(context.Background(), dir, m, nil))
+	fresh, err := readManifest(dir)
+	require.NoError(t, err)
+	assert.Equal(t, stateUnavailable, fresh.State)
+	assert.True(t, fresh.Assets)
+	assert.True(t, fresh.DaemonMutationPending)
+	assert.False(t, publicView(fresh).Actionable)
+}
+
+func TestDaemonRoutingRequiresExplicitSafePolicy(t *testing.T) {
+	for _, tt := range []struct {
+		name, version string
+		flags         []string
+		want          bool
+	}{
+		{"explicit safe Docker 28 routing", "28.5.2", []string{"--allow-direct-routing=false", "--iptables=true"}, true},
+		{"depends on current config file", "28.5.2", nil, false},
+		{"direct routing", "28.5.2", []string{"--allow-direct-routing=true", "--iptables=true"}, false},
+		{"disabled firewall", "28.5.2", []string{"--allow-direct-routing=false", "--iptables=false"}, false},
+		{"conflicting firewall options", "28.5.2", []string{"--allow-direct-routing=false", "--iptables=false", "--iptables=true"}, false},
+		{"unverified backend", "29.0.0", []string{"--allow-direct-routing=false", "--iptables=true"}, false},
+		{"explicit Docker 29 backend", "29.0.0", []string{"--allow-direct-routing=false", "--iptables=true", "--firewall-backend=iptables"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, safeDockerRoutingFlags(append([]string{"/usr/bin/dockerd"}, tt.flags...), tt.version))
+		})
+	}
+}
