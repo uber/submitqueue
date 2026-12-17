@@ -58,9 +58,10 @@ def ledger(agents: dict, **fields) -> dict:
     return state
 
 
-def pull(state="OPEN", draft=False, required=("pass",), checks=(), review="", closed_at=None, merged_at=None):
+def pull(state="OPEN", draft=False, required=("pass",), checks=(), review="", closed_at=None, merged_at=None, title=None):
     return {
         "url": "https://github.com/o/r/pull/N",
+        "title": title,
         "state": state,
         "mergedAt": merged_at,
         "closedAt": closed_at,
@@ -77,7 +78,8 @@ def fetcher(pulls: dict):
         if number not in pulls:
             raise RuntimeError("not found")
         result = copy.deepcopy(pulls[number])
-        result["url"] = result["url"].replace("/N", "/" + number)
+        if result.get("url"):
+            result["url"] = result["url"].replace("/N", "/" + number)
         result["checks"] = result["required_checks"] + result["checks"]
         return result
     return fetch
@@ -218,7 +220,7 @@ class RenderPewTest(unittest.TestCase):
         state = ledger(agents, author_actions=[decision, copy.deepcopy(decision)])
         self.assertEqual(user_actions(render_pew(state, NOW, fetcher({}))), [
             "First question",
-            "Choose policy · https://github.com/o/r/pull/8",
+            "Choose policy · [#8](https://github.com/o/r/pull/8)",
             "Second question",
             "Newest question",
         ])
@@ -286,8 +288,8 @@ class RenderPewTest(unittest.TestCase):
             "links": ["/tmp/plan.md", "/tmp/report.md", "https://github.com/o/r/pull/7"],
         }])
         original = copy.deepcopy(state)
-        self.assertEqual(user_actions(render_pew(state, NOW, fetcher({"7": pull()}))), [
-            "Choose policy · https://github.com/o/r/pull/7 <file:///tmp/plan.md> <file:///tmp/report.md>",
+        self.assertEqual(user_actions(render_pew(state, NOW, fetcher({"7": pull(title="Retry requests")}))), [
+            "Choose policy · [#7](https://github.com/o/r/pull/7) — Retry requests <file:///tmp/plan.md> <file:///tmp/report.md>",
         ])
         self.assertEqual(state, original)
 
@@ -411,7 +413,7 @@ class RenderPewTest(unittest.TestCase):
                     self.assertEqual(
                         notes,
                         [
-                            "review the Draft · https://github.com/o/r/pull/3 #4",
+                            "review the Draft · [#3](https://github.com/o/r/pull/3) #4",
                             "#3: review required",
                             "#3: license/cla pending",
                             "#4: GitHub unavailable: not found",
@@ -578,16 +580,47 @@ class RenderPewTest(unittest.TestCase):
 
     def test_pr_urls_render_once_per_navigation_context_with_exact_targets(self):
         url = "https://github.com/o/r/pull/7"
+        title = "Fix [retries] (fast) & <edge> | `tick` *literal* ![alt](https://example.com)\nwww.example.test ops@example.test"
         state = ledger({"a": agent(prs=["7"])}, prs={"7": {"owner": "a", "gate": "owner_review"}})
-        output = render_pew(state, NOW, fetcher({"7": pull(draft=True)}))
-        contexts = [table_rows(output)[0][2], user_actions(output)[0]]
-        for context in contexts:
-            self.assertEqual(context.count(url), 1)
-            self.assertEqual(re.findall(r"https://\S+", context), [url])
-            self.assertNotIn("<https://", context)
-            self.assertNotIn("](", context)
+        output = render_pew(state, NOW, fetcher({"7": pull(draft=True, title=title)}))
+        table = table_rows(output)[0][2]
+        action = user_actions(output)[0]
+        self.assertTrue(table.startswith(url + " 🟡 Draft"))
+        self.assertNotIn("](", table)
+        self.assertNotIn("Fix", table)
+        self.assertIn(
+            rf"[#7]({url}) — Fix \[retries\] (fast) &amp; &lt;edge&gt; \| \`tick\` \*literal\* !\[alt\](https&#58;//example.com) www&#46;example.test ops&#64;example.test — waiting",
+            action,
+        )
+        self.assertEqual(re.findall(r"https://[^)\s]+", action), [url])
         self.assertEqual(output.count(url), 2, "table and pending decision both retain navigation")
-        self.assertIn(url + " — waiting", contexts[1])
+
+    def test_explicit_action_pr_titles_match_fetched_urls_not_numbers(self):
+        url = "https://github.com/o/r/pull/7"
+        other_url = "https://github.com/other/repo/pull/7"
+        guide = "https://example.test/guide"
+        state = ledger({"a": agent(prs=["7"], author_action="Decide")}, author_actions=[{
+            "text": "Compare", "links": [other_url, f"{url}?tab=(commits)&view=all", guide],
+        }])
+        get_pr = mock.Mock(side_effect=fetcher({"7": pull(title="Right repository")}))
+        actions = user_actions(render_pew(state, NOW, get_pr))
+        self.assertEqual(actions, [
+            f"Decide · [#7]({url}) — Right repository",
+            f"Compare · [#7]({other_url}) [#7](<{url}?tab=(commits)&amp;view=all>) — Right repository {guide}",
+        ])
+        get_pr.assert_called_once_with("7")
+
+    def test_pr_reference_falls_back_without_guessing_metadata(self):
+        url = "https://github.com/other/repo/pull/7"
+        for record_url, fetched, expected in (
+            (url, {}, f"[#7]({url})"),
+            (url, {"7": pull(title="Other repository's title")}, f"[#7]({url})"),
+            (None, {"7": {**pull(title="Title with no known PR URL"), "url": None}}, "#7"),
+            (None, {}, "#7"),
+        ):
+            with self.subTest(record_url=record_url, fetched=fetched):
+                state = ledger({"a": agent(prs=["7"], author_action="Decide")}, prs={"7": {"url": record_url}})
+                self.assertEqual(user_actions(render_pew(state, NOW, fetcher(fetched))), [f"Decide · {expected}"])
 
     def test_merged_pr_state_omits_ci(self):
         cases = [
@@ -628,17 +661,17 @@ class RenderPewTest(unittest.TestCase):
                 state = ledger({"a": agent(prs=numbers, author_action="decide 26", author_action_at=action_at)})
                 output = render_pew(state, NOW, fetcher(pulls))
                 self.assertTrue(table_rows(output)[0][3].startswith("🙋 "))
-                refs = [f"https://github.com/o/r/pull/{n}" if n in pulls else f"#{n}" for n in numbers]
+                refs = [f"[#{n}](https://github.com/o/r/pull/{n})" if n in pulls else f"#{n}" for n in numbers]
                 expected = f"decide 26{suffix}" + (" · " + " ".join(refs) if refs else "")
                 self.assertIn(expected, footnotes(output))
 
     def test_owner_review_gate(self):
         passed = {"head": HEAD, "result": "pass", "at": "2026-11-25T18:00:00Z"}
         cleared = {"local_validation": passed, "review_verdict": SATISFIED}
-        wait = "https://github.com/o/r/pull/7 — waiting for your review at abcdef1; approve with a PR comment `owner-approved abcdef1` or in the prompt"
+        wait = "[#7](https://github.com/o/r/pull/7) — waiting for your review at abcdef1; approve with a PR comment `owner-approved abcdef1` or in the prompt"
         unvalidated = "#7: no passing local validation recorded for abcdef1"
         unverified = "#7: no satisfied reviewer verdict recorded for abcdef1"
-        cap_note = "https://github.com/o/r/pull/7 — agent review reached the round cap with the reviewer unsatisfied; decide how to proceed"
+        cap_note = "[#7](https://github.com/o/r/pull/7) — agent review reached the round cap with the reviewer unsatisfied; decide how to proceed"
         draft = pull(draft=True, required=("skipping",))
         cases = [
             ("default cap", {"gate": "agent_review", "review_round": 2}, draft, None, "🟡 Draft · ⚪ skipped · 🧐 agent review 2/5", False, []),
@@ -660,7 +693,7 @@ class RenderPewTest(unittest.TestCase):
                 5,
                 "🟡 Draft · ⚪ skipped · 🙋 re-approval",
                 True,
-                ["https://github.com/o/r/pull/7 — head moved to abcdef1 after your approval of 1111111; review again"],
+                ["[#7](https://github.com/o/r/pull/7) — head moved to abcdef1 after your approval of 1111111; review again"],
             ),
             ("ready after approval", {"gate": "ready", "owner_approval": APPROVAL}, pull(required=("pending",)), 5, "🟢 Ready · 🟡 pending", False, []),
             ("gate ready on a Draft", {"gate": "ready", "owner_approval": APPROVAL}, draft, 5, "🟡 Draft · ⚪ skipped", False, ["#7: gate ready but GitHub shows Draft"]),
@@ -898,12 +931,15 @@ class RenderPewTest(unittest.TestCase):
 
     def test_gh_pr_fetcher_without_required_checks_is_absent(self):
         outputs = [
-            subprocess.CompletedProcess([], 0, '{"url": "u", "state": "OPEN", "isDraft": true, "reviewDecision": ""}', ""),
+            subprocess.CompletedProcess([], 0, '{"url": "u", "title": "A PR title", "state": "OPEN", "isDraft": true, "reviewDecision": ""}', ""),
             subprocess.CompletedProcess([], 1, "", "no required checks reported on the 'x' branch"),
             subprocess.CompletedProcess([], 8, '[{"name": "license/cla", "bucket": "pending"}]', ""),
         ]
-        with mock.patch("pew.subprocess.run", side_effect=outputs):
+        with mock.patch("pew.subprocess.run", side_effect=outputs) as gh:
             pr = gh_pr_fetcher(Path("/"))("1")
+        self.assertIn("title", gh.call_args_list[0].args[0][-1].split(","))
+        self.assertEqual(gh.call_count, 3)
+        self.assertEqual(pr["title"], "A PR title")
         self.assertEqual(ci_verdict(pr), "absent")
         self.assertEqual(pr["checks"], [{"name": "license/cla", "bucket": "pending"}])
 

@@ -34,6 +34,7 @@ CI_MARKERS = {"pass": "🟢", "pending": "🟡", "fail": "🔴"}
 CHECK_BUCKETS = {"pass", "fail", "pending", "skipping", "cancel"}
 GATES = {"agent_review", "escalated", "owner_review", "owner_approved", "ready"}
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
+PR_ACTION_URL = re.compile(r"(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/([0-9]+))/?(?:\?[^\s<>#\\]*)?")
 HEAD_RECORDS = {
     "owner_approval": ("source", {"pr_comment", "prompt"}),
     "local_validation": ("result", {"pass", "fail"}),
@@ -96,7 +97,7 @@ def run_gh(cwd: Path, *args: str) -> str:
 
 def gh_pr_fetcher(cwd: Path) -> PRFetcher:
     def fetch(number: str) -> dict:
-        pr = json.loads(run_gh(cwd, "pr", "view", number, "--json", "url,state,isDraft,headRefOid,reviewDecision,mergedAt,closedAt"))
+        pr = json.loads(run_gh(cwd, "pr", "view", number, "--json", "url,title,state,isDraft,headRefOid,reviewDecision,mergedAt,closedAt"))
         pr["required_checks"] = json.loads(run_gh(cwd, "pr", "checks", number, "--required", "--json", "name,bucket") or "[]")
         pr["checks"] = json.loads(run_gh(cwd, "pr", "checks", number, "--json", "name,bucket") or "[]")
         return pr
@@ -246,7 +247,7 @@ def pr_entries(agent: dict, prs: dict, records: dict, cap: int) -> list[str]:
     entries = []
     for n in agent_numbers(agent):
         pr = prs[n][0]
-        link = pr["url"] if pr else f"#{n}"
+        link = (pr or {}).get("url") or f"#{n}"
         entries.append(f"{link} {pr_state_entry(pr, records.get(n) or {}, cap)}")
     return entries
 
@@ -286,9 +287,26 @@ def action_link(value: str) -> str:
     return f"<{Path(value).as_uri()}>" if Path(value).is_absolute() else value
 
 
-def pr_action_link(number: str, pr: dict | None, record: dict) -> str:
-    url = (pr or {}).get("url") or record.get("url")
-    return action_link(url) if url else (action_link(number) if number.startswith("https://") else f"#{number}")
+def action_reference(value: str, titles_by_url: dict[str, str]) -> str:
+    match = PR_ACTION_URL.fullmatch(value)
+    if not match:
+        return action_link(value)
+    title = titles_by_url.get(match[1].lower())
+    destination = html.escape(value, quote=False)
+    if "(" in destination or ")" in destination:
+        destination = f"<{destination}>"
+    link = f"[#{match[2]}]({destination})"
+    if not title:
+        return link
+    # A URL or email in the title is display text, not a second link.
+    title_text = markdown_text(title).replace("://", "&#58;//").replace("@", "&#64;")
+    title_text = re.sub(r"(?i)\bwww\.", lambda match: match[0][:-1] + "&#46;", title_text)
+    return f"{link} — {title_text}"
+
+
+def pr_action_reference(number: str, pr: dict | None, record: dict, titles_by_url: dict[str, str]) -> str:
+    url = record.get("url") or (number if number.startswith("https://") else None) or (pr or {}).get("url")
+    return action_reference(url, titles_by_url) if isinstance(url, str) else f"#{number}"
 
 
 def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: int) -> list[str]:
@@ -299,6 +317,12 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
     agent_registration = {name: len(issues) + index for index, name in enumerate(agents)}
     earliest = datetime.min.replace(tzinfo=timezone.utc)
     actions = {}
+    titles_by_url = {
+        match[1].lower(): pr["title"].strip()
+        for pr, _ in prs.values()
+        if pr and isinstance(pr.get("url"), str) and (match := PR_ACTION_URL.fullmatch(pr["url"]))
+        and isinstance(pr.get("title"), str) and pr["title"].strip()
+    }
 
     def add(text: str, name: str | None, links: list[str], created_at: str | None = None, issue: str | None = None):
         agent = agents.get(name, {})
@@ -317,7 +341,7 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
     # Iterate ledger registration order, not the table's last-activity order.
     for name, entry in active.items():
         if entry.get("author_action"):
-            links = [pr_action_link(n, prs[n][0], records.get(n) or {}) for n in agent_numbers(entry)]
+            links = [pr_action_reference(n, prs[n][0], records.get(n) or {}, titles_by_url) for n in agent_numbers(entry)]
             links += artifact_links(name, entry)
             add(markdown_text(entry["author_action"]) + author_action_reevaluation(entry, prs), name, links)
         for n in agent_numbers(entry):
@@ -325,10 +349,10 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
                 continue
             action = owner_gate(prs[n][0], records.get(n) or {}, cap)[1]
             if action:
-                add(f"{pr_action_link(n, prs[n][0], records.get(n) or {})} — {action}", name, [])
+                add(f"{pr_action_reference(n, prs[n][0], records.get(n) or {}, titles_by_url)} — {action}", name, [])
     for entry in state.get("author_actions") or []:
         entry = {"text": entry} if isinstance(entry, str) else entry
-        add(markdown_text(entry["text"]), entry.get("agent"), [action_link(ref) for ref in entry.get("links") or []], entry.get("created_at"), entry.get("issue"))
+        add(markdown_text(entry["text"]), entry.get("agent"), [action_reference(ref, titles_by_url) for ref in entry.get("links") or []], entry.get("created_at"), entry.get("issue"))
     text_counts = {}
     for _, text, _, _ in actions.values():
         text_counts[text] = text_counts.get(text, 0) + 1
