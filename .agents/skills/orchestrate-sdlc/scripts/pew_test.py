@@ -289,7 +289,7 @@ class RenderPewTest(unittest.TestCase):
         }])
         original = copy.deepcopy(state)
         self.assertEqual(user_actions(render_pew(state, NOW, fetcher({"7": pull(title="Retry requests")}))), [
-            "Choose policy · [#7](https://github.com/o/r/pull/7) — Retry requests <file:///tmp/plan.md> <file:///tmp/report.md>",
+            "Choose policy · [#7 — Retry requests](https://github.com/o/r/pull/7) <file:///tmp/plan.md> <file:///tmp/report.md>",
         ])
         self.assertEqual(state, original)
 
@@ -589,7 +589,7 @@ class RenderPewTest(unittest.TestCase):
         self.assertNotIn("](", table)
         self.assertNotIn("Fix", table)
         self.assertIn(
-            rf"[#7]({url}) — Fix \[retries\] (fast) &amp; &lt;edge&gt; \| \`tick\` \*literal\* !\[alt\](https&#58;//example.com) www&#46;example.test ops&#64;example.test — waiting",
+            rf"[#7 — Fix \[retries\] (fast) &amp; &lt;edge&gt; \| \`tick\` \*literal\* !\[alt\](https&#58;//example.com) www&#46;example.test ops&#64;example.test]({url}) — waiting",
             action,
         )
         self.assertEqual(re.findall(r"https://[^)\s]+", action), [url])
@@ -605,8 +605,8 @@ class RenderPewTest(unittest.TestCase):
         get_pr = mock.Mock(side_effect=fetcher({"7": pull(title="Right repository")}))
         actions = user_actions(render_pew(state, NOW, get_pr))
         self.assertEqual(actions, [
-            f"Decide · [#7]({url}) — Right repository",
-            f"Compare · [#7]({other_url}) [#7](<{url}?tab=(commits)&amp;view=all>) — Right repository {guide}",
+            f"Decide · [#7 — Right repository]({url})",
+            f"Compare · [#7]({other_url}) [#7 — Right repository](<{url}?tab=(commits)&amp;view=all>) {guide}",
         ])
         get_pr.assert_called_once_with("7")
 
@@ -634,7 +634,7 @@ class RenderPewTest(unittest.TestCase):
                     self.assertEqual(len(actions), 2 if visible else 1)
                     self.assertTrue(actions[0].startswith("Check policy"))
                     if visible:
-                        self.assertTrue(actions[1].startswith(f"[#7]({live_url}) — Matching title — {action} abcdef1"))
+                        self.assertTrue(actions[1].startswith(f"[#7 — Matching title]({live_url}) — {action} abcdef1"))
                     if recorded == unrelated_url:
                         self.assertEqual(actions, [f"Check policy · [#7]({unrelated_url})"])
                     self.assertIn("🙋 owner review" if gate == "owner_review" else "🙋 re-approval", table_rows(output)[0][2])

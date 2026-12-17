@@ -295,13 +295,13 @@ def action_reference(value: str, titles_by_url: dict[str, str]) -> str:
     destination = html.escape(value, quote=False)
     if "(" in destination or ")" in destination:
         destination = f"<{destination}>"
-    link = f"[#{match[2]}]({destination})"
-    if not title:
-        return link
-    # A URL or email in the title is display text, not a second link.
-    title_text = markdown_text(title).replace("://", "&#58;//").replace("@", "&#64;")
-    title_text = re.sub(r"(?i)\bwww\.", lambda match: match[0][:-1] + "&#46;", title_text)
-    return f"{link} — {title_text}"
+    label = f"#{match[2]}"
+    if title:
+        # A URL or email in the title is display text, not a second link.
+        title_text = markdown_text(title).replace("://", "&#58;//").replace("@", "&#64;")
+        title_text = re.sub(r"(?i)\bwww\.", lambda match: match[0][:-1] + "&#46;", title_text)
+        label += f" — {title_text}"
+    return f"[{label}]({destination})"
 
 
 def pr_action_reference(number: str, pr: dict | None, record: dict, titles_by_url: dict[str, str]) -> str:
