@@ -270,6 +270,25 @@ class RenderPewTest(unittest.TestCase):
             "Approve the plan · <file:///tmp/final%20plan%20%231.md>",
         ])
 
+    def test_action_list_labels_checkout_files_without_changing_targets_or_table(self):
+        from_root = "/repo/.sdlc/artifact/plan <before> #[draft].md"
+        external = "/repo-other/plan [backup] #1.md"
+        parent_reference = "/repo/../outside.md"
+        state = ledger({"D-owner": agent(
+            issue="TASK", author_action="Choose a plan", artifacts={"spec": {"path": from_root}},
+        )}, issues={"TASK": {}}, author_actions=[{
+            "text": "Choose a plan", "issue": "TASK", "links": [from_root, external, parent_reference, "https://example.com/guide"],
+        }])
+        original = copy.deepcopy(state)
+        output = render_pew(state, NOW, fetcher({}), Path("/repo"))
+        target = "file:///repo/.sdlc/artifact/plan%20%3Cbefore%3E%20%23%5Bdraft%5D.md"
+        self.assertEqual(table_rows(output)[0][2], f"<{target}>")
+        self.assertEqual(user_actions(output), [
+            rf"Choose a plan · [.sdlc/artifact/plan &lt;before&gt; #\[draft\].md]({target}) "
+            "<file:///repo-other/plan%20%5Bbackup%5D%20%231.md> <file:///repo/../outside.md> https://example.com/guide",
+        ])
+        self.assertEqual(state, original)
+
     def test_identical_decision_text_does_not_hide_distinct_tasks(self):
         state = ledger({
             "a": agent(issue="FIRST", author_action="Approve the plan"),
@@ -1005,6 +1024,37 @@ class RenderPewTest(unittest.TestCase):
                 code = main(["--now", "2026-11-25T20:50:00Z"], lambda cwd: fetcher({}))
             self.assertEqual(code, 0)
             self.assertEqual([row[1] for row in table_rows(stdout.getvalue())], ["🔨 **D-a** (opus-5.5) — *Ship a change*"])
+
+    def test_main_links_relative_to_main_checkout_from_linked_worktree_and_explicit_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            repo, linked, outside = (base / name for name in ("repo", "linked", "outside"))
+            outside.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                            "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "fixture"], check=True)
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", str(linked)], check=True)
+            path = repo / ".sdlc" / "campaign.json"
+            artifact = repo / ".sdlc" / "plan [draft].md"
+            path.parent.mkdir()
+            artifact.write_text("clickable report")
+            path.write_text(json.dumps(ledger({}, author_actions=[{"text": "Read", "links": [str(artifact)]}])))
+            for cwd, args in ((repo, []), (linked, []), (linked, ["--state", str(path)]), (outside, ["--state", str(path)])):
+                with self.subTest(cwd=cwd, args=args), mock.patch.dict("os.environ", {"BUILD_WORKING_DIRECTORY": str(cwd)}):
+                    stdout = io.StringIO()
+                    with mock.patch("sys.stdout", stdout):
+                        self.assertEqual(main(args + ["--now", "2026-11-25T20:50:00Z"], lambda unused: fetcher({})), 0)
+                    self.assertEqual(user_actions(stdout.getvalue()), [rf"Read · [.sdlc/plan \[draft\].md]({artifact.as_uri()})"])
+
+    def test_explicit_state_without_a_checkout_keeps_absolute_file_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory)
+            state = cwd / "campaign.json"
+            artifact = cwd / "unversioned plan.md"
+            state.write_text(json.dumps(ledger({}, author_actions=[{"text": "Read", "links": [str(artifact)]}])))
+            with mock.patch.dict("os.environ", {"BUILD_WORKING_DIRECTORY": directory}), mock.patch("sys.stdout", io.StringIO()) as stdout:
+                self.assertEqual(main(["--state", str(state)], lambda unused: fetcher({})), 0)
+            self.assertEqual(user_actions(stdout.getvalue()), [f"Read · <{artifact.as_uri()}>"])
 
 
 if __name__ == "__main__":
