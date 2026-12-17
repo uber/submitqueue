@@ -36,8 +36,9 @@ const (
 )
 
 type dockerIdentity struct {
-	Socket string `json:"socket"`
-	ID     string `json:"id"`
+	Socket string          `json:"socket"`
+	ID     string          `json:"id"`
+	Peer   processIdentity `json:"peer"`
 }
 
 type dockerClient struct {
@@ -48,11 +49,11 @@ type dockerClient struct {
 	ownerLease *os.File
 }
 
-func localDockerSocket(ctx context.Context, executable string) (string, error) {
+func localDockerSocket(ctx context.Context, executable string) (string, int, error) {
 	host := os.Getenv("DOCKER_HOST")
 	if envContext := os.Getenv("DOCKER_CONTEXT"); envContext != "" || host == "" {
 		if envContext != "" && host != "" {
-			return "", errors.New("set only one of DOCKER_CONTEXT and DOCKER_HOST")
+			return "", 0, errors.New("set only one of DOCKER_CONTEXT and DOCKER_HOST")
 		}
 		args := []string{"context", "inspect", "--format", "{{(index .Endpoints \"docker\").Host}}"}
 		if envContext != "" {
@@ -60,29 +61,30 @@ func localDockerSocket(ctx context.Context, executable string) (string, error) {
 		}
 		output, err := captureCommand(ctx, executable, "", inheritedEnv("PATH", "HOME", "DOCKER_CONFIG", "XDG_CONFIG_HOME"), nil, args...)
 		if err != nil {
-			return "", fmt.Errorf("resolve selected Docker context: %w", err)
+			return "", 0, fmt.Errorf("resolve selected Docker context: %w", err)
 		}
 		host = strings.TrimSpace(string(output))
 	}
 	path, local := strings.CutPrefix(host, "unix://")
 	if !local || !filepath.IsAbs(path) {
-		return "", errors.New("Submitqueue UI Lab requires an explicitly local Unix Docker socket; remote Docker is unsupported")
+		return "", 0, errors.New("Submitqueue UI Lab requires an explicitly local Unix Docker socket; remote Docker is unsupported")
 	}
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if info.Mode()&os.ModeSocket == 0 {
-		return "", errors.New("selected Docker endpoint is not a Unix socket")
+		return "", 0, errors.New("selected Docker endpoint is not a Unix socket")
 	}
-	if _, err := localDockerPeer(ctx, path); err != nil {
-		return "", err
+	pid, err := localDockerPeer(ctx, path)
+	if err != nil {
+		return "", 0, err
 	}
-	return path, nil
+	return path, pid, nil
 }
 
 func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (dockerClient, error) {
@@ -94,11 +96,15 @@ func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (d
 	if err != nil {
 		return d, err
 	}
-	socket, err := localDockerSocket(ctx, exe)
+	socket, pid, err := localDockerSocket(ctx, exe)
 	if err != nil {
 		return d, err
 	}
 	d.executable, d.identity.Socket = exe, socket
+	d.identity.Peer, err = identifyProcess(pid)
+	if err != nil {
+		return d, errors.New("cannot verify the direct Docker daemon process identity")
+	}
 	d.configDir = filepath.Join(dir, "docker-cli")
 	if err := verifyDockerCLIConfig(d.configDir); err != nil {
 		return d, err
@@ -122,10 +128,6 @@ func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (d
 	}
 	d.identity.ID = info.ID
 	if requirePublishing {
-		pid, err := localDockerPeer(ctx, socket)
-		if err != nil {
-			return d, err
-		}
 		if err := verifyDockerRoutingPolicy(pid, info.ServerVersion); err != nil {
 			return d, err
 		}
@@ -136,7 +138,30 @@ func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (d
 	for _, opt := range info.SecurityOptions {
 		d.rootless = d.rootless || opt == "name=rootless"
 	}
+	freshPID, err := localDockerPeer(ctx, socket)
+	if err != nil {
+		return d, err
+	}
+	freshPeer, err := identifyProcess(freshPID)
+	if err != nil || freshPeer != d.identity.Peer {
+		return d, errors.New("Docker daemon changed during local verification")
+	}
+
 	return d, nil
+}
+
+func (d dockerClient) recheckPublicationDaemon(ctx context.Context, dir string) (dockerClient, error) {
+	ctx, cancel := context.WithTimeout(ctx, probeLimit)
+	defer cancel()
+	fresh, err := newDockerClient(ctx, dir, true)
+	if err != nil {
+		return dockerClient{}, err
+	}
+	if fresh.identity != d.identity {
+		return dockerClient{}, errors.New("verified Docker daemon changed during lab startup")
+	}
+	fresh.ownerLease = d.ownerLease
+	return fresh, nil
 }
 
 func supportsLoopbackPublishing(version string) bool {

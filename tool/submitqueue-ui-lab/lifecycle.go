@@ -392,14 +392,18 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 	if err := verifyComposeIsolation(effective, m.Generation); err != nil {
 		return err
 	}
+	if err := os.RemoveAll(builder.output); err != nil {
+		return err
+	}
+	d, err = d.recheckPublicationDaemon(ctx, dir)
+	if err != nil {
+		return err
+	}
 	m.Assets, m.DaemonMutationPending = true, true
 	if err := writeManifest(dir, *m); err != nil {
 		return err
 	}
 	t0 = time.Now()
-	if err := os.RemoveAll(builder.output); err != nil {
-		return err
-	}
 	if err := stageImages(ctx, d, dir, m, plan, archive, artifactDigest); err != nil {
 		return err
 	}
@@ -418,8 +422,23 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 	if _, err := d.compose(ctx, dir, m.ID, append(upArgs, "mysql-app", "mysql-queue")...); err != nil {
 		return fmt.Errorf("start lab databases with revision schemas: %w", err)
 	}
+	beforePublication, err := d.ownedResources(ctx, *m)
+	if err != nil {
+		return err
+	}
+	if err := verifyLiveNetworks(beforePublication, *m); err != nil {
+		return err
+	}
+	d, err = d.recheckPublicationDaemon(ctx, dir)
+	if err != nil {
+		return err
+	}
 	if _, err := d.compose(ctx, dir, m.ID, upArgs...); err != nil {
 		return fmt.Errorf("start lab services: %w", err)
+	}
+	m.DaemonMutationPending = false
+	if err := writeManifest(dir, *m); err != nil {
+		return err
 	}
 	r, err := d.ownedResources(ctx, *m)
 	if err != nil {
@@ -427,10 +446,6 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 	}
 	m.BrowserURL, err = verifiedBrowserURL(r, *m)
 	if err != nil {
-		return err
-	}
-	m.DaemonMutationPending = false
-	if err := writeManifest(dir, *m); err != nil {
 		return err
 	}
 	probe, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -590,6 +605,11 @@ func cleanupStaleLab(ctx context.Context, dir string, m manifest) error {
 	}
 	if fresh.State == stateStopped {
 		return nil
+	}
+	if fresh.DaemonMutationPending {
+		fresh.State, fresh.BrowserURL = stateUnavailable, ""
+		fresh.Diagnostic = "interrupted daemon operation is still unconfirmed; the Docker administrator must reconcile this generation"
+		return errors.Join(errors.New(fresh.Diagnostic), writeManifest(dir, fresh))
 	}
 	if fresh.Assets {
 		d, err := newDockerClient(ctx, dir, false)

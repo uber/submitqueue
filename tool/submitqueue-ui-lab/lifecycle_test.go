@@ -292,10 +292,10 @@ func TestDockerSocketRejectsNonDaemonPeersWithoutContactingDockerAPI(t *testing.
 	defer listener.Close()
 	t.Setenv("DOCKER_CONTEXT", "")
 	t.Setenv("DOCKER_HOST", "unix://"+socket)
-	_, err = localDockerSocket(context.Background(), "not-executed")
+	_, _, err = localDockerSocket(context.Background(), "not-executed")
 	require.Error(t, err)
 	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
-	_, err = localDockerSocket(context.Background(), "not-executed")
+	_, _, err = localDockerSocket(context.Background(), "not-executed")
 	require.Error(t, err)
 }
 
@@ -332,4 +332,36 @@ func TestDaemonRoutingRequiresExplicitSafePolicy(t *testing.T) {
 			assert.Equal(t, tt.want, safeDockerRoutingFlags(append([]string{"/usr/bin/dockerd"}, tt.flags...), tt.version))
 		})
 	}
+}
+
+func TestCleanupDoesNotClearPendingOperationWhenOwnerIsGone(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "lab-0123456789abcdef01234567")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	closedLease, err := lockSession(context.Background(), dir, "owner.lock")
+	require.NoError(t, err)
+	require.NoError(t, closedLease.Close())
+	owner, err := identifyProcess(os.Getpid())
+	require.NoError(t, err)
+	owner.StartTicks += "0"
+	m := manifest{Version: protocolVersion, Owner: owner, Assets: true, DaemonMutationPending: true,
+		labView: labView{ID: filepath.Base(dir), Generation: "generation", State: stateStarting}}
+	require.NoError(t, writeManifest(dir, m))
+	witness := filepath.Join(dir, "compose.json")
+	require.NoError(t, os.WriteFile(witness, []byte("owned lifecycle state"), 0o600))
+	require.Error(t, cleanupStaleLab(context.Background(), dir, m))
+	fresh, err := readManifest(dir)
+	require.NoError(t, err)
+	assert.Equal(t, stateUnavailable, fresh.State)
+	assert.True(t, fresh.DaemonMutationPending)
+	assert.True(t, fresh.Assets)
+	assert.FileExists(t, witness)
+}
+
+func TestRestartedDockerPeerCannotDischargeAnOldGeneration(t *testing.T) {
+	p := processIdentity{PID: 123, BootID: "boot", StartTicks: "456"}
+	d := dockerClient{identity: dockerIdentity{Socket: "/local/docker.sock", ID: "stable-engine-id", Peer: p}}
+	m := manifest{Docker: d.identity}
+	m.Docker.Peer.StartTicks = "789"
+	_, err := d.ownedResources(context.Background(), m)
+	require.Error(t, err)
 }
