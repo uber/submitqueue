@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package orchestrator
 
 import (
 	"context"
@@ -63,7 +63,7 @@ func TestDefaultProfilesConfig_MatchesTheBuiltInTopology(t *testing.T) {
 	cfg := defaultProfilesConfig()
 
 	assert.Equal(t, changeProviderTypeRouting, cfg.Defaults.ChangeProvider.Type)
-	assert.Equal(t, buildRunnerTypeFake, cfg.Defaults.BuildRunner.Type)
+	assert.Nil(t, cfg.Defaults.BuildRunner)
 	assert.Equal(t, analyzerTypeAll, cfg.Defaults.Analyzer.Type)
 	assert.False(t, cfg.Defaults.Analyzer.FailAlways)
 	assert.Nil(t, cfg.Defaults.ChangeProvider.Phabricator,
@@ -157,7 +157,7 @@ func TestLoadProfilesConfig_EmptyFileIsAllFakes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, changeProviderTypeFake, cfg.Defaults.ChangeProvider.Type)
 	assert.Equal(t, validatorTypeFake, cfg.Defaults.Validator.Type)
-	assert.Equal(t, buildRunnerTypeFake, cfg.Defaults.BuildRunner.Type)
+	assert.Nil(t, cfg.Defaults.BuildRunner)
 	assert.Equal(t, analyzerTypeAll, cfg.Defaults.Analyzer.Type)
 }
 
@@ -264,7 +264,7 @@ queues:
 		built:  make(map[string]any),
 	}
 
-	runnerConfigs := []buildRunnerConfig{cfg.Defaults.BuildRunner}
+	runnerConfigs := []*buildRunnerConfig{cfg.Defaults.BuildRunner}
 	for _, q := range cfg.Queues {
 		runnerConfigs = append(runnerConfigs, cfg.resolve(q).BuildRunner)
 	}
@@ -295,7 +295,7 @@ func TestNewProfiles_ResolvesPerQueueAnalyzers(t *testing.T) {
 	// Asserted on behavior rather than instance identity: the analyzers are
 	// stateless value types, so what matters is that each queue got the type it
 	// asked for.
-	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, defaultProfilesConfig())
+	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, defaultProfilesConfig(), nil)
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -347,7 +347,7 @@ func TestNewProfiles_FailsWhenAForgeTokenIsMissing(t *testing.T) {
 			cfg, err := loadProfilesConfig(writeProfiles(t, tt.contents))
 			require.NoError(t, err)
 
-			_, err = newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg)
+			_, err = newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg, nil)
 			require.Error(t, err)
 		})
 	}
@@ -364,7 +364,7 @@ queues:
 `)
 	cfg, err := loadProfilesConfig(path)
 	require.NoError(t, err)
-	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg)
+	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg, nil)
 	require.NoError(t, err)
 
 	foreignHost := entity.Request{Change: change.Change{URIs: []string{
@@ -406,7 +406,7 @@ defaults:
 	cfg, err := loadProfilesConfig(path)
 	require.NoError(t, err)
 
-	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg)
+	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg, nil)
 	require.NoError(t, err)
 	assert.NotNil(t, profiles.For("anything").ChangeProvider)
 }
@@ -452,7 +452,7 @@ func keysOf(m map[string]scorerConfig) []string {
 func TestNewProfiles_ComposesASpeculatorPerQueue(t *testing.T) {
 	// Speculation is only "on" if every queue resolves to a real speculator —
 	// a nil one leaves the stage inert and nothing ever gets built.
-	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, defaultProfilesConfig())
+	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, defaultProfilesConfig(), nil)
 	require.NoError(t, err)
 
 	for _, queue := range []string{"test-queue", "e2e-test-queue", "file-overlap-queue", "unlisted"} {
@@ -482,7 +482,7 @@ queues:
 `)
 	cfg, err := loadProfilesConfig(path)
 	require.NoError(t, err)
-	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg)
+	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg, nil)
 	require.NoError(t, err)
 
 	batches := make([]entity.Batch, 0, 8)
@@ -744,7 +744,7 @@ defaults:
 
 	cfg, err := loadProfilesConfig(path)
 	require.NoError(t, err)
-	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg)
+	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg, nil)
 	require.NoError(t, err)
 
 	provider, err := profiles.ChangeProviderFactory().For(changeprovider.Config{QueueName: "q"})
@@ -780,7 +780,7 @@ defaults:
 	cfg, err := loadProfilesConfig(path)
 	require.NoError(t, err)
 
-	_, err = newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg)
+	_, err = newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg, nil)
 	require.Error(t, err)
 }
 
@@ -1018,7 +1018,7 @@ defaults:
 `))
 	require.NoError(t, err)
 
-	_, err = newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg)
+	_, err = newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, tangoDeps{}, cfg, nil)
 	require.Error(t, err)
 }
 
@@ -1067,7 +1067,7 @@ queues:
 	t.Cleanup(func() { _ = db.Close() })
 	deps := tangoDeps{DB: db, Connection: connection, Cache: tango.NewSignatureCache(1 << 20)}
 
-	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, deps, cfg)
+	profiles, err := newProfiles(context.Background(), zaptest.NewLogger(t), tally.NoopScope, nil, nil, deps, cfg, nil)
 	require.NoError(t, err)
 
 	for _, queue := range []string{"a", "b"} {
@@ -1078,7 +1078,7 @@ queues:
 }
 
 func TestDemoTangoProfileLoads(t *testing.T) {
-	cfg, err := loadProfilesConfig("../../demo/provider/git/profiles.tango.yaml")
+	cfg, err := loadProfilesConfig("../demo/provider/git/profiles.tango.yaml")
 	require.NoError(t, err)
 	assert.True(t, cfg.usesTango())
 }
