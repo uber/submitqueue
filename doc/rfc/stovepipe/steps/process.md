@@ -97,16 +97,11 @@ So per-baseline concurrency isn't an unsolved semantics problem — it's specula
 
 While a validation runs, ingest keeps admitting newer heads (distinct Requests, deduped on `(Queue, URI)`). Ordinary requests coalesce to the **latest** head; accepted requests with an explicit full strategy remain eligible even when newer heads exist. A full override stays on its selected request and does not grant admission priority.
 
-"Latest" is the **monotonic ingest order**, not VCS history:
+“Latest” means the highest accepted request ID in [logical ingest order](../workflow.md#request-id-format-and-order), not necessarily the last request accepted by wall-clock time. Ingest advances `Queue.latest_request_id` with a conditional update only when `CompareRequestID` says the candidate is newer. This pointer, distinct from `last_green_uri`, makes coalescing a single-row lookup followed by a numeric comparison.
 
-- Ingest mints IDs from a durable per-queue counter and stores each value as its canonical decimal string. The numeric value is the order key (higher = later ingest = newer head); there is no separate `Sequence` field on `Request`.
-- Ingest also CASes `Queue.latest_request_id` to the accepted request's id when it is newer (via `CompareRequestID`) — the **out-of-band latest pointer** (a request id, distinct from `last_green_uri`) that makes coalescing a single-row comparison.
+**Why not `SourceControl.History`:** A history walk is expensive, and after a rewrite the superseded URIs may be off-ref entirely — exactly where history order is meaningless.
 
-Why not `SourceControl.History`: a history walk is expensive, and after a rewrite the superseded URIs may be off-ref entirely — exactly where history order is meaningless. Ingest order authoritatively says which head we learned of last.
-
-**Why not `SourceControl.Latest`** (rejected): comparing `R.URI` to the live ref head leaks work outside the ingested set. The ref moves whenever a commit lands — independent of what the poller reported or ingest minted — so whenever it is ahead of the newest Request, *every* Request differs from `Latest` and is superseded, admitting nothing and chasing a commit `process` was never handed. Invariant: **`process` only validates a commit ingest identified.** Ingest order is defined over exactly that set; `Latest` isn't. Nor can `counter.Peek` stand in: ingest spends a counter value on a dedup race-loss, so the highest *minted* counter can exceed the highest *real* Request's — an equality test against the pointer would never match. Stamping `latest_request_id` only after a successful request create keeps it aligned.
-
-Ordering caveat: `counter.Next` doesn't guarantee assignment order, so under concurrent same-Queue ingest (rare — one serial poller) "highest sequence" may not equal "most recently reported". They agree in practice, and a rare inversion self-corrects next poll. Acceptable for MVP.
+**Why not `SourceControl.Latest`:** The live ref can move ahead of every accepted request, so comparing against it could supersede every request without admitting a build. The counter alone is not enough either: a dedup race can spend an ID without creating a request. `latest_request_id` advances only after a request is durable, so `process` only considers heads that ingest actually recorded.
 
 **The pointer prevents deadlock.** A held head blocks its partition while waiting, so `process` can't learn of newer heads *from the stream* during that wait. The waiter re-reads `latest_request_id` from the Queue row on every wake-up (step 5), so a stale waiter still supersedes correctly. Ingest stamps the pointer independently of the partition (see [Backlog coalescing](#backlog-coalescing)).
 
@@ -201,7 +196,7 @@ Runtime coordination only — fields the pipeline writes under CAS:
 | `name` | Stable logical id (`monorepo/main`); the string ingest accepts | ingest (create) |
 | `last_green_uri` | Bookmark; empty until first green | buildsignal |
 | `in_flight_count` | Active Phase 1 validations | process (+1), record/DLQ (−1) |
-| `latest_request_id` | Request id of the newest head ingest accepted | ingest |
+| `latest_request_id` | Highest accepted request ID in logical ingest order | ingest |
 | `version` | Optimistic-locking version | all writers |
 
 Per-queue knobs such as `max_concurrent` live outside this row — see [Per-Queue concurrency gate](#per-queue-concurrency-gate).
@@ -210,7 +205,7 @@ Per-queue knobs such as `max_concurrent` live outside this row — see [Per-Queu
 
 | Field | Role |
 |---|---|
-| `ID` | Canonical decimal string, unique within `Queue`; its numeric value is the ingest-order key for coalescing |
+| `ID` | Queue-scoped request ID; compare in [logical ingest order](../workflow.md#request-id-format-and-order) for coalescing |
 | `BuildStrategy` | `incremental_since_green` \| `full`; immutable once set by `process` |
 | `BaseURI` | Last-green URI used as the incremental base; empty for full builds |
 

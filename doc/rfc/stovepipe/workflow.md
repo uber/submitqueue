@@ -37,9 +37,17 @@ A Queue is *not* tied to trunk specifically — any branch can be a Queue. "Queu
 
 ### Request — one validation of one head
 
-When the poller reports that a Queue has a new head, Stovepipe mints a **Request** (its ID scoped by the Queue, minted exactly as the SQ gateway mints a request ID; see [Resource IDs](../submitqueue/workflow.md#resource-ids)) representing "validate this Queue at this head URI". The Request, not the URI, is the thing that flows through the pipeline and accumulates state (the chosen build strategy, the build outcome, the recorded greenness).
+When the poller reports that a Queue has a new head, Stovepipe mints a **Request** representing "validate this Queue at this head URI". The Request, not the URI, is the thing that flows through the pipeline and accumulates state (the chosen build strategy, the build outcome, the recorded greenness).
 
 Identity for the *head* is the `(Queue, head URI)` pair, and that pair is the **dedup key**: if the poller reports the same head twice, or a future webhook producer races the poller, both resolve to the same Request and the work happens once. The minted Request ID is the routing handle; the dedup key is what makes ingestion idempotent.
+
+### Request ID format and order
+
+A Request ID is the canonical decimal string of a positive `int64` allocated by a durable per-queue counter. It stays a string on the wire and in storage. The `(Queue, Request ID)` pair identifies one request. IDs need not be consecutive: a concurrent ingest can allocate an ID and lose the race to claim the same head.
+
+Within one Queue, the larger numeric ID is newer in **logical ingest order**, defined by counter allocation. Use `entity.CompareRequestID` for that order: `9` precedes `10` even though the strings sort the other way. Do not compare IDs across queues or infer VCS history from them.
+
+Logical ingest order is not wall-clock order. Concurrent ingests can accept request `11` before request `10`, even though `11` is logically newer. IDs likewise do not order completion or event delivery. For acceptance-time ordering use [`accepted_at_ms`](list-api.md#ordering-and-time-defaults), not the numeric ID.
 
 ### Greenness — a degree, not a boolean
 

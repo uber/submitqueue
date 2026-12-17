@@ -16,7 +16,8 @@ package entity
 
 import "github.com/uber/submitqueue/platform/base/id"
 
-// CompareRequestID compares ingest order of two request IDs in the same queue.
+// CompareRequestID compares two request IDs numerically in counter allocation order,
+// not wall-clock acceptance, completion, or delivery order.
 // Callers must ensure the IDs belong to the same queue.
 // Returns -1 if a is older than b, 0 if equal, 1 if a is newer than b.
 // IDs must be canonical positive decimal strings whose scope is carried separately.

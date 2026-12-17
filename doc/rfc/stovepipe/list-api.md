@@ -22,7 +22,7 @@ Continuations repeat the same queue. Time bounds may be omitted or must match th
 
 ## Ordering and Time Defaults
 
-Order is descending `(accepted_at_ms, request_id)`, with bytewise descending request IDs only to break timestamp ties. Only requests with `accepted_at_ms > 0` are included; `0` means unknown. Numeric request-ID ordering is not offered.
+Order is descending `(accepted_at_ms, request_id)`, with bytewise descending request IDs only to break timestamp ties. Only requests with `accepted_at_ms > 0` are included; `0` means unknown. This is acceptance-time order, not [logical ingest order](workflow.md#request-id-format-and-order).
 
 All timestamps are Unix milliseconds. Time selection is `lower <= accepted_at_ms < upper`. Omitted lower defaults to `0`; omitted upper defaults to server `now`, sampled once on the first page and retained in the token. Require `0 <= lower < upper`; explicit future bounds are allowed. There is no mandatory window, implicit 24-hour cutoff, or maximum window width.
 
@@ -34,7 +34,7 @@ This is the wire representation of the existing domain `RequestSummary`, not ano
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `request_id` | string | Opaque request ID. |
+| `request_id` | string | Canonical decimal request ID, unique within the queue. |
 | `queue` | string | Owning queue. |
 | `change_uri` | string | Exact ingested URI. |
 | `base_uri` | string | Selected baseline; empty before selection or for a full build. |
