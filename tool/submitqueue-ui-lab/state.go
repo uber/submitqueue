@@ -20,7 +20,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,7 +35,6 @@ const (
 	stateStopping    = "stopping"
 	stateStopped     = "stopped"
 	stateUnavailable = "unavailable"
-	stateFloor       = 12 << 30
 )
 
 var sessionIDPattern = regexp.MustCompile(`^lab-[0-9a-f]{24}$`)
@@ -111,17 +109,6 @@ func privateDirectory(path string) error {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.IsDir() || info.Mode().Perm() != 0o700 || int(stat.Uid) != os.Geteuid() {
 		return errors.New("lab state directory must be owned by this user with mode 0700")
-	}
-	return nil
-}
-
-func ensureFreeSpace(path string) error {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(path, &stat); err != nil {
-		return err
-	}
-	if uint64(stat.Bavail)*uint64(stat.Bsize) < stateFloor {
-		return fmt.Errorf("at least 12 GiB free required on %s", path)
 	}
 	return nil
 }

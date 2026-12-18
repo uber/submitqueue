@@ -60,9 +60,6 @@ func newBazelBuild(source, sessionDir string) (bazelBuild, error) {
 	if err != nil {
 		return bazelBuild{}, err
 	}
-	if err := ensureFreeSpace(cache); err != nil {
-		return bazelBuild{}, err
-	}
 	return bazelBuild{source: source, cache: cache, output: filepath.Join(sessionDir, "bazel-output")}, nil
 }
 

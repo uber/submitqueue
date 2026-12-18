@@ -202,18 +202,12 @@ func startLab(parent context.Context, root string, opts commandOptions, out, dia
 	if err != nil {
 		return err
 	}
-	if err := ensureFreeSpace(rootPath); err != nil {
-		return err
-	}
 	source, err := snapshotSource(ctx, rootPath, opts.includeDirty)
 	if err != nil {
 		return err
 	}
 	root, err = createExternalDirectory(root, source.Worktree)
 	if err != nil {
-		return err
-	}
-	if err := ensureFreeSpace(root); err != nil {
 		return err
 	}
 	owner, err := identifyProcess(os.Getpid())
@@ -344,9 +338,6 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 		return fmt.Errorf("%w; see private build log for %s", err, m.ID)
 	}
 	_, _ = fmt.Fprintf(diagnostic, "%s build complete (%s)\n", m.ID, time.Since(t0).Round(time.Millisecond))
-	if err := ensureFreeSpace(dir); err != nil {
-		return err
-	}
 	if err := stageRuntimeInputs(m.Source.Worktree, dir, b); err != nil {
 		return err
 	}

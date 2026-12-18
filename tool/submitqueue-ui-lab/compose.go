@@ -332,9 +332,6 @@ func stageImages(ctx context.Context, d dockerClient, dir string, m *manifest, p
 		}
 	}
 	for _, server := range serverTargets {
-		if err := ensureFreeSpace(dir); err != nil {
-			return err
-		}
 		tag := labImage(m.ID, server.service)
 		buildDir := filepath.Join(dir, "build", server.service)
 		if _, err := d.output(ctx, dir, nil, nil, "build", "--quiet", "--platform", "linux/amd64", "--label", generationLabel+"="+m.Generation, "-t", tag, "-f", filepath.Join(buildDir, server.dockerfile), buildDir); err != nil {
