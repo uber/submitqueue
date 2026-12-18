@@ -68,7 +68,7 @@ func newCancelStorageFixture(ctrl *gomock.Controller, requestID string) *control
 	fixture := newControllerStorageFixture(ctrl)
 	if requestID != "" {
 		fixture.addSummary(entity.RequestSummary{
-			RequestID: requestID, Queue: "test-queue", ChangeURIs: []string{}, ReceivedAtMs: 1,
+			RequestID: requestID, Queue: "test-queue", ChangeURIs: []string{"phab://review.example.com/D1/1"}, ReceivedAtMs: 1,
 			Status: entity.RequestStatusAccepted, StatusTimestampMs: 1, Version: 1, Metadata: map[string]string{},
 		})
 	}

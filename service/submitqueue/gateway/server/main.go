@@ -28,6 +28,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/uber-go/tally"
 	pb "github.com/uber/submitqueue/api/submitqueue/gateway/protopb"
+	"github.com/uber/submitqueue/platform/base/change/identity"
 	"github.com/uber/submitqueue/platform/extension/consumergate"
 	consumergatefile "github.com/uber/submitqueue/platform/extension/consumergate/file"
 	consumergatenoop "github.com/uber/submitqueue/platform/extension/consumergate/noop"
@@ -338,15 +339,16 @@ func run() error {
 	// Create controllers and wrap them for gRPC. Every store is queue-scoped and
 	// resolves through the factory adapter; land/cancel/log share one materializer.
 	storageFty := storageFactory{backend: store}
-	materializer := requestcore.NewMaterializer(storageFty, requestcore.WithMetricsScope(scope), requestcore.WithHookPublishing(registry))
+	identityParser := identity.Builtins()
+	materializer := requestcore.NewMaterializer(storageFty, requestcore.WithChangeURIParser(identityParser), requestcore.WithMetricsScope(scope), requestcore.WithHookPublishing(registry))
 	pingController := controller.NewPingController(logger, scope)
 	landController := controller.NewLandController(logger.Sugar(), scope, cnt, storageFty, materializer, queueConfigs, queuePauses, registry)
 	cancelController := controller.NewCancelController(logger.Sugar(), scope, storageFty, materializer, registry)
-	requestSummaryController := controller.NewRequestSummaryController(logger.Sugar(), scope, storageFty)
+	requestSummaryController := controller.NewRequestSummaryController(logger.Sugar(), scope, storageFty, identityParser)
 	listController := controller.NewListController(logger.Sugar(), scope, storageFty, queueConfigs)
 	listQueuesController := controller.NewListQueuesController(logger.Sugar(), scope, queueConfigs)
 	queueStatusController := controller.NewQueueStatusController(logger.Sugar(), scope, queueConfigs, queuePauses)
-	requestHistoryController := controller.NewRequestHistoryController(logger.Sugar(), scope, storageFty)
+	requestHistoryController := controller.NewRequestHistoryController(logger.Sugar(), scope, storageFty, identityParser)
 	gatewayServer := &GatewayServer{
 		pingController:           pingController,
 		landController:           landController,

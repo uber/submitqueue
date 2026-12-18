@@ -4,7 +4,7 @@ The gateway's read model consists of an append-only request log, one authoritati
 
 ## Queue-leading primary keys
 
-Every table leads its primary key with `queue`: `request_summary` on `(queue, request_id)`, `request_log` on `(queue, request_id, timestamp_ms, salt)`, `change_uri_request_mapping` on `(queue, change_uri, received_at_ms, request_id)`, and `request_receipt` on `(queue, received_at_ms, request_id)`. A queue-bound store instance prefixes every read and stamps every write with its bound queue, so one queue's rows are unreachable through another queue's binding and every table is shardable by queue. `//tool/linter/queueshard` enforces this, and also rejects any secondary index that does not itself lead with `queue`, since such an index would reintroduce a cross-queue access path.
+Every table leads its primary key with `queue`: `request_summary` on `(queue, request_id)`, `request_log` on `(queue, request_id, timestamp_ms, salt)`, `change_uri_request_mapping` on `(queue, review_uri, change_uri, received_at_ms, request_id)`, and `request_receipt` on `(queue, received_at_ms, request_id)`. A queue-bound store instance prefixes every read and stamps every write with its bound queue, so one queue's rows are unreachable through another queue's binding and every table is shardable by queue. `//tool/linter/queueshard` enforces this, and also rejects any secondary index that does not itself lead with `queue`, since such an index would reintroduce a cross-queue access path.
 
 ## Read model
 
@@ -20,7 +20,11 @@ Every table leads its primary key with `queue`: `request_summary` on `(queue, re
 
 ### `change_uri_request_mapping`
 
-`change_uri_request_mapping` is keyed by `(queue, change_uri, received_at_ms, request_id)` and serves bounded newest-first request-summary lookup by change URI within one queue. The gateway reads at most 101 mappings to enforce the API maximum of 100 results without silently truncating. A change URI landed into several queues has independent mappings in each, so looking it up across queues is one call per queue.
+`change_uri_request_mapping` has one immutable row per submitted change and request. Its primary key is `(queue, review_uri, change_uri, received_at_ms, request_id)`. `review_uri` is the fully scoped review and `change_uri` is the byte-exact original pinned Change URI; both are binary. The exact-URI APIs derive the Review URI with the same local provider grammar as admission and projection. The three equality-prefix columns isolate one change's bounded newest-first receipt/request-string order and exclusive cursor.
+
+The `(queue, review_uri)` prefix can enumerate the review’s pinned changes. Rows are grouped by `change_uri`, so a prefix scan does not provide global receipt order across versions, and multiple versions in one request can yield multiple rows. There is no persisted Review object or secondary index; the choice of review-history ordering, pagination and request deduplication is outside this foundation.
+
+This schema is incompatible with the prior `change_uri` primary key and requires the explicitly reviewed [staged migration and recovery plan](../urimigration/README.md). Fresh installs create the final table only; `CREATE TABLE IF NOT EXISTS` is not an upgrade. A maintenance window is proposed, not implicitly approved.
 
 ### `request_log`
 

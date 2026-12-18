@@ -18,6 +18,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//api/submitqueue/gateway/protopb:go_default_library",
+        "//platform/base/change:go_default_library",
         "//platform/base/id:go_default_library",
         "//platform/consumer:go_default_library",
         "//platform/errs:go_default_library",
@@ -41,6 +42,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "cancel_test.go",
+        "change_identity_test.go",
         "land_test.go",
         "list_consistency_test.go",
         "list_queues_test.go",
@@ -56,6 +58,8 @@ go_test(
         "//api/base/hook:go_default_library",
         "//api/submitqueue/gateway/protopb:go_default_library",
         "//platform/base/change:go_default_library",
+        "//platform/base/change/identity:go_default_library",
+        "//platform/base/change/mock:go_default_library",
         "//platform/base/mergestrategy:go_default_library",
         "//platform/base/messagequeue:go_default_library",
         "//platform/consumer:go_default_library",

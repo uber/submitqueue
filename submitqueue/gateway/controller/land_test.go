@@ -223,7 +223,7 @@ func TestLand_ValidatesQueueLengthBeforeAllocatingSqid(t *testing.T) {
 
 			result, err := controller.Land(context.Background(), entity.LandRequest{
 				Queue:  tt.queue,
-				Change: change.Change{URIs: []string{"uri"}},
+				Change: change.Change{URIs: []string{"phab://review.example.com/D1/1"}},
 			})
 
 			if tt.wantError {
@@ -427,7 +427,7 @@ func TestLand_PublishesToQueue(t *testing.T) {
 	var publishedMessage entityqueue.Message
 	var receiptSummary entity.RequestSummary
 	var materializedSummary entity.RequestSummary
-	var persistedMapping entity.RequestURI
+	var persistedMappings []entity.RequestURI
 	var persistedReceipt entity.RequestReceipt
 	var persistedLog entity.RequestLog
 
@@ -484,7 +484,7 @@ func TestLand_PublishesToQueue(t *testing.T) {
 		),
 		uriStore.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, mapping entity.RequestURI) error {
-				persistedMapping = mapping
+				persistedMappings = append(persistedMappings, mapping)
 				return nil
 			},
 		),
@@ -535,11 +535,13 @@ func TestLand_PublishesToQueue(t *testing.T) {
 	assert.Equal(t, entity.RequestStatusAccepted, materializedSummary.Status)
 	assert.Equal(t, int32(2), materializedSummary.Version)
 	assert.Equal(t, entity.RequestURI{
-		ChangeURI:    "github://github.example.com/uber/backend/pull/456/fedcba9876543210fedcba9876543210fedcba98",
+		ReviewURI:    "github://github.example.com/uber/backend/pull/456",
+		ChangeURI:    req.Change.URIs[0],
 		Queue:        "test-queue",
 		ReceivedAtMs: receiptSummary.ReceivedAtMs,
 		RequestID:    "123",
-	}, persistedMapping)
+	}, persistedMappings[0])
+	require.Len(t, persistedMappings, 1)
 
 	// Verify message was published to the topic registered under TopicKeyStart
 	assert.Equal(t, "start", publishedTopic)

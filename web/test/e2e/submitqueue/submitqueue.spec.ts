@@ -413,7 +413,7 @@ test("shows newest requests and an accessible readable detail history", async ({
   await expect(page.getByRole("heading", { name: queue, exact: true })).toBeVisible();
   expect(new URL(page.url()).search).toBe("");
   const gitUri = "git://git.example.com/demo/refs%2Fheads%2Fweb-demo/3333333333333333333333333333333333333333";
-  const gitRequest = await submitRequest(`${gitUri}?sq-files=demo%2F00%2Ffile.txt`);
+  const gitRequest = await submitRequest(gitUri);
   await page.reload();
   await expect(page.getByRole("link", { name: gitRequest, exact: true })).toBeVisible();
   const changeLink = page.getByRole("link", { name: gitUri, exact: true });
@@ -440,7 +440,7 @@ test("shows newest requests and an accessible readable detail history", async ({
 
 test("preserves literal percent escapes in Git refs when opening change history", async ({ page }) => {
   const uri = "git://git.example.com/demo/refs%2Fheads%2Fweb-demo%252Fpercent/4444444444444444444444444444444444444444";
-  const sqid = await submitRequest(`${uri}?sq-files=demo%2F00%2Fpercent.txt`);
+  const sqid = await submitRequest(uri);
   await page.goto(`/queue/${queue}`);
   await page.getByRole("link", { name: uri, exact: true }).click();
   await expect(page.getByRole("heading", { name: "refs/heads/web-demo%2Fpercent", exact: true })).toBeVisible();

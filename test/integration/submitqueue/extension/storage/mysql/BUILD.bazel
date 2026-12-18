@@ -2,20 +2,29 @@ load("@rules_go//go:def.bzl", "go_test")
 
 go_test(
     name = "go_default_test",
-    srcs = ["storage_test.go"],
+    srcs = [
+        "storage_test.go",
+        "uri_migration_test.go",
+    ],
     data = [
         "docker-compose.yml",
         "//submitqueue/gateway/extension/storage/mysql/schema",
         "//submitqueue/orchestrator/extension/storage/mysql/schema",
+        "//tool/request-uri-migration",
     ],
     tags = [
         "integration",
         "requires-network",
     ],
     deps = [
+        "//platform/base/change:go_default_library",
+        "//platform/base/change/identity:go_default_library",
+        "//submitqueue/entity:go_default_library",
+        "//submitqueue/extension/storage:go_default_library",
         "//submitqueue/gateway/extension/storage:go_default_library",
         "//submitqueue/gateway/extension/storage/mock:go_default_library",
         "//submitqueue/gateway/extension/storage/mysql:go_default_library",
+        "//submitqueue/gateway/extension/storage/mysql/urimigration:go_default_library",
         "//submitqueue/orchestrator/extension/storage:go_default_library",
         "//submitqueue/orchestrator/extension/storage/mock:go_default_library",
         "//submitqueue/orchestrator/extension/storage/mysql:go_default_library",

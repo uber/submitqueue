@@ -236,9 +236,9 @@ func (s *GatewayIntegrationSuite) TestListAPI() {
 	queueStore, err := store.For("test-queue")
 	require.NoError(t, err)
 	for _, summary := range []entity.RequestSummary{
-		{RequestID: "901", Queue: "test-queue", ChangeURIs: []string{"uri/1"}, ReceivedAtMs: 100, Status: entity.RequestStatusAccepted, StatusTimestampMs: 100, Version: 1, Metadata: map[string]string{}},
-		{RequestID: "902", Queue: "test-queue", ChangeURIs: []string{"uri/2"}, ReceivedAtMs: 200, Status: entity.RequestStatusAccepted, StatusTimestampMs: 200, Version: 1, Metadata: map[string]string{}},
-		{RequestID: "903", Queue: "test-queue", ChangeURIs: []string{"uri/3"}, ReceivedAtMs: 200, Status: entity.RequestStatusLanded, StatusTimestampMs: 200, Version: 1, Metadata: map[string]string{}},
+		{RequestID: "901", Queue: "test-queue", ChangeURIs: []string{"phab://review.example.com/D1/1"}, ReceivedAtMs: 100, Status: entity.RequestStatusAccepted, StatusTimestampMs: 100, Version: 1, Metadata: map[string]string{}},
+		{RequestID: "902", Queue: "test-queue", ChangeURIs: []string{"phab://review.example.com/D2/1"}, ReceivedAtMs: 200, Status: entity.RequestStatusAccepted, StatusTimestampMs: 200, Version: 1, Metadata: map[string]string{}},
+		{RequestID: "903", Queue: "test-queue", ChangeURIs: []string{"phab://review.example.com/D3/1"}, ReceivedAtMs: 200, Status: entity.RequestStatusLanded, StatusTimestampMs: 200, Version: 1, Metadata: map[string]string{}},
 	} {
 		publicStatus := summary.Status
 		summary.Status = entity.RequestStatusAccepting
@@ -335,11 +335,12 @@ func (s *GatewayIntegrationSuite) TestReadAPIErrorCodes() {
 
 	store, err := mysqlstorage.NewStorage(s.db, tally.NoopScope)
 	require.NoError(t, err)
-	const overflowChangeURI = "uri/read-api-overflow"
+	const overflowChangeURI = "phab://review.example.com/D4/1"
 	overflowStore, err := store.For("overflow")
 	require.NoError(t, err)
 	for i := 1; i <= 101; i++ {
 		require.NoError(t, overflowStore.GetRequestURIStore().Create(s.ctx, entity.RequestURI{
+			ReviewURI:    "phab://review.example.com/D4",
 			ChangeURI:    overflowChangeURI,
 			Queue:        "overflow",
 			ReceivedAtMs: int64(i),
@@ -355,10 +356,11 @@ func (s *GatewayIntegrationSuite) TestReadAPIErrorCodes() {
 	require.Error(t, err)
 	assert.Equal(t, codes.ResourceExhausted, status.Code(err))
 
-	const inconsistentChangeURI = "uri/read-api-inconsistent"
+	const inconsistentChangeURI = "phab://review.example.com/D5/1"
 	inconsistentStore, err := store.For("missing-summary")
 	require.NoError(t, err)
 	require.NoError(t, inconsistentStore.GetRequestURIStore().Create(s.ctx, entity.RequestURI{
+		ReviewURI:    "phab://review.example.com/D5",
 		ChangeURI:    inconsistentChangeURI,
 		Queue:        "missing-summary",
 		ReceivedAtMs: 1,
@@ -411,7 +413,7 @@ func (s *GatewayIntegrationSuite) TestRequestLogConsumer() {
 	logQueueStore, err := store.For(logQueue)
 	require.NoError(t, err)
 	summary := entity.RequestSummary{
-		RequestID: sqid, Queue: logQueue, ChangeURIs: []string{}, ReceivedAtMs: 1,
+		RequestID: sqid, Queue: logQueue, ChangeURIs: []string{"phab://review.example.com/D1/1"}, ReceivedAtMs: 1,
 		Status: entity.RequestStatusAccepting, StatusTimestampMs: 1, Version: 1, Metadata: map[string]string{},
 	}
 	require.NoError(t, logQueueStore.GetRequestSummaryStore().Create(s.ctx, summary))

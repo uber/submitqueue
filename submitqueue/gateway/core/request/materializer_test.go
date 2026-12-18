@@ -71,6 +71,9 @@ func TestMaterializer_PersistLog(t *testing.T) {
 }
 
 func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
+	const first = "phab://review.example.com/D1/1"
+	const second = "phab://review.example.com/D2/1"
+	const third = "phab://review.example.com/D3/1"
 	withURIs := func(summary entity.RequestSummary, uris ...string) entity.RequestSummary {
 		summary.ChangeURIs = uris
 		return summary
@@ -103,7 +106,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 	}{
 		{
 			name:       "accepting a single change counts one change",
-			before:     withURIs(testRequestSummary(), "uri/1"),
+			before:     withURIs(testRequestSummary(), first),
 			log:        statusLog(entity.RequestStatusAccepted, 0, 20),
 			wantUpdate: true,
 			wantCounters: map[string]int64{
@@ -113,7 +116,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 		},
 		{
 			name:       "accepting a stack of three counts three changes",
-			before:     withURIs(testRequestSummary(), "uri/1", "uri/2", "uri/3"),
+			before:     withURIs(testRequestSummary(), first, second, third),
 			log:        statusLog(entity.RequestStatusAccepted, 0, 20),
 			wantUpdate: true,
 			wantCounters: map[string]int64{
@@ -122,17 +125,8 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 			},
 		},
 		{
-			name:       "a request without change URIs counts acceptance but no changes",
-			before:     withURIs(testRequestSummary()),
-			log:        statusLog(entity.RequestStatusAccepted, 0, 20),
-			wantUpdate: true,
-			wantCounters: map[string]int64{
-				"request_lifecycle.accepted+queue=q": 1,
-			},
-		},
-		{
 			name:       "a later status overtaking the accepted log still counts acceptance once",
-			before:     withURIs(testRequestSummary(), "uri/1", "uri/2", "uri/3"),
+			before:     withURIs(testRequestSummary(), first, second, third),
 			log:        statusLog(entity.RequestStatusStarted, 1, 20),
 			wantUpdate: true,
 			wantCounters: map[string]int64{
@@ -176,7 +170,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 		},
 		{
 			name:       "error without a category omits the category tag",
-			before:     withURIs(started, "uri/1"),
+			before:     withURIs(started, first),
 			log:        errorLog(nil),
 			wantUpdate: true,
 			wantCounters: map[string]int64{
@@ -187,7 +181,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 		},
 		{
 			name:       "cancelled has no failure category even when the log carries one",
-			before:     withURIs(started, "uri/1", "uri/2", "uri/3"),
+			before:     withURIs(started, first, second, third),
 			log:        cancelledLog,
 			wantUpdate: true,
 			wantCounters: map[string]int64{
@@ -243,6 +237,18 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 			assert.ElementsMatch(t, tt.wantHistograms, histograms)
 		})
 	}
+}
+
+func TestMaterializer_RecordsAcceptanceButNoChangesForEmptyMetricsInput(t *testing.T) {
+	f := newMaterializerReceiptFixture(gomock.NewController(t))
+	before := entity.RequestSummary{Queue: "q", Status: entity.RequestStatusAccepting}
+	after := before
+	after.Status = entity.RequestStatusAccepted
+	f.materializer.recordLifecycleTransition(before, after)
+	counters := f.metrics.Snapshot().Counters()
+	require.Len(t, counters, 1)
+	require.Contains(t, counters, "request_lifecycle.accepted+queue=q")
+	require.EqualValues(t, 1, counters["request_lifecycle.accepted+queue=q"].Value())
 }
 
 func TestMaterializer_VersionMismatchRetryCountsLifecycleOnce(t *testing.T) {
@@ -432,7 +438,7 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 		changeURI string
 	}
 	perChange := func(eventType hookevent.Type, version int32) []published {
-		return []published{{eventType, version, "uri/1"}, {eventType, version, "uri/2"}}
+		return []published{{eventType, version, "phab://review.example.com/D1/1"}, {eventType, version, "phab://review.example.com/D2/2"}}
 	}
 
 	tests := []struct {
@@ -918,7 +924,17 @@ func TestLogWins(t *testing.T) {
 
 func testRequestSummary() entity.RequestSummary {
 	return entity.RequestSummary{
-		RequestID: "1", Queue: "q", ChangeURIs: []string{"uri/1", "uri/2"}, ReceivedAtMs: 10,
+		RequestID: "1", Queue: "q", ChangeURIs: []string{"phab://review.example.com/D1/1", "phab://review.example.com/D2/2"}, ReceivedAtMs: 10,
 		Status: entity.RequestStatusAccepting, StatusTimestampMs: 10, Version: 1, Metadata: map[string]string{},
 	}
+}
+
+func TestMaterializer_RejectsLegacyMissingIdentityBeforeProjection(t *testing.T) {
+	f := newMaterializerReceiptFixture(gomock.NewController(t))
+	current := testRequestSummary()
+	current.ChangeURIs = []string{"unknown://review.example.com/review/1"}
+	log := entity.RequestLog{Queue: current.Queue, RequestID: current.RequestID, TimestampMs: 20, Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusAccepted}
+	f.logs.EXPECT().Insert(gomock.Any(), log).Return(nil)
+	f.summaries.EXPECT().Get(gomock.Any(), current.RequestID).Return(current, nil)
+	require.Error(t, f.materializer.PersistLog(context.Background(), log))
 }
