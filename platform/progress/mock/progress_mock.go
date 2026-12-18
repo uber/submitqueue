@@ -53,3 +53,17 @@ func (mr *MockReporterMockRecorder) Checkpoint(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Checkpoint", reflect.TypeOf((*MockReporter)(nil).Checkpoint), ctx)
 }
+
+// WaitFor mocks base method.
+func (m *MockReporter) WaitFor(ctx context.Context, work func(context.Context) error) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WaitFor", ctx, work)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// WaitFor indicates an expected call of WaitFor.
+func (mr *MockReporterMockRecorder) WaitFor(ctx, work any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WaitFor", reflect.TypeOf((*MockReporter)(nil).WaitFor), ctx, work)
+}
