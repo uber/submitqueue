@@ -129,6 +129,10 @@ type noopReporter struct{}
 
 func (noopReporter) Checkpoint(context.Context) error { return nil }
 
+func (noopReporter) WaitFor(ctx context.Context, work func(context.Context) error) error {
+	return work(ctx)
+}
+
 type noopRepairExecutorFactory struct{}
 
 func (noopRepairExecutorFactory) For(fixer.Config) ([]fixer.Registration, error) {
