@@ -605,6 +605,13 @@ func TestMaterializer_HookPublishFailures(t *testing.T) {
 			wantCounter: "request_hook.publish_errors+event_type=request.landed,queue=q",
 			wantCount:   1,
 		},
+		{
+			name:        "a failed status move is counted but does not fail the log, which could not repeat it",
+			before:      started,
+			log:         entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusBatching, RequestVersion: 1, TimestampMs: 20},
+			wantCounter: "request_hook.publish_errors+event_type=request.status_changed,queue=q",
+			wantCount:   2,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

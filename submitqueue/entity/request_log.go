@@ -145,6 +145,17 @@ func StageMetadata(metadata map[string]string, stage RequestStatus) map[string]s
 	return withStage
 }
 
+// Metadata keys of the build events (RequestEventBuilding, RequestEventBuilt,
+// RequestEventBuildFailed and RequestEventBuildCancelled). BuildURL is present
+// only when the build runner reports one.
+const (
+	RequestLogMetadataKeyBatchID  = "batch_id"
+	RequestLogMetadataKeyBuildID  = "build_id"
+	RequestLogMetadataKeyPathID   = "path_id"
+	RequestLogMetadataKeyAttempt  = "attempt"
+	RequestLogMetadataKeyBuildURL = "build_url"
+)
+
 // RequestLogType is what a log entry records: the request reaching a status, or
 // an event that happened while it was at one.
 type RequestLogType string
