@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 import uuid
 
+from agent_roles import canonical_agent_role
 from watch_control import format_timestamp, parse_timestamp, write_ledger
 
 
@@ -25,6 +26,15 @@ def current_facts(facts: dict | None, now: datetime) -> dict:
     observed, expires = parse_timestamp(facts["observed_at"]), parse_timestamp(facts["valid_until"])
     require(observed <= now <= expires, "facts snapshot is future-dated or expired")
     return facts
+
+
+def dispatched_developer(item: dict, agents: dict) -> bool:
+    if item.get("state") != "dispatched" or not item.get("ref"):
+        return False
+    developer = item.get("developer", item.get("implementer"))
+    if "developer" in item and "implementer" in item and developer != item["implementer"]:
+        return False
+    return isinstance(developer, str) and canonical_agent_role((agents.get(developer) or {}).get("role")) == "developer"
 
 
 def completion_verdict(state: dict, name: str, facts: dict) -> tuple[bool | None, str]:
@@ -43,7 +53,8 @@ def completion_verdict(state: dict, name: str, facts: dict) -> tuple[bool | None
     assignment = agent.get("active_assignment") or {}
     if assignment.get("created_at") and parse_timestamp(assignment["created_at"]) > recorded:
         return False, "assignment added after inventory"
-    if agent.get("role") in ("implementer", "reviewer"):
+    role = canonical_agent_role(agent.get("role"))
+    if role in ("developer", "reviewer"):
         changes = inventory.get("changes")
         if not isinstance(changes, list) or not changes or not all(isinstance(change, str) and change for change in changes):
             return None, "nonempty PR/diff inventory required"
@@ -56,7 +67,7 @@ def completion_verdict(state: dict, name: str, facts: dict) -> tuple[bool | None
             return None, "current PR/diff state unavailable"
         terminal = all(item["state"] in ("MERGED", "CLOSED_UNMERGED") for item in observations)
         return terminal, "all assigned PRs/diffs terminal" if terminal else "assigned PR/diff still open"
-    if agent.get("role") == "investigator":
+    if role == "investigator":
         items = inventory.get("spec_items")
         if not isinstance(items, dict) or not items:
             return None, "nonempty spec inventory required"
@@ -68,7 +79,7 @@ def completion_verdict(state: dict, name: str, facts: dict) -> tuple[bool | None
                 return None, "invalid spec item"
             if item.get("state") == "rejected" and item.get("ref"):
                 continue
-            if item.get("state") == "dispatched" and item.get("ref") and (state["agents"].get(item.get("implementer")) or {}).get("role") == "implementer":
+            if dispatched_developer(item, state["agents"]):
                 continue
             return False, "spec item awaits implementation dispatch or user rejection"
         return True, "all spec items dispatched or user-rejected"

@@ -9,6 +9,7 @@ comes from the system tzdata through `zoneinfo`; no tzdata package is bundled.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 import html
 import json
@@ -20,17 +21,20 @@ import sys
 from typing import Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from agent_roles import canonical_agent_role
 from worktree_control import sdlc_root
 
 WORKING_ICON = "⚙️"
 DORMANT_ICON = "🌴"
 DONE_ICON = "✅"
 AUTHOR_ICON = "🙋"
+ROLE_LABELS = {"investigator": ("I-", "🔎"), "developer": ("D-", "🔨"), "reviewer": ("R-", "🧐")}
 UNKNOWN = "unknown"
 CI_MARKERS = {"pass": "🟢", "pending": "🟡", "fail": "🔴"}
 CHECK_BUCKETS = {"pass", "fail", "pending", "skipping", "cancel"}
 GATES = {"agent_review", "escalated", "owner_review", "owner_approved", "ready"}
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
+PR_ACTION_URL = re.compile(r"(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/([0-9]+))/?(?:\?[^\s<>#\\]*)?")
 HEAD_RECORDS = {
     "owner_approval": ("source", {"pr_comment", "prompt"}),
     "local_validation": ("result", {"pass", "fail"}),
@@ -93,7 +97,7 @@ def run_gh(cwd: Path, *args: str) -> str:
 
 def gh_pr_fetcher(cwd: Path) -> PRFetcher:
     def fetch(number: str) -> dict:
-        pr = json.loads(run_gh(cwd, "pr", "view", number, "--json", "url,state,isDraft,headRefOid,reviewDecision,mergedAt,closedAt"))
+        pr = json.loads(run_gh(cwd, "pr", "view", number, "--json", "url,title,state,isDraft,headRefOid,reviewDecision,mergedAt,closedAt"))
         pr["required_checks"] = json.loads(run_gh(cwd, "pr", "checks", number, "--required", "--json", "name,bucket") or "[]")
         pr["checks"] = json.loads(run_gh(cwd, "pr", "checks", number, "--json", "name,bucket") or "[]")
         return pr
@@ -204,10 +208,25 @@ def pr_footnotes(number: str, pr: dict | None, error: str | None) -> list[str]:
     return notes
 
 
-def agent_label(name: str, agent: dict) -> str:
+def agent_display_names(agents: dict) -> dict[str, str]:
+    names = {}
+    for key, agent in agents.items():
+        role = canonical_agent_role(agent.get("role"))
+        prefix, _ = ROLE_LABELS.get(role, ("", ""))
+        slug = key.removesuffix(f"-{role}")
+        if role == "developer" and slug == key:
+            slug = key.removesuffix("-implementer")
+        names[key] = key if not prefix or key.startswith(prefix) else prefix + (slug or key)
+    counts = Counter(names.values())
+    return {key: key if name in agents or counts[name] > 1 else name for key, name in names.items()}
+
+
+def agent_label(display_name: str, agent: dict) -> str:
+    _, icon = ROLE_LABELS.get(canonical_agent_role(agent.get("role")), ("", ""))
+    marker = f"{icon} " if icon else ""
     model = markdown_text(agent.get("model")) if agent.get("model") else "model?"
     task = markdown_text(agent.get("task") or "Description not recorded")
-    return f"**{markdown_text(name)}** ({model}) — *{task}*"
+    return f"{marker}**{markdown_text(display_name)}** ({model}) — *{task}*"
 
 
 def agent_numbers(agent: dict) -> list[str]:
@@ -228,7 +247,7 @@ def pr_entries(agent: dict, prs: dict, records: dict, cap: int) -> list[str]:
     entries = []
     for n in agent_numbers(agent):
         pr = prs[n][0]
-        link = pr["url"] if pr else f"#{n}"
+        link = (pr or {}).get("url") or f"#{n}"
         entries.append(f"{link} {pr_state_entry(pr, records.get(n) or {}, cap)}")
     return entries
 
@@ -250,15 +269,15 @@ def activity_text(agent: dict, now: datetime, zone: ZoneInfo) -> str:
     return f"{cell_text(agent.get('next_step'))} · {cell_text(agent.get('last_action'))} {format_row_time(agent.get('last_update'), now, zone)}"
 
 
-def render_agent_row(name: str, agent: dict, bound_reviewer: bool, prs: dict, records: dict, cap: int, now: datetime, zone: ZoneInfo) -> list[str]:
-    """A bound reviewer's row omits its PRs and their state, which its implementer's row directly above already shows."""
+def render_agent_row(name: str, display_name: str, agent: dict, bound_reviewer: bool, prs: dict, records: dict, cap: int, now: datetime, zone: ZoneInfo) -> list[str]:
+    """A bound reviewer's row omits its PRs and their state, which its developer's row directly above already shows."""
     items = [] if bound_reviewer else pr_entries(agent, prs, records, cap)
     items += artifact_links(name, agent)
     author = f"{AUTHOR_ICON} " if needs_author(name, agent, prs, records, cap) else ""
     stats = reviewer_stats(name, records) if agent.get("role") == "reviewer" else ""
     return [
         {"working": WORKING_ICON, "idle": DORMANT_ICON, "done": DONE_ICON}.get(agent.get("state"), "❔"),
-        agent_label(name, agent),
+        agent_label(display_name, agent),
         "; ".join(items) or ("" if bound_reviewer else "—"),
         f"{author}{activity_text(agent, now, zone)}{stats}",
     ]
@@ -268,9 +287,43 @@ def action_link(value: str) -> str:
     return f"<{Path(value).as_uri()}>" if Path(value).is_absolute() else value
 
 
-def pr_action_link(number: str, pr: dict | None, record: dict) -> str:
-    url = (pr or {}).get("url") or record.get("url")
-    return action_link(url) if url else (action_link(number) if number.startswith("https://") else f"#{number}")
+def action_reference(value: str, titles_by_url: dict[str, str]) -> str:
+    match = PR_ACTION_URL.fullmatch(value)
+    if not match:
+        return action_link(value)
+    title = titles_by_url.get(match[1].lower())
+    destination = html.escape(value, quote=False)
+    if "(" in destination or ")" in destination:
+        destination = f"<{destination}>"
+    label = f"#{match[2]}"
+    if title:
+        # A URL or email in the title is display text, not a second link.
+        title_text = markdown_text(title).replace("://", "&#58;//").replace("@", "&#64;")
+        title_text = re.sub(r"(?i)\bwww\.", lambda match: match[0][:-1] + "&#46;", title_text)
+        label += f" — {title_text}"
+    return f"[{label}]({destination})"
+
+
+def pr_action_reference(number: str, pr: dict | None, record: dict, titles_by_url: dict[str, str]) -> str:
+    url = record.get("url") or (number if number.startswith("https://") else None) or (pr or {}).get("url")
+    return action_reference(url, titles_by_url) if isinstance(url, str) else f"#{number}"
+
+
+def owner_approval_pr_url(number: str, pr: dict, record: dict) -> str | None:
+    url, head = pr.get("url"), pr.get("headRefOid")
+    live = PR_ACTION_URL.fullmatch(url) if isinstance(url, str) else None
+    if not live or not isinstance(head, str) or not FULL_SHA.fullmatch(head):
+        return None
+    numeric = number.isascii() and number.isdigit()
+    if numeric and number != live[2]:
+        return None
+    for reference in (None if numeric else number, record.get("url")):
+        if reference is None or reference == "":
+            continue
+        known = PR_ACTION_URL.fullmatch(reference) if isinstance(reference, str) else None
+        if not known or known[1].lower() != live[1].lower():
+            return None
+    return url
 
 
 def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: int) -> list[str]:
@@ -281,6 +334,12 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
     agent_registration = {name: len(issues) + index for index, name in enumerate(agents)}
     earliest = datetime.min.replace(tzinfo=timezone.utc)
     actions = {}
+    titles_by_url = {
+        match[1].lower(): pr["title"].strip()
+        for pr, _ in prs.values()
+        if pr and isinstance(pr.get("url"), str) and (match := PR_ACTION_URL.fullmatch(pr["url"]))
+        and isinstance(pr.get("title"), str) and pr["title"].strip()
+    }
 
     def add(text: str, name: str | None, links: list[str], created_at: str | None = None, issue: str | None = None):
         agent = agents.get(name, {})
@@ -299,18 +358,27 @@ def user_action_items(state: dict, active: dict, prs: dict, records: dict, cap: 
     # Iterate ledger registration order, not the table's last-activity order.
     for name, entry in active.items():
         if entry.get("author_action"):
-            links = [pr_action_link(n, prs[n][0], records.get(n) or {}) for n in agent_numbers(entry)]
+            links = [pr_action_reference(n, prs[n][0], records.get(n) or {}, titles_by_url) for n in agent_numbers(entry)]
             links += artifact_links(name, entry)
             add(markdown_text(entry["author_action"]) + author_action_reevaluation(entry, prs), name, links)
         for n in agent_numbers(entry):
-            if (records.get(n) or {}).get("owner") != name:
+            record, pr = records.get(n) or {}, prs[n][0]
+            if record.get("owner") != name or pr is None:
                 continue
-            action = owner_gate(prs[n][0], records.get(n) or {}, cap)[1]
-            if action:
-                add(f"{pr_action_link(n, prs[n][0], records.get(n) or {})} — {action}", name, [])
+            action = owner_gate(pr, record, cap)[1]
+            if not action:
+                continue
+            if record.get("gate") in ("owner_review", "owner_approved"):
+                url = owner_approval_pr_url(n, pr, record)
+                if url is None:
+                    continue
+                reference = action_reference(url, titles_by_url)
+            else:
+                reference = pr_action_reference(n, pr, record, titles_by_url)
+            add(f"{reference} — {action}", name, [])
     for entry in state.get("author_actions") or []:
         entry = {"text": entry} if isinstance(entry, str) else entry
-        add(markdown_text(entry["text"]), entry.get("agent"), [action_link(ref) for ref in entry.get("links") or []], entry.get("created_at"), entry.get("issue"))
+        add(markdown_text(entry["text"]), entry.get("agent"), [action_reference(ref, titles_by_url) for ref in entry.get("links") or []], entry.get("created_at"), entry.get("issue"))
     text_counts = {}
     for _, text, _, _ in actions.values():
         text_counts[text] = text_counts.get(text, 0) + 1
@@ -456,7 +524,7 @@ def agent_display_groups(active: dict) -> list[tuple[str, list[str]]]:
     bound = {
         name: agent["reviews"]
         for name, agent in active.items()
-        if agent.get("role") == "reviewer" and active.get(agent.get("reviews"), {}).get("role") == "implementer"
+        if agent.get("role") == "reviewer" and canonical_agent_role(active.get(agent.get("reviews"), {}).get("role")) == "developer"
     }
     groups = {name: [name] for name in active if name not in bound}
     for reviewer in sorted(sorted(bound), key=last_update_key, reverse=True):
@@ -488,13 +556,22 @@ def render_pew(state: dict, now: datetime, fetch_pr: PRFetcher) -> str:
                     prs[number] = (None, str(error))
 
     groups = agent_display_groups(active)
+    display_names = agent_display_names(agents)
     records = {str(number): record for number, record in (state.get("prs") or {}).items()}
     cap = review_round_cap(state)
 
     local_now = now.astimezone(zone)
     lines = [f"PEW · {local_now.strftime('%Y-%m-%d %H:%M %Z')} · {watch_summary(state.get('watch'), now, zone)}", "", HEADER]
-    rows = [render_agent_row(name, active[name], name in reviewers, prs, records, cap, now, zone) for lead, reviewers in groups for name in (lead, *reviewers)]
-    lines += ["| " + " | ".join(row) + " |" for row in rows]
+    legacy_keys = []
+    for lead, reviewers in groups:
+        for key in (lead, *reviewers):
+            name = display_names[key]
+            row = render_agent_row(key, name, active[key], key in reviewers, prs, records, cap, now, zone)
+            lines.append("| " + " | ".join(row) + " |")
+            if name != key:
+                legacy_keys.append(f"{markdown_text(name)} → {markdown_text(key)}")
+    if legacy_keys:
+        lines += ["", "Registered keys for lifecycle commands: " + "; ".join(legacy_keys)]
 
     actions = user_action_items(state, active, prs, records, cap)
     lines += ["", "## Waiting for you", ""]

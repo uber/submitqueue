@@ -5,6 +5,7 @@ filegroup(
     srcs = [
         "agent_control.py",
         "agent_model.py",
+        "agent_roles.py",
         "pew.py",
         "watch_control.py",
         "worktree_control.py",
@@ -19,6 +20,7 @@ py_binary(
     name = "agent-control",
     srcs = [
         "agent_control.py",
+        "agent_roles.py",
         "watch_control.py",
     ],
     imports = ["."],
@@ -33,6 +35,7 @@ py_test(
     srcs = [
         "agent_control.py",
         "agent_control_test.py",
+        "agent_roles.py",
         "watch_control.py",
     ],
     imports = ["."],
@@ -63,6 +66,7 @@ py_test(
 py_binary(
     name = "pew",
     srcs = [
+        "agent_roles.py",
         "pew.py",
         "worktree_control.py",
     ],
@@ -76,6 +80,7 @@ py_test(
     name = "pew-test",
     size = "small",
     srcs = [
+        "agent_roles.py",
         "pew.py",
         "pew_test.py",
         "worktree_control.py",
