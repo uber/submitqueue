@@ -234,6 +234,9 @@ func failBatch(ctx context.Context, store orchstorage.Storage, registry consumer
 		return false, nil
 	default:
 		previousState := batch.State
+		if stage, ok := corebatch.Stage(previousState); ok {
+			metadata = entity.StageMetadata(metadata, stage)
+		}
 		updated, err := corebatch.Transition(ctx, store, batch, entity.BatchStateFailed)
 		if err != nil {
 			return false, err

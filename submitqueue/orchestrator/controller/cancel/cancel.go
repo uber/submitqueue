@@ -162,6 +162,9 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	// to RequestStateCancelling. This is non-terminal; forward-progress controllers
 	// (validate, batch) treat it as halted, but conclude may still write a different
 	// terminal state if a concurrent land or failure wins the race.
+	// Read before markCancelling overwrites it. A redelivery that finds the
+	// request already cancelling cannot tell, and cancels it without a stage.
+	stage, hasStage := stageByRequestState[request.State]
 	request, err = c.markCancelling(ctx, store, request)
 	if err != nil {
 		return err
@@ -205,7 +208,11 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	}
 
 	if !foundApplicableBatch {
-		return c.cancelRequest(ctx, store, request, cancelReq.Reason)
+		metadata := cancelMetadata(cancelReq.Reason)
+		if hasStage {
+			metadata = entity.StageMetadata(metadata, stage)
+		}
+		return c.cancelRequest(ctx, store, request, metadata)
 	}
 	return firstErr
 }
@@ -219,6 +226,13 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 // observing a batch transition) is returned as-is; its declaration makes it
 // retryable, and the next attempt re-fetches and re-evaluates (it may now
 // be terminal, in which case the top-level terminal-check acks).
+// stageByRequestState is the stage an unbatched request shows in each state it
+// can be cancelled from.
+var stageByRequestState = map[entity.RequestState]entity.RequestStatus{
+	entity.RequestStateStarted:   entity.RequestStatusValidating,
+	entity.RequestStateValidated: entity.RequestStatusValidated,
+}
+
 func (c *Controller) markCancelling(ctx context.Context, store orchstorage.Storage, request entity.Request) (entity.Request, error) {
 	if request.State == entity.RequestStateCancelling {
 		// Idempotent re-delivery: prior pass already recorded intent.
@@ -263,8 +277,8 @@ func (c *Controller) findBatches(ctx context.Context, store orchstorage.Storage,
 // concurrent writer already reached a *different* terminal state, the helper
 // reports TerminationDiverged and we simply ack — the other writer owns the
 // terminal log for the state it wrote.
-func (c *Controller) cancelRequest(ctx context.Context, store orchstorage.Storage, request entity.Request, reason string) error {
-	res, err := corerequest.TerminateRequest(ctx, store, c.registry, request.ID, entity.RequestStateCancelled, "", cancelMetadata(reason))
+func (c *Controller) cancelRequest(ctx context.Context, store orchstorage.Storage, request entity.Request, metadata map[string]string) error {
+	res, err := corerequest.TerminateRequest(ctx, store, c.registry, request.ID, entity.RequestStateCancelled, "", metadata)
 	if err != nil {
 		metrics.NamedCounter(c.metricsScope, opName, "request_terminate_errors", 1, metrics.TagsFromContext(ctx)...)
 		return fmt.Errorf("failed to cancel request %s: %w", request.ID, err)

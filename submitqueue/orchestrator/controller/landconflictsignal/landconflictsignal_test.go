@@ -211,6 +211,7 @@ func TestProcess_NotLandableMarksRequestError(t *testing.T) {
 			assert.Equal(t, "conflict in foo.go", logEntry.LastError)
 			assert.Equal(t, string(tt.wantCategory), logEntry.Metadata[entity.RequestLogMetadataKeyFailureCategory])
 			assert.Equal(t, tt.wantFiles, logEntry.Metadata[entity.RequestLogMetadataKeyConflictingFiles])
+			assert.Equal(t, string(entity.RequestStatusValidating), logEntry.Metadata[entity.RequestLogMetadataKeyStage])
 		})
 	}
 }

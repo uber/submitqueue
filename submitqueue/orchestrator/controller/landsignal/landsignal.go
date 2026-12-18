@@ -190,7 +190,8 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 // terminal on its own; the two mean the same thing but are decided at
 // different moments, so neither may swallow the other.
 func (c *Controller) fanout(ctx context.Context, batchID, queue string, failure corebatch.Failure) error {
-	if err := c.publish(ctx, topickey.TopicKeyConclude, publish.IntentID(batchID, "conclude", "landed"), batchID, queue, failure.ConcludeMetadata()); err != nil {
+	concludeMeta := corebatch.StageConcludeMetadata(failure.ConcludeMetadata(), entity.RequestStatusLanding)
+	if err := c.publish(ctx, topickey.TopicKeyConclude, publish.IntentID(batchID, "conclude", "landed"), batchID, queue, concludeMeta); err != nil {
 		metrics.NamedCounter(c.metricsScope, "process", "publish_conclude_errors", 1, metrics.TagsFromContext(ctx)...)
 		return fmt.Errorf("failed to publish to conclude: %w", err)
 	}

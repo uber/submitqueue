@@ -475,6 +475,7 @@ func TestController_Process_FailedBatchCarriesReasonToRequestLog(t *testing.T) {
 			metadata: map[string]string{
 				topickey.MetadataKeyFailureReason:   "no speculation path could pass",
 				topickey.MetadataKeyFailureCategory: string(entity.FailureCategoryBuildFailed),
+				topickey.MetadataKeyStage:           string(entity.RequestStatusSpeculating),
 			},
 		},
 		{
@@ -534,6 +535,7 @@ func TestController_Process_FailedBatchCarriesReasonToRequestLog(t *testing.T) {
 			assert.Equal(t, tt.metadata[topickey.MetadataKeyFailureReason], logged.LastError)
 			assert.Equal(t, tt.metadata[topickey.MetadataKeyFailureCategory], logged.Metadata[entity.RequestLogMetadataKeyFailureCategory])
 			assert.Equal(t, tt.metadata[topickey.MetadataKeyConflictingFiles], logged.Metadata[entity.RequestLogMetadataKeyConflictingFiles])
+			assert.Equal(t, tt.metadata[topickey.MetadataKeyStage], logged.Metadata[entity.RequestLogMetadataKeyStage])
 		})
 	}
 }

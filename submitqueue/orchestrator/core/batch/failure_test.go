@@ -62,3 +62,46 @@ func TestFailure_ConcludeMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestStage(t *testing.T) {
+	tests := []struct {
+		name      string
+		state     entity.BatchState
+		wantStage entity.RequestStatus
+		wantOK    bool
+	}{
+		{name: "creating", state: entity.BatchStateCreating, wantStage: entity.RequestStatusBatching, wantOK: true},
+		{name: "created", state: entity.BatchStateCreated, wantStage: entity.RequestStatusBatched, wantOK: true},
+		{name: "speculating", state: entity.BatchStateSpeculating, wantStage: entity.RequestStatusSpeculating, wantOK: true},
+		{name: "landing", state: entity.BatchStateLanding, wantStage: entity.RequestStatusLanding, wantOK: true},
+		{name: "cancelling keeps no record of the state before it", state: entity.BatchStateCancelling},
+		{name: "a terminal state", state: entity.BatchStateFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stage, ok := Stage(tt.state)
+
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, tt.wantStage, stage)
+		})
+	}
+}
+
+func TestStageConcludeMetadata(t *testing.T) {
+	tests := []struct {
+		name     string
+		metadata map[string]string
+	}{
+		{name: "alone, on a landed or cancelled conclude", metadata: nil},
+		{name: "beside a failure", metadata: Failure{Reason: "land failed", Category: entity.FailureCategoryLandFailed}.ConcludeMetadata()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			metadata := StageConcludeMetadata(tt.metadata, entity.RequestStatusLanding)
+
+			assert.Equal(t, entity.RequestStatusLanding, StageFromConcludeMetadata(metadata))
+			assert.Equal(t, FailureFromConcludeMetadata(tt.metadata), FailureFromConcludeMetadata(metadata))
+			assert.NotContains(t, tt.metadata, topickey.MetadataKeyStage, "the caller's metadata is unchanged")
+		})
+	}
+}

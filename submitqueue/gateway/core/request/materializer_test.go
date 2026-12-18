@@ -423,6 +423,8 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 	started.Status, started.RequestVersion, started.StatusTimestampMs, started.Version = entity.RequestStatusStarted, 1, 16, 3
 	landed := started
 	landed.Status, landed.RequestVersion, landed.StatusTimestampMs, landed.Version = entity.RequestStatusLanded, 2, 20, 4
+	validating := started
+	validating.Status, validating.StatusTimestampMs, validating.Version = entity.RequestStatusValidating, 17, 4
 	statusLog := func(status entity.RequestStatus, version int32, timestampMs int64) entity.RequestLog {
 		return entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: status, RequestVersion: version, TimestampMs: timestampMs}
 	}
@@ -502,6 +504,26 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 			before:     accepted,
 			log:        statusLog(entity.RequestStatusStarted, 1, 16),
 			wantUpdate: true,
+		},
+		{
+			name:          "a move to a pipeline status announces it",
+			before:        started,
+			log:           statusLog(entity.RequestStatusValidating, 1, 17),
+			wantUpdate:    true,
+			wantPublished: perChange(hookevent.TypeRequestStatusChanged, 0),
+		},
+		{
+			name:       "a newer log restating the pipeline status has no event",
+			before:     validating,
+			log:        statusLog(entity.RequestStatusValidating, 1, 18),
+			wantUpdate: true,
+		},
+		{
+			name:          "a pipeline status standing in for a lost receipt announces the receipt, then the move",
+			before:        accepting,
+			log:           statusLog(entity.RequestStatusBatching, 1, 17),
+			wantUpdate:    true,
+			wantPublished: append(perChange(hookevent.TypeRequestReceived, 0), perChange(hookevent.TypeRequestStatusChanged, 0)...),
 		},
 		{
 			name:   "a stale log after the finish has no event",

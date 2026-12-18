@@ -129,6 +129,22 @@ const (
 	RequestEventInvalidated RequestEvent = "invalidated"
 )
 
+// RequestLogMetadataKeyStage is the terminal log metadata key holding the
+// pipeline status (a RequestStatus, from started through landing) the request
+// was in when it finished. Absent when the terminating path cannot tell.
+const RequestLogMetadataKeyStage = "stage"
+
+// StageMetadata returns a copy of metadata with stage recorded under
+// RequestLogMetadataKeyStage, leaving metadata itself unchanged.
+func StageMetadata(metadata map[string]string, stage RequestStatus) map[string]string {
+	withStage := make(map[string]string, len(metadata)+1)
+	for key, value := range metadata {
+		withStage[key] = value
+	}
+	withStage[RequestLogMetadataKeyStage] = string(stage)
+	return withStage
+}
+
 // RequestLogType is what a log entry records: the request reaching a status, or
 // an event that happened while it was at one.
 type RequestLogType string
