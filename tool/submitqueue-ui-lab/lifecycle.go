@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -458,6 +459,19 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 		return err
 	}
 	m.BrowserURL = urls[0]
+	if len(urls) > 1 {
+		addrs, err := net.InterfaceAddrs()
+		if err != nil {
+			return err
+		}
+		ipv6, err := ipv6BrowserProbeRequired(addrs)
+		if err != nil {
+			return err
+		}
+		if !ipv6 {
+			urls = urls[:1]
+		}
+	}
 	probe, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	for _, url := range urls {
@@ -493,6 +507,31 @@ func verifySourceSnapshot(ctx context.Context, expected sourceIdentity, includeD
 		return errors.New("checkout changed during lab startup; refusing Ready")
 	}
 	return nil
+}
+
+func ipv6BrowserProbeRequired(addrs []net.Addr) (bool, error) {
+	var configured bool
+	for _, addr := range addrs {
+		var ip net.IP
+		switch a := addr.(type) {
+		case *net.IPNet:
+			ip = a.IP
+		case *net.IPAddr:
+			ip = a.IP
+		default:
+			return false, errors.New("cannot identify local IPv6 interface addresses")
+		}
+		if ip.Equal(net.IPv6loopback) {
+			return true, nil
+		}
+		if ip.To16() != nil && ip.To4() == nil && !ip.IsUnspecified() {
+			configured = true
+		}
+	}
+	if configured {
+		return false, errors.New("this host has IPv6 but lacks the IPv6 loopback needed to verify the UI")
+	}
+	return false, nil
 }
 
 func waitForUI(ctx context.Context, url, token string) error {

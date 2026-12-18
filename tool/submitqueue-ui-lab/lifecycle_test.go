@@ -300,6 +300,28 @@ queues:
 	}
 }
 
+func TestIPv6BrowserProbeRequiresAnApplicableLocalFamily(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ips         []net.Addr
+		probe, fail bool
+	}{
+		{"IPv4 only", []net.Addr{&net.IPAddr{IP: net.ParseIP("127.0.0.1")}}, false, false},
+		{"IPv6 available", []net.Addr{&net.IPNet{IP: net.IPv6loopback, Mask: net.CIDRMask(128, 128)}}, true, false},
+		{"IPv6 interface without loopback", []net.Addr{&net.IPAddr{IP: net.ParseIP("2001:db8::1")}}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe, err := ipv6BrowserProbeRequired(tc.ips)
+			if tc.fail {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.probe, probe)
+		})
+	}
+}
+
 func TestWildcardBrowserURLs(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
