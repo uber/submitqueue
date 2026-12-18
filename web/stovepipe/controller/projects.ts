@@ -1,3 +1,4 @@
+import { parseRequestID } from "../core/route.js";
 import type { ProjectStatusModel, ProjectIssuesModel } from "../entity/index.js";
 import type { StovepipeService } from "../extension/service/index.js";
 import { projectPageSizes, type StovepipePaths } from "../core/paths.js";
@@ -17,11 +18,12 @@ export async function loadProjectStatus(
   pageSize: number,
   signal?: AbortSignal,
 ): Promise<ProjectStatusModel> {
+  const id = parseRequestID(requestId);
   const result = await service.getProjectStatusByID(
-    { queue, requestId, projects: [], pageSize, pageToken },
+    { queue, requestId: id, projects: [], pageSize, pageToken },
     signal ? { signal } : {},
   );
-  if (result.queue !== queue || result.requestId !== requestId)
+  if (result.queue !== queue || result.requestId !== id)
     throw new Error("Project response does not identify the selected request");
   return {
     requestState: result.requestState,
@@ -64,7 +66,7 @@ export async function loadProjectIssues(
   signal?: AbortSignal,
 ): Promise<ProjectIssuesModel> {
   const result = await service.listRequestIssuesByProject(
-    { queue, requestId, project, pageSize: 50, pageToken }, signal ? { signal } : {},
+    { queue, requestId: parseRequestID(requestId), project, pageSize: 50, pageToken }, signal ? { signal } : {},
   );
   if (result.attributions.some(entry => entry.project !== project || !entry.taskId || !entry.unitId))
     throw new Error("Issue attribution response does not identify the selected project");

@@ -20,7 +20,6 @@ import (
 	"fmt"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/metrics"
@@ -75,11 +74,11 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		c.logger.Errorw("discarding project analysis dlq message with invalid queue identity", "message_id", msg.ID, "error", err)
 		return nil
 	}
-	if err := id.Validate(analysis.GetId()); err != nil {
+	if err := entity.ValidateRequestID(analysis.GetId()); err != nil {
 		c.logger.Errorw("discarding project analysis dlq message with invalid request ID", "message_id", msg.ID, "error", err)
 		return nil
 	}
-	if msg.PartitionKey != analysis.GetId() {
+	if msg.PartitionKey != entity.FormatRequestID(analysis.GetId()) {
 		c.logger.Errorw("discarding project analysis dlq message from the wrong partition", "message_id", msg.ID, "partition", msg.PartitionKey)
 		return nil
 	}
@@ -92,7 +91,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 	request, err := store.GetRequestStore().Get(ctx, analysis.GetId())
 	if errors.Is(err, storage.ErrNotFound) {
 		c.logger.Errorw("discarding project analysis dlq message for a missing request",
-			"message_id", msg.ID, "queue", analysis.GetQueueName(), "request_id", analysis.GetId())
+			"message_id", msg.ID, "queue", analysis.GetQueueName(), "request_id", entity.FormatRequestID(analysis.GetId()))
 		return nil
 	}
 	if err != nil {
@@ -100,7 +99,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 	}
 	if request.Queue != analysis.GetQueueName() {
 		c.logger.Errorw("discarding project analysis dlq message for another queue",
-			"message_id", msg.ID, "queue", analysis.GetQueueName(), "request_id", request.ID)
+			"message_id", msg.ID, "queue", analysis.GetQueueName(), "request_id", entity.FormatRequestID(request.ID))
 		return nil
 	}
 	switch request.State {
@@ -111,7 +110,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		return nil
 	default:
 		c.logger.Errorw("discarding project analysis dlq message for a nonterminal request",
-			"message_id", msg.ID, "queue", request.Queue, "request_id", request.ID, "state", request.State)
+			"message_id", msg.ID, "queue", request.Queue, "request_id", entity.FormatRequestID(request.ID), "state", request.State)
 		return nil
 	}
 
@@ -130,7 +129,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 	if err := c.requestLogMaterializer.PersistLog(ctx, store, projectAnalysisAbandonedLog); err != nil {
 		return fmt.Errorf("retain abandoned project analysis: %w", err)
 	}
-	fields := []any{"message_id", msg.ID, "queue", request.Queue, "request_id", request.ID, "build_id", request.TerminalBuildID}
+	fields := []any{"message_id", msg.ID, "queue", request.Queue, "request_id", entity.FormatRequestID(request.ID), "build_id", request.TerminalBuildID}
 	if original, ok := delivery.Failure(); ok {
 		fields = append(fields, "failure", original.Message, "failure_subjects", original.Subjects, "failure_detail", original.Detail)
 	}

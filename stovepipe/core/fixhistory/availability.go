@@ -49,7 +49,7 @@ func AssociateAcceptedFix(ctx context.Context, store storage.Storage, logs reque
 // Call only after confirming tracking state exists, which requires a durable report.
 func ProjectReportedFix(ctx context.Context, store storage.Storage, logs requestlog.Materializer, queue, executorID, fixID string, available map[string]entity.FixAvailability) error {
 	results := store.GetFixReportStore()
-	after := ""
+	var after int64
 	for {
 		ids, err := results.ListRequests(ctx, executorID, fixID, after, requestPageSize)
 		if err != nil {

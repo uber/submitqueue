@@ -49,12 +49,12 @@ func TestPersist(t *testing.T) {
 					store := storagemock.NewMockValidationFactStore(ctrl)
 					incoming := entity.ValidationFact{
 						URI: "git://repository/main/commit", Project: project,
-						RequestID: "7", Degree: entity.DegreeBroken, CreatedAt: 20,
+						RequestID: int64(7), Degree: entity.DegreeBroken, CreatedAt: 20,
 					}
 					retained := incoming
 					retained.Degree, retained.CreatedAt = entity.DegreeGreen, 10
 					if tt.otherOwner {
-						retained.RequestID = "6"
+						retained.RequestID = int64(6)
 					}
 					store.EXPECT().Create(gomock.Any(), incoming).Return(tt.createErr)
 					if tt.createErr == storage.ErrAlreadyExists {

@@ -34,7 +34,7 @@ func TestListIssueHistory(t *testing.T) {
 	result := entity.ListIssueHistoryResult{
 		Events: []entity.IssueHistoryEntry{{
 			Log:       entity.IssueLog{Event: entity.IssueEventReported, BuildID: "build/2", TimestampMs: 100},
-			RequestID: "12",
+			RequestID: int64(12),
 		}},
 		NextPageToken:       "next",
 		AcceptedAtOrAfterMs: 100,
@@ -66,7 +66,7 @@ func TestListIssueHistory(t *testing.T) {
 			}
 
 			require.Equal(t, &pb.ListIssueHistoryResponse{
-				Events:              []*pb.IssueHistoryEvent{{Event: "reported", BuildId: "build/2", TimestampMs: 100, RequestId: "12"}},
+				Events:              []*pb.IssueHistoryEvent{{Event: "reported", BuildId: "build/2", TimestampMs: 100, RequestId: int64(12)}},
 				NextPageToken:       "next",
 				AcceptedAtOrAfterMs: 100,
 				AcceptedBeforeMs:    200,

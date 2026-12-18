@@ -29,9 +29,9 @@ type RequestURIStore interface {
 	// queue. Returns ErrAlreadyExists if the queue already maps the uri — the
 	// signal a caller uses to detect that the commit is already being validated
 	// by another request.
-	Create(ctx context.Context, uri, id string) error
+	Create(ctx context.Context, uri string, id int64) error
 
 	// GetIDByURI returns the id of the request validating the bound queue's uri.
 	// Returns ErrNotFound if no request is mapped to that commit.
-	GetIDByURI(ctx context.Context, uri string) (string, error)
+	GetIDByURI(ctx context.Context, uri string) (int64, error)
 }

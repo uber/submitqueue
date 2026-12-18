@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/metrics"
@@ -73,7 +72,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		c.logger.Errorw("discarding project tracking recovery with invalid queue identity", "error", err)
 		return nil
 	}
-	if err := id.Validate(requestID); err != nil {
+	if err := entity.ValidateRequestID(requestID); err != nil {
 		c.logger.Errorw("discarding project tracking recovery with invalid request ID", "error", err)
 		return nil
 	}
@@ -90,14 +89,14 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 
 	request, err := loader.ByID(ctx, requestID, store.GetRequestStore().Get, "tracked request")
 	if errors.Is(err, storage.ErrNotFound) {
-		c.logger.Errorw("discarding project tracking recovery for missing request", "queue", queue, "request_id", requestID)
+		c.logger.Errorw("discarding project tracking recovery for missing request", "queue", queue, "request_id", entity.FormatRequestID(requestID))
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if request.Queue != queue {
-		c.logger.Errorw("discarding project tracking recovery for another queue", "queue", queue, "request_id", requestID)
+		c.logger.Errorw("discarding project tracking recovery for another queue", "queue", queue, "request_id", entity.FormatRequestID(requestID))
 		return nil
 	}
 
@@ -106,7 +105,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		return err
 	}
 	if checkpoint.Phase == entity.ProjectTrackingPhaseAbandoned {
-		c.logger.Errorw("project tracking abandoned; project state may be incomplete", "queue", queue, "request_id", checkpoint.RequestID)
+		c.logger.Errorw("project tracking abandoned; project state may be incomplete", "queue", queue, "request_id", entity.FormatRequestID(checkpoint.RequestID))
 		metrics.NamedCounter(c.scope, "dlq", "tracking_abandoned", 1, metrics.TagsFromContext(ctx)...)
 		if checkpoint.RequestID != requestID {
 			delivery.Hold(0)
@@ -126,7 +125,7 @@ func (c *DLQController) abandonRequest(ctx context.Context, store storage.Storag
 			return checkpoint, err
 		}
 
-		order, err := id.Compare(request.ID, checkpoint.RequestID)
+		order, err := entity.CompareRequestID(request.ID, checkpoint.RequestID)
 		if err != nil {
 			return checkpoint, err
 		}
@@ -142,7 +141,7 @@ func (c *DLQController) abandonRequest(ctx context.Context, store storage.Storag
 			checkpoint = entity.ProjectTrackingState{Version: checkpoint.Version}
 		}
 	}
-	if checkpoint.RequestID == "" {
+	if checkpoint.RequestID == 0 {
 		checkpoint.RequestID = request.ID
 	}
 	checkpoint.Phase = entity.ProjectTrackingPhaseAbandoning
@@ -188,7 +187,7 @@ func (c *DLQController) reconcileCursorProject(ctx context.Context, store storag
 		if err := currentSummary.Validate(); err != nil {
 			return checkpoint, err
 		}
-		order, err := id.Compare(recoveryRequest.ID, currentSummary.RequestID)
+		order, err := entity.CompareRequestID(recoveryRequest.ID, currentSummary.RequestID)
 		if err != nil {
 			return checkpoint, err
 		}

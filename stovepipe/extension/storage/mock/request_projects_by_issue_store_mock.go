@@ -42,7 +42,7 @@ func (m *MockRequestProjectsByIssueStore) EXPECT() *MockRequestProjectsByIssueSt
 }
 
 // Create mocks base method.
-func (m *MockRequestProjectsByIssueStore) Create(ctx context.Context, requestID string, entry entity.ProjectIssueAttribution) error {
+func (m *MockRequestProjectsByIssueStore) Create(ctx context.Context, requestID int64, entry entity.ProjectIssueAttribution) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Create", ctx, requestID, entry)
 	ret0, _ := ret[0].(error)
@@ -56,7 +56,7 @@ func (mr *MockRequestProjectsByIssueStoreMockRecorder) Create(ctx, requestID, en
 }
 
 // List mocks base method.
-func (m *MockRequestProjectsByIssueStore) List(ctx context.Context, requestID string, after entity.ProjectIssueAttribution, limit int) ([]entity.ProjectIssueAttribution, error) {
+func (m *MockRequestProjectsByIssueStore) List(ctx context.Context, requestID int64, after entity.ProjectIssueAttribution, limit int) ([]entity.ProjectIssueAttribution, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "List", ctx, requestID, after, limit)
 	ret0, _ := ret[0].([]entity.ProjectIssueAttribution)
@@ -71,7 +71,7 @@ func (mr *MockRequestProjectsByIssueStoreMockRecorder) List(ctx, requestID, afte
 }
 
 // ListByIssue mocks base method.
-func (m *MockRequestProjectsByIssueStore) ListByIssue(ctx context.Context, requestID, taskID, unitID, afterProject string, limit int) ([]entity.ProjectIssueAttribution, error) {
+func (m *MockRequestProjectsByIssueStore) ListByIssue(ctx context.Context, requestID int64, taskID, unitID, afterProject string, limit int) ([]entity.ProjectIssueAttribution, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListByIssue", ctx, requestID, taskID, unitID, afterProject, limit)
 	ret0, _ := ret[0].([]entity.ProjectIssueAttribution)

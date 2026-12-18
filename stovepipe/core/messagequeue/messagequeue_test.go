@@ -23,7 +23,7 @@ import (
 )
 
 func TestProcessRequestRoundTrip(t *testing.T) {
-	req := &ProcessRequest{Id: "42"}
+	req := &ProcessRequest{Id: 42}
 
 	data, err := Marshal(req)
 	require.NoError(t, err)
@@ -34,7 +34,7 @@ func TestProcessRequestRoundTrip(t *testing.T) {
 }
 
 func TestBuildRequestRoundTrip(t *testing.T) {
-	req := &BuildRequest{Id: "42"}
+	req := &BuildRequest{Id: 42}
 
 	data, err := Marshal(req)
 	require.NoError(t, err)
@@ -56,7 +56,7 @@ func TestBuildSignalRoundTrip(t *testing.T) {
 }
 
 func TestRecordRoundTrip(t *testing.T) {
-	rec := &Record{Id: "bk-1001"}
+	rec := &Record{Id: int64(1001)}
 
 	data, err := Marshal(rec)
 	require.NoError(t, err)
@@ -69,10 +69,16 @@ func TestRecordRoundTrip(t *testing.T) {
 // TestWireFormat locks the protojson encoding decision the contract relies on:
 // snake_case field names (UseProtoNames).
 func TestWireFormat(t *testing.T) {
-	data, err := Marshal(&ProcessRequest{Id: "42"})
+	const requestID int64 = 9007199254740993
+	data, err := Marshal(&ProcessRequest{Id: requestID})
 	require.NoError(t, err)
 
-	assert.Contains(t, string(data), `"id"`, "fields must serialize as snake_case")
+	assert.JSONEq(t, `{"id":"9007199254740993"}`, string(data))
+	got := &ProcessRequest{}
+	require.NoError(t, Unmarshal(data, got))
+	require.Equal(t, requestID, got.GetId())
+	require.NoError(t, proto.Unmarshal([]byte{0x0a, 2, '4', '2'}, got))
+	require.Zero(t, got.GetId())
 }
 
 // TestTopicKeysBindEveryTopicKey is the topic-binding drift guard: every
@@ -116,7 +122,7 @@ func TestTopicKeysBindEveryTopicKey(t *testing.T) {
 }
 
 func TestProjectAnalysisRoundTrip(t *testing.T) {
-	request := &ProjectAnalysis{Id: "42", QueueName: "validation/main"}
+	request := &ProjectAnalysis{Id: int64(42), QueueName: "validation/main"}
 	data, err := Marshal(request)
 	require.NoError(t, err)
 
@@ -140,7 +146,7 @@ func TestBuildAnalysisRoundTrip(t *testing.T) {
 }
 
 func TestIssueTrackRoundTrip(t *testing.T) {
-	job := &IssueTrack{RequestId: "42", QueueName: "validation/main"}
+	job := &IssueTrack{RequestId: int64(42), QueueName: "validation/main"}
 	data, err := Marshal(job)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"request_id":"42","queue_name":"validation/main"}`, string(data))
@@ -152,7 +158,7 @@ func TestIssueTrackRoundTrip(t *testing.T) {
 func TestIssueTrackToleratesUnknownFields(t *testing.T) {
 	got := &IssueTrack{}
 	require.NoError(t, Unmarshal([]byte(`{"request_id":"42","queue_name":"validation/main","future_field":42}`), got))
-	assert.True(t, proto.Equal(&IssueTrack{RequestId: "42", QueueName: "validation/main"}, got))
+	assert.True(t, proto.Equal(&IssueTrack{RequestId: int64(42), QueueName: "validation/main"}, got))
 }
 
 func TestFixRequestRoundTrip(t *testing.T) {

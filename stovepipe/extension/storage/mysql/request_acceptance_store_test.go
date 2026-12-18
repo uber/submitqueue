@@ -36,7 +36,7 @@ func newRequestAcceptanceStoreTest(t *testing.T) (sqlmock.Sqlmock, storage.Reque
 }
 
 func TestRequestAcceptanceStoreCreate(t *testing.T) {
-	acceptance := entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: 1000, RequestID: "request/monorepo/main/1"}
+	acceptance := entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: 1000, RequestID: int64(1)}
 	writeErr := errors.New("write failed")
 	for _, tt := range []struct {
 		name string
@@ -72,9 +72,9 @@ func TestRequestAcceptanceStoreRejectsInvalidMappings(t *testing.T) {
 		name       string
 		acceptance entity.RequestAcceptance
 	}{
-		{"wrong queue", entity.RequestAcceptance{Queue: "other", AcceptedAtMs: 1000, RequestID: "request/1"}},
-		{"unknown time", entity.RequestAcceptance{Queue: "monorepo/main", RequestID: "request/1"}},
-		{"negative time", entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: -1, RequestID: "request/1"}},
+		{"wrong queue", entity.RequestAcceptance{Queue: "other", AcceptedAtMs: 1000, RequestID: int64(1)}},
+		{"unknown time", entity.RequestAcceptance{Queue: "monorepo/main", RequestID: int64(1)}},
+		{"negative time", entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: -1, RequestID: int64(1)}},
 		{"missing ID", entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: 1000}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,8 +92,8 @@ func TestRequestAcceptanceStoreList(t *testing.T) {
 	const orderAndLimit = ` ORDER BY accepted_at_ms DESC, request_id DESC LIMIT ?`
 	queryErr := errors.New("query failed")
 	rowErr := errors.New("iteration failed")
-	first := entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: 2000, RequestID: "request/9"}
-	second := entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: 2000, RequestID: "request/10"}
+	first := entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: 2000, RequestID: int64(9)}
+	second := entity.RequestAcceptance{Queue: "monorepo/main", AcceptedAtMs: 2000, RequestID: int64(10)}
 	for _, tt := range []struct {
 		name   string
 		cursor storage.RequestAcceptanceCursor
@@ -158,8 +158,8 @@ func TestRequestAcceptanceStoreRejectsInvalidRanges(t *testing.T) {
 		{"zero limit", storage.RequestAcceptanceRange{AcceptedBeforeMs: 2000}},
 		{"negative limit", storage.RequestAcceptanceRange{AcceptedBeforeMs: 2000, Limit: -1}},
 		{"cursor missing ID", storage.RequestAcceptanceRange{AcceptedBeforeMs: 2000, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 1000}}},
-		{"cursor missing time", storage.RequestAcceptanceRange{AcceptedBeforeMs: 2000, Limit: 1, Before: storage.RequestAcceptanceCursor{RequestID: "request/1"}}},
-		{"cursor negative time", storage.RequestAcceptanceRange{AcceptedBeforeMs: 2000, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: -1, RequestID: "request/1"}}},
+		{"cursor missing time", storage.RequestAcceptanceRange{AcceptedBeforeMs: 2000, Limit: 1, Before: storage.RequestAcceptanceCursor{RequestID: int64(1)}}},
+		{"cursor negative time", storage.RequestAcceptanceRange{AcceptedBeforeMs: 2000, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: -1, RequestID: int64(1)}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newRequestAcceptanceStoreTest(t)

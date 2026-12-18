@@ -47,7 +47,7 @@ func NewRequestIssuesByProjectStore(db *sql.DB, scope tally.Scope, queue string)
 	return &requestIssuesByProjectStore{db: db, scope: scope, queue: queue}
 }
 
-func (s *requestIssuesByProjectStore) Create(ctx context.Context, requestID string, entry entity.ProjectIssueAttribution) (retErr error) {
+func (s *requestIssuesByProjectStore) Create(ctx context.Context, requestID int64, entry entity.ProjectIssueAttribution) (retErr error) {
 	op := metrics.Begin(s.scope, "create", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
@@ -70,7 +70,7 @@ func (s *requestIssuesByProjectStore) Create(ctx context.Context, requestID stri
 	return nil
 }
 
-func (s *requestIssuesByProjectStore) List(ctx context.Context, requestID, project string, after entity.ProjectIssueAttribution, limit int) (ret []entity.ProjectIssueAttribution, retErr error) {
+func (s *requestIssuesByProjectStore) List(ctx context.Context, requestID int64, project string, after entity.ProjectIssueAttribution, limit int) (ret []entity.ProjectIssueAttribution, retErr error) {
 	op := metrics.Begin(s.scope, "list", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 

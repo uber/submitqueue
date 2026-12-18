@@ -14,12 +14,35 @@
 
 package entity
 
-import "github.com/uber/submitqueue/platform/base/id"
+import (
+	"cmp"
+	"fmt"
+	"strconv"
+)
 
-// CompareRequestID compares ingest order of two request IDs in the same queue.
-// Callers must ensure the IDs belong to the same queue.
-// Returns -1 if a is older than b, 0 if equal, 1 if a is newer than b.
-// IDs must be canonical positive decimal strings whose scope is carried separately.
-func CompareRequestID(a, b string) (int, error) {
-	return id.Compare(a, b)
+// ValidateRequestID rejects zero (the absence sentinel) and negative values.
+func ValidateRequestID(id int64) error {
+	if id <= 0 {
+		return fmt.Errorf("request ID must be positive: %d", id)
+	}
+	return nil
+}
+
+// FormatRequestID renders the original key for text boundaries; zero remains absent.
+func FormatRequestID(id int64) string {
+	if id == 0 {
+		return ""
+	}
+	return strconv.FormatInt(id, 10)
+}
+
+// CompareRequestID compares ingest order of two positive request IDs in the same queue.
+func CompareRequestID(a, b int64) (int, error) {
+	if err := ValidateRequestID(a); err != nil {
+		return 0, err
+	}
+	if err := ValidateRequestID(b); err != nil {
+		return 0, err
+	}
+	return cmp.Compare(a, b), nil
 }

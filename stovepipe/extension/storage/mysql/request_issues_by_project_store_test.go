@@ -45,14 +45,14 @@ func TestRequestIssuesByProjectStoreCreate(t *testing.T) {
 			defer db.Close()
 			entry := entity.ProjectIssueAttribution{TaskID: "test", UnitID: "//example:test", Project: "service"}
 			query := mock.ExpectExec("INSERT INTO request_issues_by_project").
-				WithArgs("queue", "1", entry.Project, entry.TaskID, entry.UnitID)
+				WithArgs("queue", 1, entry.Project, entry.TaskID, entry.UnitID)
 			if tt.dbErr == nil {
 				query.WillReturnResult(sqlmock.NewResult(0, 1))
 			} else {
 				query.WillReturnError(tt.dbErr)
 			}
 			store := NewRequestIssuesByProjectStore(db, testMetrics(), "queue")
-			err = store.Create(context.Background(), "1", entry)
+			err = store.Create(context.Background(), 1, entry)
 			if tt.wantErr == nil {
 				require.NoError(t, err)
 			} else {
@@ -91,10 +91,10 @@ func TestRequestIssuesByProjectStoreList(t *testing.T) {
 				var query *sqlmock.ExpectedQuery
 				if after == (entity.ProjectIssueAttribution{}) {
 					query = mock.ExpectQuery(regexp.QuoteMeta(listRequestIssuesByProjectQuery)).
-						WithArgs("queue", "1", "service", 2)
+						WithArgs("queue", 1, "service", 2)
 				} else {
 					query = mock.ExpectQuery(regexp.QuoteMeta(listRequestIssuesByProjectAfterCursorQuery)).
-						WithArgs("queue", "1", "service", after.TaskID, after.TaskID, after.UnitID, 2)
+						WithArgs("queue", 1, "service", after.TaskID, after.TaskID, after.UnitID, 2)
 				}
 				if tt.queryErr == nil {
 					query.WillReturnRows(tt.rows).RowsWillBeClosed()
@@ -102,7 +102,7 @@ func TestRequestIssuesByProjectStoreList(t *testing.T) {
 					query.WillReturnError(tt.queryErr)
 				}
 				store := NewRequestIssuesByProjectStore(db, testMetrics(), "queue")
-				got, err := store.List(context.Background(), "1", "service", after, 2)
+				got, err := store.List(context.Background(), 1, "service", after, 2)
 				if tt.wantErr {
 					require.Error(t, err)
 				} else {
@@ -127,13 +127,12 @@ func TestRequestIssuesByProjectStoreRejectsInvalidInput(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		queue     string
-		requestID string
+		requestID int64
 	}{
-		{name: "missing queue", requestID: "1"},
-		{name: "long queue", queue: strings.Repeat("q", 256), requestID: "1"},
+		{name: "missing queue", requestID: int64(1)},
+		{name: "long queue", queue: strings.Repeat("q", 256), requestID: int64(1)},
 		{name: "missing request", queue: "queue"},
-		{name: "noncanonical request", queue: "queue", requestID: "01"},
-		{name: "invalid request", queue: "queue", requestID: "request"},
+		{name: "negative request", queue: "queue", requestID: int64(-1)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			store := NewRequestIssuesByProjectStore(db, testMetrics(), tt.queue)
@@ -152,18 +151,18 @@ func TestRequestIssuesByProjectStoreRejectsInvalidInput(t *testing.T) {
 		{TaskID: "test", UnitID: strings.Repeat("u", 1025), Project: "service"},
 		{TaskID: "test", UnitID: "unit", Project: strings.Repeat("p", 1021)},
 	} {
-		require.Error(t, store.Create(ctx, "1", invalid))
-		_, err := store.List(ctx, "1", "service", invalid, 1)
+		require.Error(t, store.Create(ctx, 1, invalid))
+		_, err := store.List(ctx, 1, "service", invalid, 1)
 		require.Error(t, err)
 	}
-	_, err = store.List(ctx, "1", "service", entity.ProjectIssueAttribution{TaskID: "test", UnitID: "unit", Project: "other"}, 1)
+	_, err = store.List(ctx, 1, "service", entity.ProjectIssueAttribution{TaskID: "test", UnitID: "unit", Project: "other"}, 1)
 	require.Error(t, err)
 	for _, project := range []string{"", strings.Repeat("p", 1021)} {
-		_, err := store.List(ctx, "1", project, entity.ProjectIssueAttribution{}, 1)
+		_, err := store.List(ctx, 1, project, entity.ProjectIssueAttribution{}, 1)
 		require.Error(t, err)
 	}
 	for _, limit := range []int{0, -1} {
-		_, err := store.List(ctx, "1", "service", entity.ProjectIssueAttribution{}, limit)
+		_, err := store.List(ctx, 1, "service", entity.ProjectIssueAttribution{}, limit)
 		require.Error(t, err)
 	}
 	require.NoError(t, mock.ExpectationsWereMet())

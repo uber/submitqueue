@@ -28,7 +28,7 @@ type RequestSummaryStore interface {
 	Create(ctx context.Context, summary entity.RequestSummary) error
 
 	// Get returns the summary identified by requestID, or ErrNotFound when absent.
-	Get(ctx context.Context, requestID string) (entity.RequestSummary, error)
+	Get(ctx context.Context, requestID int64) (entity.RequestSummary, error)
 
 	// Update conditionally replaces summary using the supplied optimistic-lock versions.
 	Update(ctx context.Context, summary entity.RequestSummary, oldVersion, newVersion int32) error

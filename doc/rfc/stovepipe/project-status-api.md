@@ -15,7 +15,7 @@ The request and response fields have the following API-level meaning. The publis
 | Request field | Required | Meaning |
 | --- | --- | --- |
 | `queue` | Yes | Identifies the queue in which to find the validation request. |
-| `request_id` | ID lookup | Canonical positive decimal request ID returned by `Ingest`. |
+| `request_id` | ID lookup | Positive int64 request ID returned by `Ingest`. |
 | `change_uri` | URI lookup | Identifies the exact commit URI under validation. |
 | `projects` | No | Consumer-defined project IDs whose results are requested. When omitted or empty, returns recorded project results, most broken first. |
 | `page_size` | No | Limits one page of results for the requested projects. |
@@ -56,7 +56,7 @@ Both lookups are queue-scoped and use the same durable request summary and valid
 
 The request-URI mapping admits one request per `(queue, change_uri)`, so the endpoint returns one authoritative request. Revalidation support must introduce an explicit authoritative-request rule; it must not silently change this lookup's meaning.
 
-Queue, URI, request ID, and project ID comparisons are byte-exact and are limited to 255 bytes. An empty queue, lookup selector, or individual project ID is invalid. A request cannot contain duplicate project IDs. `page_size=0` selects the default of 50; the maximum is 200. Request IDs use the same canonical positive decimal format as `Ingest` and request-history lookups. Page tokens are opaque and bound to the selected request and requested project list; either endpoint can continue a page for the same queue, request, and projects.
+Queue, URI, and project ID comparisons are byte-exact and are limited to 255 bytes. An empty queue, missing lookup selector, or empty individual project ID is invalid. A request cannot contain duplicate project IDs. `page_size=0` selects the default of 50; the maximum is 200. Request IDs use the same [numeric identity](request-identity.md) as `Ingest` and request-history lookups. Page tokens are opaque and bound to the selected request and requested project list; either endpoint can continue a page for the same queue, request, and projects.
 
 ## Project Results and Pagination
 

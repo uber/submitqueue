@@ -49,7 +49,7 @@ type ValidationFact struct {
 	// DegreePartial; without project results it has DegreeBroken.
 	Degree float64 `json:"degree"`
 	// RequestID is the request that established the fact.
-	RequestID string `json:"request_id"`
+	RequestID int64 `json:"request_id,string"`
 	// CreatedAt is the millisecond timestamp at which the fact was recorded.
 	CreatedAt int64 `json:"created_at"`
 }

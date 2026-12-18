@@ -41,7 +41,7 @@ type BrokenProjectStore interface {
 
 	// Replace changes the opening only when it matches expectedFirstBrokenRequestID.
 	// It returns false for a missing key, a mismatch, or an unchanged opening.
-	Replace(ctx context.Context, entry entity.BrokenProject, expectedFirstBrokenRequestID string) (bool, error)
+	Replace(ctx context.Context, entry entity.BrokenProject, expectedFirstBrokenRequestID int64) (bool, error)
 
 	// Delete removes the entry only when its opening matches entry.FirstBrokenRequestID.
 	// It returns false for a missing key or a different opening.

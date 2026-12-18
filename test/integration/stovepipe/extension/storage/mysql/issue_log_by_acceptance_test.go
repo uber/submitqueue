@@ -30,20 +30,20 @@ func testIssueLogByAcceptanceStore(t *testing.T, ctx context.Context, factory st
 	stores, err := factory.For(storage.Config{QueueName: "queue"})
 	require.NoError(t, err)
 	store := stores.GetIssueLogByAcceptanceStore()
-	mapping := func(task, unit string, at int64, request string) entity.IssueLogByAcceptance {
+	mapping := func(task, unit string, at, request int64) entity.IssueLogByAcceptance {
 		return entity.IssueLogByAcceptance{TaskID: task, UnitID: unit, AcceptedAtMs: at, RequestID: request}
 	}
 	wantIssue := []entity.IssueLogByAcceptance{
-		mapping("test", "unit", 150, "99"), mapping("test", "unit", 150, "9"),
-		mapping("test", "unit", 150, "42"), mapping("test", "unit", 150, "2"),
-		mapping("test", "unit", 150, "10"), mapping("test", "unit", 100, "999"),
+		mapping("test", "unit", 150, 99), mapping("test", "unit", 150, 42),
+		mapping("test", "unit", 150, 10), mapping("test", "unit", 150, 9),
+		mapping("test", "unit", 150, 2), mapping("test", "unit", 100, 999),
 	}
-	taskWide := mapping("test", "", 150, "42")
-	otherTask := mapping("Test", "unit", 160, "500")
-	otherUnit := mapping("test", "unit ", 150, "1")
+	taskWide := mapping("test", "", 150, 42)
+	otherTask := mapping("Test", "unit", 160, 500)
+	otherUnit := mapping("test", "unit ", 150, 1)
 	fixtures := append([]entity.IssueLogByAcceptance{}, wantIssue...)
 	fixtures = append(fixtures, taskWide, otherTask, otherUnit,
-		mapping("test", "unit", 200, "200"), mapping("test", "unit", 99, "9999"))
+		mapping("test", "unit", 200, 200), mapping("test", "unit", 99, 9999))
 	for i := len(fixtures) - 1; i >= 0; i-- {
 		require.NoError(t, store.Create(ctx, fixtures[i]))
 	}
@@ -63,9 +63,9 @@ func testIssueLogByAcceptanceStore(t *testing.T, ctx context.Context, factory st
 	}
 	require.Equal(t, 1, duplicates)
 	wantQueue := []entity.IssueLogByAcceptance{
-		mapping("", "", 160, "500"), mapping("", "", 150, "99"), mapping("", "", 150, "9"),
-		mapping("", "", 150, "42"), mapping("", "", 150, "2"), mapping("", "", 150, "10"),
-		mapping("", "", 150, "1"), mapping("", "", 100, "999"),
+		mapping("", "", 160, 500), mapping("", "", 150, 99), mapping("", "", 150, 42),
+		mapping("", "", 150, 10), mapping("", "", 150, 9), mapping("", "", 150, 2),
+		mapping("", "", 150, 1), mapping("", "", 100, 999),
 	}
 	foreign, err := factory.For(storage.Config{QueueName: "other"})
 	require.NoError(t, err)
@@ -123,7 +123,7 @@ func testIssueLogByAcceptanceStore(t *testing.T, ctx context.Context, factory st
 	}
 
 	maxTask, maxUnit := strings.Repeat("t", 255), strings.Repeat("é", 512)
-	maxKey := mapping(maxTask, maxUnit, 150, "9223372036854775807")
+	maxKey := mapping(maxTask, maxUnit, 150, 9223372036854775807)
 	require.NoError(t, store.Create(ctx, maxKey))
 	got, err := store.ListByIssue(ctx, maxTask, maxUnit, bounds)
 	require.NoError(t, err)

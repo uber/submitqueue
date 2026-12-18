@@ -21,7 +21,6 @@ import (
 	"fmt"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -30,7 +29,7 @@ import (
 type Materializer interface {
 	// PersistAttribution retains one pair before projecting its reverse lookup.
 	// Replaying a retained pair repairs a missing lookup.
-	PersistAttribution(ctx context.Context, stores storage.Storage, requestID string, entry entity.ProjectIssueAttribution) error
+	PersistAttribution(ctx context.Context, stores storage.Storage, requestID int64, entry entity.ProjectIssueAttribution) error
 }
 
 type materializer struct{ scope tally.Scope }
@@ -39,14 +38,14 @@ func NewMaterializer(scope tally.Scope) Materializer {
 	return &materializer{scope: scope.SubScope("project_issues_materializer")}
 }
 
-func (m *materializer) PersistAttribution(ctx context.Context, stores storage.Storage, requestID string, entry entity.ProjectIssueAttribution) (retErr error) {
+func (m *materializer) PersistAttribution(ctx context.Context, stores storage.Storage, requestID int64, entry entity.ProjectIssueAttribution) (retErr error) {
 	op := metrics.Begin(m.scope, "persist_attribution", metrics.StorageLatencyBuckets, metrics.TagsFromContext(ctx)...)
 	defer func() { op.Complete(retErr) }()
 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := id.Validate(requestID); err != nil {
+	if err := entity.ValidateRequestID(requestID); err != nil {
 		return fmt.Errorf("invalid attribution request ID: %w", err)
 	}
 	if err := entry.Validate(); err != nil {

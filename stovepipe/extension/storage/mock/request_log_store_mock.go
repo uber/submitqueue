@@ -56,7 +56,7 @@ func (mr *MockRequestLogStoreMockRecorder) Create(ctx, log any) *gomock.Call {
 }
 
 // Get mocks base method.
-func (m *MockRequestLogStore) Get(ctx context.Context, requestID, logID string) (entity.RequestLog, error) {
+func (m *MockRequestLogStore) Get(ctx context.Context, requestID int64, logID string) (entity.RequestLog, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Get", ctx, requestID, logID)
 	ret0, _ := ret[0].(entity.RequestLog)
@@ -71,7 +71,7 @@ func (mr *MockRequestLogStoreMockRecorder) Get(ctx, requestID, logID any) *gomoc
 }
 
 // List mocks base method.
-func (m *MockRequestLogStore) List(ctx context.Context, requestID string) ([]entity.RequestLog, error) {
+func (m *MockRequestLogStore) List(ctx context.Context, requestID int64) ([]entity.RequestLog, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "List", ctx, requestID)
 	ret0, _ := ret[0].([]entity.RequestLog)

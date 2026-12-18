@@ -334,7 +334,7 @@ test("switches request tabs without reloading the request or fetching already di
 });
 
 test("pages past unreadable fix identities and returns recorded milestones over gRPC", async () => {
-  const request = { queue: "web/pagination", requestId: "49", pageSize: 1 };
+  const request = { queue: "web/pagination", requestId: 49n, pageSize: 1 };
   const first = await client.listFixAttemptsByRequestID(request);
   expect(first.fixAttempts).toHaveLength(0);
   expect(first.nextPageToken).not.toBe("");
@@ -734,7 +734,7 @@ test("real ingestion, queue selection, cursors, request summaries, history, proj
           { timeout: 0 },
         )
         .toBe(true);
-      return id;
+      return id.toString();
     });
   const requests = page.getByRole("table", { name: "Requests", exact: true });
   const queues = page.getByRole("navigation", { name: "Queues" });

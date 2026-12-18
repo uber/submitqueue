@@ -48,8 +48,8 @@ import (
 
 const (
 	testQueue   = "monorepo/main"
-	testID      = "7"
-	testOlderID = "3"
+	testID      = int64(7)
+	testOlderID = int64(3)
 	testURI     = "git://repo/monorepo/main/abc123"
 )
 
@@ -126,7 +126,7 @@ func newControllerWithScope(t *testing.T, ctrl *gomock.Controller, scope tally.S
 		var job stovepipemq.IssueTrack
 		require.NoError(t, stovepipemq.Unmarshal(msg.Payload, &job))
 		require.Equal(t, testQueue, msg.PartitionKey)
-		require.Equal(t, job.RequestId+"/issues", msg.ID)
+		require.Equal(t, entity.FormatRequestID(job.RequestId)+"/issues", msg.ID)
 		return nil
 	}).AnyTimes()
 	m.projectRegistration = m.publisher.EXPECT().Publish(gomock.Any(), "projecttrack", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
@@ -135,7 +135,7 @@ func newControllerWithScope(t *testing.T, ctrl *gomock.Controller, scope tally.S
 		require.Equal(t, testQueue, msg.Tenant)
 		require.Equal(t, testQueue, msg.PartitionKey)
 		require.Equal(t, testQueue, job.QueueName)
-		require.Equal(t, job.RequestId+"/projects", msg.ID)
+		require.Equal(t, entity.FormatRequestID(job.RequestId)+"/projects", msg.ID)
 		return nil
 	}).AnyTimes()
 	m.admissionGuard = m.queueStore.EXPECT().Update(gomock.Any(), gomock.Cond(func(q entity.Queue) bool {
@@ -147,14 +147,14 @@ func newControllerWithScope(t *testing.T, ctrl *gomock.Controller, scope tally.S
 func delivery(t *testing.T, ctrl *gomock.Controller, payload []byte) *consumermock.MockDelivery {
 	t.Helper()
 	d := consumermock.NewMockDelivery(ctrl)
-	msg := entityqueue.NewMessage(testID, payload, testQueue, nil)
+	msg := entityqueue.NewMessage(entity.FormatRequestID(testID), payload, testQueue, nil)
 	msg.Tenant = testQueue
 	d.EXPECT().Message().Return(msg).AnyTimes()
 	d.EXPECT().Attempt().Return(1).AnyTimes()
 	return d
 }
 
-func processPayload(t *testing.T, id string) []byte {
+func processPayload(t *testing.T, id int64) []byte {
 	t.Helper()
 	b, err := stovepipemq.Marshal(&stovepipemq.ProcessRequest{Id: id, QueueName: testQueue})
 	require.NoError(t, err)
@@ -164,7 +164,7 @@ func processPayload(t *testing.T, id string) []byte {
 func TestProcessRejectsTenantPayloadQueueMismatch(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	c, _ := newController(t, ctrl)
-	msg := entityqueue.NewMessage(testID, processPayload(t, testID), testQueue, nil)
+	msg := entityqueue.NewMessage(entity.FormatRequestID(testID), processPayload(t, testID), testQueue, nil)
 	msg.Tenant = "other-queue"
 	d := consumermock.NewMockDelivery(ctrl)
 	d.EXPECT().Message().Return(msg).AnyTimes()
@@ -175,7 +175,7 @@ func TestProcessRejectsTenantPayloadQueueMismatch(t *testing.T) {
 	assert.False(t, errs.IsRetryable(err))
 }
 
-func acceptedRequest(id string) entity.Request {
+func acceptedRequest(id int64) entity.Request {
 	enabled := true
 	return entity.Request{
 		ID:                     id,
@@ -205,7 +205,7 @@ func TestProcessBuildPublishRequiresRegisteredTopic(t *testing.T) {
 	assert.False(t, errs.IsRetryable(err))
 }
 
-func expectAdmit(t *testing.T, m processMocks, id string) {
+func expectAdmit(t *testing.T, m processMocks, id int64) {
 	t.Helper()
 
 	admitted, slotCall := expectAdmitWrites(t, m, id)
@@ -214,7 +214,7 @@ func expectAdmit(t *testing.T, m processMocks, id string) {
 
 // expectAdmitWrites expects the full-build admit of id against an idle queue row at version 1:
 // the request transition, then the slot count. It returns the admitted request and the count call.
-func expectAdmitWrites(t *testing.T, m processMocks, id string) (entity.Request, *gomock.Call) {
+func expectAdmitWrites(t *testing.T, m processMocks, id int64) (entity.Request, *gomock.Call) {
 	t.Helper()
 
 	admitted, requestCall := expectRequestAdmit(t, m, id)
@@ -226,7 +226,7 @@ func expectAdmitWrites(t *testing.T, m processMocks, id string) (entity.Request,
 
 // expectRequestAdmit expects the full-build accepted→processing CAS of id at version 1 and returns
 // the admitted request with its new version.
-func expectRequestAdmit(t *testing.T, m processMocks, id string) (entity.Request, *gomock.Call) {
+func expectRequestAdmit(t *testing.T, m processMocks, id int64) (entity.Request, *gomock.Call) {
 	t.Helper()
 
 	admitted := acceptedRequest(id)
@@ -262,7 +262,7 @@ func expectProcessingLog(t *testing.T, m processMocks, request entity.Request) *
 func expectAdmissionLog(m processMocks, request entity.Request) *gomock.Call {
 	return m.materializer.EXPECT().PersistLog(
 		gomock.Any(), m.store,
-		requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil),
+		requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, entity.FormatRequestID(request.ID), nil),
 	).Return(nil)
 }
 
@@ -275,33 +275,33 @@ func expectStateLog(t *testing.T, m processMocks, request entity.Request, reason
 	).Return(nil)
 }
 
-func expectStartValidationAnnounce(t *testing.T, m processMocks, id string) *gomock.Call {
+func expectStartValidationAnnounce(t *testing.T, m processMocks, id int64) *gomock.Call {
 	t.Helper()
 
 	return m.publisher.EXPECT().
 		Publish(gomock.Any(), "stovepipe-hook", gomock.AssignableToTypeOf(entityqueue.Message{})).
 		DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
-			assert.Equal(t, id, msg.PartitionKey)
+			assert.Equal(t, entity.FormatRequestID(id), msg.PartitionKey)
 			assert.Equal(t, testQueue, msg.Tenant)
 			event := &basehook.HookEvent{}
 			require.NoError(t, basehook.Unmarshal(msg.Payload, event))
 			assert.Equal(t, string(hookevent.TypeValidationRepositoryStarted), event.GetType())
 			assert.Equal(t, hookevent.Source, event.GetSource())
 			fields := event.GetPayload().GetFields()
-			assert.Equal(t, id, fields["request_id"].GetStringValue())
+			assert.Equal(t, entity.FormatRequestID(id), fields["request_id"].GetStringValue())
 			assert.Equal(t, testQueue, fields["queue"].GetStringValue())
 			return nil
 		})
 }
 
-func expectBuildPublish(t *testing.T, m processMocks, id string) *gomock.Call {
+func expectBuildPublish(t *testing.T, m processMocks, id int64) *gomock.Call {
 	t.Helper()
 
 	return m.publisher.EXPECT().
 		Publish(gomock.Any(), "build", gomock.AssignableToTypeOf(entityqueue.Message{})).
 		DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
-			assert.Equal(t, id, msg.ID)
-			assert.Equal(t, id, msg.PartitionKey)
+			assert.Equal(t, entity.FormatRequestID(id), msg.ID)
+			assert.Equal(t, entity.FormatRequestID(id), msg.PartitionKey)
 			assert.Equal(t, testQueue, msg.Tenant)
 			assert.Equal(t, testQueue, msg.Metadata[entityqueue.MetadataKeyQueueName])
 			buildReq := &stovepipemq.BuildRequest{}
@@ -483,7 +483,7 @@ func TestProcessEmitsSourceControlResolutionMetric(t *testing.T) {
 func TestProcess(t *testing.T) {
 	tests := []struct {
 		name    string
-		id      string
+		id      int64
 		payload []byte
 		setup   func(m processMocks)
 		// wantHoldMs, when non-zero, expects the delivery to be held for the
@@ -580,7 +580,7 @@ func TestProcess(t *testing.T) {
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
 				stateCall := expectProcessingLog(t, m, request)
 				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store,
-					requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil),
+					requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, entity.FormatRequestID(request.ID), nil),
 				).Return(errors.New("db down")).After(stateCall)
 			},
 		},
@@ -655,7 +655,7 @@ func TestProcess(t *testing.T) {
 				admitted, slotCall := expectAdmitWrites(t, m, testID)
 				stateCall := expectProcessingLog(t, m, admitted).After(slotCall)
 				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store,
-					requestlog.NewRequestEventLog(admitted, entity.RequestEventAdmitted, admitted.ID, nil),
+					requestlog.NewRequestEventLog(admitted, entity.RequestEventAdmitted, entity.FormatRequestID(admitted.ID), nil),
 				).Return(errors.New("db down")).After(stateCall)
 			},
 		},
@@ -730,10 +730,10 @@ func TestProcess(t *testing.T) {
 				}, int32(2), int32(3)).Return(storage.ErrVersionMismatch)
 				// A closed gate and a newer head on the reload change nothing: the admit is already durable.
 				reload := m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{
-					Name: testQueue, LatestRequestID: "9", InFlightCount: 1, Version: 3,
+					Name: testQueue, LatestRequestID: int64(9), InFlightCount: 1, Version: 3,
 				}, nil)
 				retryCount := m.queueStore.EXPECT().Update(gomock.Any(), entity.Queue{
-					Name: testQueue, LatestRequestID: "9", InFlightCount: 2, Version: 3,
+					Name: testQueue, LatestRequestID: int64(9), InFlightCount: 2, Version: 3,
 				}, int32(3), int32(4)).Return(nil)
 				gomock.InOrder(requestCall, firstCount, reload, retryCount)
 				expectProcessingLogAndHandoff(t, m, admitted).After(retryCount)
@@ -892,7 +892,7 @@ func TestProcess(t *testing.T) {
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(acceptedRequest(testID), nil)
 				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{
 					Name:            testQueue,
-					LatestRequestID: "request.99",
+					LatestRequestID: int64(-1),
 					Version:         1,
 				}, nil)
 			},
@@ -940,7 +940,7 @@ func TestProcess(t *testing.T) {
 			}
 
 			id := testID
-			if tt.id != "" {
+			if tt.id != 0 {
 				id = tt.id
 			}
 			payload := tt.payload
@@ -1039,7 +1039,7 @@ func TestDelayedRegistrationDoesNotAdmitAnOlderRequest(t *testing.T) {
 	m.issueRegistration.Times(1)
 	m.projectRegistration.Times(1)
 	m.admissionGuard.Return(storage.ErrVersionMismatch).Times(1)
-	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: "8", Version: 2}, nil)
+	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(entity.Queue{Name: testQueue, LatestRequestID: int64(8), Version: 2}, nil)
 	request := acceptedRequest(testID)
 	request.State = entity.RequestStateSuperseded
 	request.OutcomeReason = entity.RequestOutcomeReasonSupersededByNewerHead
@@ -1111,7 +1111,7 @@ func TestAdmissionRetryRetainsProjectAnalysisSetting(t *testing.T) {
 
 			stored := acceptedRequest(testID)
 			stored.ProjectAnalysisEnabled = nil
-			m.reqStore.EXPECT().Get(gomock.Any(), testID).DoAndReturn(func(context.Context, string) (entity.Request, error) {
+			m.reqStore.EXPECT().Get(gomock.Any(), testID).DoAndReturn(func(context.Context, int64) (entity.Request, error) {
 				return stored, nil
 			}).Times(2)
 			m.reqStore.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, updated entity.Request, oldVersion, newVersion int32) error {

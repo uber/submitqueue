@@ -32,7 +32,7 @@ func loadRequestForBuild(ctx context.Context, store storage.Storage, queue, buil
 	if err != nil {
 		return entity.Request{}, err
 	}
-	if build.RequestID == "" {
+	if build.RequestID == 0 {
 		return entity.Request{}, errs.NewUserError(fmt.Errorf("build %q has no request", buildID))
 	}
 	request, err := loader.ByID(ctx, build.RequestID, store.GetRequestStore().Get, "request")

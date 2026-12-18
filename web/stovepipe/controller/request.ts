@@ -1,3 +1,4 @@
+import { parseRequestID } from "../core/route.js";
 import type { HistoryEventModel, RequestHistoryModel } from "../entity/index.js";
 import type { HistoryEvent, StovepipeService } from "../extension/service/index.js";
 import type { StovepipePaths } from "../core/paths.js";
@@ -93,12 +94,13 @@ export async function loadRequestHistory(
   resolveBuildUrl?: BuildUrlResolver,
   signal?: AbortSignal,
 ): Promise<RequestHistoryModel> {
+  const id = parseRequestID(requestId);
   const result = await service.getRequestHistoryByID(
-    { queue, requestId },
+    { queue, requestId: id },
     signal ? { signal } : {},
   );
   const summary = result.requestSummary;
-  if (!summary || summary.requestId !== requestId || summary.queue !== queue)
+  if (!summary || summary.requestId !== id || summary.queue !== queue)
     throw new Error("History response does not identify the selected request");
   return {
     request: mapRequestSummary(summary, paths),

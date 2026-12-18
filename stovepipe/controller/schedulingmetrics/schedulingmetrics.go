@@ -201,7 +201,7 @@ func (c *task) collectSnapshot(ctx context.Context, queue string) (schedulingSna
 	result.inFlightRequestCount = queueRow.InFlightCount
 
 	latestRequestSeen := false
-	afterRequestID := ""
+	var afterRequestID int64
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -220,7 +220,7 @@ func (c *task) collectSnapshot(ctx context.Context, queue string) (schedulingSna
 
 			request, err := store.GetRequestStore().Get(ctx, requestID)
 			if err != nil {
-				return schedulingSnapshot{}, fmt.Errorf("load active request %s: %w", requestID, err)
+				return schedulingSnapshot{}, fmt.Errorf("load active request %d: %w", requestID, err)
 			}
 			if request.Queue != queue {
 				return schedulingSnapshot{}, fmt.Errorf("active request queue mismatch")
@@ -240,7 +240,7 @@ func (c *task) collectSnapshot(ctx context.Context, queue string) (schedulingSna
 
 			switch request.State {
 			case entity.RequestStateAccepted:
-				if queueRow.LatestRequestID == "" {
+				if queueRow.LatestRequestID == 0 {
 					continue
 				}
 
@@ -270,7 +270,7 @@ func (c *task) collectSnapshot(ctx context.Context, queue string) (schedulingSna
 		afterRequestID = requestIDs[len(requestIDs)-1]
 	}
 
-	if queueRow.LatestRequestID != "" && !latestRequestSeen {
+	if queueRow.LatestRequestID != 0 && !latestRequestSeen {
 		latestRequest, err := store.GetRequestStore().Get(ctx, queueRow.LatestRequestID)
 		if err != nil {
 			return schedulingSnapshot{}, fmt.Errorf("load latest scheduling request: %w", err)
@@ -294,7 +294,7 @@ func (c *task) observeProcessingRequest(
 	result *schedulingSnapshot,
 ) error {
 	history := store.GetRequestLogStore()
-	admission := requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil)
+	admission := requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, entity.FormatRequestID(request.ID), nil)
 	admitted, err := history.Get(ctx, request.ID, admission.ID)
 	if err != nil {
 		return fmt.Errorf("read request admission: %w", err)
@@ -323,7 +323,7 @@ func (c *task) observeProcessingRequest(
 			ConsumerGroup: c.consumerGroups.Build,
 			Partition: entityqueue.PartitionIdentity{
 				Tenant:       request.Queue,
-				PartitionKey: request.ID,
+				PartitionKey: entity.FormatRequestID(request.ID),
 			},
 		})
 		if err != nil {

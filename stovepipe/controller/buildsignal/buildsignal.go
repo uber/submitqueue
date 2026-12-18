@@ -135,7 +135,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	// mismatch is a malformed message. Non-retryable — reject to the DLQ.
 	if sig.GetQueueName() != "" && sig.GetQueueName() != request.Queue {
 		metrics.NamedCounter(c.metricsScope, _opName, "queue_mismatch", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("payload queue %q does not match queue %q of request %s", sig.GetQueueName(), request.Queue, request.ID)
+		return fmt.Errorf("payload queue %q does not match queue %q of request %d", sig.GetQueueName(), request.Queue, request.ID)
 	}
 
 	// A request only reaches the poll loop after process admitted it, so it is
@@ -198,7 +198,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		}
 		c.logger.Debugw("build reached terminal status",
 			"build_id", build.ID,
-			"request_id", request.ID,
+			"request_id", entity.FormatRequestID(request.ID),
 			"status", string(effective),
 			"request_state", string(request.State),
 		)
@@ -226,7 +226,7 @@ func (c *Controller) persistBuildFinishedLog(ctx context.Context, store storage.
 		map[string]string{requestlog.MetadataKeyBuildID: buildID},
 	)
 	if err := c.materializer.PersistLog(ctx, store, log); err != nil {
-		return fmt.Errorf("failed to record build %s completion for request %s: %w", buildID, request.ID, err)
+		return fmt.Errorf("failed to record build %s completion for request %d: %w", buildID, request.ID, err)
 	}
 	return nil
 }
@@ -263,7 +263,7 @@ func (c *Controller) finishRequest(ctx context.Context, store storage.Storage, r
 
 func (c *Controller) persistOutcomeLog(ctx context.Context, store storage.Storage, request entity.Request) error {
 	if !request.State.HasBuildOutcome() {
-		return fmt.Errorf("request %s has no build outcome to record", request.ID)
+		return fmt.Errorf("request %d has no build outcome to record", request.ID)
 	}
 
 	// The durable request is authoritative: a DLQ may have forced this outcome, or a duplicate
@@ -273,7 +273,7 @@ func (c *Controller) persistOutcomeLog(ctx context.Context, store storage.Storag
 		log.Metadata[requestlog.MetadataKeyBuildID] = request.TerminalBuildID
 	}
 	if err := c.materializer.PersistLog(ctx, store, log); err != nil {
-		return fmt.Errorf("failed to record %s state for request %s: %w", request.State, request.ID, err)
+		return fmt.Errorf("failed to record %s state for request %d: %w", request.State, request.ID, err)
 	}
 	return nil
 }
@@ -324,12 +324,12 @@ func (c *Controller) markOutcome(ctx context.Context, store storage.Storage, req
 			if errors.Is(err, storage.ErrVersionMismatch) {
 				got, getErr := reqStore.Get(ctx, request.ID)
 				if getErr != nil {
-					return fmt.Errorf("failed to reload request %s after version mismatch: %w", request.ID, getErr)
+					return fmt.Errorf("failed to reload request %d after version mismatch: %w", request.ID, getErr)
 				}
 				*request = got
 				continue
 			}
-			return fmt.Errorf("failed to mark request %s %s: %w", request.ID, state, err)
+			return fmt.Errorf("failed to mark request %d %s: %w", request.ID, state, err)
 		}
 		updated.Version = newVersion
 		*request = updated
@@ -406,7 +406,7 @@ func (c *Controller) advanceLastGreen(ctx context.Context, store storage.Storage
 		metrics.NamedCounter(c.metricsScope, _opName, "last_green_advanced", 1, metrics.TagsFromContext(ctx)...)
 		c.logger.Debugw("advanced last green bookmark",
 			"queue", request.Queue,
-			"request_id", request.ID,
+			"request_id", entity.FormatRequestID(request.ID),
 			"last_green_uri", request.URI,
 		)
 		return nil
@@ -415,9 +415,12 @@ func (c *Controller) advanceLastGreen(ctx context.Context, store storage.Storage
 
 // compareToBookmark orders candidate against the request id currently holding the
 // bookmark, by ingest order, using the sign convention of entity.CompareRequestID.
-// An empty current means the bookmark has never been set, so any candidate is newer.
-func compareToBookmark(queue, candidate, current string) (int, error) {
-	if current == "" {
+// Zero current means the bookmark has never been set, so a positive candidate is newer.
+func compareToBookmark(queue string, candidate, current int64) (int, error) {
+	if current == 0 {
+		if err := entity.ValidateRequestID(candidate); err != nil {
+			return 0, err
+		}
 		return 1, nil
 	}
 	cmp, err := entity.CompareRequestID(candidate, current)
@@ -457,7 +460,7 @@ func (c *Controller) loadBuild(ctx context.Context, store storage.Storage, id st
 }
 
 // loadRequest returns the request for id.
-func (c *Controller) loadRequest(ctx context.Context, store storage.Storage, id string) (entity.Request, error) {
+func (c *Controller) loadRequest(ctx context.Context, store storage.Storage, id int64) (entity.Request, error) {
 	return loader.ByID(ctx, id, store.GetRequestStore().Get, "request")
 }
 
@@ -476,16 +479,16 @@ func pollDelay(status entity.BuildStatus, cfg queueconfig.BuildSignal) int64 {
 // id. The message id is the request id with no cause, so a redelivery
 // republishing the same terminal signal dedups into the original message rather
 // than enqueuing a second one.
-func (c *Controller) publishRecord(ctx context.Context, requestID, queue string) error {
+func (c *Controller) publishRecord(ctx context.Context, requestID int64, queue string) error {
 	payload, err := stovepipemq.Marshal(&stovepipemq.Record{Id: requestID, QueueName: queue})
 	if err != nil {
 		return fmt.Errorf("failed to serialize record: %w", err)
 	}
 	return publish.Message(ctx, c.registry, stovepipemq.TopicKeyRecord, publish.MessageParams{
 		Tenant:       queue,
-		ID:           publish.IntentID(requestID),
+		ID:           publish.IntentID(entity.FormatRequestID(requestID)),
 		Payload:      payload,
-		PartitionKey: requestID,
+		PartitionKey: entity.FormatRequestID(requestID),
 	})
 }
 

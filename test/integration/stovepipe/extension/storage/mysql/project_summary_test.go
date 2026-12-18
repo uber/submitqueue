@@ -35,7 +35,7 @@ func testProjectSummaryStore(t *testing.T, ctx context.Context, backend *mysqlst
 	t.Run("initial green result and later green observation", func(t *testing.T) {
 		summaries := bound.GetProjectSummaryStore()
 		green := entity.ProjectSummary{Project: "initial-green", Degree: entity.DegreeGreen,
-			RequestID: "1", ChangedAtMs: 1000, Version: 1}
+			RequestID: int64(1), ChangedAtMs: 1000, Version: 1}
 		_, err := summaries.Get(ctx, green.Project)
 		require.ErrorIs(t, err, storage.ErrNotFound)
 		require.NoError(t, summaries.Create(ctx, green))
@@ -43,7 +43,7 @@ func testProjectSummaryStore(t *testing.T, ctx context.Context, backend *mysqlst
 		require.NoError(t, err)
 		require.Equal(t, green, got)
 
-		green.RequestID = "2"
+		green.RequestID = int64(2)
 		require.NoError(t, summaries.Update(ctx, green, 1, 2))
 		green.Version = 2
 		got, err = summaries.Get(ctx, green.Project)
@@ -53,8 +53,8 @@ func testProjectSummaryStore(t *testing.T, ctx context.Context, backend *mysqlst
 
 	t.Run("summary persistence and queue isolation", func(t *testing.T) {
 		summaries := bound.GetProjectSummaryStore()
-		first := entity.ProjectSummary{Project: "service", Degree: entity.DegreeBroken, RequestID: "2",
-			ChangedAtMs: 1000, FirstBrokenRequestID: "1", BrokenSinceMs: 1000, Version: 1}
+		first := entity.ProjectSummary{Project: "service", Degree: entity.DegreeBroken, RequestID: int64(2),
+			ChangedAtMs: 1000, FirstBrokenRequestID: int64(1), BrokenSinceMs: 1000, Version: 1}
 		_, err := summaries.Get(ctx, first.Project)
 		require.ErrorIs(t, err, storage.ErrNotFound)
 		require.ErrorIs(t, summaries.Update(ctx, first, 1, 2), storage.ErrVersionMismatch)
@@ -65,7 +65,7 @@ func testProjectSummaryStore(t *testing.T, ctx context.Context, backend *mysqlst
 		require.Equal(t, first, got)
 
 		partial := first
-		partial.RequestID = "3"
+		partial.RequestID = int64(3)
 		partial.Degree = entity.DegreePartial
 		require.NoError(t, summaries.Update(ctx, partial, first.Version, 2))
 		partial.Version = 2
@@ -73,7 +73,7 @@ func testProjectSummaryStore(t *testing.T, ctx context.Context, backend *mysqlst
 		require.NoError(t, err)
 		require.Equal(t, partial, got)
 
-		recovered := entity.ProjectSummary{Project: first.Project, RequestID: "4", ChangedAtMs: 3000}
+		recovered := entity.ProjectSummary{Project: first.Project, RequestID: int64(4), ChangedAtMs: 3000}
 		require.NoError(t, summaries.Update(ctx, recovered, partial.Version, 7))
 		require.ErrorIs(t, summaries.Update(ctx, first, first.Version, 8), storage.ErrVersionMismatch)
 		require.Zero(t, recovered.Version)
@@ -102,12 +102,12 @@ func testProjectSummaryStore(t *testing.T, ctx context.Context, backend *mysqlst
 
 	t.Run("summary conditional-write race", func(t *testing.T) {
 		summaries := bound.GetProjectSummaryStore()
-		summary := entity.ProjectSummary{Project: "concurrent", Degree: entity.DegreeBroken, RequestID: "1",
-			ChangedAtMs: 1000, FirstBrokenRequestID: "1", BrokenSinceMs: 1000, Version: 1}
+		summary := entity.ProjectSummary{Project: "concurrent", Degree: entity.DegreeBroken, RequestID: int64(1),
+			ChangedAtMs: 1000, FirstBrokenRequestID: int64(1), BrokenSinceMs: 1000, Version: 1}
 		require.NoError(t, summaries.Create(ctx, summary))
 		results := make(chan error, 2)
-		for _, requestID := range []string{"2", "3"} {
-			go func(requestID string) {
+		for _, requestID := range []int64{2, 3} {
+			go func(requestID int64) {
 				candidate := summary
 				candidate.RequestID = requestID
 				results <- summaries.Update(ctx, candidate, 1, 2)
@@ -133,10 +133,10 @@ func testProjectSummaryStore(t *testing.T, ctx context.Context, backend *mysqlst
 		summaries := scoped.GetProjectSummaryStore()
 		projects := []string{"A", "a", "a ", "𐐷"}
 		for i, project := range projects {
-			value := entity.ProjectSummary{Project: project, RequestID: "2", ChangedAtMs: 1000, Version: 1}
+			value := entity.ProjectSummary{Project: project, RequestID: int64(2), ChangedAtMs: 1000, Version: 1}
 			if i == 1 {
 				value.Degree = 1
-				value.FirstBrokenRequestID = "1"
+				value.FirstBrokenRequestID = int64(1)
 				value.BrokenSinceMs = 500
 			}
 			require.NoError(t, summaries.Create(ctx, value))

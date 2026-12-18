@@ -33,7 +33,7 @@ const projectIssuesPageTokenVersion = 1
 
 type projectIssueScope struct {
 	Queue     string `json:"queue"`
-	RequestID string `json:"request_id"`
+	RequestID int64  `json:"request_id,string"`
 	TaskID    string `json:"task_id,omitempty"`
 	UnitID    string `json:"unit_id,omitempty"`
 	Project   string `json:"project,omitempty"`
@@ -136,7 +136,7 @@ func (c *projectIssuesController) list(ctx context.Context, scope projectIssueSc
 		}
 		result.NextPageToken = base64.RawURLEncoding.EncodeToString(token)
 	}
-	c.logger.Debugw("request attribution listed", "queue", scope.Queue, "request_id", scope.RequestID, "count", len(result.Attributions))
+	c.logger.Debugw("request attribution listed", "queue", scope.Queue, "request_id", entity.FormatRequestID(scope.RequestID), "count", len(result.Attributions))
 	return result, nil
 }
 

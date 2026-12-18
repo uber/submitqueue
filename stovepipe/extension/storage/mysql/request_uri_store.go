@@ -23,6 +23,7 @@ import (
 	"github.com/uber-go/tally"
 
 	"github.com/uber/submitqueue/platform/metrics"
+	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
 
@@ -46,9 +47,13 @@ func NewRequestURIStore(db *sql.DB, scope tally.Scope, queue string) storage.Req
 
 // Create records the bound queue's uri -> id reverse index. Returns
 // ErrAlreadyExists if the queue already maps the uri to a request.
-func (r *requestURIStore) Create(ctx context.Context, uri, id string) (retErr error) {
+func (r *requestURIStore) Create(ctx context.Context, uri string, id int64) (retErr error) {
 	op := metrics.Begin(r.scope, "create", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
+
+	if err := entity.ValidateRequestID(id); err != nil {
+		return err
+	}
 
 	queue := r.queue
 	_, err := r.db.ExecContext(ctx,
@@ -59,7 +64,7 @@ func (r *requestURIStore) Create(ctx context.Context, uri, id string) (retErr er
 		if isDuplicateEntry(err) {
 			return fmt.Errorf("request_uri queue=%s uri=%s: %w", queue, uri, storage.ErrAlreadyExists)
 		}
-		return fmt.Errorf("failed to map queue=%s uri=%s to request id=%s: %w", queue, uri, id, err)
+		return fmt.Errorf("failed to map queue=%s uri=%s to request id=%d: %w", queue, uri, id, err)
 	}
 
 	return nil
@@ -67,23 +72,26 @@ func (r *requestURIStore) Create(ctx context.Context, uri, id string) (retErr er
 
 // GetIDByURI returns the id of the request validating the bound queue's uri.
 // Returns ErrNotFound if absent.
-func (r *requestURIStore) GetIDByURI(ctx context.Context, uri string) (ret string, retErr error) {
+func (r *requestURIStore) GetIDByURI(ctx context.Context, uri string) (ret int64, retErr error) {
 	op := metrics.Begin(r.scope, "get_id_by_uri", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
 	queue := r.queue
-	var id string
+	var id int64
 	err := r.db.QueryRowContext(ctx,
 		"SELECT request_id FROM request_uri WHERE queue = ? AND uri = ?",
 		queue, uri,
 	).Scan(&id)
 
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", storage.WrapNotFound(err)
+		return 0, storage.WrapNotFound(err)
 	}
 	if err != nil {
-		return "", fmt.Errorf("failed to get request id for queue=%s uri=%s from the database: %w", queue, uri, err)
+		return 0, fmt.Errorf("failed to get request id for queue=%s uri=%s from the database: %w", queue, uri, err)
 	}
 
+	if err := entity.ValidateRequestID(id); err != nil {
+		return 0, err
+	}
 	return id, nil
 }

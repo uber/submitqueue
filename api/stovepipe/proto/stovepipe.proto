@@ -56,18 +56,22 @@ message IngestRequest {
 
 // IngestResponse is the response for the Ingest method.
 message IngestResponse {
-    // Canonical decimal request ID, unique within the selected queue.
-    string id = 1;
+    reserved 1;
+
+    // Positive request ID, unique within the selected queue.
+    int64 id = 3;
     // Applied decision, or observed state when no decision was supplied.
     QueueEnablementStatus enablement = 2;
 }
 
 // GetRequestHistoryByIDRequest selects one request history by the ID returned from Ingest.
 message GetRequestHistoryByIDRequest {
+    reserved 2;
+
     // Logical queue containing the request.
     string queue = 1;
-    // Canonical decimal request identifier returned from Ingest.
-    string request_id = 2;
+    // Positive request identifier returned from Ingest.
+    int64 request_id = 3;
 }
 
 // GetRequestHistoryByURIRequest selects retained request histories for an exact commit URI.
@@ -209,8 +213,10 @@ message HistoryFixDispatchedData {
 
 // RequestHistory identifies one request and contains its ordered events and current summary.
 message RequestHistory {
-    // Queue-scoped decimal request identifier.
-    string request_id = 1;
+    reserved 1;
+
+    // Queue-scoped positive request identifier.
+    int64 request_id = 4;
     // Events ordered by occurrence time and stable event identity.
     repeated HistoryEvent events = 2;
     // Current materialized lifecycle summary. Always present in successful responses.
@@ -233,10 +239,12 @@ message GetRequestHistoryByURIResponse {
 
 // GetProjectStatusByIDRequest selects the validation status for the ID returned from Ingest.
 message GetProjectStatusByIDRequest {
+    reserved 2;
+
     // Logical queue containing the validation request.
     string queue = 1;
-    // Canonical decimal request identifier returned from Ingest.
-    string request_id = 2;
+    // Positive request identifier returned from Ingest.
+    int64 request_id = 6;
     // Optional consumer-defined project IDs. Empty returns all recorded project results.
     repeated string projects = 3;
     // Maximum requested projects to return in one page. Zero selects the server default.
@@ -273,8 +281,10 @@ message ProjectValidation {
 
 // GetProjectStatusByIDResponse contains the selected validation's current projection.
 message GetProjectStatusByIDResponse {
-    // Queue-scoped decimal identifier of the validation request.
-    string request_id = 1;
+    reserved 1;
+
+    // Queue-scoped positive identifier of the validation request.
+    int64 request_id = 11;
     // Logical queue containing the validation request.
     string queue = 2;
     // VCS-agnostic URI of the commit under validation.
@@ -299,8 +309,10 @@ message GetProjectStatusByIDResponse {
 
 // GetProjectStatusByURIResponse contains the selected validation's current projection.
 message GetProjectStatusByURIResponse {
-    // Queue-scoped decimal identifier of the validation request.
-    string request_id = 1;
+    reserved 1;
+
+    // Queue-scoped positive identifier of the validation request.
+    int64 request_id = 11;
     // Logical queue containing the validation request.
     string queue = 2;
     // VCS-agnostic URI of the commit under validation.
@@ -335,8 +347,10 @@ enum ProjectAnalysisDecision {
 
 // RequestSummary contains one request's current materialized lifecycle state.
 message RequestSummary {
-    // Opaque identifier returned from Ingest.
-    string request_id = 1;
+    reserved 1;
+
+    // Queue-scoped positive identifier returned from Ingest.
+    int64 request_id = 12;
     // Queue containing the request.
     string queue = 2;
     // Exact VCS-agnostic URI of the ingested commit.
@@ -379,7 +393,7 @@ message ListRequest {
 
 // ListResponse contains a page in acceptance-time order, not a snapshot across pages.
 message ListResponse {
-    // Current summaries ordered by acceptance time descending, then bytewise request ID descending.
+    // Current summaries ordered by acceptance time descending, then numeric request ID descending.
     // Requests with accepted_at_ms = 0 (unknown) are excluded.
     repeated RequestSummary requests = 1;
     // Opaque continuation token; empty when no further row was observed.
@@ -422,6 +436,8 @@ message GetQueueStatusResponse {
 
 // IssueSummary is the current materialized view of a validation issue.
 message IssueSummary {
+    reserved 5;
+
     // Logical validation task.
     string task_id = 1;
     // Validation unit; empty identifies a task-wide issue.
@@ -431,7 +447,7 @@ message IssueSummary {
     // Build where the current or most recent opening was first observed.
     string first_seen_build_id = 4;
     // Source request of the latest status transition.
-    string request_id = 5;
+    int64 request_id = 8;
     // Source build of the latest status transition.
     string build_id = 6;
     // Original transition timestamp in Unix milliseconds.
@@ -460,6 +476,8 @@ message ListOpenIssuesResponse {
 
 // IssueHistoryEvent is one immutable retained occurrence across requests.
 message IssueHistoryEvent {
+    reserved 5;
+
     // "open" (including reopenings), "reported", or "closed".
     string event = 1;
     // Opaque source build identity.
@@ -469,7 +487,7 @@ message IssueHistoryEvent {
     // Opening build for this occurrence; empty on legacy lifecycle records.
     string first_seen_build_id = 4;
     // Source request from the acceptance mapping; source-build retention is not required.
-    string request_id = 5;
+    int64 request_id = 8;
     // Validation task that identifies the issue.
     string task_id = 6;
     // Validation unit; empty identifies a task-wide issue.
@@ -528,10 +546,12 @@ message RequestIssueSummary {
 }
 
 message GetIssuesByRequestIDRequest {
+    reserved 2;
+
     // Required configured queue.
     string queue = 1;
-    // Required canonical positive decimal request ID within the queue.
-    string request_id = 2;
+    // Required positive request ID within the queue.
+    int64 request_id = 5;
     // Maximum results to return. Zero selects 50; otherwise 1 through 200.
     int32 page_size = 3;
     // Opaque continuation bound to this queue and request.
@@ -561,10 +581,12 @@ message ProjectIssueAttribution {
 }
 
 message ListRequestProjectsByIssueRequest {
+    reserved 2;
+
     // Required configured queue.
     string queue = 1;
-    // Canonical decimal request ID within the queue.
-    string request_id = 2;
+    // Positive request ID within the queue.
+    int64 request_id = 7;
     // Required task containing the issue.
     string task_id = 3;
     // Required failed unit within the task.
@@ -576,10 +598,12 @@ message ListRequestProjectsByIssueRequest {
 }
 
 message ListRequestIssuesByProjectRequest {
+    reserved 2;
+
     // Required configured queue.
     string queue = 1;
-    // Canonical decimal request ID within the queue.
-    string request_id = 2;
+    // Positive request ID within the queue.
+    int64 request_id = 6;
     // Required affected project.
     string project = 3;
     // Maximum pairs per page. Zero selects 50; otherwise 1 through 200.
@@ -617,16 +641,19 @@ message RecordFixReportResponse {}
 
 // ProjectSummary is the latest applied state of one project within a queue.
 message ProjectSummary {
+    reserved 3;
+    reserved 5;
+
     // Consumer-defined project identity.
     string project = 1;
     // Observed breakage degree in [0, 1]; ListBrokenProjects returns only values greater than zero.
     double degree = 2;
     // Latest applied request in queue admission order.
-    string request_id = 3;
+    int64 request_id = 7;
     // When this state was first recorded or last changed, in Unix milliseconds.
     int64 changed_at_ms = 4;
-    // Request where the current breakage was first observed.
-    string first_broken_request_id = 5;
+    // Request where the current breakage was first observed, or zero when green.
+    int64 first_broken_request_id = 8;
     // When the current breakage was first recorded, in Unix milliseconds.
     int64 broken_since_ms = 6;
 }
@@ -671,18 +698,21 @@ message ListBrokenProjectsResponse {
 
 // ProjectHistoryEntry is one immutable retained project-degree observation.
 message ProjectHistoryEntry {
+    reserved 2;
+    reserved 6;
+
     // Consumer-defined project identity.
     string project = 1;
     // Source request in queue admission order.
-    string request_id = 2;
+    int64 request_id = 8;
     // Observed breakage degree in [0, 1]; zero is green.
     double degree = 3;
     // When this observation was first retained, in Unix milliseconds.
     int64 timestamp_ms = 4;
     // "project_fact", "baseline_unchanged", or "repository_green".
     string state_source = 5;
-    // Opening request associated with this observation; empty when none applies.
-    string first_broken_request_id = 6;
+    // Opening request associated with this observation; zero when none applies.
+    int64 first_broken_request_id = 9;
     // First-observed breakage timestamp in Unix milliseconds; zero when none applies.
     // A recovery observation retains the prior opening even though the current summary clears it.
     int64 broken_since_ms = 7;
@@ -747,7 +777,8 @@ message FixAttempt {
 
 message ListFixAttemptsByRequestIDRequest {
     string queue = 1;
-    string request_id = 2;
+    reserved 2;
+    int64 request_id = 5;
     // Zero selects 50; otherwise 1 through 200.
     int32 page_size = 3;
     // Opaque continuation bound to the queue and request.

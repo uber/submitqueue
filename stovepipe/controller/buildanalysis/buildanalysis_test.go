@@ -80,7 +80,7 @@ func newTestController(t *testing.T) (*Controller, analysisMocks) {
 	m := analysisMocks{
 		ctrl:            ctrl,
 		requests:        storagemock.NewMockRequestStore(ctrl),
-		request:         &entity.Request{ID: "1", Queue: testQueue, BuildID: testBuildID, State: entity.RequestStateProcessing},
+		request:         &entity.Request{ID: int64(1), Queue: testQueue, BuildID: testBuildID, State: entity.RequestStateProcessing},
 		stores:          storagemock.NewMockFactory(ctrl),
 		store:           storagemock.NewMockStorage(ctrl),
 		builds:          storagemock.NewMockBuildStore(ctrl),
@@ -112,7 +112,7 @@ func newTestController(t *testing.T) (*Controller, analysisMocks) {
 	require.NoError(t, err)
 	m.store.EXPECT().GetBuildStore().Return(m.builds).AnyTimes()
 	m.store.EXPECT().GetRequestStore().Return(m.requests).AnyTimes()
-	m.requestRead = m.requests.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, string) (entity.Request, error) { return *m.request, nil }).AnyTimes()
+	m.requestRead = m.requests.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, int64) (entity.Request, error) { return *m.request, nil }).AnyTimes()
 	m.store.EXPECT().GetBuildIssueStore().Return(m.issues).AnyTimes()
 
 	m.history = map[string]entity.RequestLog{}
@@ -131,7 +131,7 @@ func newTestController(t *testing.T) (*Controller, analysisMocks) {
 		m.history[log.ID] = log
 		return nil
 	}).AnyTimes()
-	readHistory := func(_ context.Context, requestID, logID string) (entity.RequestLog, error) {
+	readHistory := func(_ context.Context, requestID int64, logID string) (entity.RequestLog, error) {
 		log, exists := m.history[logID]
 		if !exists || log.RequestID != requestID {
 			return entity.RequestLog{}, storage.ErrNotFound
@@ -659,7 +659,7 @@ func TestProjectAnalysisHandoffRequiresDurableCompletion(t *testing.T) {
 				payload := &stovepipemq.ProjectAnalysis{}
 				require.NoError(t, stovepipemq.Unmarshal(msg.Payload, payload))
 				require.Equal(t, m.request.ID, payload.GetId())
-				require.Equal(t, m.request.ID, msg.PartitionKey)
+				require.Equal(t, entity.FormatRequestID(m.request.ID), msg.PartitionKey)
 				require.Equal(t, testQueue, msg.Tenant)
 			}
 			require.NoError(t, c.Process(context.Background(), m.delivery(t)))
@@ -707,7 +707,7 @@ func TestProjectAnalysisDisabledByDefaultRecordsRepositoryOutcome(t *testing.T) 
 						require.Equal(t, m.request.ID, record.Id)
 						require.Equal(t, testQueue, record.QueueName)
 						require.Equal(t, testQueue, message.Tenant)
-						require.Equal(t, m.request.ID, message.PartitionKey)
+						require.Equal(t, entity.FormatRequestID(m.request.ID), message.PartitionKey)
 						published = append(published, message)
 						if failFirstPublish && len(published) == 1 {
 							return assert.AnError

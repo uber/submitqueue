@@ -35,11 +35,11 @@ import (
 // causally-prior write should already have produced is a storage
 // implementation defect, not a lag condition worth retrying through. It
 // surfaces as a plain error, non-retryable by platform/errs's default.
-func ByID[T any](ctx context.Context, id string, get func(context.Context, string) (T, error), entityName string) (T, error) {
+func ByID[T any, K string | int64](ctx context.Context, id K, get func(context.Context, K) (T, error), entityName string) (T, error) {
 	got, err := get(ctx, id)
 	if err != nil {
 		var zero T
-		return zero, fmt.Errorf("failed to load %s %s: %w", entityName, id, err)
+		return zero, fmt.Errorf("failed to load %s %v: %w", entityName, id, err)
 	}
 	return got, nil
 }

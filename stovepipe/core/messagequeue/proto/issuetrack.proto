@@ -26,6 +26,8 @@ option java_package = "com.uber.submitqueue.stovepipe.messagequeue";
 // IssueTrack tracks one validation through its final issue reconciliation.
 // Register in admission order before build dispatch; partition by queue.
 message IssueTrack {
+    reserved 4;
+
     option (uber.base.messagequeue.topic_keys) = "issuetrack";
 
     reserved 1, 3;
@@ -34,5 +36,5 @@ message IssueTrack {
     // queue_name identifies the validation queue.
     string queue_name = 2;
     // request_id identifies a validation tracked until finalization or abandonment.
-    string request_id = 4;
+    int64 request_id = 5;
 }

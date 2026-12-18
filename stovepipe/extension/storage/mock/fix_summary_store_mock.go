@@ -57,7 +57,7 @@ func (mr *MockFixSummaryStoreMockRecorder) Create(ctx, summary any) *gomock.Call
 }
 
 // Get mocks base method.
-func (m *MockFixSummaryStore) Get(ctx context.Context, requestID, executorID, fixID string) (entity.FixSummary, error) {
+func (m *MockFixSummaryStore) Get(ctx context.Context, requestID int64, executorID, fixID string) (entity.FixSummary, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Get", ctx, requestID, executorID, fixID)
 	ret0, _ := ret[0].(entity.FixSummary)
@@ -72,7 +72,7 @@ func (mr *MockFixSummaryStoreMockRecorder) Get(ctx, requestID, executorID, fixID
 }
 
 // List mocks base method.
-func (m *MockFixSummaryStore) List(ctx context.Context, requestID string, bounds storage.FixSummaryRange) ([]entity.FixSummary, error) {
+func (m *MockFixSummaryStore) List(ctx context.Context, requestID int64, bounds storage.FixSummaryRange) ([]entity.FixSummary, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "List", ctx, requestID, bounds)
 	ret0, _ := ret[0].([]entity.FixSummary)

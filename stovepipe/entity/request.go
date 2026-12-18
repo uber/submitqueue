@@ -91,8 +91,8 @@ type Request struct {
 	// Immutable fields, fixed at request entity creation
 	// ****************
 
-	// ID is the canonical decimal request identifier, unique within Queue.
-	ID string `json:"id"`
+	// ID is the positive ingest ordinal, unique within Queue.
+	ID int64 `json:"id,string"`
 	// Queue is the name of the queue (a named repo+ref) being validated. Together with ID it
 	// identifies the request and is the stable handle the ingest caller supplies.
 	Queue string `json:"queue"`

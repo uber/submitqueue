@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -45,7 +44,7 @@ type listProjectHistoryController struct {
 }
 
 const (
-	projectHistoryPageTokenVersion = 1
+	projectHistoryPageTokenVersion = 2
 	maxProjectHistoryRequests      = 200
 	maxProjectHistoryEntries       = 200
 )
@@ -227,8 +226,11 @@ type requestProjectHistoryScan struct {
 	resumeAfter string
 }
 
-func scanRequestProjectHistory(ctx context.Context, store storage.Storage, requestID, project, afterProject string, pageSize, budget int) (requestProjectHistoryScan, error) {
+func scanRequestProjectHistory(ctx context.Context, store storage.Storage, requestID int64, project, afterProject string, pageSize, budget int) (requestProjectHistoryScan, error) {
 	var scan requestProjectHistoryScan
+	if err := entity.ValidateRequestID(requestID); err != nil {
+		return scan, fmt.Errorf("invalid project history acceptance mapping: %w", err)
+	}
 	if err := ctx.Err(); err != nil {
 		return scan, err
 	}
@@ -329,7 +331,7 @@ func resolveProjectHistoryPageToken(req entity.ListProjectHistoryRequest, nowMs 
 		token.Before.AcceptedAtMs <= 0 ||
 		token.Before.AcceptedAtMs < token.AcceptedAtOrAfterMs ||
 		token.Before.AcceptedAtMs >= token.AcceptedBeforeMs ||
-		id.Validate(token.Before.RequestID) != nil {
+		entity.ValidateRequestID(token.Before.RequestID) != nil {
 		return token, fmt.Errorf("invalid project history request position: %w", ErrInvalidRequest)
 	}
 

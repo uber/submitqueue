@@ -56,7 +56,7 @@ func (mr *MockRequestSummaryStoreMockRecorder) Create(ctx, summary any) *gomock.
 }
 
 // Get mocks base method.
-func (m *MockRequestSummaryStore) Get(ctx context.Context, requestID string) (entity.RequestSummary, error) {
+func (m *MockRequestSummaryStore) Get(ctx context.Context, requestID int64) (entity.RequestSummary, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Get", ctx, requestID)
 	ret0, _ := ret[0].(entity.RequestSummary)

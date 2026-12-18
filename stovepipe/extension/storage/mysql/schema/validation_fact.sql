@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS validation_fact (
     uri         VARCHAR(255) NOT NULL,
     project     VARCHAR(255) NOT NULL DEFAULT '',
     degree      DOUBLE       NOT NULL,
-    request_id  VARCHAR(255) NOT NULL,
+    request_id  BIGINT NOT NULL,
     created_at  BIGINT       NOT NULL,
     project_type VARCHAR(255) NOT NULL DEFAULT '',
     PRIMARY KEY (queue, uri, project)

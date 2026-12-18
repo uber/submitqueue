@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/core/loader"
 	"github.com/uber/submitqueue/stovepipe/entity"
@@ -65,7 +64,7 @@ func (c *Controller) updateProjectState(ctx context.Context, store storage.Stora
 			return checkpoint, err
 		}
 
-		order, err := id.Compare(checkpoint.RequestID, currentSummary.RequestID)
+		order, err := entity.CompareRequestID(checkpoint.RequestID, currentSummary.RequestID)
 		if err != nil {
 			return checkpoint, err
 		}
@@ -120,7 +119,7 @@ func (c *Controller) updateProjectState(ctx context.Context, store storage.Stora
 	return nextCheckpoint, updateBrokenProjectIndex(ctx, store, project)
 }
 
-func newProjectLog(current entity.ProjectSummary, requestID, project string, degree float64, source entity.ProjectStateSource, nowMs int64) entity.ProjectLog {
+func newProjectLog(current entity.ProjectSummary, requestID int64, project string, degree float64, source entity.ProjectStateSource, nowMs int64) entity.ProjectLog {
 	log := entity.ProjectLog{Project: project, RequestID: requestID, Degree: degree, TimestampMs: nowMs,
 		StateSource: source, FirstBrokenRequestID: current.FirstBrokenRequestID, BrokenSinceMs: current.BrokenSinceMs}
 	if degree != entity.DegreeGreen && (current.Version == 0 || current.Degree == entity.DegreeGreen) {
@@ -182,7 +181,7 @@ func projectSummaryFromLog(current entity.ProjectSummary, log entity.ProjectLog)
 		next.ChangedAtMs = log.TimestampMs
 	}
 	if log.Degree == entity.DegreeGreen {
-		next.FirstBrokenRequestID, next.BrokenSinceMs = "", 0
+		next.FirstBrokenRequestID, next.BrokenSinceMs = 0, 0
 	}
 	return next
 }
@@ -238,7 +237,7 @@ func updateBrokenProjectIndex(ctx context.Context, store storage.Storage, projec
 			if indexEntryMissing {
 				return nil
 			}
-			requestOrder, err := id.Compare(indexEntry.FirstBrokenRequestID, summary.RequestID)
+			requestOrder, err := entity.CompareRequestID(indexEntry.FirstBrokenRequestID, summary.RequestID)
 			if err != nil {
 				return err
 			}
@@ -257,7 +256,7 @@ func updateBrokenProjectIndex(ctx context.Context, store storage.Storage, projec
 				return fmt.Errorf("create broken project reference: %w", err)
 			}
 		default:
-			openingOrder, err := id.Compare(indexEntry.FirstBrokenRequestID, summary.FirstBrokenRequestID)
+			openingOrder, err := entity.CompareRequestID(indexEntry.FirstBrokenRequestID, summary.FirstBrokenRequestID)
 			if err != nil {
 				return err
 			}

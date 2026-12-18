@@ -54,12 +54,12 @@ func (s *StovepipeE2ESuite) TestList_Pagination() {
 }
 
 func (s *StovepipeE2ESuite) TestList_TimeBounds() {
-	old := s.seedListSummary(listTimeBoundsQueue, "list/old", 500)
-	lower := s.seedListSummary(listTimeBoundsQueue, "list/lower", 1000)
-	upper := s.seedListSummary(listTimeBoundsQueue, "list/upper", 2000)
-	s.seedListSummary(listTimeBoundsQueue, "list/unknown", 0)
+	old := s.seedListSummary(listTimeBoundsQueue, 4, 500)
+	lower := s.seedListSummary(listTimeBoundsQueue, 5, 1000)
+	upper := s.seedListSummary(listTimeBoundsQueue, 11, 2000)
+	s.seedListSummary(listTimeBoundsQueue, 12, 0)
 	futureMs := time.Now().AddDate(1, 0, 0).UnixMilli()
-	future := s.seedListSummary(listTimeBoundsQueue, "list/future", futureMs)
+	future := s.seedListSummary(listTimeBoundsQueue, 13, futureMs)
 
 	for _, tt := range []struct {
 		name string
@@ -95,9 +95,9 @@ func (s *StovepipeE2ESuite) TestList_TimeBounds() {
 }
 
 func (s *StovepipeE2ESuite) TestList_QueueIsolation() {
-	primary := s.seedListSummary(listPrimaryQueue, "list/shared", 1000)
-	other := s.seedListSummary(listOtherQueue, "list/shared", 1000)
-	otherOnly := s.seedListSummary(listOtherQueue, "list/other-only", 1500)
+	primary := s.seedListSummary(listPrimaryQueue, 6, 1000)
+	other := s.seedListSummary(listOtherQueue, 6, 1000)
+	otherOnly := s.seedListSummary(listOtherQueue, 7, 1500)
 
 	for _, tt := range []struct {
 		queue string

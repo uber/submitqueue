@@ -89,7 +89,7 @@ type RequestLog struct {
     // Queue is the logical queue containing the request and scopes RequestID.
     Queue string
     // RequestID identifies the request whose log contains this record.
-    RequestID string
+    RequestID int64
     // TimestampMs is when the occurrence was first retained, in Unix milliseconds.
     TimestampMs int64
     // State is the durable request state recorded by a state entry. It is unset on an event entry.
@@ -196,8 +196,8 @@ The queue-scoped store is append-only and key/value-shaped:
 ```go
 type RequestLogStore interface {
     Create(ctx context.Context, log entity.RequestLog) error
-    Get(ctx context.Context, requestID, logID string) (entity.RequestLog, error)
-    List(ctx context.Context, requestID string) ([]entity.RequestLog, error)
+    Get(ctx context.Context, requestID int64, logID string) (entity.RequestLog, error)
+    List(ctx context.Context, requestID int64) ([]entity.RequestLog, error)
 }
 ```
 

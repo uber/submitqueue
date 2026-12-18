@@ -32,7 +32,7 @@ func testIssueTrackingStore(t *testing.T, ctx context.Context, factory storage.F
 	store := bound.GetIssueTrackingStore()
 	_, err = store.Get(ctx)
 	require.ErrorIs(t, err, storage.ErrNotFound)
-	state := entity.IssueTrackingState{RequestID: "10", BuildID: "build/10", NotificationID: "notification/10", Phase: entity.IssueTrackingPhaseRefreshing, Version: 1}
+	state := entity.IssueTrackingState{RequestID: int64(10), BuildID: "build/10", NotificationID: "notification/10", Phase: entity.IssueTrackingPhaseRefreshing, Version: 1}
 	require.NoError(t, store.Create(ctx, state))
 	require.ErrorIs(t, store.Create(ctx, state), storage.ErrAlreadyExists)
 	got, err := store.Get(ctx)
@@ -48,7 +48,7 @@ func testIssueTrackingStore(t *testing.T, ctx context.Context, factory storage.F
 	require.NoError(t, err)
 	require.Equal(t, state, got)
 
-	state.RequestID, state.BuildID, state.Phase = "11", "build/11", entity.IssueTrackingPhaseFinalizing
+	state.RequestID, state.BuildID, state.Phase = 11, "build/11", entity.IssueTrackingPhaseFinalizing
 	state.Finalize = true
 	require.NoError(t, store.Update(ctx, state, 2, 3))
 	state.Version = 3
@@ -66,7 +66,7 @@ func testIssueTrackingStore(t *testing.T, ctx context.Context, factory storage.F
 		bound, err := factory.For(storage.Config{QueueName: "tracking/terminal"})
 		require.NoError(t, err)
 		store := bound.GetIssueTrackingStore()
-		opening := entity.IssueTrackingState{RequestID: "10", BuildID: "build/10", NotificationID: "terminal", Phase: entity.IssueTrackingPhaseRefreshing, Finalize: true, HasTaskWideIssues: true, CursorTaskID: "task", CursorUnitID: "unit", Version: 1}
+		opening := entity.IssueTrackingState{RequestID: int64(10), BuildID: "build/10", NotificationID: "terminal", Phase: entity.IssueTrackingPhaseRefreshing, Finalize: true, HasTaskWideIssues: true, CursorTaskID: "task", CursorUnitID: "unit", Version: 1}
 		require.NoError(t, store.Create(ctx, opening))
 		got, err := store.Get(ctx)
 		require.NoError(t, err)
@@ -85,7 +85,7 @@ func testIssueTrackingStore(t *testing.T, ctx context.Context, factory storage.F
 		require.NoError(t, err)
 		_, err = other.GetIssueTrackingStore().Get(ctx)
 		require.ErrorIs(t, err, storage.ErrNotFound)
-		initial := entity.IssueTrackingState{RequestID: "1", BuildID: "other", NotificationID: "other", Phase: entity.IssueTrackingPhaseRefreshing, Version: 1}
+		initial := entity.IssueTrackingState{RequestID: int64(1), BuildID: "other", NotificationID: "other", Phase: entity.IssueTrackingPhaseRefreshing, Version: 1}
 		require.NoError(t, other.GetIssueTrackingStore().Create(ctx, initial))
 		got, err := store.Get(ctx)
 		require.NoError(t, err)
@@ -97,7 +97,7 @@ func testIssueTrackingStore(t *testing.T, ctx context.Context, factory storage.F
 		require.NoError(t, err)
 		store := bound.GetIssueTrackingStore()
 		state := entity.IssueTrackingState{
-			RequestID: "10", BuildID: "build/10", NotificationID: "failed-notification",
+			RequestID: int64(10), BuildID: "build/10", NotificationID: "failed-notification",
 			CursorTaskID: "task", CursorUnitID: "unit",
 			Finalize: true, HasTaskWideIssues: true,
 			Phase: entity.IssueTrackingPhaseAbandoning, Version: 1,
@@ -118,7 +118,7 @@ func testIssueTrackingStore(t *testing.T, ctx context.Context, factory storage.F
 
 	t.Run("one conditional update wins", func(t *testing.T) {
 		results := make(chan error, 2)
-		for _, requestID := range []string{"12", "13"} {
+		for _, requestID := range []int64{12, 13} {
 			next := state
 			next.RequestID = requestID
 			next.Phase = entity.IssueTrackingPhaseRefreshing
@@ -142,14 +142,14 @@ func testIssueTrackingStore(t *testing.T, ctx context.Context, factory storage.F
 		got, err := store.Get(ctx)
 		require.NoError(t, err)
 		require.Equal(t, int32(5), got.Version)
-		require.Contains(t, []string{"12", "13"}, got.RequestID)
+		require.Contains(t, []int64{12, 13}, got.RequestID)
 	})
 
 	t.Run("identifier limits", func(t *testing.T) {
 		bound, err := factory.For(storage.Config{QueueName: strings.Repeat("q", 255)})
 		require.NoError(t, err)
 		store := bound.GetIssueTrackingStore()
-		value := entity.IssueTrackingState{RequestID: "9223372036854775807", BuildID: strings.Repeat("😀", 255), NotificationID: strings.Repeat("😀", 255), CursorTaskID: strings.Repeat("t", 255), CursorUnitID: strings.Repeat("u", 1024), Phase: entity.IssueTrackingPhaseRefreshing, Version: 1}
+		value := entity.IssueTrackingState{RequestID: int64(9223372036854775807), BuildID: strings.Repeat("😀", 255), NotificationID: strings.Repeat("😀", 255), CursorTaskID: strings.Repeat("t", 255), CursorUnitID: strings.Repeat("u", 1024), Phase: entity.IssueTrackingPhaseRefreshing, Version: 1}
 		require.NoError(t, store.Create(ctx, value))
 		got, err := store.Get(ctx)
 		require.NoError(t, err)

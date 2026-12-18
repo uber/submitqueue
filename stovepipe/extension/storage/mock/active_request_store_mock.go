@@ -41,7 +41,7 @@ func (m *MockActiveRequestStore) EXPECT() *MockActiveRequestStoreMockRecorder {
 }
 
 // Create mocks base method.
-func (m *MockActiveRequestStore) Create(ctx context.Context, requestID string) error {
+func (m *MockActiveRequestStore) Create(ctx context.Context, requestID int64) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Create", ctx, requestID)
 	ret0, _ := ret[0].(error)
@@ -55,7 +55,7 @@ func (mr *MockActiveRequestStoreMockRecorder) Create(ctx, requestID any) *gomock
 }
 
 // Delete mocks base method.
-func (m *MockActiveRequestStore) Delete(ctx context.Context, requestID string) error {
+func (m *MockActiveRequestStore) Delete(ctx context.Context, requestID int64) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Delete", ctx, requestID)
 	ret0, _ := ret[0].(error)
@@ -69,10 +69,10 @@ func (mr *MockActiveRequestStoreMockRecorder) Delete(ctx, requestID any) *gomock
 }
 
 // List mocks base method.
-func (m *MockActiveRequestStore) List(ctx context.Context, after string, limit int) ([]string, error) {
+func (m *MockActiveRequestStore) List(ctx context.Context, after int64, limit int) ([]int64, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "List", ctx, after, limit)
-	ret0, _ := ret[0].([]string)
+	ret0, _ := ret[0].([]int64)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

@@ -26,12 +26,12 @@ func TestListProjectsMapping(t *testing.T) {
 	require.Empty(t, ProtoToListProjectsRequest(nil))
 	require.Equal(t, entity.ListProjectsRequest{Queue: "queue", PageSize: 10, PageToken: "token"}, ProtoToListProjectsRequest(&pb.ListProjectsRequest{Queue: "queue", PageSize: 10, PageToken: "token"}))
 	result := entity.ListProjectsResult{Projects: []entity.ProjectSummary{
-		{Project: "a", Degree: 0.5, RequestID: "10", ChangedAtMs: 2000, FirstBrokenRequestID: "9", BrokenSinceMs: 1000, Version: 2},
-		{Project: "b", Degree: 1, RequestID: "11", ChangedAtMs: 3000, FirstBrokenRequestID: "11", BrokenSinceMs: 3000, Version: 1},
+		{Project: "a", Degree: 0.5, RequestID: int64(10), ChangedAtMs: 2000, FirstBrokenRequestID: int64(9), BrokenSinceMs: 1000, Version: 2},
+		{Project: "b", Degree: 1, RequestID: int64(11), ChangedAtMs: 3000, FirstBrokenRequestID: int64(11), BrokenSinceMs: 3000, Version: 1},
 	}, NextPageToken: "next"}
 	require.Equal(t, &pb.ListProjectsResponse{Projects: []*pb.ProjectSummary{
-		{Project: "a", Degree: 0.5, RequestId: "10", ChangedAtMs: 2000, FirstBrokenRequestId: "9", BrokenSinceMs: 1000},
-		{Project: "b", Degree: 1, RequestId: "11", ChangedAtMs: 3000, FirstBrokenRequestId: "11", BrokenSinceMs: 3000},
+		{Project: "a", Degree: 0.5, RequestId: int64(10), ChangedAtMs: 2000, FirstBrokenRequestId: int64(9), BrokenSinceMs: 1000},
+		{Project: "b", Degree: 1, RequestId: int64(11), ChangedAtMs: 3000, FirstBrokenRequestId: int64(11), BrokenSinceMs: 3000},
 	}, NextPageToken: "next"}, ListProjectsResultToProto(result))
 	require.Empty(t, ListProjectsResultToProto(entity.ListProjectsResult{}).GetProjects())
 }

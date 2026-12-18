@@ -32,10 +32,10 @@ type IssueLogByAcceptanceStore interface {
 	Create(context.Context, entity.IssueLogByAcceptance) error
 
 	// List returns entries for requests with any issue updates, using only empty task/unit keys.
-	// Results follow descending acceptance time and bytewise request ID within bounds; empty means no matches.
+	// Results follow descending acceptance time and numeric request ID within bounds; empty means no matches.
 	List(ctx context.Context, bounds RequestAcceptanceRange) ([]entity.IssueLogByAcceptance, error)
 
 	// ListByIssue requires a nonempty task; an empty unit selects that task's task-wide issue.
-	// Results follow descending acceptance time and bytewise request ID within bounds; empty means no matches.
+	// Results follow descending acceptance time and numeric request ID within bounds; empty means no matches.
 	ListByIssue(ctx context.Context, taskID, unitID string, bounds RequestAcceptanceRange) ([]entity.IssueLogByAcceptance, error)
 }

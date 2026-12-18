@@ -53,7 +53,7 @@ type logKey struct {
 type fixture struct {
 	entries        map[entity.IssueLogByAcceptance]bool
 	requestHistory map[string]entity.RequestLog
-	requestIssues  map[string]map[issueKey]entity.RequestIssueSummary
+	requestIssues  map[int64]map[issueKey]entity.RequestIssueSummary
 	materializer   requestlog.Materializer
 	failOnPhase    entity.IssueTrackingPhase
 	t              *testing.T
@@ -70,7 +70,7 @@ type fixture struct {
 	failures       map[string]int
 	initialLogs    map[logKey]entity.IssueLog
 	builds         map[string]entity.Build
-	requests       map[string]entity.Request
+	requests       map[int64]entity.Request
 	buildIssues    map[string]map[issueKey]entity.BuildIssue
 
 	hookMessages  []entityqueue.Message
@@ -83,19 +83,19 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, mocks: gomock.NewController(t), states: map[issueKey]entity.IssueState{}, logs: map[logKey]entity.IssueLog{}, failures: map[string]int{}, initialLogs: map[logKey]entity.IssueLog{}}
 	f.factory = storagemock.NewMockFactory(f.mocks)
-	f.requestIssues = map[string]map[issueKey]entity.RequestIssueSummary{}
+	f.requestIssues = map[int64]map[issueKey]entity.RequestIssueSummary{}
 	f.builds = map[string]entity.Build{}
-	f.requests = map[string]entity.Request{}
+	f.requests = map[int64]entity.Request{}
 	f.buildIssues = map[string]map[issueKey]entity.BuildIssue{}
 	f.summaries = map[issueKey]entity.IssueSummary{}
 	f.openIssues = map[issueKey]entity.OpenIssue{}
-	f.source("older", "1", entity.BuildStatusSucceeded)
+	f.source("older", 1, entity.BuildStatusSucceeded)
 	store := storagemock.NewMockStorage(f.mocks)
 	f.store = store
 	f.entries = make(map[entity.IssueLogByAcceptance]bool)
 	requestSummaries := storagemock.NewMockRequestSummaryStore(f.mocks)
 	store.EXPECT().GetRequestSummaryStore().Return(requestSummaries).AnyTimes()
-	requestSummaries.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id string) (entity.RequestSummary, error) {
+	requestSummaries.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id int64) (entity.RequestSummary, error) {
 		if _, ok := f.requests[id]; !ok {
 			return entity.RequestSummary{}, storage.ErrNotFound
 		}
@@ -137,7 +137,7 @@ func newFixture(t *testing.T) *fixture {
 		f.requestIssues[issue.RequestID][key] = issue
 		return nil
 	}).AnyTimes()
-	requestIssues.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, request, task, unit string) (entity.RequestIssueSummary, error) {
+	requestIssues.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, request int64, task, unit string) (entity.RequestIssueSummary, error) {
 		if err := f.fail("request-issue/get"); err != nil {
 			return entity.RequestIssueSummary{}, err
 		}
@@ -358,7 +358,7 @@ func newFixture(t *testing.T) *fixture {
 		}
 		return value, nil
 	}).AnyTimes()
-	requests.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id string) (entity.Request, error) {
+	requests.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id int64) (entity.Request, error) {
 		if err := f.fail("request/get"); err != nil {
 			return entity.Request{}, err
 		}
@@ -445,21 +445,21 @@ func newFixture(t *testing.T) *fixture {
 		if err := f.fail("request-history/create"); err != nil {
 			return err
 		}
-		key := log.RequestID + ":" + log.ID
+		key := entity.FormatRequestID(log.RequestID) + ":" + log.ID
 		if _, exists := f.requestHistory[key]; exists {
 			return storage.ErrAlreadyExists
 		}
 		f.requestHistory[key] = log
 		return nil
 	}).AnyTimes()
-	requestHistory.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, requestID, logID string) (entity.RequestLog, error) {
+	requestHistory.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, requestID int64, logID string) (entity.RequestLog, error) {
 		if err := f.fail("request-history/get"); err != nil {
 			return entity.RequestLog{}, err
 		}
 		if f.onHistoryRead != nil {
 			f.onHistoryRead()
 		}
-		log, exists := f.requestHistory[requestID+":"+logID]
+		log, exists := f.requestHistory[entity.FormatRequestID(requestID)+":"+logID]
 		if !exists {
 			return entity.RequestLog{}, storage.ErrNotFound
 		}
@@ -497,7 +497,7 @@ func (f *fixture) fail(name string) error {
 }
 
 func currentCursor() entity.IssueTrackingState {
-	return entity.IssueTrackingState{RequestID: "100", BuildID: "build/100", NotificationID: "100/issues", CursorTaskID: "task", CursorUnitID: "unit", Phase: entity.IssueTrackingPhaseRefreshing, Version: 1}
+	return entity.IssueTrackingState{RequestID: int64(100), BuildID: "build/100", NotificationID: "100/issues", CursorTaskID: "task", CursorUnitID: "unit", Phase: entity.IssueTrackingPhaseRefreshing, Version: 1}
 }
 
 func (f *fixture) retain(progress entity.IssueTrackingState) {
@@ -515,7 +515,7 @@ func sortKeys(keys []issueKey) {
 	})
 }
 
-func (f *fixture) source(buildID, requestID string, status entity.BuildStatus) {
+func (f *fixture) source(buildID string, requestID int64, status entity.BuildStatus) {
 	f.builds[buildID] = entity.Build{ID: buildID, RequestID: requestID, Status: status, Version: 1}
 	request := entity.Request{ID: requestID, Queue: testQueue, BuildID: buildID, State: entity.RequestStateProcessing, Version: 1}
 	if status.IsTerminal() {
@@ -536,7 +536,7 @@ func (f *fixture) seedIssue(task, unit string, status entity.IssueStatus) {
 	f.states[issueKey{task, unit}] = entity.IssueState{TaskID: task, UnitID: unit, Status: status, FirstSeenBuildID: "older", Version: 7, LastProcessedBuildID: "older", LastChangedBuildID: "older", ChangedAtMs: 500}
 	f.initialLogs[logKey{issueKey{task, unit}, "older", entity.IssueEvent(status)}] = entity.IssueLog{TaskID: task, UnitID: unit, BuildID: "older", Event: entity.IssueEvent(status), TimestampMs: 500}
 	f.summaries[issueKey{task, unit}] = entity.IssueSummary{TaskID: task, UnitID: unit, Status: status,
-		FirstSeenBuildID: "older", RequestID: "1", BuildID: "older", ChangedAtMs: 500, Version: 1}
+		FirstSeenBuildID: "older", RequestID: int64(1), BuildID: "older", ChangedAtMs: 500, Version: 1}
 	if status == entity.IssueStatusOpen {
 		f.openIssues[issueKey{task, unit}] = entity.OpenIssue{TaskID: task, UnitID: unit, FirstSeenBuildID: "older"}
 	}

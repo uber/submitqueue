@@ -102,7 +102,7 @@ func (mr *MockBrokenProjectStoreMockRecorder) List(ctx, bounds any) *gomock.Call
 }
 
 // Replace mocks base method.
-func (m *MockBrokenProjectStore) Replace(ctx context.Context, entry entity.BrokenProject, expectedFirstBrokenRequestID string) (bool, error) {
+func (m *MockBrokenProjectStore) Replace(ctx context.Context, entry entity.BrokenProject, expectedFirstBrokenRequestID int64) (bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Replace", ctx, entry, expectedFirstBrokenRequestID)
 	ret0, _ := ret[0].(bool)

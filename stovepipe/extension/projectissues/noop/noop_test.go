@@ -30,7 +30,7 @@ func TestAttributerSkipsAttribution(t *testing.T) {
 	attributer, err := factory.For(projectissues.AttributerConfig{QueueName: "example"})
 	require.NoError(t, err)
 	request := entity.Request{
-		ID: "1", Queue: "example", URI: "git://example/head",
+		ID: int64(1), Queue: "example", URI: "git://example/head",
 		BaseURI: "git://example/base", BuildStrategy: entity.BuildStrategyIncrementalSinceGreen,
 		State: entity.RequestStateFailed, BuildID: "build-1", TerminalBuildID: "build-1",
 	}

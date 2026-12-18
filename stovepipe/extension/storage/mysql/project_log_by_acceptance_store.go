@@ -18,7 +18,6 @@ import (
 	"fmt"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -41,7 +40,7 @@ func (s *projectLogByAcceptanceStore) Create(ctx context.Context, entry entity.P
 	if entry.AcceptedAtMs <= 0 {
 		return fmt.Errorf("project log by acceptance entry requires a positive acceptance time")
 	}
-	if err := id.Validate(entry.RequestID); err != nil {
+	if err := entity.ValidateRequestID(entry.RequestID); err != nil {
 		return fmt.Errorf("invalid project history request ID: %w", err)
 	}
 	if err := validateProjectKey(s.queue, entry.Project); err != nil {
@@ -81,15 +80,10 @@ func (s *projectLogByAcceptanceStore) listEntries(ctx context.Context, project s
 		return nil, err
 	}
 	cursor := bounds.Before
-	if cursor.RequestID != "" {
-		if err := id.Validate(cursor.RequestID); err != nil {
-			return nil, fmt.Errorf("invalid project history request cursor: %w", err)
-		}
-	}
 	query := `SELECT accepted_at_ms, request_id FROM project_log_by_acceptance
 		WHERE queue = ? AND project = ? AND accepted_at_ms >= ? AND accepted_at_ms < ?`
 	args := []any{s.queue, project, bounds.AcceptedAtOrAfterMs, bounds.AcceptedBeforeMs}
-	if cursor.RequestID != "" {
+	if cursor.RequestID != 0 {
 		query += ` AND (accepted_at_ms < ? OR (accepted_at_ms = ? AND request_id < ?))`
 		args = append(args, cursor.AcceptedAtMs, cursor.AcceptedAtMs, cursor.RequestID)
 	}

@@ -31,9 +31,9 @@ func testRequestIssueSummaryMaterializer(t *testing.T, ctx context.Context, db *
 	bound, err := factory.For(storage.Config{QueueName: queue})
 	require.NoError(t, err)
 	for _, build := range []entity.Build{
-		{ID: "b/12", RequestID: "12", Status: entity.BuildStatusFailed, Version: 1},
-		{ID: "b/13", RequestID: "13", Status: entity.BuildStatusFailed, Version: 1},
-		{ID: "b/14", RequestID: "14", Status: entity.BuildStatusSucceeded, Version: 1},
+		{ID: "b/12", RequestID: int64(12), Status: entity.BuildStatusFailed, Version: 1},
+		{ID: "b/13", RequestID: int64(13), Status: entity.BuildStatusFailed, Version: 1},
+		{ID: "b/14", RequestID: int64(14), Status: entity.BuildStatusSucceeded, Version: 1},
 	} {
 		require.NoError(t, bound.GetBuildStore().Create(ctx, build))
 		require.NoError(t, bound.GetRequestSummaryStore().Create(ctx, entity.RequestSummary{
@@ -48,7 +48,7 @@ func testRequestIssueSummaryMaterializer(t *testing.T, ctx context.Context, db *
 		require.NoError(t, m.PersistLog(ctx, bound, log, "b/12"))
 	}
 	results := bound.GetRequestIssueSummaryStore()
-	for request, kind := range map[string]entity.RequestIssueKind{"12": entity.RequestIssueKindOpened, "13": entity.RequestIssueKindReported, "14": entity.RequestIssueKindClosed} {
+	for request, kind := range map[int64]entity.RequestIssueKind{12: entity.RequestIssueKindOpened, 13: entity.RequestIssueKindReported, 14: entity.RequestIssueKindClosed} {
 		got, err := results.Get(ctx, request, "test", "")
 		require.NoError(t, err)
 		require.Equal(t, kind, got.Kind)
@@ -59,9 +59,9 @@ func testRequestIssueSummaryMaterializer(t *testing.T, ctx context.Context, db *
 	entries, err := entriesStore.List(ctx, bounds)
 	require.NoError(t, err)
 	require.Equal(t, []entity.IssueLogByAcceptance{
-		{AcceptedAtMs: 500, RequestID: "14"},
-		{AcceptedAtMs: 500, RequestID: "13"},
-		{AcceptedAtMs: 500, RequestID: "12"},
+		{AcceptedAtMs: 500, RequestID: int64(14)},
+		{AcceptedAtMs: 500, RequestID: int64(13)},
+		{AcceptedAtMs: 500, RequestID: int64(12)},
 	}, entries)
 	entriesByIssue, err := entriesStore.ListByIssue(ctx, "test", "", bounds)
 	require.NoError(t, err)
@@ -83,7 +83,7 @@ func testRequestIssueSummaryMaterializer(t *testing.T, ctx context.Context, db *
 	repairedEntriesByIssue, err := entriesStore.ListByIssue(ctx, "test", "", bounds)
 	require.NoError(t, err)
 	require.Equal(t, entriesByIssue, repairedEntriesByIssue)
-	rebuilt, err := results.Get(ctx, "13", "test", "")
+	rebuilt, err := results.Get(ctx, 13, "test", "")
 	require.NoError(t, err)
 	require.Equal(t, entity.RequestIssueKindReported, rebuilt.Kind)
 	global, err := bound.GetIssueSummaryStore().Get(ctx, "test", "")

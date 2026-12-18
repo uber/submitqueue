@@ -68,7 +68,7 @@ func persistValidationFactRecordedLog(
 	)
 	log.TimestampMs = fact.CreatedAt
 	if err := materializer.PersistLog(ctx, store, log); err != nil {
-		return fmt.Errorf("failed to record validation fact for request %s: %w", request.ID, err)
+		return fmt.Errorf("failed to record validation fact for request %d: %w", request.ID, err)
 	}
 	return nil
 }
@@ -81,9 +81,9 @@ func publishHookEvent(
 	request entity.Request,
 	event *basehook.HookEvent,
 ) error {
-	if err := platformhook.Publish(ctx, registry, request.Queue, event, request.ID); err != nil {
+	if err := platformhook.Publish(ctx, registry, request.Queue, event, entity.FormatRequestID(request.ID)); err != nil {
 		metrics.NamedCounter(scope, _opName, "hook_errors", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("failed to announce %s for request %s: %w", event.GetType(), request.ID, err)
+		return fmt.Errorf("failed to announce %s for request %d: %w", event.GetType(), request.ID, err)
 	}
 
 	metrics.NamedCounter(scope, _opName, "hook_events_published", 1,
@@ -91,7 +91,7 @@ func publishHookEvent(
 	)
 	logger.Debugw("announced validation outcome",
 		"queue", request.Queue,
-		"request_id", request.ID,
+		"request_id", entity.FormatRequestID(request.ID),
 		"uri", request.URI,
 		"event_type", event.GetType(),
 		"event_id", event.GetId(),

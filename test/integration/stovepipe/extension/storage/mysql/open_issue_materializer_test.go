@@ -30,9 +30,9 @@ func testOpenIssueMaterialization(t *testing.T, ctx context.Context, factory sto
 	stores, err := factory.For(storage.Config{QueueName: "open-issue-materialization/main"})
 	require.NoError(t, err)
 	for _, build := range []entity.Build{
-		{ID: "build/z", RequestID: "9", Status: entity.BuildStatusFailed, Version: 1},
-		{ID: "build/a", RequestID: "10", Status: entity.BuildStatusSucceeded, Version: 1},
-		{ID: "build/m", RequestID: "11", Status: entity.BuildStatusFailed, Version: 1},
+		{ID: "build/z", RequestID: int64(9), Status: entity.BuildStatusFailed, Version: 1},
+		{ID: "build/a", RequestID: int64(10), Status: entity.BuildStatusSucceeded, Version: 1},
+		{ID: "build/m", RequestID: int64(11), Status: entity.BuildStatusFailed, Version: 1},
 	} {
 		require.NoError(t, stores.GetBuildStore().Create(ctx, build))
 		require.NoError(t, stores.GetRequestSummaryStore().Create(ctx, entity.RequestSummary{

@@ -35,10 +35,10 @@ func NewActiveRequestStore(db *sql.DB, scope tally.Scope, queue string) storage.
 	return &activeRequestStore{db: db, scope: scope, queue: queue}
 }
 
-func (s *activeRequestStore) Create(ctx context.Context, requestID string) (retErr error) {
+func (s *activeRequestStore) Create(ctx context.Context, requestID int64) (retErr error) {
 	op := metrics.Begin(s.scope, "create", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
-	if requestID == "" {
+	if requestID <= 0 {
 		return fmt.Errorf("active request identity is empty")
 	}
 	_, err := s.db.ExecContext(ctx, "INSERT INTO active_request (queue, request_id) VALUES (?, ?)", s.queue, requestID)
@@ -51,9 +51,12 @@ func (s *activeRequestStore) Create(ctx context.Context, requestID string) (retE
 	return nil
 }
 
-func (s *activeRequestStore) List(ctx context.Context, after string, limit int) (ids []string, retErr error) {
+func (s *activeRequestStore) List(ctx context.Context, after int64, limit int) (ids []int64, retErr error) {
 	op := metrics.Begin(s.scope, "list", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
+	if after < 0 {
+		return nil, fmt.Errorf("active request cursor cannot be negative")
+	}
 	if limit <= 0 {
 		return nil, fmt.Errorf("active request limit must be positive")
 	}
@@ -65,7 +68,7 @@ func (s *activeRequestStore) List(ctx context.Context, after string, limit int) 
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id string
+		var id int64
 		if err := rows.Scan(&id); err != nil {
 			return nil, fmt.Errorf("scan active request: %w", err)
 		}
@@ -77,10 +80,10 @@ func (s *activeRequestStore) List(ctx context.Context, after string, limit int) 
 	return ids, nil
 }
 
-func (s *activeRequestStore) Delete(ctx context.Context, requestID string) (retErr error) {
+func (s *activeRequestStore) Delete(ctx context.Context, requestID int64) (retErr error) {
 	op := metrics.Begin(s.scope, "delete", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
-	if requestID == "" {
+	if requestID <= 0 {
 		return fmt.Errorf("active request identity is empty")
 	}
 	_, err := s.db.ExecContext(ctx, "DELETE FROM active_request WHERE queue = ? AND request_id = ?", s.queue, requestID)

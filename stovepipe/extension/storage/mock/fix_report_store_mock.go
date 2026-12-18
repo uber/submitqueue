@@ -42,7 +42,7 @@ func (m *MockFixReportStore) EXPECT() *MockFixReportStoreMockRecorder {
 }
 
 // AssociateRequest mocks base method.
-func (m *MockFixReportStore) AssociateRequest(ctx context.Context, executorID, fixID, requestID string) error {
+func (m *MockFixReportStore) AssociateRequest(ctx context.Context, executorID, fixID string, requestID int64) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "AssociateRequest", ctx, executorID, fixID, requestID)
 	ret0, _ := ret[0].(error)
@@ -100,10 +100,10 @@ func (mr *MockFixReportStoreMockRecorder) GetTrackingState(ctx, executorID, fixI
 }
 
 // ListRequests mocks base method.
-func (m *MockFixReportStore) ListRequests(ctx context.Context, executorID, fixID, afterID string, limit int) ([]string, error) {
+func (m *MockFixReportStore) ListRequests(ctx context.Context, executorID, fixID string, afterID int64, limit int) ([]int64, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListRequests", ctx, executorID, fixID, afterID, limit)
-	ret0, _ := ret[0].([]string)
+	ret0, _ := ret[0].([]int64)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

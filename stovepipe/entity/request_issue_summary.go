@@ -29,7 +29,7 @@ const (
 // Its identity is request, task, and unit within a queue.
 type RequestIssueSummary struct {
 	// RequestID identifies the request that processed the issue.
-	RequestID string `json:"request_id"`
+	RequestID int64 `json:"request_id,string"`
 	// TaskID identifies the logical validation task.
 	TaskID string `json:"task_id"`
 	// UnitID identifies the validation unit; empty for a task-wide failure.
@@ -49,7 +49,7 @@ func (i RequestIssueSummary) Validate() error {
 	if i.Version < 0 {
 		return fmt.Errorf("request issue summary version must not be negative")
 	}
-	if i.RequestID == "" || i.TaskID == "" || i.BuildID == "" || i.FirstSeenBuildID == "" {
+	if i.RequestID <= 0 || i.TaskID == "" || i.BuildID == "" || i.FirstSeenBuildID == "" {
 		return fmt.Errorf("request issue requires request, task, build, and first-seen build IDs")
 	}
 	switch i.Kind {

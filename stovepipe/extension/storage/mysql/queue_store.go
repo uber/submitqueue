@@ -44,6 +44,9 @@ func (q *queueStore) Create(ctx context.Context, queue entity.Queue) (retErr err
 	op := metrics.Begin(q.scope, "create", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
+	if queue.LatestRequestID < 0 || queue.LastGreenRequestID < 0 {
+		return fmt.Errorf("queue bookmark request IDs cannot be negative")
+	}
 	if queue.Name != q.queue {
 		return fmt.Errorf("queue row name %q does not match the store's bound queue %q", queue.Name, q.queue)
 	}
@@ -107,6 +110,9 @@ func (q *queueStore) Update(ctx context.Context, queue entity.Queue, oldVersion,
 	op := metrics.Begin(q.scope, "update", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
+	if queue.LatestRequestID < 0 || queue.LastGreenRequestID < 0 {
+		return fmt.Errorf("queue bookmark request IDs cannot be negative")
+	}
 	if queue.Name != q.queue {
 		return fmt.Errorf("queue row name %q does not match the store's bound queue %q", queue.Name, q.queue)
 	}

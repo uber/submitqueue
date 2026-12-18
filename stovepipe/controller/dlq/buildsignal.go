@@ -122,7 +122,7 @@ func (c *buildSignalController) Process(ctx context.Context, delivery consumer.D
 		return fmt.Errorf("failed to get build %s: %w", sig.Id, err)
 	}
 
-	if build.RequestID == "" {
+	if build.RequestID == 0 {
 		// Defensive: a build with no request has nothing to reconcile and no slot
 		// to release. Ack it so the DLQ does not grow forever.
 		c.logger.Errorw("dlq reconcile: build has empty request id, skipping", "build_id", sig.Id)

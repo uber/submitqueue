@@ -33,9 +33,9 @@ func testIssueHistory(t *testing.T, ctx context.Context, factory storage.Factory
 	stores, err := factory.For(storage.Config{QueueName: queue})
 	require.NoError(t, err)
 	materializer := issuelog.NewMaterializer(tally.NoopScope)
-	record := func(requestID string, acceptedAtMs int64, event entity.IssueEvent, issues []entity.BuildIssue) []entity.IssueHistoryEntry {
+	record := func(requestID int64, acceptedAtMs int64, event entity.IssueEvent, issues []entity.BuildIssue) []entity.IssueHistoryEntry {
 		t.Helper()
-		buildID := "build/" + requestID
+		buildID := "build/" + entity.FormatRequestID(requestID)
 		require.NoError(t, stores.GetBuildStore().Create(ctx, entity.Build{
 			ID: buildID, RequestID: requestID, Status: entity.BuildStatusFailed, Version: 1}))
 		require.NoError(t, stores.GetRequestSummaryStore().Create(ctx, entity.RequestSummary{
@@ -53,14 +53,14 @@ func testIssueHistory(t *testing.T, ctx context.Context, factory storage.Factory
 	}
 	issues := []entity.BuildIssue{{TaskID: "build"}, {TaskID: "test", UnitID: "a"}, {TaskID: "test", UnitID: "b"}}
 	other := []entity.BuildIssue{{TaskID: "other"}}
-	record("8", 99, entity.IssueEventOpened, append(append([]entity.BuildIssue{}, issues...), other...))
-	want := record("9", 100, entity.IssueEventReported, issues)
-	want = append(want, record("10", 100, entity.IssueEventReported, issues[1:2])...)
-	record("11", 200, entity.IssueEventClosed, issues[1:2])
+	record(8, 99, entity.IssueEventOpened, append(append([]entity.BuildIssue{}, issues...), other...))
+	older := record(9, 100, entity.IssueEventReported, issues)
+	want := append(record(10, 100, entity.IssueEventReported, issues[1:2]), older...)
+	record(11, 200, entity.IssueEventClosed, issues[1:2])
 	// More healthy requests than the history inspection budget must not hide older updates.
 	for i := range 201 {
 		require.NoError(t, stores.GetRequestAcceptanceStore().Create(ctx, entity.RequestAcceptance{
-			Queue: queue, RequestID: strconv.Itoa(1000 + i), AcceptedAtMs: 150}))
+			Queue: queue, RequestID: int64(1000 + i), AcceptedAtMs: 150}))
 	}
 	reader := controller.NewListIssueHistoryController(zap.NewNop().Sugar(), tally.NoopScope, factory, []string{queue})
 	for _, test := range []struct {
@@ -68,8 +68,8 @@ func testIssueHistory(t *testing.T, ctx context.Context, factory storage.Factory
 		want             []entity.IssueHistoryEntry
 	}{
 		{"unfiltered", "", "", want},
-		{"exact issue", "test", "a", []entity.IssueHistoryEntry{want[1], want[3]}},
-		{"task-wide issue", "build", "", want[:1]},
+		{"exact issue", "test", "a", []entity.IssueHistoryEntry{want[0], want[2]}},
+		{"task-wide issue", "build", "", want[1:2]},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for _, pageSize := range []int32{1, 2, 200} {
@@ -100,11 +100,11 @@ func testIssueHistory(t *testing.T, ctx context.Context, factory storage.Factory
 	}
 	// Updates to a different issue must not consume the specified issue's inspection budget either.
 	for i := range 201 {
-		record(strconv.Itoa(2000+i), 150, entity.IssueEventReported, other)
+		record(int64(2000+i), 150, entity.IssueEventReported, other)
 	}
 	page, err := reader.ListIssueHistory(ctx, entity.ListIssueHistoryRequest{Queue: queue, TaskID: "test", UnitID: "a",
 		HasAcceptedAtOrAfterMs: true, AcceptedAtOrAfterMs: 100, HasAcceptedBeforeMs: true, AcceptedBeforeMs: 200})
 	require.NoError(t, err)
-	require.Equal(t, []entity.IssueHistoryEntry{want[1], want[3]}, page.Events)
+	require.Equal(t, []entity.IssueHistoryEntry{want[0], want[2]}, page.Events)
 	require.Empty(t, page.NextPageToken)
 }

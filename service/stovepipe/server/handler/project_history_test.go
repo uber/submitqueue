@@ -43,7 +43,7 @@ func TestListProjectHistory(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := controllermock.NewMockListProjectHistoryController(gomock.NewController(t))
-			result := entity.ListProjectHistoryResult{Entries: []entity.ProjectLog{{Project: "p", Degree: 0.5, FirstBrokenRequestID: "10"}}, NextPageToken: "next", AcceptedAtOrAfterMs: 100, AcceptedBeforeMs: 400}
+			result := entity.ListProjectHistoryResult{Entries: []entity.ProjectLog{{Project: "p", Degree: 0.5, FirstBrokenRequestID: int64(10)}}, NextPageToken: "next", AcceptedAtOrAfterMs: 100, AcceptedBeforeMs: 400}
 			c.EXPECT().ListProjectHistory(gomock.Any(), entity.ListProjectHistoryRequest{Queue: "queue", Project: "p", PageSize: 10, PageToken: "token"}).Return(result, tt.err)
 			server := &StovepipeServer{projectHistoryController: c}
 			got, err := server.ListProjectHistory(context.Background(), &pb.ListProjectHistoryRequest{Queue: "queue", Project: "p", PageSize: 10, PageToken: "token"})

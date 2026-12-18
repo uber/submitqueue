@@ -31,11 +31,11 @@ import (
 
 func TestList(t *testing.T) {
 	page := entity.ListResult{
-		Requests:      []entity.RequestSummary{{RequestID: "7", Queue: "queue", State: entity.RequestStateAccepted}},
+		Requests:      []entity.RequestSummary{{RequestID: int64(7), Queue: "queue", State: entity.RequestStateAccepted}},
 		NextPageToken: "next-token",
 	}
 	consistencyErr := &controller.ListConsistencyError{
-		Queue: "queue", RequestID: "7", Reason: "acceptance mapping has no summary", Err: storage.ErrNotFound,
+		Queue: "queue", RequestID: int64(7), Reason: "acceptance mapping has no summary", Err: storage.ErrNotFound,
 	}
 	for _, tt := range []struct {
 		name   string
@@ -77,7 +77,7 @@ func TestList(t *testing.T) {
 			require.NotNil(t, response)
 			require.Len(t, response.GetRequests(), len(tt.result.Requests))
 			if len(tt.result.Requests) > 0 {
-				assert.Equal(t, "7", response.GetRequests()[0].GetRequestId())
+				assert.Equal(t, int64(7), response.GetRequests()[0].GetRequestId())
 				assert.Equal(t, "queue", response.GetRequests()[0].GetQueue())
 				assert.Equal(t, "accepted", response.GetRequests()[0].GetRequestState())
 			}

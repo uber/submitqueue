@@ -52,9 +52,9 @@ func TestIssueLogByAcceptanceCreate(t *testing.T) {
 			} {
 				t.Run(tt.name, func(t *testing.T) {
 					mock, store := newIssueLogByAcceptanceStoreTest(t)
-					mapping := entity.IssueLogByAcceptance{TaskID: directory.task, UnitID: directory.unit, AcceptedAtMs: 100, RequestID: "42"}
+					mapping := entity.IssueLogByAcceptance{TaskID: directory.task, UnitID: directory.unit, AcceptedAtMs: 100, RequestID: int64(42)}
 					write := mock.ExpectExec(`INSERT INTO issue_log_by_acceptance (queue, task_id, unit_id, accepted_at_ms, request_id) VALUES (?, ?, ?, ?, ?)`).
-						WithArgs("queue", directory.task, directory.unit, int64(100), "42")
+						WithArgs("queue", directory.task, directory.unit, int64(100), int64(42))
 					if tt.dbErr != nil {
 						write.WillReturnError(tt.dbErr)
 					} else {
@@ -81,15 +81,14 @@ func TestIssueLogByAcceptanceRejectsInvalidReferences(t *testing.T) {
 		{"queue unit without task", func(m *entity.IssueLogByAcceptance) { m.TaskID = ""; m.UnitID = "unit" }},
 		{"long task", func(m *entity.IssueLogByAcceptance) { m.TaskID = strings.Repeat("t", 256) }},
 		{"long unit", func(m *entity.IssueLogByAcceptance) { m.UnitID = strings.Repeat("é", 513) }},
-		{"missing request", func(m *entity.IssueLogByAcceptance) { m.RequestID = "" }},
-		{"noncanonical request", func(m *entity.IssueLogByAcceptance) { m.RequestID = "042" }},
-		{"out-of-range request", func(m *entity.IssueLogByAcceptance) { m.RequestID = "9223372036854775808" }},
+		{"missing request", func(m *entity.IssueLogByAcceptance) { m.RequestID = 0 }},
+		{"negative request", func(m *entity.IssueLogByAcceptance) { m.RequestID = -42 }},
 		{"unknown acceptance", func(m *entity.IssueLogByAcceptance) { m.AcceptedAtMs = 0 }},
 		{"negative acceptance", func(m *entity.IssueLogByAcceptance) { m.AcceptedAtMs = -1 }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newIssueLogByAcceptanceStoreTest(t)
-			mapping := entity.IssueLogByAcceptance{TaskID: "test", AcceptedAtMs: 100, RequestID: "42"}
+			mapping := entity.IssueLogByAcceptance{TaskID: "test", AcceptedAtMs: 100, RequestID: int64(42)}
 			tt.mutate(&mapping)
 			require.Error(t, store.Create(t.Context(), mapping))
 			require.NoError(t, mock.ExpectationsWereMet())
@@ -107,7 +106,7 @@ func TestIssueLogByAcceptanceList(t *testing.T) {
 	} {
 		t.Run(directory.name, func(t *testing.T) {
 			rows := func() *sqlmock.Rows { return sqlmock.NewRows([]string{"accepted_at_ms", "request_id"}) }
-			mapping := entity.IssueLogByAcceptance{TaskID: directory.task, UnitID: directory.unit, AcceptedAtMs: 100, RequestID: "41"}
+			mapping := entity.IssueLogByAcceptance{TaskID: directory.task, UnitID: directory.unit, AcceptedAtMs: 100, RequestID: int64(41)}
 			for _, tt := range []struct {
 				name   string
 				cursor storage.RequestAcceptanceCursor
@@ -116,21 +115,21 @@ func TestIssueLogByAcceptanceList(t *testing.T) {
 				want   []entity.IssueLogByAcceptance
 				fails  bool
 			}{
-				{name: "first page", rows: rows().AddRow(100, "41"), want: []entity.IssueLogByAcceptance{mapping}},
-				{name: "continuation", cursor: storage.RequestAcceptanceCursor{AcceptedAtMs: 150, RequestID: "42"}, rows: rows().AddRow(100, "41"), want: []entity.IssueLogByAcceptance{mapping}},
+				{name: "first page", rows: rows().AddRow(100, int64(41)), want: []entity.IssueLogByAcceptance{mapping}},
+				{name: "continuation", cursor: storage.RequestAcceptanceCursor{AcceptedAtMs: 150, RequestID: int64(42)}, rows: rows().AddRow(100, int64(41)), want: []entity.IssueLogByAcceptance{mapping}},
 				{name: "empty", rows: rows(), want: []entity.IssueLogByAcceptance{}},
 				{name: "query failure", dbErr: assert.AnError, fails: true},
 				{name: "canceled", dbErr: context.Canceled, fails: true},
-				{name: "scan failure", rows: rows().AddRow("invalid", "41"), fails: true},
-				{name: "iteration failure", rows: rows().AddRow(100, "41").AddRow(99, "40").RowError(1, assert.AnError), fails: true},
+				{name: "scan failure", rows: rows().AddRow("invalid", int64(41)), fails: true},
+				{name: "iteration failure", rows: rows().AddRow(100, int64(41)).AddRow(99, int64(40)).RowError(1, assert.AnError), fails: true},
 			} {
 				t.Run(tt.name, func(t *testing.T) {
 					mock, store := newIssueLogByAcceptanceStoreTest(t)
 					q := query
 					args := []driver.Value{"queue", directory.task, directory.unit, int64(50), int64(200)}
-					if tt.cursor.RequestID != "" {
+					if tt.cursor.RequestID != 0 {
 						q += cursorQuery
-						args = append(args, int64(150), int64(150), "42")
+						args = append(args, int64(150), int64(150), int64(42))
 					}
 					read := mock.ExpectQuery(q + order).WithArgs(append(args, 2)...)
 					if tt.dbErr != nil {
@@ -170,10 +169,10 @@ func TestIssueLogByAcceptanceRejectsInvalidRanges(t *testing.T) {
 		{"inverted window", storage.RequestAcceptanceRange{AcceptedAtOrAfterMs: 200, AcceptedBeforeMs: 100, Limit: 1}},
 		{"zero limit", storage.RequestAcceptanceRange{AcceptedBeforeMs: 200}},
 		{"negative limit", storage.RequestAcceptanceRange{AcceptedBeforeMs: 200, Limit: -1}},
-		{"cursor missing time", storage.RequestAcceptanceRange{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{RequestID: "42"}}},
+		{"cursor missing time", storage.RequestAcceptanceRange{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{RequestID: int64(42)}}},
 		{"cursor missing request", storage.RequestAcceptanceRange{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 100}}},
-		{"negative cursor time", storage.RequestAcceptanceRange{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: -1, RequestID: "42"}}},
-		{"noncanonical cursor", storage.RequestAcceptanceRange{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 100, RequestID: "042"}}},
+		{"negative cursor time", storage.RequestAcceptanceRange{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: -1, RequestID: int64(42)}}},
+		{"negative cursor ID", storage.RequestAcceptanceRange{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 100, RequestID: -42}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newIssueLogByAcceptanceStoreTest(t)

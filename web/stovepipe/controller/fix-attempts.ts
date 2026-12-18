@@ -1,12 +1,13 @@
 import type { FixAttemptsModel } from "../entity/index.js";
 import type { StovepipeService } from "../extension/service/index.js";
+import { parseRequestID } from "../core/route.js";
 import { httpLink } from "./mapping.js";
 
 export async function loadFixAttempts(
   service: StovepipeService, queue: string, requestId: string, pageToken: string, signal?: AbortSignal,
 ): Promise<FixAttemptsModel> {
   const result = await service.listFixAttemptsByRequestID(
-    { queue, requestId, pageSize: 50, pageToken }, signal ? { signal } : {},
+    { queue, requestId: parseRequestID(requestId), pageSize: 50, pageToken }, signal ? { signal } : {},
   );
   return {
     attempts: result.fixAttempts.map(attempt => ({

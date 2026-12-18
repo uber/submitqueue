@@ -36,7 +36,7 @@ const (
 
 func testIssueSummary() entity.IssueSummary {
 	return entity.IssueSummary{TaskID: "validation", UnitID: "unit", Status: entity.IssueStatusOpen,
-		FirstSeenBuildID: "build/1", RequestID: "1", BuildID: "build/1", ChangedAtMs: 1000, Version: 1}
+		FirstSeenBuildID: "build/1", RequestID: int64(1), BuildID: "build/1", ChangedAtMs: 1000, Version: 1}
 }
 
 func newIssueSummaryTestStore(t *testing.T) (sqlmock.Sqlmock, storage.IssueSummaryStore) {
@@ -133,7 +133,7 @@ func TestIssueSummaryStoreUpdate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mock, store := newIssueSummaryTestStore(t)
 			summary := testIssueSummary()
-			summary.Status, summary.RequestID, summary.BuildID = entity.IssueStatusClosed, "2", "build/2"
+			summary.Status, summary.RequestID, summary.BuildID = entity.IssueStatusClosed, 2, "build/2"
 			summary.ChangedAtMs = 2000
 			original := summary
 			expected := mock.ExpectExec(updateIssueSummarySQL).WithArgs(summary.Status, summary.FirstSeenBuildID,
@@ -169,7 +169,6 @@ func TestIssueSummaryStoreRejectsInvalidWrites(t *testing.T) {
 		{"long unit", "queue", func(s *entity.IssueSummary) { s.UnitID = strings.Repeat("u", 1025) }, 1, 2},
 		{"long opening build", "queue", func(s *entity.IssueSummary) { s.FirstSeenBuildID = strings.Repeat("b", 1021) }, 1, 2},
 		{"long source build", "queue", func(s *entity.IssueSummary) { s.BuildID = strings.Repeat("b", 1021) }, 1, 2},
-		{"long source request", "queue", func(s *entity.IssueSummary) { s.RequestID = strings.Repeat("1", 256) }, 1, 2},
 		{"invalid guard", "queue", nil, 0, 2},
 		{"invalid replacement version", "queue", nil, 1, 0},
 	} {

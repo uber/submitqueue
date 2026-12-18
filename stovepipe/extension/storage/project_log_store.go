@@ -38,9 +38,9 @@ type ProjectLogStore interface {
 	Create(ctx context.Context, log entity.ProjectLog) error
 
 	// Get returns ErrNotFound when the occurrence has not been recorded.
-	Get(ctx context.Context, project, requestID string) (entity.ProjectLog, error)
+	Get(ctx context.Context, project string, requestID int64) (entity.ProjectLog, error)
 
 	// List returns one request's retained observations within bounds.
 	// No matches returns an empty slice. Reads across calls are not a snapshot.
-	List(ctx context.Context, requestID string, bounds ProjectLogRange) ([]entity.ProjectLog, error)
+	List(ctx context.Context, requestID int64, bounds ProjectLogRange) ([]entity.ProjectLog, error)
 }

@@ -87,18 +87,18 @@ func failRequest(
 	store storage.Storage,
 	materializer requestlog.Materializer,
 	logger *zap.SugaredLogger,
-	requestID string,
+	requestID int64,
 	reason entity.RequestOutcomeReason,
 ) error {
 	request, err := store.GetRequestStore().Get(ctx, requestID)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			logger.Warnw("dlq reconcile: request not found, skipping",
-				"request_id", requestID,
+				"request_id", entity.FormatRequestID(requestID),
 			)
 			return nil
 		}
-		return fmt.Errorf("failed to get request %s: %w", requestID, err)
+		return fmt.Errorf("failed to get request %d: %w", requestID, err)
 	}
 
 	if request.State.IsTerminal() {
@@ -106,7 +106,7 @@ func failRequest(
 			return persistRetainedFailureLog(ctx, store, materializer, request, reason)
 		}
 		logger.Infow("dlq reconcile: request already terminal, skipping",
-			"request_id", requestID,
+			"request_id", entity.FormatRequestID(requestID),
 			"state", string(request.State),
 		)
 		return nil
@@ -114,7 +114,7 @@ func failRequest(
 
 	if request.State == entity.RequestStateProcessing {
 		if err := releaseSlot(ctx, store, logger, request.Queue); err != nil {
-			return fmt.Errorf("failed to release queue slot for request %s: %w", requestID, err)
+			return fmt.Errorf("failed to release queue slot for request %d: %w", requestID, err)
 		}
 	}
 
@@ -123,14 +123,14 @@ func failRequest(
 	updated.OutcomeReason = reason
 	newVersion := request.Version + 1
 	if err := store.GetRequestStore().Update(ctx, updated, request.Version, newVersion); err != nil {
-		return fmt.Errorf("failed to update request %s state to failed: %w", requestID, err)
+		return fmt.Errorf("failed to update request %d state to failed: %w", requestID, err)
 	}
 	updated.Version = newVersion
 	if err := persistFailureLog(ctx, store, materializer, updated, reason); err != nil {
 		return err
 	}
 	logger.Infow("dlq reconcile: request forced terminal failed",
-		"request_id", requestID,
+		"request_id", entity.FormatRequestID(requestID),
 		"previous_state", string(request.State),
 	)
 	return nil
@@ -158,7 +158,7 @@ func persistFailureLog(
 ) error {
 	log := requestlog.NewRequestStateLog(request, reason)
 	if err := materializer.PersistLog(ctx, store, log); err != nil {
-		return fmt.Errorf("failed to record failed state for request %s: %w", request.ID, err)
+		return fmt.Errorf("failed to record failed state for request %d: %w", request.ID, err)
 	}
 	return nil
 }

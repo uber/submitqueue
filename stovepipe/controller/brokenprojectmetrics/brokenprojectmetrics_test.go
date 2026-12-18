@@ -72,8 +72,8 @@ func newFixture(t *testing.T) *fixture {
 func brokenSummary(project string, age time.Duration) entity.ProjectSummary {
 	openedAt := time.UnixMilli(_testNowMs).Add(-age).UnixMilli()
 	return entity.ProjectSummary{
-		Project: project, RequestID: "20", Degree: 0.5, Version: 1,
-		FirstBrokenRequestID: "10", BrokenSinceMs: openedAt, ChangedAtMs: openedAt,
+		Project: project, RequestID: int64(20), Degree: 0.5, Version: 1,
+		FirstBrokenRequestID: int64(10), BrokenSinceMs: openedAt, ChangedAtMs: openedAt,
 	}
 }
 
@@ -148,10 +148,10 @@ func TestScanContinuesPastStaleEntries(t *testing.T) {
 	var entries []entity.BrokenProject
 	for i := range _projectPageSize {
 		project := fmt.Sprintf("p/%03d", i)
-		entries = append(entries, entity.BrokenProject{Project: project, FirstBrokenRequestID: "9"})
+		entries = append(entries, entity.BrokenProject{Project: project, FirstBrokenRequestID: int64(9)})
 		summary := brokenSummary(project, time.Hour)
 		if i%2 == 0 {
-			summary.Degree, summary.FirstBrokenRequestID, summary.BrokenSinceMs = 0, "", 0
+			summary.Degree, summary.FirstBrokenRequestID, summary.BrokenSinceMs = 0, 0, 0
 		}
 		f.summaries.EXPECT().Get(gomock.Any(), project).Return(summary, nil)
 	}
@@ -273,7 +273,7 @@ func TestUnsuccessfulScanKeepsPreviousSnapshot(t *testing.T) {
 				expectProjectPage(f, "", summaries)
 				f.broken.EXPECT().List(gomock.Any(), storage.BrokenProjectRange{AfterProject: "p/199", Limit: _projectPageSize}).Return(nil, assert.AnError)
 			case "summary fails", "summary missing", "wrong project", "missing broken timestamp":
-				f.broken.EXPECT().List(gomock.Any(), gomock.Any()).Return([]entity.BrokenProject{{Project: "p", FirstBrokenRequestID: "10"}}, nil)
+				f.broken.EXPECT().List(gomock.Any(), gomock.Any()).Return([]entity.BrokenProject{{Project: "p", FirstBrokenRequestID: int64(10)}}, nil)
 				summary := brokenSummary("p", time.Hour)
 				var err error
 				switch scenario {

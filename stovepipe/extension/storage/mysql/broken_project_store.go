@@ -21,7 +21,6 @@ import (
 	"fmt"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -91,14 +90,14 @@ func (s *brokenProjectStore) Get(ctx context.Context, project string) (entry ent
 	return entry, nil
 }
 
-func (s *brokenProjectStore) Replace(ctx context.Context, entry entity.BrokenProject, expectedFirstBrokenRequestID string) (replaced bool, retErr error) {
+func (s *brokenProjectStore) Replace(ctx context.Context, entry entity.BrokenProject, expectedFirstBrokenRequestID int64) (replaced bool, retErr error) {
 	op := metrics.Begin(s.scope, "replace", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
 	if err := s.validateEntry(entry); err != nil {
 		return false, err
 	}
-	if err := id.Validate(expectedFirstBrokenRequestID); err != nil {
+	if err := entity.ValidateRequestID(expectedFirstBrokenRequestID); err != nil {
 		return false, err
 	}
 	if entry.FirstBrokenRequestID == expectedFirstBrokenRequestID {
@@ -182,7 +181,7 @@ func (s *brokenProjectStore) validateEntry(entry entity.BrokenProject) error {
 	if err := validateProjectKey(s.queue, entry.Project); err != nil {
 		return err
 	}
-	return id.Validate(entry.FirstBrokenRequestID)
+	return entity.ValidateRequestID(entry.FirstBrokenRequestID)
 }
 
 var _ storage.BrokenProjectStore = (*brokenProjectStore)(nil)

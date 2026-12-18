@@ -30,8 +30,8 @@ import (
 )
 
 func projectLogFixture() entity.ProjectLog {
-	return entity.ProjectLog{Project: "service", RequestID: "10",
-		TimestampMs: 2000, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: "9", BrokenSinceMs: 1000}
+	return entity.ProjectLog{Project: "service", RequestID: int64(10),
+		TimestampMs: 2000, StateSource: entity.ProjectStateSourceFact, FirstBrokenRequestID: int64(9), BrokenSinceMs: 1000}
 }
 
 func TestProjectLogCreate(t *testing.T) {
@@ -122,8 +122,7 @@ func TestProjectLogInvalidKeys(t *testing.T) {
 		{name: "oversized queue", change: func(_ *entity.ProjectLog, q *string) { *q = strings.Repeat("q", 256) }, message: "requires a queue"},
 		{name: "empty project", change: func(l *entity.ProjectLog, _ *string) { l.Project = "" }, message: "requires a project"},
 		{name: "oversized project", change: func(l *entity.ProjectLog, _ *string) { l.Project = strings.Repeat("p", 1021) }, message: "1020-byte limit"},
-		{name: "noncanonical request", change: func(l *entity.ProjectLog, _ *string) { l.RequestID = "010" }, message: "invalid project log request"},
-		{name: "overflow request", change: func(l *entity.ProjectLog, _ *string) { l.RequestID = "9223372036854775808" }, message: "invalid project log request"},
+		{name: "negative request", change: func(l *entity.ProjectLog, _ *string) { l.RequestID = int64(-1) }, message: "invalid project log request"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			db, _, err := sqlmock.New()
@@ -176,9 +175,9 @@ func TestProjectLogList(t *testing.T) {
 			}
 			expectation := mock.ExpectQuery(regexp.QuoteMeta(query + " ORDER BY project ASC LIMIT ?"))
 			if bounds.AfterProject == "" {
-				expectation.WithArgs("queue", "10", 2)
+				expectation.WithArgs("queue", 10, 2)
 			} else {
-				expectation.WithArgs("queue", "10", "a", 2)
+				expectation.WithArgs("queue", 10, "a", 2)
 			}
 			columns := []string{"project", "request_id", "degree", "timestamp_ms", "state_source", "first_broken_request_id", "broken_since_ms"}
 			log := projectLogFixture()
@@ -189,17 +188,17 @@ func TestProjectLogList(t *testing.T) {
 			case "cancelled":
 				expectation.WillReturnError(context.Canceled)
 			case "scan error":
-				expectation.WillReturnRows(rows.AddRow("service", "10", "bad", 100, "project_fact", "", 0))
+				expectation.WillReturnRows(rows.AddRow("service", "10", "bad", 100, "project_fact", 0, 0))
 			default:
 				if kind != "empty" {
 					rows.AddRow(log.Project, log.RequestID, log.Degree, log.TimestampMs, log.StateSource, log.FirstBrokenRequestID, log.BrokenSinceMs)
 				}
 				if kind == "row error" {
-					rows.AddRow(log.Project, "9", log.Degree, log.TimestampMs, log.StateSource, "", 0).RowError(1, assert.AnError)
+					rows.AddRow(log.Project, "9", log.Degree, log.TimestampMs, log.StateSource, 0, 0).RowError(1, assert.AnError)
 				}
 				expectation.WillReturnRows(rows)
 			}
-			got, err := store.List(context.Background(), "10", bounds)
+			got, err := store.List(context.Background(), 10, bounds)
 			switch kind {
 			case "first page", "after cursor":
 				require.NoError(t, err)
@@ -224,18 +223,19 @@ func TestProjectLogList(t *testing.T) {
 
 func TestProjectLogListInvalidRange(t *testing.T) {
 	for _, test := range []struct {
-		name, queue, requestID, afterProject string
-		limit                                int
-		message                              string
+		name, queue  string
+		requestID    int64
+		afterProject string
+		limit        int
+		message      string
 	}{
-		{"empty queue", "", "10", "", 1, "requires a queue"},
-		{"oversized queue", strings.Repeat("q", 256), "10", "", 1, "requires a queue"},
-		{"empty request", "queue", "", "", 1, "invalid project log request ID"},
-		{"oversized project cursor", "queue", "10", strings.Repeat("p", 1021), 1, "1020-byte limit"},
-		{"zero limit", "queue", "10", "", 0, "positive limit"},
-		{"negative limit", "queue", "10", "", -1, "positive limit"},
-		{"noncanonical request", "queue", "010", "", 1, "invalid project log request ID"},
-		{"overflow request", "queue", "9223372036854775808", "", 1, "invalid project log request ID"},
+		{"empty queue", "", 10, "", 1, "requires a queue"},
+		{"oversized queue", strings.Repeat("q", 256), 10, "", 1, "requires a queue"},
+		{"empty request", "queue", 0, "", 1, "invalid project log request ID"},
+		{"oversized project cursor", "queue", 10, strings.Repeat("p", 1021), 1, "1020-byte limit"},
+		{"zero limit", "queue", 10, "", 0, "positive limit"},
+		{"negative limit", "queue", 10, "", -1, "positive limit"},
+		{"negative request", "queue", -1, "", 1, "invalid project log request ID"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()

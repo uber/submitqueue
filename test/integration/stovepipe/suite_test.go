@@ -134,13 +134,13 @@ func (s *StovepipeIntegrationSuite) TestIngestAPI() {
 	assert.Equal(t, 1, reqCount, "request row should be persisted")
 
 	// (queue, URI) mapping persisted and points at the minted id.
-	var mappedID string
+	var mappedID int64
 	require.NoError(t, s.db.QueryRow("SELECT request_id FROM request_uri WHERE queue = ?", queue).Scan(&mappedID))
 	assert.Equal(t, id, mappedID, "URI mapping should point at the minted request id")
 
 	// Message published to the process topic.
 	var msgCount int
-	require.NoError(t, s.queueDB.QueryRow("SELECT COUNT(*) FROM queue_messages WHERE tenant = ? AND topic = ? AND id = ?", queue, "process", id).Scan(&msgCount))
+	require.NoError(t, s.queueDB.QueryRow("SELECT COUNT(*) FROM queue_messages WHERE tenant = ? AND topic = ? AND id = ?", queue, "process", entity.FormatRequestID(id)).Scan(&msgCount))
 	assert.Equal(t, 1, msgCount, "should have published one process message")
 
 	// Re-ingesting the same queue resolves the same head URI and dedups.
@@ -149,7 +149,7 @@ func (s *StovepipeIntegrationSuite) TestIngestAPI() {
 	assert.Equal(t, id, resp2.Id, "re-ingest of the same head should dedup to the same id")
 
 	// latest_request_id on the queue row.
-	var latestRequestID string
+	var latestRequestID int64
 	require.NoError(t, s.db.QueryRow("SELECT latest_request_id FROM queue WHERE name = ?", queue).Scan(&latestRequestID))
 	assert.Equal(t, id, latestRequestID, "queue latest_request_id should point at the minted request")
 }
@@ -166,7 +166,7 @@ func (s *StovepipeIntegrationSuite) TestRequestHistoryAPIs() {
 	t := s.T()
 	const (
 		queue     = "history-api/main"
-		requestID = "7"
+		requestID = int64(7)
 		uri       = "git://history-api/main/abc123"
 	)
 
@@ -227,11 +227,11 @@ func (s *StovepipeIntegrationSuite) TestRequestHistoryAbsence() {
 	t := s.T()
 	const (
 		queue      = "history-api-absence/main"
-		mappedID   = "1"
+		mappedID   = int64(1)
 		mappedURI  = "git://history-api-absence/main/mapped"
-		scopedID   = "2"
+		scopedID   = int64(2)
 		scopedURI  = "git://history-api-absence/main/scoped"
-		missingID  = "999"
+		missingID  = int64(999)
 		missingURI = "git://history-api-absence/main/missing"
 		wrongQueue = "history-api-absence/other"
 	)
@@ -306,7 +306,7 @@ func (s *StovepipeIntegrationSuite) TestProjectStatusAPI() {
 	t := s.T()
 	const (
 		queue = "project-status-api/main"
-		id    = "7"
+		id    = int64(7)
 		uri   = "git://project-status-api/main/commit"
 	)
 	_, err := s.db.Exec(`INSERT INTO request_summary
@@ -409,7 +409,10 @@ func (s *StovepipeIntegrationSuite) TestProjectStatusAPI() {
 	assert.Equal(t, int64(6000), completedRemainder.UpdatedAtMs)
 	assert.Empty(t, completedRemainder.NextPageToken)
 
-	for _, selector := range []struct{ queue, id string }{{queue, "999"}, {"project-status-api/other", id}} {
+	for _, selector := range []struct {
+		queue string
+		id    int64
+	}{{queue, 999}, {"project-status-api/other", id}} {
 		_, err := s.client.GetProjectStatusByID(s.ctx, &pb.GetProjectStatusByIDRequest{
 			Queue: selector.queue, RequestId: selector.id, Projects: []string{"project-a"},
 		})
@@ -424,7 +427,7 @@ func (s *StovepipeIntegrationSuite) TestAbandonedProjectAnalysisCompletesProject
 			name = "partial"
 		}
 		s.T().Run(name, func(t *testing.T) {
-			queue, id := "project-status-abandoned/"+name, "1"
+			queue, id := "project-status-abandoned/"+name, int64(1)
 			uri := "git://project-status-abandoned/" + name + "/commit"
 			_, err := s.db.Exec(`INSERT INTO request_summary
 				(queue, request_id, uri, base_uri, state, request_version, state_timestamp_ms, version)
@@ -482,7 +485,7 @@ func (s *StovepipeIntegrationSuite) TestAbandonedProjectAnalysisCompletesProject
 
 func (s *StovepipeIntegrationSuite) TestUnindexedFactsRemainAvailableByExplicitProject() {
 	t := s.T()
-	const queue, id, uri = "fresh-index/main", "9", "git://fresh-index/main/older-commit"
+	const queue, id, uri = "fresh-index/main", int64(9), "git://fresh-index/main/older-commit"
 	_, err := s.db.Exec(`INSERT INTO request_summary
 		(queue, request_id, uri, base_uri, state, request_version, state_timestamp_ms, version)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, queue, id, uri, "", "succeeded", 1, 1000, 1)

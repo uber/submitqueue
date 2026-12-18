@@ -20,7 +20,6 @@ import (
 	"fmt"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -44,7 +43,7 @@ func (s *issueLogByAcceptanceStore) Create(ctx context.Context, entry entity.Iss
 	if entry.AcceptedAtMs <= 0 {
 		return fmt.Errorf("issue log by acceptance entry requires a positive acceptance time")
 	}
-	if err := id.Validate(entry.RequestID); err != nil {
+	if err := entity.ValidateRequestID(entry.RequestID); err != nil {
 		return fmt.Errorf("invalid issue history request ID: %w", err)
 	}
 	if err := s.validateIssueKey(entry.TaskID, entry.UnitID); err != nil {
@@ -85,15 +84,10 @@ func (s *issueLogByAcceptanceStore) listEntries(ctx context.Context, taskID, uni
 		return nil, err
 	}
 	cursor := bounds.Before
-	if cursor.RequestID != "" {
-		if err := id.Validate(cursor.RequestID); err != nil {
-			return nil, fmt.Errorf("invalid issue history request cursor: %w", err)
-		}
-	}
 	query := `SELECT accepted_at_ms, request_id FROM issue_log_by_acceptance
 		WHERE queue = ? AND task_id = ? AND unit_id = ? AND accepted_at_ms >= ? AND accepted_at_ms < ?`
 	args := []any{s.queue, taskID, unitID, bounds.AcceptedAtOrAfterMs, bounds.AcceptedBeforeMs}
-	if cursor.RequestID != "" {
+	if cursor.RequestID != 0 {
 		query += ` AND (accepted_at_ms < ? OR (accepted_at_ms = ? AND request_id < ?))`
 		args = append(args, cursor.AcceptedAtMs, cursor.AcceptedAtMs, cursor.RequestID)
 	}

@@ -24,10 +24,10 @@ import (
 
 // RequestAcceptanceCursor is an exclusive position in descending acceptance-time order.
 type RequestAcceptanceCursor struct {
-	// AcceptedAtMs is the positive acceptance timestamp in Unix milliseconds; zero with an empty RequestID starts the range.
+	// AcceptedAtMs is the positive acceptance timestamp in Unix milliseconds; zero with a zero RequestID starts the range.
 	AcceptedAtMs int64
-	// RequestID breaks timestamp ties in descending bytewise order.
-	RequestID string
+	// RequestID breaks timestamp ties in descending numeric order.
+	RequestID int64
 }
 
 // RequestAcceptanceRange bounds a primary-key scan within the store's queue.
@@ -47,7 +47,7 @@ type RequestAcceptanceStore interface {
 	// Create rejects unknown acceptance times and queue mismatches; an existing composite key returns ErrAlreadyExists.
 	Create(ctx context.Context, acceptance entity.RequestAcceptance) error
 
-	// List scans the primary-key range in descending (accepted_at_ms, bytewise request_id) order.
+	// List scans the primary-key range in descending (accepted_at_ms, numeric request_id) order.
 	// It returns at most Limit mappings, an empty slice when none match, and an error for invalid ranges.
 	List(ctx context.Context, bounds RequestAcceptanceRange) ([]entity.RequestAcceptance, error)
 }

@@ -47,7 +47,7 @@ import (
 
 const (
 	testQueue   = "monorepo/main"
-	testID      = "7"
+	testID      = int64(7)
 	testHeadURI = "git://repo/monorepo/main/head"
 	testBaseURI = "git://repo/monorepo/main/base"
 	testBuildID = "bk-1"
@@ -151,7 +151,7 @@ func TestProcessTagsDeserializeErrorsFromContext(t *testing.T) {
 func TestProcessRejectsTenantPayloadQueueMismatch(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	c, _ := newController(t, ctrl)
-	msg := entityqueue.NewMessage(testID, buildPayload(t, testID), testQueue, nil)
+	msg := entityqueue.NewMessage(entity.FormatRequestID(testID), buildPayload(t, testID), testQueue, nil)
 	msg.Tenant = "other-queue"
 	d := consumermock.NewMockDelivery(ctrl)
 	d.EXPECT().Message().Return(msg).AnyTimes()
@@ -181,14 +181,14 @@ func TestPublishBuildSignalCarriesQueueMetadata(t *testing.T) {
 func delivery(t *testing.T, ctrl *gomock.Controller, payload []byte) consumer.Delivery {
 	t.Helper()
 	d := consumermock.NewMockDelivery(ctrl)
-	msg := entityqueue.NewMessage(testID, payload, testID, nil)
+	msg := entityqueue.NewMessage(entity.FormatRequestID(testID), payload, entity.FormatRequestID(testID), nil)
 	msg.Tenant = testQueue
 	d.EXPECT().Message().Return(msg).AnyTimes()
 	d.EXPECT().Attempt().Return(1).AnyTimes()
 	return d
 }
 
-func buildPayload(t *testing.T, id string) []byte {
+func buildPayload(t *testing.T, id int64) []byte {
 	t.Helper()
 	b, err := stovepipemq.Marshal(&stovepipemq.BuildRequest{Id: id, QueueName: testQueue})
 	require.NoError(t, err)
@@ -343,7 +343,7 @@ func TestProcess(t *testing.T) {
 				m.runnerFactory.EXPECT().For(buildrunner.Config{QueueName: testQueue}).Return(m.runner, nil)
 				m.runner.EXPECT().Trigger(gomock.Any(), "", testHeadURI, entity.BuildMetadata(nil)).Return(entity.BuildID{ID: testBuildID}, nil)
 				m.buildStore.EXPECT().Create(gomock.Any(), gomock.Any()).Return(storage.ErrAlreadyExists)
-				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(entity.Build{ID: testBuildID, RequestID: "other"}, nil)
+				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(entity.Build{ID: testBuildID, RequestID: int64(73)}, nil)
 			},
 		},
 		{

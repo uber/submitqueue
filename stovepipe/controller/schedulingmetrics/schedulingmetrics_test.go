@@ -17,8 +17,8 @@ package schedulingmetrics
 import (
 	"context"
 	"errors"
-	"fmt"
-	"sort"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -44,20 +44,20 @@ const _sampleTimeMs int64 = 1000000
 
 type taskFixture struct {
 	queueRow          entity.Queue
-	activeRequestIDs  []string
-	requests          map[string]entity.Request
-	logs              map[string][]entity.RequestLog
+	activeRequestIDs  []int64
+	requests          map[int64]entity.Request
+	logs              map[int64][]entity.RequestLog
 	builds            map[string]entity.Build
-	deletedRequestIDs []string
+	deletedRequestIDs []int64
 	concurrencyLimit  int32
 	failurePoint      string
 	processPaused     bool
 	dispatchPaused    bool
 	liveBuildStatuses map[string]entity.BuildStatus
-	onRequestRead     func(string)
+	onRequestRead     func(int64)
 }
 
-func testRequest(id string, state entity.RequestState, buildID string) entity.Request {
+func testRequest(id int64, state entity.RequestState, buildID string) entity.Request {
 	return entity.Request{
 		ID:      id,
 		BuildID: buildID,
@@ -68,13 +68,13 @@ func testRequest(id string, state entity.RequestState, buildID string) entity.Re
 	}
 }
 
-func admissionLog(id string) entity.RequestLog {
-	log := requestlog.NewRequestEventLog(testRequest(id, entity.RequestStateProcessing, ""), entity.RequestEventAdmitted, id, nil)
+func admissionLog(id int64) entity.RequestLog {
+	log := requestlog.NewRequestEventLog(testRequest(id, entity.RequestStateProcessing, ""), entity.RequestEventAdmitted, entity.FormatRequestID(id), nil)
 	log.TimestampMs = _sampleTimeMs - 180000
 	return log
 }
 
-func buildLog(id, buildID string, event entity.RequestEvent, ageMs int64) entity.RequestLog {
+func buildLog(id int64, buildID string, event entity.RequestEvent, ageMs int64) entity.RequestLog {
 	log := requestlog.NewRequestEventLog(testRequest(id, entity.RequestStateProcessing, buildID), event, buildID,
 		map[string]string{requestlog.MetadataKeyBuildID: buildID})
 	log.TimestampMs = _sampleTimeMs - ageMs
@@ -135,7 +135,9 @@ func (f *taskFixture) newTask(t *testing.T) (*task, tally.TestScope) {
 		return key.ConsumerGroup == "build-group"
 	})).DoAndReturn(func(_ context.Context, key consumergate.Key) (consumergate.Entry, error) {
 		require.Equal(t, "q", key.Partition.Tenant)
-		require.Contains(t, f.requests, key.Partition.PartitionKey)
+		id, err := strconv.ParseInt(key.Partition.PartitionKey, 10, 64)
+		require.NoError(t, err)
+		require.Contains(t, f.requests, id)
 		return buildEntry, failed("build gate")
 	}).AnyTimes()
 
@@ -169,8 +171,8 @@ func (f *taskFixture) newTask(t *testing.T) (*task, tally.TestScope) {
 		return queueRow, failed("queue")
 	}).AnyTimes()
 
-	active.EXPECT().List(gomock.Any(), gomock.Any(), _pageSize).DoAndReturn(func(_ context.Context, after string, limit int) ([]string, error) {
-		var ids []string
+	active.EXPECT().List(gomock.Any(), gomock.Any(), _pageSize).DoAndReturn(func(_ context.Context, after int64, limit int) ([]int64, error) {
+		var ids []int64
 		for _, id := range f.activeRequestIDs {
 			if id > after && len(ids) < limit {
 				ids = append(ids, id)
@@ -180,12 +182,12 @@ func (f *taskFixture) newTask(t *testing.T) (*task, tally.TestScope) {
 		return ids, failed("index")
 	}).AnyTimes()
 
-	active.EXPECT().Delete(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id string) error {
+	active.EXPECT().Delete(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id int64) error {
 		f.deletedRequestIDs = append(f.deletedRequestIDs, id)
 		return failed("delete")
 	}).AnyTimes()
 
-	requests.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id string) (entity.Request, error) {
+	requests.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id int64) (entity.Request, error) {
 		if err := failed("request"); err != nil {
 			return entity.Request{}, err
 		}
@@ -203,7 +205,7 @@ func (f *taskFixture) newTask(t *testing.T) (*task, tally.TestScope) {
 	}).AnyTimes()
 
 	logs.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, requestID, logID string) (entity.RequestLog, error) {
+		func(_ context.Context, requestID int64, logID string) (entity.RequestLog, error) {
 			if err := failed("history"); err != nil {
 				return entity.RequestLog{}, err
 			}
@@ -245,7 +247,7 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 		configure func(*taskFixture)
 		want      schedulingSnapshot
 		wantErr   bool
-		deleted   []string
+		deleted   []int64
 	}{
 		{
 			name: "healthy idle",
@@ -256,9 +258,9 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				headPendingIngestion: true,
 			},
 			configure: func(f *taskFixture) {
-				request := f.requests["2"]
+				request := f.requests[2]
 				request.URI = "old"
-				f.requests["2"] = request
+				f.requests[2] = request
 			},
 		},
 		{
@@ -281,8 +283,8 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 		{
 			name: "obsolete accepted request needs no build",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateAccepted, "")
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateAccepted, "")
 			},
 		},
 		{
@@ -291,8 +293,8 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				pendingRequestCount: 1,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"2"}
-				f.requests["2"] = testRequest("2", entity.RequestStateAccepted, "")
+				f.activeRequestIDs = []int64{2}
+				f.requests[2] = testRequest(2, entity.RequestStateAccepted, "")
 			},
 		},
 		{
@@ -302,8 +304,8 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				processPaused:       true,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"2"}
-				f.requests["2"] = testRequest("2", entity.RequestStateAccepted, "")
+				f.activeRequestIDs = []int64{2}
+				f.requests[2] = testRequest(2, entity.RequestStateAccepted, "")
 				f.processPaused = true
 			},
 		},
@@ -313,10 +315,10 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				pendingRequestCount: 1,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				request := testRequest("1", entity.RequestStateAccepted, "")
+				f.activeRequestIDs = []int64{1}
+				request := testRequest(1, entity.RequestStateAccepted, "")
 				request.BuildStrategy = entity.BuildStrategyFull
-				f.requests["1"] = request
+				f.requests[1] = request
 			},
 		},
 		{
@@ -325,8 +327,8 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				pendingRequestCount: 1,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"3"}
-				f.requests["3"] = testRequest("3", entity.RequestStateAccepted, "")
+				f.activeRequestIDs = []int64{3}
+				f.requests[3] = testRequest(3, entity.RequestStateAccepted, "")
 			},
 		},
 		{
@@ -335,9 +337,9 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				headPendingIngestion: true,
 			},
 			configure: func(f *taskFixture) {
-				f.queueRow.LatestRequestID = ""
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateAccepted, "")
+				f.queueRow.LatestRequestID = int64(0)
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateAccepted, "")
 			},
 		},
 		{
@@ -350,10 +352,10 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 			},
 			configure: func(f *taskFixture) {
 				f.queueRow.InFlightCount = 1
-				f.activeRequestIDs = []string{"1", "2"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.requests["2"] = testRequest("2", entity.RequestStateAccepted, "")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}
+				f.activeRequestIDs = []int64{1, 2}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.requests[2] = testRequest(2, entity.RequestStateAccepted, "")
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}
 			},
 		},
 		{
@@ -364,21 +366,21 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 			},
 			configure: func(f *taskFixture) {
 				f.queueRow.InFlightCount = 1
-				f.activeRequestIDs = []string{"2"}
-				f.requests["2"] = testRequest("2", entity.RequestStateProcessing, "")
-				f.logs["2"] = []entity.RequestLog{admissionLog("2")}
+				f.activeRequestIDs = []int64{2}
+				f.requests[2] = testRequest(2, entity.RequestStateProcessing, "")
+				f.logs[2] = []entity.RequestLog{admissionLog(2)}
 			},
 		},
 		{
 			name: "oldest pending dispatch across requests",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1", "2"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "")
-				f.requests["2"] = testRequest("2", entity.RequestStateProcessing, "")
-				older := admissionLog("2")
+				f.activeRequestIDs = []int64{1, 2}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "")
+				f.requests[2] = testRequest(2, entity.RequestStateProcessing, "")
+				older := admissionLog(2)
 				older.TimestampMs = _sampleTimeMs - 240000
-				f.logs["1"] = []entity.RequestLog{admissionLog("1")}
-				f.logs["2"] = []entity.RequestLog{older}
+				f.logs[1] = []entity.RequestLog{admissionLog(1)}
+				f.logs[2] = []entity.RequestLog{older}
 			},
 			want: schedulingSnapshot{processingRequestCount: 2, oldestPendingDispatchAtMs: _sampleTimeMs - 240000},
 		},
@@ -390,9 +392,9 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				oldestPendingDispatchAtMs: _sampleTimeMs - 180000,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1")}
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.logs[1] = []entity.RequestLog{admissionLog(1)}
 			},
 		},
 		{
@@ -402,9 +404,9 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				runningBuildCount:      1,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1")}
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.logs[1] = []entity.RequestLog{admissionLog(1)}
 				f.dispatchPaused = true
 			},
 		},
@@ -414,9 +416,9 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				processingRequestCount: 1,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1")}
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "")
+				f.logs[1] = []entity.RequestLog{admissionLog(1)}
 				f.dispatchPaused = true
 			},
 		},
@@ -429,10 +431,10 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				oldestActiveBuildAtMs:  _sampleTimeMs - 120000,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1", "2"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.requests["2"] = testRequest("2", entity.RequestStateAccepted, "")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}
+				f.activeRequestIDs = []int64{1, 2}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.requests[2] = testRequest(2, entity.RequestStateAccepted, "")
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}
 			},
 		},
 		{
@@ -442,20 +444,20 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				unrecordedBuildCompletions: 1,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}
 				f.liveBuildStatuses = map[string]entity.BuildStatus{"b": entity.BuildStatusSucceeded}
 			},
 		},
 		{
 			name: "build belonging to another request cannot contribute",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}
 				build := f.builds["b"]
-				build.RequestID = "other"
+				build.RequestID = int64(73)
 				f.builds["b"] = build
 			},
 			wantErr: true,
@@ -463,9 +465,9 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 		{
 			name: "unknown live build cannot report healthy",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}
 				f.liveBuildStatuses = map[string]entity.BuildStatus{"b": entity.BuildStatusUnknown}
 			},
 			wantErr: true,
@@ -478,12 +480,12 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				oldestActiveBuildAtMs:  _sampleTimeMs - 120000,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}
 				f.builds["b"] = entity.Build{
 					ID:        "b",
-					RequestID: "1",
+					RequestID: int64(1),
 				}
 				f.liveBuildStatuses = map[string]entity.BuildStatus{"b": entity.BuildStatusRunning}
 			},
@@ -496,9 +498,9 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				oldestActiveBuildAtMs:  _sampleTimeMs - 120000,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}
 				build := f.builds["b"]
 				build.Status = entity.BuildStatusAccepted
 				f.builds["b"] = build
@@ -515,14 +517,14 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 			configure: func(f *taskFixture) {
 				f.concurrencyLimit = 2
 				f.queueRow.InFlightCount = 2
-				f.activeRequestIDs = []string{"1", "2"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.requests["2"] = testRequest("2", entity.RequestStateProcessing, "c")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}
-				f.logs["2"] = []entity.RequestLog{admissionLog("2"), buildLog("2", "c", entity.RequestEventBuildTriggered, 60000)}
+				f.activeRequestIDs = []int64{1, 2}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.requests[2] = testRequest(2, entity.RequestStateProcessing, "c")
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}
+				f.logs[2] = []entity.RequestLog{admissionLog(2), buildLog(2, "c", entity.RequestEventBuildTriggered, 60000)}
 				f.builds["c"] = entity.Build{
 					ID:        "c",
-					RequestID: "2",
+					RequestID: int64(2),
 					Status:    entity.BuildStatusAccepted,
 				}
 			},
@@ -536,40 +538,40 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 		{
 			name: "terminal cleanup",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"2"}
+				f.activeRequestIDs = []int64{2}
 			},
-			deleted: []string{"2"},
+			deleted: []int64{2},
 		},
 		{
 			name: "missing indexed request is unknown",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"missing"}
+				f.activeRequestIDs = []int64{99}
 			},
 			wantErr: true,
 		},
 		{
 			name: "unindexed active latest is unknown",
 			configure: func(f *taskFixture) {
-				f.requests["2"] = testRequest("2", entity.RequestStateProcessing, "")
+				f.requests[2] = testRequest(2, entity.RequestStateProcessing, "")
 			},
 			wantErr: true,
 		},
 		{
 			name: "missing admission event is unknown",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"2"}
-				f.requests["2"] = testRequest("2", entity.RequestStateProcessing, "")
+				f.activeRequestIDs = []int64{2}
+				f.requests[2] = testRequest(2, entity.RequestStateProcessing, "")
 			},
 			wantErr: true,
 		},
 		{
 			name: "invalid admission timestamp is unknown",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "")
-				log := admissionLog("1")
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "")
+				log := admissionLog(1)
 				log.TimestampMs = 0
-				f.logs["1"] = []entity.RequestLog{log}
+				f.logs[1] = []entity.RequestLog{log}
 			},
 			wantErr: true,
 		},
@@ -580,11 +582,11 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				oldestPendingDispatchAtMs: _sampleTimeMs + 1,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"2"}
-				f.requests["2"] = testRequest("2", entity.RequestStateProcessing, "")
-				log := admissionLog("2")
+				f.activeRequestIDs = []int64{2}
+				f.requests[2] = testRequest(2, entity.RequestStateProcessing, "")
+				log := admissionLog(2)
 				log.TimestampMs = _sampleTimeMs + 1
-				f.logs["2"] = []entity.RequestLog{log}
+				f.logs[2] = []entity.RequestLog{log}
 			},
 		},
 		{
@@ -595,11 +597,11 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				oldestActiveBuildAtMs:  _sampleTimeMs + 1,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				trigger := buildLog("1", "b", entity.RequestEventBuildTriggered, 0)
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				trigger := buildLog(1, "b", entity.RequestEventBuildTriggered, 0)
 				trigger.TimestampMs = _sampleTimeMs + 1
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), trigger}
+				f.logs[1] = []entity.RequestLog{admissionLog(1), trigger}
 			},
 		},
 		{
@@ -609,12 +611,12 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				oldestPendingFinalizationAtMs: _sampleTimeMs + 1,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.logs["1"] = []entity.RequestLog{
-					admissionLog("1"),
-					buildLog("1", "b", entity.RequestEventBuildTriggered, 120000),
-					buildLog("1", "b", entity.RequestEventBuildFinished, -1),
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.logs[1] = []entity.RequestLog{
+					admissionLog(1),
+					buildLog(1, "b", entity.RequestEventBuildTriggered, 120000),
+					buildLog(1, "b", entity.RequestEventBuildFinished, -1),
 				}
 				build := f.builds["b"]
 				build.Status = entity.BuildStatusSucceeded
@@ -624,9 +626,9 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 		{
 			name: "queue updates do not discard a successful observation",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateAccepted, "")
-				f.onRequestRead = func(string) {
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateAccepted, "")
+				f.onRequestRead = func(int64) {
 					f.queueRow.Version++
 					f.queueRow.LastGreenURI = "new-green"
 				}
@@ -635,10 +637,10 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 		{
 			name: "cross queue request cannot report healthy",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				request := testRequest("1", entity.RequestStateAccepted, "")
+				f.activeRequestIDs = []int64{1}
+				request := testRequest(1, entity.RequestStateAccepted, "")
 				request.Queue = "other"
-				f.requests["1"] = request
+				f.requests[1] = request
 			},
 			wantErr: true,
 		},
@@ -649,9 +651,9 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				oldestPendingFinalizationAtMs: _sampleTimeMs - 30000,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000), buildLog("1", "b", entity.RequestEventBuildFinished, 30000)}
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000), buildLog(1, "b", entity.RequestEventBuildFinished, 30000)}
 				build := f.builds["b"]
 				build.Status = entity.BuildStatusSucceeded
 				f.builds["b"] = build
@@ -660,13 +662,13 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 		{
 			name: "oldest pending finalization across requests",
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1", "2"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.requests["2"] = testRequest("2", entity.RequestStateProcessing, "c")
-				f.builds["b"] = entity.Build{ID: "b", RequestID: "1", Status: entity.BuildStatusSucceeded}
-				f.builds["c"] = entity.Build{ID: "c", RequestID: "2", Status: entity.BuildStatusFailed}
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000), buildLog("1", "b", entity.RequestEventBuildFinished, 30000)}
-				f.logs["2"] = []entity.RequestLog{admissionLog("2"), buildLog("2", "c", entity.RequestEventBuildTriggered, 120000), buildLog("2", "c", entity.RequestEventBuildFinished, 60000)}
+				f.activeRequestIDs = []int64{1, 2}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.requests[2] = testRequest(2, entity.RequestStateProcessing, "c")
+				f.builds["b"] = entity.Build{ID: "b", RequestID: int64(1), Status: entity.BuildStatusSucceeded}
+				f.builds["c"] = entity.Build{ID: "c", RequestID: int64(2), Status: entity.BuildStatusFailed}
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000), buildLog(1, "b", entity.RequestEventBuildFinished, 30000)}
+				f.logs[2] = []entity.RequestLog{admissionLog(2), buildLog(2, "c", entity.RequestEventBuildTriggered, 120000), buildLog(2, "c", entity.RequestEventBuildFinished, 60000)}
 			},
 			want: schedulingSnapshot{processingRequestCount: 2, oldestPendingFinalizationAtMs: _sampleTimeMs - 60000},
 		},
@@ -677,9 +679,9 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				unrecordedBuildCompletions: 1,
 			},
 			configure: func(f *taskFixture) {
-				f.activeRequestIDs = []string{"1"}
-				f.requests["1"] = testRequest("1", entity.RequestStateProcessing, "b")
-				f.logs["1"] = []entity.RequestLog{admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}
+				f.activeRequestIDs = []int64{1}
+				f.requests[1] = testRequest(1, entity.RequestStateProcessing, "b")
+				f.logs[1] = []entity.RequestLog{admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}
 				build := f.builds["b"]
 				build.Status = entity.BuildStatusSucceeded
 				f.builds["b"] = build
@@ -691,14 +693,14 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				pendingRequestCount: _pageSize + 2,
 			},
 			configure: func(f *taskFixture) {
-				f.requests["2"] = testRequest("2", entity.RequestStateAccepted, "")
-				f.activeRequestIDs = []string{"2"}
+				f.requests[2] = testRequest(2, entity.RequestStateAccepted, "")
+				f.activeRequestIDs = []int64{2}
 				for i := 0; i < _pageSize+1; i++ {
-					id := fmt.Sprint(100 + i)
+					id := int64(100 + i)
 					f.activeRequestIDs = append(f.activeRequestIDs, id)
 					f.requests[id] = testRequest(id, entity.RequestStateAccepted, "")
 				}
-				sort.Strings(f.activeRequestIDs)
+				slices.Sort(f.activeRequestIDs)
 			},
 		},
 		{
@@ -707,16 +709,16 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 				pendingRequestCount: 1,
 			},
 			configure: func(f *taskFixture) {
-				f.queueRow.LatestRequestID = "999999"
-				f.requests["999999"] = testRequest("999999", entity.RequestStateAccepted, "")
-				f.activeRequestIDs = []string{"999999"}
+				f.queueRow.LatestRequestID = int64(999999)
+				f.requests[999999] = testRequest(999999, entity.RequestStateAccepted, "")
+				f.activeRequestIDs = []int64{999999}
 
 				for i := 0; i < 1500; i++ {
-					id := fmt.Sprint(100 + i)
+					id := int64(100 + i)
 					f.activeRequestIDs = append(f.activeRequestIDs, id)
 					f.requests[id] = testRequest(id, entity.RequestStateAccepted, "")
 				}
-				sort.Strings(f.activeRequestIDs)
+				slices.Sort(f.activeRequestIDs)
 			},
 		},
 	} {
@@ -724,16 +726,16 @@ func TestCollectSchedulingSnapshot(t *testing.T) {
 			f := taskFixture{
 				queueRow: entity.Queue{
 					Name:            "q",
-					LatestRequestID: "2",
+					LatestRequestID: int64(2),
 					Version:         1,
 				},
 				concurrencyLimit: 1,
-				requests:         map[string]entity.Request{"2": testRequest("2", entity.RequestStateSucceeded, "")},
-				logs:             map[string][]entity.RequestLog{},
+				requests:         map[int64]entity.Request{2: testRequest(2, entity.RequestStateSucceeded, "")},
+				logs:             map[int64][]entity.RequestLog{},
 				builds: map[string]entity.Build{
 					"b": {
 						ID:        "b",
-						RequestID: "1",
+						RequestID: int64(1),
 						Status:    entity.BuildStatusRunning,
 					},
 				},
@@ -764,20 +766,20 @@ func TestObserveStopsDuringScanWithoutPublishingPartialSnapshot(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	var requestReads []string
+	var requestReads []int64
 	f := taskFixture{
 		queueRow: entity.Queue{
 			Name:            "q",
-			LatestRequestID: "2",
+			LatestRequestID: int64(2),
 			Version:         1,
 		},
 		concurrencyLimit: 1,
-		activeRequestIDs: []string{"1", "2"},
-		requests: map[string]entity.Request{
-			"1": testRequest("1", entity.RequestStateAccepted, ""),
-			"2": testRequest("2", entity.RequestStateSucceeded, ""),
+		activeRequestIDs: []int64{1, 2},
+		requests: map[int64]entity.Request{
+			1: testRequest(1, entity.RequestStateAccepted, ""),
+			2: testRequest(2, entity.RequestStateSucceeded, ""),
 		},
-		onRequestRead: func(requestID string) {
+		onRequestRead: func(requestID int64) {
 			requestReads = append(requestReads, requestID)
 			cancel()
 		},
@@ -785,7 +787,7 @@ func TestObserveStopsDuringScanWithoutPublishingPartialSnapshot(t *testing.T) {
 	c, scope := f.newTask(t)
 
 	require.ErrorIs(t, c.Observe(ctx, "q"), context.Canceled)
-	require.Equal(t, []string{"1"}, requestReads)
+	require.Equal(t, []int64{1}, requestReads)
 	require.Empty(t, f.deletedRequestIDs)
 
 	gauges := scope.Snapshot().Gauges()
@@ -818,33 +820,33 @@ func TestObserveFailures(t *testing.T) {
 			f := taskFixture{
 				queueRow: entity.Queue{
 					Name:            "q",
-					LatestRequestID: "1",
+					LatestRequestID: int64(1),
 					Version:         1,
 				},
 				concurrencyLimit: 1,
 				failurePoint:     failurePoint,
-				activeRequestIDs: []string{"1"},
-				requests:         map[string]entity.Request{"1": testRequest("1", entity.RequestStateProcessing, "b")},
-				logs:             map[string][]entity.RequestLog{"1": {admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}},
+				activeRequestIDs: []int64{1},
+				requests:         map[int64]entity.Request{1: testRequest(1, entity.RequestStateProcessing, "b")},
+				logs:             map[int64][]entity.RequestLog{1: {admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}},
 				builds: map[string]entity.Build{
 					"b": {
 						ID:        "b",
-						RequestID: "1",
+						RequestID: int64(1),
 						Status:    entity.BuildStatusRunning,
 					},
 				},
 			}
 			if failurePoint == "delete" {
-				f.requests["1"] = testRequest("1", entity.RequestStateSucceeded, "")
+				f.requests[1] = testRequest(1, entity.RequestStateSucceeded, "")
 			}
 			if failurePoint == "build gate" {
-				f.logs["1"] = []entity.RequestLog{admissionLog("1")}
+				f.logs[1] = []entity.RequestLog{admissionLog(1)}
 			}
 			if failurePoint == "build_finished" {
 				build := f.builds["b"]
 				build.Status = entity.BuildStatusSucceeded
 				f.builds["b"] = build
-				f.logs["1"] = append(f.logs["1"], buildLog("1", "b", entity.RequestEventBuildFinished, 30000))
+				f.logs[1] = append(f.logs[1], buildLog(1, "b", entity.RequestEventBuildFinished, 30000))
 			}
 
 			c, scope := f.newTask(t)
@@ -862,18 +864,18 @@ func TestObserveMetricSnapshots(t *testing.T) {
 	f := taskFixture{
 		queueRow: entity.Queue{
 			Name:            "q",
-			LatestRequestID: "1",
+			LatestRequestID: int64(1),
 			InFlightCount:   1,
 			Version:         1,
 		},
 		concurrencyLimit: 2,
-		activeRequestIDs: []string{"1"},
-		requests:         map[string]entity.Request{"1": testRequest("1", entity.RequestStateProcessing, "b")},
-		logs:             map[string][]entity.RequestLog{"1": {admissionLog("1"), buildLog("1", "b", entity.RequestEventBuildTriggered, 120000)}},
+		activeRequestIDs: []int64{1},
+		requests:         map[int64]entity.Request{1: testRequest(1, entity.RequestStateProcessing, "b")},
+		logs:             map[int64][]entity.RequestLog{1: {admissionLog(1), buildLog(1, "b", entity.RequestEventBuildTriggered, 120000)}},
 		builds: map[string]entity.Build{
 			"b": {
 				ID:        "b",
-				RequestID: "1",
+				RequestID: int64(1),
 				Status:    entity.BuildStatusRunning,
 			},
 		},
@@ -927,25 +929,25 @@ func TestObserveMetricSnapshots(t *testing.T) {
 	build := f.builds["b"]
 	build.Status = entity.BuildStatusSucceeded
 	f.builds["b"] = build
-	f.logs["1"] = append(f.logs["1"], buildLog("1", "b", entity.RequestEventBuildFinished, 30000))
+	f.logs[1] = append(f.logs[1], buildLog(1, "b", entity.RequestEventBuildFinished, 30000))
 	require.NoError(t, c.Observe(context.Background(), "q"))
 	require.Equal(t, float64(_sampleTimeMs-30000)/1000, gauge("oldest_pending_finalization_timestamp_seconds"))
 	require.Zero(t, gauge("oldest_active_build_timestamp_seconds"))
 	require.Zero(t, gauge("running_builds"))
 
-	f.requests["1"] = testRequest("1", entity.RequestStateSucceeded, "b")
-	f.queueRow.LatestRequestID = "2"
-	f.activeRequestIDs = []string{"1", "2"}
-	f.requests["2"] = testRequest("2", entity.RequestStateProcessing, "")
-	admission := admissionLog("2")
+	f.requests[1] = testRequest(1, entity.RequestStateSucceeded, "b")
+	f.queueRow.LatestRequestID = int64(2)
+	f.activeRequestIDs = []int64{1, 2}
+	f.requests[2] = testRequest(2, entity.RequestStateProcessing, "")
+	admission := admissionLog(2)
 	admission.TimestampMs = _sampleTimeMs + 90000
-	f.logs["2"] = []entity.RequestLog{admission}
+	f.logs[2] = []entity.RequestLog{admission}
 	require.NoError(t, c.Observe(context.Background(), "q"))
 	require.Equal(t, float64(_sampleTimeMs+90000)/1000, gauge("oldest_pending_dispatch_timestamp_seconds"))
 	require.Zero(t, gauge("oldest_pending_finalization_timestamp_seconds"))
 	require.Equal(t, float64(1), gauge("processing_requests"))
 
-	f.requests["2"] = testRequest("2", entity.RequestStateFailed, "")
+	f.requests[2] = testRequest(2, entity.RequestStateFailed, "")
 	f.queueRow.InFlightCount = 0
 	require.NoError(t, c.Observe(context.Background(), "q"))
 	require.Equal(t, float64(1), gauge("snapshot_valid"))

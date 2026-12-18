@@ -34,7 +34,7 @@ import (
 
 const (
 	testQueue      = "monorepo/main"
-	testRequestID  = "1"
+	testRequestID  = int64(1)
 	testRequestURI = "git://repo/head"
 	testBaseURI    = "git://repo/base"
 	testNowMs      = int64(1735689600000)
@@ -161,7 +161,7 @@ func TestMaterializerExistingIdenticalOccurrenceIsSuccess(t *testing.T) {
 		return storage.ErrAlreadyExists
 	})
 	store.EXPECT().Get(gomock.Any(), testRequestID, gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ string, entryID string) (entity.RequestLog, error) {
+		func(_ context.Context, _ int64, entryID string) (entity.RequestLog, error) {
 			stored := candidate
 			stored.ID = entryID
 			stored.TimestampMs = candidate.TimestampMs - 1000
@@ -234,7 +234,7 @@ func TestMaterializerExistingConflictingOccurrenceFails(t *testing.T) {
 		return storage.ErrAlreadyExists
 	})
 	store.EXPECT().Get(gomock.Any(), testRequestID, gomock.Any()).DoAndReturn(
-		func(context.Context, string, string) (entity.RequestLog, error) {
+		func(context.Context, int64, string) (entity.RequestLog, error) {
 			stored := candidate
 			stored.OutcomeReason = entity.RequestOutcomeReasonBuildFailed
 			return stored, nil
@@ -319,12 +319,12 @@ func TestNewRequestStateLogStableID(t *testing.T) {
 
 func TestAdmissionEventIdentitySurvivesRequestUpdates(t *testing.T) {
 	request := entity.Request{ID: testRequestID, Queue: testQueue, State: entity.RequestStateProcessing, Version: 2}
-	first := NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil)
+	first := NewRequestEventLog(request, entity.RequestEventAdmitted, entity.FormatRequestID(request.ID), nil)
 	request.Version++
 	request.BuildID = "build-1"
-	retry := NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil)
+	retry := NewRequestEventLog(request, entity.RequestEventAdmitted, entity.FormatRequestID(request.ID), nil)
 
-	assert.Equal(t, "event/admitted/"+testRequestID, first.ID)
+	assert.Equal(t, "event/admitted/1", first.ID)
 	assert.Equal(t, first, retry)
 }
 
@@ -480,7 +480,7 @@ func TestProjectResultMetrics(t *testing.T) {
 			logs.EXPECT().Get(gomock.Any(), testRequestID, log.ID).Return(log, nil)
 			current := seededRequestSummary()
 			summaries.EXPECT().Get(gomock.Any(), testRequestID).DoAndReturn(
-				func(context.Context, string) (entity.RequestSummary, error) { return current, nil },
+				func(context.Context, int64) (entity.RequestSummary, error) { return current, nil },
 			).Times(2)
 			if tt.count > 0 {
 				summaries.EXPECT().Update(gomock.Any(), gomock.Any(), int32(1), int32(2)).DoAndReturn(

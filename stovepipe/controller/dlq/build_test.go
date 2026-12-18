@@ -55,7 +55,7 @@ func newBuildController(t *testing.T, ctrl *gomock.Controller) (consumer.Control
 	return c, m
 }
 
-func buildPayload(t *testing.T, id string) []byte {
+func buildPayload(t *testing.T, id int64) []byte {
 	t.Helper()
 	payload, err := stovepipemq.Marshal(&stovepipemq.BuildRequest{Id: id, QueueName: testQueue})
 	require.NoError(t, err)
@@ -88,7 +88,7 @@ func TestBuildProcess(t *testing.T) {
 		{name: "malformed payload is returned", payload: []byte("not-a-proto"), wantErr: true},
 		{
 			name:       "empty request id is returned",
-			payload:    buildPayload(t, ""),
+			payload:    buildPayload(t, 0),
 			wantErr:    true,
 			wantMetric: "test.build_dlq_controller.build_dlq.empty_id_errors+queue=monorepo/main",
 		},

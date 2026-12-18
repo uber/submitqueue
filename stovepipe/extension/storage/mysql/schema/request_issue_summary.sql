@@ -1,7 +1,7 @@
 -- Accepted issue results within each request, ordered by task and unit.
 CREATE TABLE IF NOT EXISTS request_issue_summary (
     queue                 VARBINARY(255) NOT NULL,
-    request_id            VARBINARY(255) NOT NULL,
+    request_id            BIGINT NOT NULL,
     task_id               VARBINARY(255) NOT NULL,
     unit_id               VARBINARY(1024) NOT NULL,
 

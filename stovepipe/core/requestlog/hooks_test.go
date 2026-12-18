@@ -52,7 +52,7 @@ func TestMaterializerPublishesRetainedFixHookOnReplay(t *testing.T) {
 			registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{{Key: basehook.TopicKeyHook, Name: "hooks", Queue: queue}})
 			require.NoError(t, err)
 			materializer := requestlog.NewMaterializer(tally.NoopScope, requestlog.WithHookPublishing(registry, hookevent.FixLifecycleEvent))
-			retained := entity.RequestLog{Queue: "main", RequestID: "request", ID: "occurrence", Event: milestone.logEvent, TimestampMs: 1234,
+			retained := entity.RequestLog{Queue: "main", RequestID: int64(1), ID: "occurrence", Event: milestone.logEvent, TimestampMs: 1234,
 				Metadata: map[string]string{requestlog.MetadataKeyExecutorID: "executor", requestlog.MetadataKeyFixID: "fix",
 					requestlog.MetadataKeyChangeURL: "https://example.org/repo/pull/42", requestlog.MetadataKeyChangeReused: "true"}}
 			replay := retained
@@ -88,12 +88,12 @@ func TestMaterializerPublishesRetainedFixHookOnReplay(t *testing.T) {
 			require.Len(t, attempts, 2)
 			require.Equal(t, attempts[0].ID, attempts[1].ID)
 			require.Equal(t, attempts[0].Payload, attempts[1].Payload)
-			require.Equal(t, retained.RequestID, attempts[1].PartitionKey)
+			require.Equal(t, entity.FormatRequestID(retained.RequestID), attempts[1].PartitionKey)
 			event := &basehook.HookEvent{}
 			require.NoError(t, basehook.Unmarshal(attempts[1].Payload, event))
 			require.Equal(t, string(milestone.hookType), event.GetType())
 			require.Equal(t, retained.TimestampMs, event.GetTimestampMs())
-			require.Equal(t, map[string]any{"queue": retained.Queue, "request_id": retained.RequestID, "request_log_id": retained.ID}, event.GetPayload().AsMap())
+			require.Equal(t, map[string]any{"queue": retained.Queue, "request_id": "1", "request_log_id": retained.ID}, event.GetPayload().AsMap())
 		})
 	}
 }

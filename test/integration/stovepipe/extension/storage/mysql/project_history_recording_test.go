@@ -35,10 +35,10 @@ import (
 	"go.uber.org/zap"
 )
 
-func seedProjectHistoryRequest(t *testing.T, ctx context.Context, stores storage.Storage, queue, id string, acceptedAtMs int64, projects map[string]float64) entity.RequestSummary {
+func seedProjectHistoryRequest(t *testing.T, ctx context.Context, stores storage.Storage, queue string, id int64, acceptedAtMs int64, projects map[string]float64) entity.RequestSummary {
 	t.Helper()
-	request := entity.Request{ID: id, Queue: queue, URI: "commit/" + id, State: entity.RequestStateFailed, BuildStrategy: entity.BuildStrategyFull,
-		BuildID: "build/" + id, TerminalBuildID: "build/" + id, Version: 1}
+	request := entity.Request{ID: id, Queue: queue, URI: "commit/" + entity.FormatRequestID(id), State: entity.RequestStateFailed, BuildStrategy: entity.BuildStrategyFull,
+		BuildID: "build/" + entity.FormatRequestID(id), TerminalBuildID: "build/" + entity.FormatRequestID(id), Version: 1}
 	require.NoError(t, stores.GetRequestStore().Create(ctx, request))
 	require.NoError(t, stores.GetRequestStore().Update(ctx, request, 1, 2))
 	request.Version = 2
@@ -58,12 +58,12 @@ func seedProjectHistoryRequest(t *testing.T, ctx context.Context, stores storage
 	return summary
 }
 
-func processProjectHistoryRequest(t *testing.T, ctx context.Context, processor consumer.Controller, queue, id string) error {
+func processProjectHistoryRequest(t *testing.T, ctx context.Context, processor consumer.Controller, queue string, id int64) error {
 	t.Helper()
 	payload, err := mq.Marshal(&mq.ProjectTrack{QueueName: queue, RequestId: id})
 	require.NoError(t, err)
 	delivery := consumermock.NewMockDelivery(gomock.NewController(t))
-	delivery.EXPECT().Message().Return(entityqueue.Message{ID: "track/" + id, Tenant: queue, PartitionKey: queue, Payload: payload})
+	delivery.EXPECT().Message().Return(entityqueue.Message{ID: "track/" + entity.FormatRequestID(id), Tenant: queue, PartitionKey: queue, Payload: payload})
 	return processor.Process(ctx, delivery)
 }
 
@@ -79,7 +79,7 @@ func testProjectHistoryRecording(t *testing.T, ctx context.Context, db *sql.DB, 
 	stores, err := factory.For(storage.Config{QueueName: queue})
 	require.NoError(t, err)
 	tracker := newProjectHistoryTracker(t, factory, queue)
-	for i, id := range []string{"9", "10"} {
+	for i, id := range []int64{9, 10} {
 		seedProjectHistoryRequest(t, ctx, stores, queue, id, int64(100+i*100), map[string]float64{"a": 0, "b": 1})
 		require.NoError(t, processProjectHistoryRequest(t, ctx, tracker, queue, id))
 		require.NoError(t, processProjectHistoryRequest(t, ctx, tracker, queue, id))
@@ -87,7 +87,7 @@ func testProjectHistoryRecording(t *testing.T, ctx context.Context, db *sql.DB, 
 	bounds := storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 10}
 	entries, err := stores.GetProjectLogByAcceptanceStore().List(ctx, bounds)
 	require.NoError(t, err)
-	require.Equal(t, []entity.ProjectLogByAcceptance{{AcceptedAtMs: 200, RequestID: "10"}, {AcceptedAtMs: 100, RequestID: "9"}}, entries)
+	require.Equal(t, []entity.ProjectLogByAcceptance{{AcceptedAtMs: 200, RequestID: int64(10)}, {AcceptedAtMs: 100, RequestID: int64(9)}}, entries)
 	for _, project := range []string{"a", "b"} {
 		got, err := stores.GetProjectLogByAcceptanceStore().ListByProject(ctx, project, bounds)
 		require.NoError(t, err)
@@ -98,23 +98,23 @@ func testProjectHistoryRecording(t *testing.T, ctx context.Context, db *sql.DB, 
 		require.Equal(t, want, got)
 	}
 	// Recovery must finish ordering writes for an observation retained before a metadata-read failure.
-	summary := seedProjectHistoryRequest(t, ctx, stores, queue, "11", 250, map[string]float64{"a": 0})
-	_, err = db.ExecContext(ctx, "DELETE FROM request_summary WHERE queue = ? AND request_id = ?", queue, "11")
+	summary := seedProjectHistoryRequest(t, ctx, stores, queue, int64(11), 250, map[string]float64{"a": 0})
+	_, err = db.ExecContext(ctx, "DELETE FROM request_summary WHERE queue = ? AND request_id = ?", queue, int64(11))
 	require.NoError(t, err)
-	require.ErrorIs(t, processProjectHistoryRequest(t, ctx, tracker, queue, "11"), storage.ErrNotFound)
-	retained, err := stores.GetProjectLogStore().Get(ctx, "a", "11")
+	require.ErrorIs(t, processProjectHistoryRequest(t, ctx, tracker, queue, int64(11)), storage.ErrNotFound)
+	retained, err := stores.GetProjectLogStore().Get(ctx, "a", 11)
 	require.NoError(t, err)
 	state, err := stores.GetProjectSummaryStore().Get(ctx, "a")
 	require.NoError(t, err)
-	require.Equal(t, "10", state.RequestID)
+	require.Equal(t, int64(10), state.RequestID)
 	recovery := projecttrack.NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, factory, mq.TopicKeyProjectTrack, "history-recovery")
-	require.ErrorIs(t, processProjectHistoryRequest(t, ctx, recovery, queue, "11"), storage.ErrNotFound)
+	require.ErrorIs(t, processProjectHistoryRequest(t, ctx, recovery, queue, int64(11)), storage.ErrNotFound)
 	require.NoError(t, stores.GetRequestSummaryStore().Create(ctx, summary))
-	require.NoError(t, processProjectHistoryRequest(t, ctx, recovery, queue, "11"))
+	require.NoError(t, processProjectHistoryRequest(t, ctx, recovery, queue, int64(11)))
 	checkpoint, err := stores.GetProjectTrackingStore().Get(ctx)
 	require.NoError(t, err)
 	require.Equal(t, entity.ProjectTrackingPhaseAbandoned, checkpoint.Phase)
-	got, err := stores.GetProjectLogStore().Get(ctx, "a", "11")
+	got, err := stores.GetProjectLogStore().Get(ctx, "a", 11)
 	require.NoError(t, err)
 	require.Equal(t, retained, got)
 	for _, project := range []string{"", "a"} {
@@ -126,6 +126,6 @@ func testProjectHistoryRecording(t *testing.T, ctx context.Context, db *sql.DB, 
 		}
 		require.NoError(t, err)
 		require.Len(t, got, 3)
-		require.Equal(t, entity.ProjectLogByAcceptance{Project: project, AcceptedAtMs: 250, RequestID: "11"}, got[0])
+		require.Equal(t, entity.ProjectLogByAcceptance{Project: project, AcceptedAtMs: 250, RequestID: int64(11)}, got[0])
 	}
 }

@@ -34,7 +34,6 @@ import (
 	"time"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/metrics"
@@ -112,6 +111,9 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		// Non-retryable: a malformed message will never succeed regardless of retries.
 		return fmt.Errorf("failed to deserialize record: %w", err)
 	}
+	if err := entity.ValidateRequestID(rec.GetId()); err != nil {
+		return fmt.Errorf("invalid message identity: %w", err)
+	}
 	if err := entityqueue.ValidatePayloadQueue(msg, rec.GetQueueName()); err != nil {
 		return fmt.Errorf("invalid message identity: %w", err)
 	}
@@ -132,7 +134,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	// mismatch is a malformed message. Non-retryable — reject to the DLQ.
 	if rec.GetQueueName() != "" && rec.GetQueueName() != request.Queue {
 		metrics.NamedCounter(c.metricsScope, _opName, "queue_mismatch", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("payload queue %q does not match queue %q of request %s", rec.GetQueueName(), request.Queue, request.ID)
+		return fmt.Errorf("payload queue %q does not match queue %q of request %d", rec.GetQueueName(), request.Queue, request.ID)
 	}
 
 	switch request.State {
@@ -170,7 +172,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		// outcome, so a non-terminal request here is a broken invariant that
 		// retrying cannot fix.
 		metrics.NamedCounter(c.metricsScope, _opName, "invariant_errors", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("request %s reached record in non-terminal state %q", request.ID, request.State)
+		return fmt.Errorf("request %d reached record in non-terminal state %q", request.ID, request.State)
 	}
 }
 
@@ -356,11 +358,11 @@ func (c *Controller) promote(ctx context.Context, store storage.Storage, request
 			metrics.NamedCounter(c.metricsScope, _opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
 			return err
 		}
-		if queue.LastGreenRequestID != "" {
-			if err := id.Validate(request.ID); err != nil {
+		if queue.LastGreenRequestID != 0 {
+			if err := entity.ValidateRequestID(request.ID); err != nil {
 				return err
 			}
-			if err := id.Validate(queue.LastGreenRequestID); err != nil {
+			if err := entity.ValidateRequestID(queue.LastGreenRequestID); err != nil {
 				return err
 			}
 		}
@@ -383,7 +385,7 @@ func (c *Controller) promote(ctx context.Context, store storage.Storage, request
 				)
 				c.logger.Warnw("green commit is no longer on the queue's ref; skipping promotion",
 					"queue", request.Queue,
-					"request_id", request.ID,
+					"request_id", entity.FormatRequestID(request.ID),
 					"uri", request.URI,
 				)
 				return nil
@@ -402,7 +404,7 @@ func (c *Controller) promote(ctx context.Context, store storage.Storage, request
 		metrics.NamedCounter(c.metricsScope, _opName, "promotions", 1, metrics.TagsFromContext(ctx)...)
 		c.logger.Debugw("promoted green commit",
 			"queue", request.Queue,
-			"request_id", request.ID,
+			"request_id", entity.FormatRequestID(request.ID),
 			"uri", request.URI,
 		)
 		return nil
@@ -410,7 +412,7 @@ func (c *Controller) promote(ctx context.Context, store storage.Storage, request
 }
 
 // loadRequest loads the request by id.
-func (c *Controller) loadRequest(ctx context.Context, store storage.Storage, id string) (entity.Request, error) {
+func (c *Controller) loadRequest(ctx context.Context, store storage.Storage, id int64) (entity.Request, error) {
 	return loader.ByID(ctx, id, store.GetRequestStore().Get, "request")
 }
 

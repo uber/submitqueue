@@ -112,7 +112,7 @@ func (c *listController) List(ctx context.Context, req entity.ListRequest) (resu
 }
 
 func readListSummary(ctx context.Context, summaries storage.RequestSummaryStore, queue string, mapping entity.RequestAcceptance) (entity.RequestSummary, error) {
-	if mapping.Queue != queue || mapping.AcceptedAtMs <= 0 || mapping.RequestID == "" {
+	if mapping.Queue != queue || mapping.AcceptedAtMs <= 0 || mapping.RequestID <= 0 {
 		return entity.RequestSummary{}, &ListConsistencyError{
 			Queue: queue, RequestID: mapping.RequestID, Reason: "invalid acceptance mapping",
 		}
@@ -124,7 +124,7 @@ func readListSummary(ctx context.Context, summaries storage.RequestSummaryStore,
 				Queue: queue, RequestID: mapping.RequestID, Reason: "acceptance mapping has no summary", Err: err,
 			}
 		}
-		return entity.RequestSummary{}, fmt.Errorf("List failed to read summary queue=%q request_id=%q: %w", queue, mapping.RequestID, err)
+		return entity.RequestSummary{}, fmt.Errorf("List failed to read summary queue=%q request_id=%d: %w", queue, mapping.RequestID, err)
 	}
 	if summary.Queue != queue || summary.RequestID != mapping.RequestID || summary.AcceptedAtMs != mapping.AcceptedAtMs {
 		return entity.RequestSummary{}, &ListConsistencyError{

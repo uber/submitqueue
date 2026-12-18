@@ -24,7 +24,7 @@ func TestRequestLogValidate(t *testing.T) {
 	base := RequestLog{
 		ID:             "state/1",
 		Queue:          "monorepo/main",
-		RequestID:      "1",
+		RequestID:      int64(1),
 		TimestampMs:    1735689600000,
 		State:          RequestStateAccepted,
 		RequestVersion: 1,
@@ -195,7 +195,7 @@ func TestRequestLogValidate(t *testing.T) {
 		},
 		{name: "missing ID", mutate: func(entry RequestLog) RequestLog { entry.ID = ""; return entry }, wantErr: true},
 		{name: "missing queue", mutate: func(entry RequestLog) RequestLog { entry.Queue = ""; return entry }, wantErr: true},
-		{name: "missing request ID", mutate: func(entry RequestLog) RequestLog { entry.RequestID = ""; return entry }, wantErr: true},
+		{name: "missing request ID", mutate: func(entry RequestLog) RequestLog { entry.RequestID = int64(0); return entry }, wantErr: true},
 		{name: "non-positive timestamp", mutate: func(entry RequestLog) RequestLog { entry.TimestampMs = 0; return entry }, wantErr: true},
 		{name: "missing occurrence", mutate: func(entry RequestLog) RequestLog { entry.State = RequestStateUnknown; return entry }, wantErr: true},
 		{name: "two occurrences", mutate: func(entry RequestLog) RequestLog {
