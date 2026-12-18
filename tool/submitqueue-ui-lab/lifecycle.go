@@ -158,11 +158,14 @@ func verifyLiveLab(ctx context.Context, dir string, m manifest) error {
 	if err != nil {
 		return err
 	}
-	url, err := verifiedBrowserURL(r, m)
+	if err := verifyLiveNetworks(r, m); err != nil {
+		return err
+	}
+	urls, err := verifyLabContainerPorts(r, m, true)
 	if err != nil {
 		return err
 	}
-	if url != m.BrowserURL {
+	if urls[0] != m.BrowserURL {
 		return errors.New("live UI endpoint does not match this generation")
 	}
 	fresh, err := readManifest(dir)
@@ -274,7 +277,7 @@ func startLab(parent context.Context, root string, opts commandOptions, out, dia
 		return err
 	}
 	m.State, m.ReadyAtMs = stateReady, time.Now().UnixMilli()
-	m.Capabilities = []string{"private-browser", "empty-start"}
+	m.Capabilities = []string{"authenticated-browser", "empty-start"}
 	if err := writeManifest(dir, m); err != nil {
 		return err
 	}
@@ -338,6 +341,9 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 		return fmt.Errorf("%w; see private build log for %s", err, m.ID)
 	}
 	_, _ = fmt.Fprintf(diagnostic, "%s build complete (%s)\n", m.ID, time.Since(t0).Round(time.Millisecond))
+	if err := os.WriteFile(filepath.Join(dir, "generation"), []byte(m.Generation), 0o444); err != nil {
+		return err
+	}
 	if err := stageRuntimeInputs(m.Source.Worktree, dir, b); err != nil {
 		return err
 	}
@@ -409,9 +415,12 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 	if err := verifyLiveNetworks(created, *m); err != nil {
 		return err
 	}
+	if _, err := verifyLabContainerPorts(created, *m, false); err != nil {
+		return err
+	}
 	upArgs := []string{"up", "--detach", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "120"}
-	if _, err := d.compose(ctx, dir, m.ID, append(upArgs, "mysql-app", "mysql-queue")...); err != nil {
-		return fmt.Errorf("start lab databases with revision schemas: %w", err)
+	if _, err := d.compose(ctx, dir, m.ID, append(upArgs, "gateway-service")...); err != nil {
+		return fmt.Errorf("start private lab gateway and databases with revision schemas: %w", err)
 	}
 	beforePublication, err := d.ownedResources(ctx, *m)
 	if err != nil {
@@ -420,8 +429,14 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 	if err := verifyLiveNetworks(beforePublication, *m); err != nil {
 		return err
 	}
+	if _, err := verifyLabContainerPorts(beforePublication, *m, false); err != nil {
+		return err
+	}
 	d, err = d.recheckPublicationDaemon(ctx, dir)
 	if err != nil {
+		return err
+	}
+	if err := verifyGatewayGenerationMount(ctx, d, dir, beforePublication, m.Generation); err != nil {
 		return err
 	}
 	if _, err := d.compose(ctx, dir, m.ID, upArgs...); err != nil {
@@ -435,16 +450,38 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 	if err != nil {
 		return err
 	}
-	m.BrowserURL, err = verifiedBrowserURL(r, *m)
+	if err := verifyLiveNetworks(r, *m); err != nil {
+		return err
+	}
+	urls, err := verifyLabContainerPorts(r, *m, true)
 	if err != nil {
 		return err
 	}
+	m.BrowserURL = urls[0]
 	probe, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	if err := waitForUI(probe, m.BrowserURL, token); err != nil {
-		return err
+	for _, url := range urls {
+		if err := waitForUI(probe, url, token); err != nil {
+			return err
+		}
 	}
 	return verifySourceSnapshot(ctx, m.Source, includeDirty)
+}
+
+func verifyGatewayGenerationMount(ctx context.Context, d dockerClient, dir string, r ownedResources, generation string) error {
+	probe, cancel := context.WithTimeout(ctx, probeLimit)
+	defer cancel()
+	for _, c := range r.containers {
+		if c.Config.Labels[serviceLabel] != "gateway-service" || !c.State.Running {
+			continue
+		}
+		data, err := d.output(probe, dir, nil, nil, "exec", "--", c.ID, "/bin/cat", identityMount)
+		if err == nil && string(data) == generation {
+			return nil
+		}
+		return errors.Join(err, errors.New("private gateway could not read this host's generation mount"))
+	}
+	return errors.New("running private gateway was not found before publication")
 }
 
 func verifySourceSnapshot(ctx context.Context, expected sourceIdentity, includeDirty bool) error {

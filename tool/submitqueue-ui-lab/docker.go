@@ -21,6 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,14 +39,16 @@ const (
 )
 
 type dockerIdentity struct {
-	Socket string          `json:"socket"`
-	ID     string          `json:"id"`
-	Peer   processIdentity `json:"peer"`
+	Socket  string          `json:"socket,omitempty"`
+	TLSHost string          `json:"tls_host,omitempty"`
+	ID      string          `json:"id"`
+	Peer    processIdentity `json:"peer"`
 }
 
 type dockerClient struct {
 	executable string
 	configDir  string
+	tlsDir     string
 	identity   dockerIdentity
 	rootless   bool
 	ownerLease *os.File
@@ -67,7 +72,7 @@ func localDockerSocket(ctx context.Context, executable string) (string, int, err
 	}
 	path, local := strings.CutPrefix(host, "unix://")
 	if !local || !filepath.IsAbs(path) {
-		return "", 0, errors.New("Submitqueue UI Lab requires an explicitly local Unix Docker socket; remote Docker is unsupported")
+		return "", 0, errors.New("Docker context must resolve to a direct local Unix socket; TLS loopback brokers require explicit DOCKER_HOST")
 	}
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -96,14 +101,30 @@ func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (d
 	if err != nil {
 		return d, err
 	}
-	socket, pid, err := localDockerSocket(ctx, exe)
-	if err != nil {
-		return d, err
-	}
-	d.executable, d.identity.Socket = exe, socket
-	d.identity.Peer, err = identifyProcess(pid)
-	if err != nil {
-		return d, errors.New("cannot verify the direct Docker daemon process identity")
+	d.executable = exe
+	var pid int
+	if host := os.Getenv("DOCKER_HOST"); strings.HasPrefix(host, "tcp:") {
+		if os.Getenv("DOCKER_CONTEXT") != "" || os.Getenv("DOCKER_TLS_VERIFY") != "1" {
+			return d, errors.New("loopback TCP Docker requires explicit TLS verification and no Docker context")
+		}
+		if err := verifyLoopbackDockerEndpoint(ctx, host); err != nil {
+			return d, err
+		}
+		certDir := os.Getenv("DOCKER_CERT_PATH")
+		if err := verifyDockerTLSFiles(certDir); err != nil {
+			return d, err
+		}
+		d.identity.TLSHost, d.tlsDir = host, certDir
+	} else {
+		socket, peerPID, err := localDockerSocket(ctx, exe)
+		if err != nil {
+			return d, err
+		}
+		pid, d.identity.Socket = peerPID, socket
+		d.identity.Peer, err = identifyProcess(pid)
+		if err != nil {
+			return d, errors.New("cannot verify the direct Docker daemon process identity")
+		}
 	}
 	d.configDir = filepath.Join(dir, "docker-cli")
 	if err := verifyDockerCLIConfig(d.configDir); err != nil {
@@ -123,28 +144,32 @@ func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (d
 	if info.ID == "" || info.OSType != "linux" || (info.Architecture != "amd64" && info.Architecture != "x86_64") {
 		return d, errors.New("unsupported or unidentified Docker daemon")
 	}
-	if requirePublishing && !supportsLoopbackPublishing(info.ServerVersion) {
-		return d, fmt.Errorf("Docker Engine %s does not guarantee loopback port isolation; Engine 28 or newer is required", info.ServerVersion)
-	}
 	d.identity.ID = info.ID
+	for _, opt := range info.SecurityOptions {
+		d.rootless = d.rootless || opt == "name=rootless"
+	}
+	if d.identity.TLSHost != "" && !d.rootless {
+		return d, errors.New("loopback TLS Docker requires a trusted rootless daemon")
+	}
 	if requirePublishing {
-		if err := verifyDockerRoutingPolicy(pid, info.ServerVersion); err != nil {
-			return d, err
+		if pid != 0 {
+			if err := verifyDockerRoutingPolicy(pid, info.ServerVersion); err != nil {
+				return d, err
+			}
 		}
 		if _, err := d.output(ctx, "", nil, nil, "compose", "version", "--short"); err != nil {
 			return d, fmt.Errorf("Docker Compose v2 is required: %w", err)
 		}
 	}
-	for _, opt := range info.SecurityOptions {
-		d.rootless = d.rootless || opt == "name=rootless"
-	}
-	freshPID, err := localDockerPeer(ctx, socket)
-	if err != nil {
-		return d, err
-	}
-	freshPeer, err := identifyProcess(freshPID)
-	if err != nil || freshPeer != d.identity.Peer {
-		return d, errors.New("Docker daemon changed during local verification")
+	if pid != 0 {
+		freshPID, err := localDockerPeer(ctx, d.identity.Socket)
+		if err != nil {
+			return d, err
+		}
+		freshPeer, err := identifyProcess(freshPID)
+		if err != nil || freshPeer != d.identity.Peer {
+			return d, errors.New("Docker daemon changed during local verification")
+		}
 	}
 
 	return d, nil
@@ -164,23 +189,43 @@ func (d dockerClient) recheckPublicationDaemon(ctx context.Context, dir string) 
 	return fresh, nil
 }
 
-func supportsLoopbackPublishing(version string) bool {
-	major, minorAndPatch, ok := strings.Cut(version, ".")
-	if !ok {
-		return false
+func verifyLoopbackDockerEndpoint(ctx context.Context, endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "tcp" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return errors.New("invalid loopback TCP Docker endpoint")
 	}
-	minor, patch, ok := strings.Cut(minorAndPatch, ".")
-	if !ok {
-		return false
+	port, portErr := strconv.ParseUint(u.Port(), 10, 16)
+	if portErr != nil || port == 0 {
+		return errors.New("loopback TCP Docker requires an explicit port")
 	}
-	patch, _, _ = strings.Cut(patch, "+")
-	if _, _, prerelease := strings.Cut(patch, "-"); prerelease {
-		return false
+	host := u.Hostname()
+	if host == "localhost" {
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err == nil && len(ips) != 0 {
+			for _, ip := range ips {
+				if !ip.Unmap().IsLoopback() {
+					return errors.New("Docker localhost must resolve only to loopback")
+				}
+			}
+			return nil
+		}
+	} else if ip, err := netip.ParseAddr(host); err == nil && ip.Zone() == "" && ip.Unmap().IsLoopback() {
+		return nil
 	}
-	m, errMajor := strconv.Atoi(major)
-	_, errMinor := strconv.ParseUint(minor, 10, 16)
-	_, errPatch := strconv.ParseUint(patch, 10, 16)
-	return errMajor == nil && errMinor == nil && errPatch == nil && m >= 28
+	return errors.New("Docker TCP endpoint must be explicitly loopback")
+}
+
+func verifyDockerTLSFiles(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return errors.New("loopback TLS Docker requires an absolute DOCKER_CERT_PATH")
+	}
+	for _, name := range []string{"ca.pem", "cert.pem", "key.pem"} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("loopback TLS Docker CA, client certificate and key must be existing regular files")
+		}
+	}
+	return nil
 }
 
 func verifyDockerCLIConfig(dir string) error {
@@ -249,6 +294,13 @@ func safeDockerRoutingFlags(args []string, version string) bool {
 func (d dockerClient) output(ctx context.Context, dir string, env []string, input io.Reader, args ...string) ([]byte, error) {
 	base := []string{"--config", d.configDir, "--host", "unix://" + d.identity.Socket}
 	clean := append(inheritedEnv("PATH"), "HOME="+d.configDir, "XDG_CONFIG_HOME="+d.configDir)
+	if d.identity.TLSHost != "" {
+		if err := verifyLoopbackDockerEndpoint(ctx, d.identity.TLSHost); err != nil {
+			return nil, err
+		}
+		base = []string{"--config", d.configDir, "--host", d.identity.TLSHost, "--tlsverify"}
+		clean = append(clean, "DOCKER_TLS_VERIFY=1", "DOCKER_CERT_PATH="+d.tlsDir)
+	}
 	return captureLeasedCommand(ctx, d.executable, dir, append(clean, env...), input, d.ownerLease, append(base, args...)...)
 }
 
@@ -266,11 +318,14 @@ type ownedResources struct {
 }
 
 type dockerContainer struct {
-	ID              string
-	Image           string
-	State           struct{ Running bool }
-	Config          struct{ Labels map[string]string }
-	HostConfig      struct{ PortBindings map[string][]dockerPort }
+	ID         string
+	Image      string
+	State      struct{ Running bool }
+	Config     struct{ Labels map[string]string }
+	HostConfig struct {
+		PortBindings    map[string][]dockerPort
+		PublishAllPorts bool
+	}
 	NetworkSettings struct {
 		Networks map[string]json.RawMessage
 		Ports    map[string][]dockerPort

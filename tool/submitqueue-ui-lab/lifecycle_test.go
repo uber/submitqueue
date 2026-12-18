@@ -206,7 +206,7 @@ func TestComposeDropsOriginalPortPublicationAndExternalEdges(t *testing.T) {
 		change        func(*composeService)
 	}{
 		{"exposed gateway", "gateway-service", func(s *composeService) { s.Ports = []composePort{{Target: 8080}} }},
-		{"wide web bind", webService, func(s *composeService) {
+		{"IPv4-only override", webService, func(s *composeService) {
 			s.Ports = []composePort{{Target: 3000, Published: "0", HostIP: "0.0.0.0", Protocol: "tcp"}}
 		}},
 		{"fixed web bind", webService, func(s *composeService) {
@@ -227,15 +227,98 @@ func TestComposeDropsOriginalPortPublicationAndExternalEdges(t *testing.T) {
 	}
 }
 
-func TestLoopbackPublishingRequiresSupportedEngine(t *testing.T) {
-	for _, tt := range []struct {
-		version string
-		want    bool
+func TestWildcardBrowserURLs(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		bindings []dockerPort
+		want     []string
 	}{
-		{"27.5.1", false}, {"28.0.0", true}, {"29.1.2+packaging", true}, {"28", false}, {"28.bad.1", false}, {"9.9.9", false},
+		{"IPv4 host", []dockerPort{{"0.0.0.0", "54321"}}, []string{"http://127.0.0.1:54321"}},
+		{"dual stack host", []dockerPort{{"::", "54321"}, {"0.0.0.0", "54321"}}, []string{"http://127.0.0.1:54321", "http://[::1]:54321"}},
+		{"loopback only", []dockerPort{{"127.0.0.1", "54321"}}, nil},
+		{"extra bind", []dockerPort{{"::", "54321"}, {"0.0.0.0", "54321"}, {"0.0.0.0", "54322"}}, nil},
+		{"different ports", []dockerPort{{"::", "54320"}, {"0.0.0.0", "54321"}}, nil},
+		{"unassigned", []dockerPort{{"0.0.0.0", "0"}}, nil},
 	} {
-		t.Run(tt.version, func(t *testing.T) { assert.Equal(t, tt.want, supportsLoopbackPublishing(tt.version)) })
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := wildcardBrowserURLs(tc.bindings)
+			if tc.want == nil {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
 	}
+}
+
+func TestVerifiedLabPortsRejectUnintendedMappings(t *testing.T) {
+	m := manifest{labView: labView{ID: "lab-0123456789abcdef01234567"}}
+	privateName, edgeName := m.ID+"_"+privateNetwork, m.ID+"_"+edgeNetwork
+	for _, tc := range []struct {
+		name   string
+		mutate func(web, backend *dockerContainer)
+	}{
+		{"valid", nil},
+		{"backend host bind", func(_, backend *dockerContainer) {
+			backend.HostConfig.PortBindings = map[string][]dockerPort{"8080/tcp": {{"0.0.0.0", "8080"}}}
+		}},
+		{"backend live mapping", func(_, backend *dockerContainer) {
+			backend.NetworkSettings.Ports = map[string][]dockerPort{"8080/tcp": {{"0.0.0.0", "8080"}}}
+		}},
+		{"automatic publish", func(_, backend *dockerContainer) { backend.HostConfig.PublishAllPorts = true }},
+		{"extra web port", func(web, _ *dockerContainer) {
+			web.NetworkSettings.Ports["3000/udp"] = []dockerPort{{"0.0.0.0", "54321"}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var r ownedResources
+			for _, service := range labServices {
+				var c dockerContainer
+				c.State.Running = true
+				c.Config.Labels = map[string]string{serviceLabel: service}
+				c.NetworkSettings.Networks = map[string]json.RawMessage{privateName: nil}
+				if service == webService {
+					c.NetworkSettings.Networks[edgeName] = nil
+					c.HostConfig.PortBindings = map[string][]dockerPort{"3000/tcp": {{"", "0"}}}
+					c.NetworkSettings.Ports = map[string][]dockerPort{"3000/tcp": {{"0.0.0.0", "54321"}}}
+				}
+				r.containers = append(r.containers, c)
+			}
+			if tc.mutate != nil {
+				tc.mutate(&r.containers[len(r.containers)-1], &r.containers[0])
+				_, err := verifyLabContainerPorts(r, m, true)
+				require.Error(t, err)
+				return
+			}
+			urls, err := verifyLabContainerPorts(r, m, true)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"http://127.0.0.1:54321"}, urls)
+		})
+	}
+}
+
+func TestDockerTCPSelectionRequiresExplicitLoopbackTLS(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint string
+		allowed  bool
+	}{
+		{"tcp://localhost:2376", true}, {"tcp://127.0.0.1:2376", true}, {"tcp://[::1]:2376", true},
+		{"tcp://0.0.0.0:2376", false}, {"tcp://example.invalid:2376", false}, {"tcp://localhost.example:2376", false},
+		{"tcp://user@localhost:2376", false}, {"tcp://localhost:2376/", false}, {"tcp://localhost:0", false},
+		{"tcp://localhost", false}, {"tcp://127.0.0.1:2376?tls=0", false},
+	} {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			err := verifyLoopbackDockerEndpoint(context.Background(), tc.endpoint)
+			if tc.allowed {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+	require.Error(t, verifyDockerTLSFiles("relative"))
+	require.Error(t, verifyDockerTLSFiles(t.TempDir()))
 }
 
 func TestWebArchiveDoesNotLoadASharedTag(t *testing.T) {

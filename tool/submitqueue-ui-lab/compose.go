@@ -31,10 +31,14 @@ import (
 )
 
 const (
-	privateNetwork = "private"
-	edgeNetwork    = "edge"
-	webService     = "web-service"
-	privateModeKey = "com.docker.network.bridge.gateway_mode_ipv4"
+	privateNetwork          = "private"
+	edgeNetwork             = "edge"
+	webService              = "web-service"
+	bridgeIPv4Mode          = "com.docker.network.bridge.gateway_mode_ipv4"
+	bridgeHostBind          = "com.docker.network.bridge.host_binding_ipv4"
+	bridgeInhibitIPv4       = "com.docker.network.bridge.inhibit_ipv4"
+	bridgeTrustedInterfaces = "com.docker.network.bridge.trusted_host_interfaces"
+	identityMount           = "/run/submitqueue-ui-lab/generation"
 )
 
 var labServices = []string{"mysql-app", "mysql-queue", "gateway-service", "orchestrator-service", "runway-service", webService}
@@ -60,15 +64,20 @@ type composeService struct {
 }
 
 type composeMount struct {
-	Type     string `json:"type"`
-	Source   string `json:"source"`
-	Target   string `json:"target"`
-	ReadOnly bool   `json:"read_only,omitempty"`
+	Type     string       `json:"type"`
+	Source   string       `json:"source"`
+	Target   string       `json:"target"`
+	ReadOnly bool         `json:"read_only,omitempty"`
+	Bind     *composeBind `json:"bind,omitempty"`
+}
+
+type composeBind struct {
+	CreateHostPath bool `json:"create_host_path"`
 }
 
 type composePort struct {
 	Target    int    `json:"target"`
-	HostIP    string `json:"host_ip"`
+	HostIP    string `json:"host_ip,omitempty"`
 	Published string `json:"published"`
 	Protocol  string `json:"protocol"`
 }
@@ -86,7 +95,7 @@ type composeVolume struct {
 }
 
 func bindMount(dir, name, target string, readOnly bool) composeMount {
-	return composeMount{Type: "bind", Source: filepath.Join(dir, name), Target: target, ReadOnly: readOnly}
+	return composeMount{Type: "bind", Source: filepath.Join(dir, name), Target: target, ReadOnly: readOnly, Bind: &composeBind{}}
 }
 
 func volumeMount(name, target string) composeMount {
@@ -130,8 +139,8 @@ func labCompose(selected composeFile, dir string, m manifest, token string, root
 	p := composeFile{
 		Services: selected.Services,
 		Networks: map[string]composeNetwork{
-			privateNetwork: {Driver: "bridge", Internal: true, Labels: labels, Options: map[string]string{privateModeKey: "isolated"}},
-			edgeNetwork:    {Driver: "bridge", Labels: labels, Options: map[string]string{privateModeKey: "nat", "com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"}},
+			privateNetwork: {Driver: "bridge", Internal: true, Labels: labels, Options: map[string]string{bridgeIPv4Mode: "nat", bridgeInhibitIPv4: "true"}},
+			edgeNetwork:    {Driver: "bridge", Labels: labels, Options: map[string]string{bridgeIPv4Mode: "nat", bridgeHostBind: "0.0.0.0"}},
 		},
 		Volumes: map[string]composeVolume{},
 	}
@@ -167,7 +176,7 @@ func labCompose(selected composeFile, dir string, m manifest, token string, root
 				"SUBMITQUEUE_GATEWAY_URL": "http://gateway-service:8080", "SUBMITQUEUE_GATEWAY_ALLOW_PLAINTEXT": "true",
 			}
 			s.Image = labImage(m.ID, name)
-			s.Ports = []composePort{{Target: 3000, HostIP: "127.0.0.1", Published: "0", Protocol: "tcp"}}
+			s.Ports = []composePort{{Target: 3000, Published: "0", Protocol: "tcp"}}
 			s.Networks[edgeNetwork] = nil
 		default:
 			s.Image, s.User = labImage(m.ID, name), uid
@@ -182,6 +191,7 @@ func labCompose(selected composeFile, dir string, m manifest, token string, root
 			switch name {
 			case "gateway-service":
 				s.Env["QUEUE_CONFIG_PATH"] = "/app/queues.yaml"
+				s.Mounts = append(s.Mounts, bindMount(dir, "generation", identityMount, true))
 			case "orchestrator-service":
 				s.Env["PROFILES_CONFIG_PATH"] = "/etc/submitqueue/profiles.yaml"
 				s.Mounts = append(s.Mounts, bindMount(dir, "providers", "/etc/submitqueue", true), bindMount(dir, "git", "/srv/git", true), volumeMount("orchestrator-changerepos", "/var/submitqueue/changerepos"))
@@ -198,7 +208,7 @@ func labCompose(selected composeFile, dir string, m manifest, token string, root
 func verifyComposeIsolation(c composeFile, generation string) error {
 	p, e := c.Networks[privateNetwork], c.Networks[edgeNetwork]
 	if len(c.Networks) != 2 || !p.Internal || e.Internal || p.EnableIPv6 || e.EnableIPv6 || p.Driver != "bridge" || e.Driver != "bridge" ||
-		p.Options[privateModeKey] != "isolated" || e.Options[privateModeKey] != "nat" || e.Options["com.docker.network.bridge.host_binding_ipv4"] != "127.0.0.1" ||
+		!privateBridgePolicy(p.Options) || !webBridgePolicy(e.Options) ||
 		p.Labels[generationLabel] != generation || e.Labels[generationLabel] != generation {
 		return errors.New("effective lab network configuration is not isolated")
 	}
@@ -216,8 +226,8 @@ func verifyComposeIsolation(c composeFile, generation string) error {
 			}
 			continue
 		}
-		if _, ok := s.Networks[edgeNetwork]; !ok || len(s.Networks) != 2 || len(s.Ports) != 1 || s.Ports[0] != (composePort{Target: 3000, HostIP: "127.0.0.1", Published: "0", Protocol: "tcp"}) {
-			return errors.New("web service must publish only an ephemeral IPv4 loopback port")
+		if _, ok := s.Networks[edgeNetwork]; !ok || len(s.Networks) != 2 || len(s.Ports) != 1 || s.Ports[0] != (composePort{Target: 3000, Published: "0", Protocol: "tcp"}) {
+			return errors.New("web service must publish only one ephemeral wildcard TCP port")
 		}
 	}
 	return nil
@@ -399,23 +409,31 @@ func loadWebImage(ctx context.Context, d dockerClient, dir string, m *manifest, 
 	return nil
 }
 
+func privateBridgePolicy(options map[string]string) bool {
+	return options[bridgeIPv4Mode] == "nat" && options[bridgeInhibitIPv4] == "true" && options[bridgeTrustedInterfaces] == ""
+}
+
+func webBridgePolicy(options map[string]string) bool {
+	return options[bridgeIPv4Mode] == "nat" && options[bridgeHostBind] == "0.0.0.0" && options[bridgeTrustedInterfaces] == ""
+}
+
 func verifyLiveNetworks(r ownedResources, m manifest) error {
 	if len(r.networks) != 2 {
 		return errors.New("lab container or network set is incomplete")
 	}
 	privateName, edgeName := m.ID+"_"+privateNetwork, m.ID+"_"+edgeNetwork
 	for _, n := range r.networks {
-		if n.Driver != "bridge" || n.EnableIPv6 || n.Options["com.docker.network.bridge.trusted_host_interfaces"] != "" {
+		if n.Driver != "bridge" || n.EnableIPv6 || n.Options[bridgeTrustedInterfaces] != "" {
 			return errors.New("unexpected lab network driver or addressing")
 		}
 		switch n.Name {
 		case privateName:
-			if !n.Internal || n.Options[privateModeKey] != "isolated" {
+			if !n.Internal || !privateBridgePolicy(n.Options) {
 				return errors.New("lab processing network is not isolated")
 			}
 		case edgeName:
-			if n.Internal || n.Options[privateModeKey] != "nat" || n.Options["com.docker.network.bridge.host_binding_ipv4"] != "127.0.0.1" {
-				return errors.New("lab UI edge is not loopback-only")
+			if n.Internal || !webBridgePolicy(n.Options) {
+				return errors.New("lab UI edge does not match the expected wildcard NAT bridge")
 			}
 		default:
 			return errors.New("unexpected network on lab project")
@@ -424,54 +442,83 @@ func verifyLiveNetworks(r ownedResources, m manifest) error {
 	return nil
 }
 
-func verifiedBrowserURL(r ownedResources, m manifest) (string, error) {
+func verifyLabContainerPorts(r ownedResources, m manifest, ready bool) ([]string, error) {
 	if len(r.containers) != len(labServices) {
-		return "", errors.New("lab container set is incomplete")
+		return nil, errors.New("lab container set is incomplete")
 	}
-	if err := verifyLiveNetworks(r, m); err != nil {
-		return "", err
-	}
-	var url string
+	var urls []string
 	privateName, edgeName := m.ID+"_"+privateNetwork, m.ID+"_"+edgeNetwork
 	serviceSeen := make(map[string]bool)
 	for _, c := range r.containers {
 		name := c.Config.Labels[serviceLabel]
-		if serviceSeen[name] || !slices.Contains(labServices, name) || !c.State.Running {
-			return "", errors.New("unexpected or inactive lab service")
+		if serviceSeen[name] || !slices.Contains(labServices, name) || (ready && !c.State.Running) {
+			return nil, errors.New("unexpected or inactive lab service")
 		}
 		serviceSeen[name] = true
 		if image, ok := m.Images[name]; ok && image != c.Image {
-			return "", fmt.Errorf("%s does not use the selected build artifact", name)
+			return nil, fmt.Errorf("%s does not use the selected build artifact", name)
 		}
-		if _, ok := c.NetworkSettings.Networks[privateName]; !ok {
-			return "", errors.New("service missing its private network")
+		if _, ok := c.NetworkSettings.Networks[privateName]; !ok || c.HostConfig.PublishAllPorts {
+			return nil, errors.New("lab service is outside its private network or publishes all ports")
 		}
 		if name != webService {
 			if len(c.NetworkSettings.Networks) != 1 || len(c.HostConfig.PortBindings) != 0 {
-				return "", fmt.Errorf("%s has an unexpected network or published port", name)
+				return nil, fmt.Errorf("%s has an unexpected network or published port", name)
 			}
 			for _, binds := range c.NetworkSettings.Ports {
 				if len(binds) != 0 {
-					return "", errors.New("unexpected service port publication")
+					return nil, errors.New("unexpected service port publication")
 				}
 			}
 			continue
 		}
 		if _, ok := c.NetworkSettings.Networks[edgeName]; !ok || len(c.NetworkSettings.Networks) != 2 {
-			return "", errors.New("web is not on its expected networks")
+			return nil, errors.New("web is not on its expected networks")
 		}
-		binds := c.NetworkSettings.Ports["3000/tcp"]
-		if len(c.NetworkSettings.Ports) != 1 || len(binds) != 1 || binds[0].HostIP != "127.0.0.1" {
-			return "", errors.New("web publication is not private IPv4 loopback")
+		planned := c.HostConfig.PortBindings["3000/tcp"]
+		if len(c.HostConfig.PortBindings) != 1 || len(planned) != 1 || planned[0].HostIP != "" || (planned[0].HostPort != "" && planned[0].HostPort != "0") {
+			return nil, errors.New("unexpected configured web port publication")
 		}
-		port, err := strconv.ParseUint(binds[0].HostPort, 10, 16)
+		if !ready {
+			if c.State.Running {
+				return nil, errors.New("web is already running before lab publication")
+			}
+			continue
+		}
+		if len(c.NetworkSettings.Ports) != 1 {
+			return nil, errors.New("unexpected live web port publication")
+		}
+		var err error
+		urls, err = wildcardBrowserURLs(c.NetworkSettings.Ports["3000/tcp"])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return urls, nil
+}
+
+func wildcardBrowserURLs(binds []dockerPort) ([]string, error) {
+	var ipv4, ipv6 string
+	for _, bind := range binds {
+		port, err := strconv.ParseUint(bind.HostPort, 10, 16)
 		if err != nil || port == 0 {
-			return "", errors.New("web has no assigned loopback port")
+			return nil, errors.New("web has no valid assigned port")
 		}
-		url = "http://" + net.JoinHostPort("127.0.0.1", binds[0].HostPort)
+		switch {
+		case bind.HostIP == "0.0.0.0" && ipv4 == "":
+			ipv4 = bind.HostPort
+		case bind.HostIP == "::" && ipv6 == "":
+			ipv6 = bind.HostPort
+		default:
+			return nil, errors.New("web listener is not a unique wildcard mapping")
+		}
 	}
-	if url == "" {
-		return "", errors.New("web service not available")
+	if ipv4 == "" || (ipv6 != "" && ipv6 != ipv4) {
+		return nil, errors.New("web requires IPv4 wildcard and the same assigned port on IPv6 when mapped")
 	}
-	return url, nil
+	urls := []string{"http://" + net.JoinHostPort("127.0.0.1", ipv4)}
+	if ipv6 != "" {
+		urls = append(urls, "http://"+net.JoinHostPort("::1", ipv6))
+	}
+	return urls, nil
 }
