@@ -17,10 +17,9 @@ package controller
 import (
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/submitqueue/entity"
@@ -57,7 +56,7 @@ func (c *requestHistoryController) GetRequestHistoryByID(ctx context.Context, re
 	op := metrics.Begin(c.metricsScope, "get_by_id", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
-	if err := validateResourceID("sqid", req.ID); err != nil {
+	if err := validateRequestID(req.ID); err != nil {
 		return nil, fmt.Errorf("GetRequestHistoryByID invalid request: %w", err)
 	}
 	if err := validateQueueIdentifier(req.Queue); err != nil {
@@ -102,22 +101,19 @@ func (c *requestHistoryController) GetRequestHistoryByChangeURI(ctx context.Cont
 	}
 	logStore := stores.GetRequestLogStore()
 
-	mappings, err := stores.GetRequestURIStore().ListByURI(ctx, req.ChangeURI, maxChangeRequestResults+1)
+	storedMappings, err := stores.GetRequestURIStore().ListByURI(ctx, req.ChangeURI, maxChangeRequestResults+1)
 	if err != nil {
 		return nil, fmt.Errorf("GetRequestHistoryByChangeURI failed to list request mappings change_uri=%s: %w", req.ChangeURI, err)
 	}
-	if len(mappings) == 0 {
+	if len(storedMappings) == 0 {
 		return nil, errs.NewUserError(&RequestNotFoundError{ChangeURI: req.ChangeURI})
 	}
-	if len(mappings) > maxChangeRequestResults {
+	if len(storedMappings) > maxChangeRequestResults {
 		return nil, errs.NewUserError(&TooManyChangeRequestsError{ChangeURI: req.ChangeURI, Limit: maxChangeRequestResults})
 	}
 
-	histories := make([]entity.RequestHistory, 0, len(mappings))
-	for _, mapping := range mappings {
-		if err := id.Validate(mapping.RequestID); err != nil {
-			return nil, &InternalConsistencyError{Message: fmt.Sprintf("invalid mapped sqid %q: %v", mapping.RequestID, err)}
-		}
+	histories := make([]entity.RequestHistory, 0, len(storedMappings))
+	for _, mapping := range slices.Backward(storedMappings) {
 		logs, err := logStore.List(ctx, mapping.RequestID)
 		if err != nil {
 			if basestorage.IsNotFound(err) {
@@ -133,11 +129,6 @@ func (c *requestHistoryController) GetRequestHistoryByChangeURI(ctx context.Cont
 	if len(histories) == 0 {
 		return nil, errs.NewUserError(&RequestNotFoundError{ChangeURI: req.ChangeURI})
 	}
-
-	sort.Slice(histories, func(i, j int) bool {
-		comparison, _ := id.Compare(histories[i].RequestID, histories[j].RequestID)
-		return comparison < 0
-	})
 
 	result = histories
 	c.logger.Debugw("request histories retrieved",

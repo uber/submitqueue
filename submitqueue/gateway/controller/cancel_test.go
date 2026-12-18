@@ -91,10 +91,10 @@ func TestCancel_HappyPath(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	scope := tally.NewTestScope("gateway", nil)
 
-	controller := newTestCancelController(ctrl, scope, newCancelStorageFixture(ctrl, "42"), newCancelTestRegistryWithNoopPublisher(t, ctrl))
+	controller := newTestCancelController(ctrl, scope, newCancelStorageFixture(ctrl, "req_42-one"), newCancelTestRegistryWithNoopPublisher(t, ctrl))
 	ctx := context.Background()
 
-	err := controller.Cancel(ctx, testCancelRequest("test-queue", "42", "user changed their mind"))
+	err := controller.Cancel(ctx, testCancelRequest("test-queue", "req_42-one", "user changed their mind"))
 
 	require.NoError(t, err)
 

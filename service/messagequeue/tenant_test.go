@@ -108,3 +108,28 @@ func TestValidateTenantSubset(t *testing.T) {
 		})
 	}
 }
+
+func TestParseRequiredQueueTenants(t *testing.T) {
+	name := strings.Repeat("q", 64)
+	queues, err := ParseRequiredQueueTenants(" main_1 ," + name + ",main_1 ")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"main_1", name}, queues)
+	for _, tt := range []struct{ name, value, diagnosticSuffix string }{
+		{"first of two invalid symbols", "bad/Name", "'/' at byte position 4"},
+		{"uppercase", "Main", "'M' at byte position 1"},
+		{"punctuation", "a?x=y", "'?' at byte position 2"},
+		{"space", "a b", "' ' at byte position 2"},
+		{"Unicode rune", "aé", "'é' at byte position 2"},
+		{"valid replacement rune", "a\ufffd", "'�' at byte position 2"},
+		{"malformed UTF-8 byte", "a\xffN", `"\xff" at byte position 2`},
+		{"unsafe control rune", "a\x00b", `'\x00' at byte position 2`},
+		{"too long", strings.Repeat("q", 65), "(got 65)"},
+		{"empty list", "", "at least one tenant"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseRequiredQueueTenants(tt.value)
+			require.Error(t, err)
+			assert.True(t, strings.HasSuffix(err.Error(), tt.diagnosticSuffix), "diagnostic must identify %s", tt.diagnosticSuffix)
+		})
+	}
+}

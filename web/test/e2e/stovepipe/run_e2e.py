@@ -37,18 +37,18 @@ def _pagination_fixture_sql() -> str:
             "INSERT INTO request_summary "
             "(queue,request_id,uri,base_uri,state,request_version,"
             "state_timestamp_ms,version,accepted_at_ms,outcome_reason,project_count,broken_project_count,project_analysis_enabled) "
-            f"VALUES ('web/pagination','{i}','{uri}','','{state}',1,{1000+i},1,{1000+i},'',{project_count},{broken_project_count},{project_analysis_enabled});"
+            f"VALUES ('web-pagination','{i}','{uri}','','{state}',1,{1000+i},1,{1000+i},'',{project_count},{broken_project_count},{project_analysis_enabled});"
         )
         statements.append(
-            f"INSERT INTO request_acceptance VALUES ('web/pagination',{1000+i},'{i}');"
+            f"INSERT INTO request_acceptance VALUES ('web-pagination',{1000+i},'{i}');"
         )
         if i in (49, 50):
             statements.append(
                 "INSERT INTO request_log VALUES "
-                f"('web/pagination','{i}','accepted',{1000+i},'accepted','',1,'','{{}}');"
+                f"('web-pagination','{i}','accepted',{1000+i},'accepted','',1,'','{{}}');"
             )
     statements.append(
-        "INSERT INTO request_log VALUES ('web/pagination','51','accepted',1000,'accepted','',1,'','{}');"
+        "INSERT INTO request_log VALUES ('web-pagination','51','accepted',1000,'accepted','',1,'','{}');"
     )
     history_details = [
         ("triggered", "", "build_triggered", {"build_id": "runner/build/51?attempt=2"}),
@@ -70,7 +70,7 @@ def _pagination_fixture_sql() -> str:
     for index, (event_id, state, event, metadata) in enumerate(history_details):
         statements.append(
             "INSERT INTO request_log VALUES "
-            f"('web/pagination','51','{event_id}',{1100+index},'{state}','{event}',1,'','{json.dumps(metadata)}');"
+            f"('web-pagination','51','{event_id}',{1100+index},'{state}','{event}',1,'','{json.dumps(metadata)}');"
         )
     submitted = 1796688000000
     for i in range(1, 53):
@@ -81,27 +81,27 @@ def _pagination_fixture_sql() -> str:
         change_url = "https://example.test/pull/1" if available else ""
         statements.append(
             "INSERT INTO fix_summary (queue,request_id,executor_id,fix_id,submitted_at_ms,dispatched_at_ms,available_at_ms,change_url,version) "
-            f"VALUES ('web/pagination','51','{executor}','{fix_id}',{submitted},{received},{available},'{change_url}',1);"
+            f"VALUES ('web-pagination','51','{executor}','{fix_id}',{submitted},{received},{available},'{change_url}',1);"
         )
     statements.append(
         "INSERT INTO fix_summary (queue,request_id,executor_id,fix_id,submitted_at_ms,dispatched_at_ms,available_at_ms,change_url,version) "
-        f"VALUES ('web/pagination','49',X'612fff','old',{submitted},0,0,'',1),"
-        f"('web/pagination','49','repair','retained',{submitted},{submitted+900000},0,'',1);"
+        f"VALUES ('web-pagination','49',X'612fff','old',{submitted},0,0,'',1),"
+        f"('web-pagination','49','repair','retained',{submitted},{submitted+900000},0,'',1);"
     )
     uri = "git://web/pagination/51?file=src%2Fmain#fragment"
     statements.append(
-        f"INSERT INTO validation_fact (queue,uri,project,degree,request_id,created_at) VALUES ('web/pagination','{uri}','',0.25,'51',2000);"
+        f"INSERT INTO validation_fact (queue,uri,project,degree,request_id,created_at) VALUES ('web-pagination','{uri}','',0.25,'51',2000);"
     )
     for i in range(1, 52):
         degree = 1.0 if i == 50 else 0.25 if i == 1 else 0
         statements.append(
-            f"INSERT INTO request_log VALUES ('web/pagination','51','fact-{i}',{2000+i},'','validation_fact_recorded',1,'','{{}}');"
+            f"INSERT INTO request_log VALUES ('web-pagination','51','fact-{i}',{2000+i},'','validation_fact_recorded',1,'','{{}}');"
         )
         statements.append(
-            f"INSERT INTO validation_fact (queue,uri,project,degree,request_id,created_at) VALUES ('web/pagination','{uri}','project-{i:02d}',{degree},'51',{2000+i});"
+            f"INSERT INTO validation_fact (queue,uri,project,degree,request_id,created_at) VALUES ('web-pagination','{uri}','project-{i:02d}',{degree},'51',{2000+i});"
         )
         statements.append(
-            f"INSERT INTO project_fact_by_degree VALUES ('web/pagination','{uri}',{degree},'project-{i:02d}');"
+            f"INSERT INTO project_fact_by_degree VALUES ('web-pagination','{uri}',{degree},'project-{i:02d}');"
         )
     for i in range(53):
         task = "buildtest" if i < 52 else "expensive"
@@ -109,18 +109,18 @@ def _pagination_fixture_sql() -> str:
         statements.append(
             "INSERT INTO issue_summary "
             "(queue,task_id,unit_id,status,first_seen_build_id,request_id,build_id,changed_at_ms,version) "
-            f"VALUES ('web/pagination','{task}','{unit}','open','web/build/51','51','web/build/51',1000,1);"
+            f"VALUES ('web-pagination','{task}','{unit}','open','web/build/51','51','web/build/51',1000,1);"
         )
         statements.append(
-            f"INSERT INTO open_issue VALUES ('web/pagination','{task}','{unit}','web/build/51');"
+            f"INSERT INTO open_issue VALUES ('web-pagination','{task}','{unit}','web/build/51');"
         )
     for event in ("issue_tracking_started", "issues_reconciled"):
         metadata = {"build_id": "runner/build/51?attempt=2", "closure_mode": "suppressed_task_wide_issue"} if event == "issues_reconciled" else {}
         statements.append(
-            f"INSERT INTO request_log VALUES ('web/pagination','51','{event}',3000,'','{event}',1,'','{json.dumps(metadata)}');"
+            f"INSERT INTO request_log VALUES ('web-pagination','51','{event}',3000,'','{event}',1,'','{json.dumps(metadata)}');"
         )
     statements.append(
-        "INSERT INTO request_log VALUES ('web/pagination','50','tracking-abandoned',3000,'','issue_tracking_abandoned',0,'','{\"build_id\":\"runner/build/50\"}');"
+        "INSERT INTO request_log VALUES ('web-pagination','50','tracking-abandoned',3000,'','issue_tracking_abandoned',0,'','{\"build_id\":\"runner/build/50\"}');"
     )
     for i in range(51):
         kind = ("open", "reported", "closed")[i % 3]
@@ -128,22 +128,22 @@ def _pagination_fixture_sql() -> str:
         statements.append(
             "INSERT INTO request_issue_summary "
             "(queue,request_id,task_id,unit_id,kind,build_id,first_seen_build_id,version) "
-            f"VALUES ('web/pagination','51','buildtest','{unit}','{kind}','web/build/51','web/build/50',1);"
+            f"VALUES ('web-pagination','51','buildtest','{unit}','{kind}','web/build/51','web/build/50',1);"
         )
     statements.append(
-        "INSERT INTO request_log VALUES ('web/pagination','51','project-issues',3001,'','project_issues_recorded',1,'','{}');"
+        "INSERT INTO request_log VALUES ('web-pagination','51','project-issues',3001,'','project_issues_recorded',1,'','{}');"
     )
     for i in range(1, 52):
         for table in ("request_projects_by_issue", "request_issues_by_project"):
             statements.append(
                 f"INSERT INTO {table} (queue,request_id,task_id,unit_id,project) "
-                f"VALUES ('web/pagination','51','buildtest','//packages/test-01:go_default_test','project-{i:02d}');"
+                f"VALUES ('web-pagination','51','buildtest','//packages/test-01:go_default_test','project-{i:02d}');"
             )
     for i in range(50):
         for table in ("request_projects_by_issue", "request_issues_by_project"):
             statements.append(
                 f"INSERT INTO {table} (queue,request_id,task_id,unit_id,project) "
-                f"VALUES ('web/pagination','51','expensive','//packages/extra-{i:02d}:test','project-01');"
+                f"VALUES ('web-pagination','51','expensive','//packages/extra-{i:02d}:test','project-01');"
             )
     history_entries = set()
     for unit, count in (("", 51), ("//packages/test-01:go_default_test", 4)):
@@ -161,34 +161,34 @@ def _pagination_fixture_sql() -> str:
                 current_request, current_build, current_time = request_id, build, 4000 + i
             statements.append(
                 "INSERT INTO issue_log (queue,task_id,unit_id,build_id,event,timestamp_ms,first_seen_build_id) "
-                f"VALUES ('web/pagination','buildtest','{unit}','{build}','{event}',{4000+i},'{opening_build}');"
+                f"VALUES ('web-pagination','buildtest','{unit}','{build}','{event}',{4000+i},'{opening_build}');"
             )
             history_entries.add(("buildtest", unit, 1000 + request_id, request_id))
             history_entries.add(("", "", 1000 + request_id, request_id))
             if request_id == 51:
                 statements.append(
                     f"UPDATE request_issue_summary SET kind='{event}',build_id='{build}',first_seen_build_id='{opening_build}' "
-                    f"WHERE queue='web/pagination' AND request_id='51' AND task_id='buildtest' AND unit_id='{unit}';"
+                    f"WHERE queue='web-pagination' AND request_id='51' AND task_id='buildtest' AND unit_id='{unit}';"
                 )
             else:
                 statements.append(
                     "INSERT INTO request_issue_summary "
                     "(queue,request_id,task_id,unit_id,kind,build_id,first_seen_build_id,version) "
-                    f"VALUES ('web/pagination','{request_id}','buildtest','{unit}','{event}','{build}','{opening_build}',1);"
+                    f"VALUES ('web-pagination','{request_id}','buildtest','{unit}','{event}','{build}','{opening_build}',1);"
                 )
         statements.append(
             f"UPDATE issue_summary SET first_seen_build_id='{opening_build}',request_id='{current_request}',"
             f"build_id='{current_build}',changed_at_ms={current_time} "
-            f"WHERE queue='web/pagination' AND task_id='buildtest' AND unit_id='{unit}';"
+            f"WHERE queue='web-pagination' AND task_id='buildtest' AND unit_id='{unit}';"
         )
         statements.append(
             f"UPDATE open_issue SET first_seen_build_id='{opening_build}' "
-            f"WHERE queue='web/pagination' AND task_id='buildtest' AND unit_id='{unit}';"
+            f"WHERE queue='web-pagination' AND task_id='buildtest' AND unit_id='{unit}';"
         )
     for task, unit, accepted_at_ms, request_id in sorted(history_entries):
         statements.append(
             "INSERT INTO issue_log_by_acceptance (queue,task_id,unit_id,accepted_at_ms,request_id) "
-            f"VALUES ('web/pagination','{task}','{unit}',{accepted_at_ms},'{request_id}');"
+            f"VALUES ('web-pagination','{task}','{unit}',{accepted_at_ms},'{request_id}');"
         )
     for i in range(1, 52):
         degree = 1 if i <= 25 or i >= 29 else 0
@@ -197,18 +197,18 @@ def _pagination_fixture_sql() -> str:
         broken_since = 1796688000000 if opening else 0
         statements.append(
             "INSERT INTO project_log VALUES "
-            f"('web/pagination','project-01','{i}',{degree},{1796688000000+i*60000},'{source}','{opening}',{broken_since});"
+            f"('web-pagination','project-01','{i}',{degree},{1796688000000+i*60000},'{source}','{opening}',{broken_since});"
         )
     statements.append(
-        "INSERT INTO project_log VALUES ('web/pagination','//services/checkout:api?x=1&y=2#unit','51',1,1796774400000,'project_fact','1',1796688000000);"
+        "INSERT INTO project_log VALUES ('web-pagination','//services/checkout:api?x=1&y=2#unit','51',1,1796774400000,'project_fact','1',1796688000000);"
     )
     statements.extend([
-        "INSERT INTO project_log VALUES ('web/pagination','project-02','51',0,1796774400000,'project_fact','',0);",
-        "INSERT INTO project_log VALUES ('web/pagination','project-50','51',1,1796774400000,'project_fact','1',1796688000000);",
+        "INSERT INTO project_log VALUES ('web-pagination','project-02','51',0,1796774400000,'project_fact','',0);",
+        "INSERT INTO project_log VALUES ('web-pagination','project-50','51',1,1796774400000,'project_fact','1',1796688000000);",
     ])
     statements.extend([
-        "INSERT INTO project_summary VALUES ('web/pagination','//services/analytics:api?foo=1&bar=2#unit',0,'51',1796688000000,'',0,1);",
-        "INSERT INTO project_log VALUES ('web/pagination','//services/analytics:api?foo=1&bar=2#unit','51',0,1796688000000,'project_fact','',0);",
+        "INSERT INTO project_summary VALUES ('web-pagination','//services/analytics:api?foo=1&bar=2#unit',0,'51',1796688000000,'',0,1);",
+        "INSERT INTO project_log VALUES ('web-pagination','//services/analytics:api?foo=1&bar=2#unit','51',0,1796688000000,'project_fact','',0);",
     ])
     statements.extend([
         "INSERT INTO project_log_by_acceptance (queue,project,accepted_at_ms,request_id) "
@@ -227,15 +227,15 @@ def _pagination_fixture_sql() -> str:
         statements.append(
             "INSERT INTO issue_summary "
             "(queue,task_id,unit_id,status,first_seen_build_id,request_id,build_id,changed_at_ms,version) "
-            f"VALUES ('web/empty','{task}','{unit}','{status}','web/build/1','1','web/build/1',1000,1);"
+            f"VALUES ('web-empty','{task}','{unit}','{status}','web/build/1','1','web/build/1',1000,1);"
         )
         statements.append(
-            f"INSERT INTO open_issue VALUES ('web/empty','{task}','{unit}','web/build/1');"
+            f"INSERT INTO open_issue VALUES ('web-empty','{task}','{unit}','web/build/1');"
         )
-    for queue, count in (("web/pagination", 51), ("web/empty", 501)):
+    for queue, count in (("web-pagination", 51), ("web-empty", 501)):
         for i in range(count):
-            stale = queue == "web/empty" and i < 500
-            if queue == "web/empty":
+            stale = queue == "web-empty" and i < 500
+            if queue == "web-empty":
                 project = f"stale-{i:03d}" if stale else "tracked-project"
             else:
                 project = "//services/checkout:api?x=1&y=2#unit" if i == 0 else f"project-{i:02d}"
@@ -264,13 +264,13 @@ def main():
             SQ_DOCKER_IMAGE_PREFIX=project,
             STOVEPIPE_WEB_IMAGE=f"{project}-web-service:latest",
             SQ_MYSQL_INITDB_SKIP_TZINFO="1",
-            MQ_TENANTS="monorepo/main,web/pagination,web/empty",
+            MQ_TENANTS="monorepo-main,web-pagination,web-empty",
         )
         env["STOVEPIPE_WEB_QUEUES"] = json.dumps(
             [
-                {"name": "monorepo/main"},
-                {"name": "web/pagination"},
-                {"name": "web/empty"},
+                {"name": "monorepo-main"},
+                {"name": "web-pagination"},
+                {"name": "web-empty"},
             ]
         )
         compose = [

@@ -1,0 +1,23 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+go_library(
+    name = "go_default_library",
+    srcs = [
+        "audit.go",
+        "main.go",
+        "scope.go",
+    ],
+    importpath = "github.com/uber/submitqueue/tool/identifier-migration",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//platform/base/identifier:go_default_library",
+        "//submitqueue/entity:go_default_library",
+        "@com_github_go_sql_driver_mysql//:go_default_library",
+    ],
+)
+
+go_binary(
+    name = "identifier-migration",
+    embed = [":go_default_library"],
+    visibility = ["//visibility:public"],
+)

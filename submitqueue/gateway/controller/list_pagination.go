@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/uber/submitqueue/platform/base/identifier"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	basestorage "github.com/uber/submitqueue/submitqueue/extension/storage"
 )
@@ -123,7 +124,13 @@ func decodeListPageToken(encoded string) (listPageToken, error) {
 	if err != nil {
 		return listPageToken{}, err
 	}
-	if token.Queue == "" || token.LastRequestID == "" || token.LastReceivedAtMs <= 0 ||
+	if err := identifier.ValidateQueueName(token.Queue); err != nil {
+		return listPageToken{}, fmt.Errorf("invalid token queue: %w", err)
+	}
+	if err := identifier.ValidateSlug(token.LastRequestID, entity.MaxRequestIDLength); err != nil {
+		return listPageToken{}, fmt.Errorf("invalid token sqid: %w", err)
+	}
+	if token.LastReceivedAtMs <= 0 ||
 		token.ReceivedAtOrAfterMs >= token.ReceivedBeforeMs ||
 		token.LastReceivedAtMs < token.ReceivedAtOrAfterMs || token.LastReceivedAtMs >= token.ReceivedBeforeMs {
 		return listPageToken{}, fmt.Errorf("invalid token fields")

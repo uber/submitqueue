@@ -13,7 +13,7 @@ Colocated deployments (the end-to-end tests and the local compose stack) apply b
 
 Storage follows the extension contract: the queue-scoped store aggregate is resolved per queue through a factory keyed by queue name, mirroring how every decision/action extension resolves its implementation. A resolved aggregate is bound to its queue — entity arguments whose queue disagrees with the binding are rejected, queue-keyed reads are implicitly scoped, and the host wiring decides which backend serves which queue (single shared backend by default).
 
-Every entity and read-model store is a member of the queue-scoped `Storage` aggregate returned by `Factory.For`. Gateway read requests therefore carry the queue explicitly before resolving request summaries, logs, URI mappings, or queue-list projections. Entity IDs remain opaque — readers do not derive the queue from an ID prefix.
+Every entity and read-model store is a member of the queue-scoped `Storage` aggregate returned by `Factory.For`. Gateway read requests therefore carry the queue explicitly before resolving request summaries, logs, URI mappings, or queue-list projections. Queue names are 1–64 ASCII characters from `[a-z0-9_-]`; SubmitQueue request and batch IDs are 1–32 characters from the same alphabet. Extensions must accept and preserve every such value verbatim, including nondecimal IDs. Each ID is opaque within its queue and resource kind; no prefix supplies scope and no ID comparison conveys creation order.
 
 ## Optimistic locking contract
 

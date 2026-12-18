@@ -34,7 +34,7 @@ host     the deployer binary: our own service/ mains, or an external repo's fx/p
 
 - **Declare, don't assemble.** A service is defined by three declarations — a seam contract (struct), a topology table (slice of stages), and a controller set (struct). The engine (`pipeline.Construct`) consumes these declarations and produces one lifecycle handle. The host fills seams and starts the handle. Assembly logic lives in exactly one place (the engine), not in every deployer's main.go.
 - **Library vs. host.** The library (controllers, engine, extension interfaces) owns no server, reads no environment variables, catches no signals, and calls no `os.Exit`. The host owns transport (gRPC/HTTP), process model (signals, exit codes, health checks), and policy (credentials, impl selection, queue routing). This boundary makes the library importable by any host — fx, plain main, test harness — without unwanted side effects.
-- **Profiles stay host-private.** The per-queue routing decision ("monorepo/main gets buildkite, monorepo/exp gets local runner") is host policy. It lives in the host's `profiles.go`, never crosses the library boundary, and maps to the library's `Factory` interfaces through thin adapters at the seam boundary.
+- **Profiles stay host-private.** The per-queue routing decision ("monorepo-main gets buildkite, monorepo-exp gets local runner") is host policy. It lives in the host's `profiles.go`, never crosses the library boundary, and maps to the library's `Factory` interfaces through thin adapters at the seam boundary.
 
 ```
 ┌───────────────────────── HOST ──────────────────────────┐
@@ -203,8 +203,8 @@ func (p Profiles) For(queue string) Profile {
 func newProfiles(cfg Config) Profiles {
     return Profiles{
         byQueue: map[string]Profile{
-            "monorepo/main": {BuildRunner: buildkite.New(cfg.CI), Scorer: heuristic.New()},
-            "monorepo/exp":  {BuildRunner: local.New(),           Scorer: heuristic.New()},
+            "monorepo-main": {BuildRunner: buildkite.New(cfg.CI), Scorer: heuristic.New()},
+            "monorepo-exp":  {BuildRunner: local.New(),           Scorer: heuristic.New()},
         },
         defaultProfile: Profile{BuildRunner: noop.New(), Scorer: constant.New()},
     }
@@ -263,13 +263,13 @@ func run(ctx context.Context) error {
 ## At delivery time — all the pieces meeting
 
 ```
-row appears on topic "start", partition key "monorepo/exp"
+row appears on topic "start", partition key "monorepo-exp"
  └─▶ primary consumer (built in Step 2) holds the partition lease, fetches delivery
       └─▶ start controller (built by Step 3's row) .Process(ctx, delivery)
            └─▶ needs a runner for THIS queue:
-               deps.BuildRunner.For(Config{QueueName: "monorepo/exp"})
-                └─▶ Step 4's adapter → profiles.For("monorepo/exp").BuildRunner → local runner
-                     (the SAME Deps field answers "monorepo/main" with buildkite
+               deps.BuildRunner.For(Config{QueueName: "monorepo-exp"})
+                └─▶ Step 4's adapter → profiles.For("monorepo-exp").BuildRunner → local runner
+                     (the SAME Deps field answers "monorepo-main" with buildkite
                       on the next delivery — that's the Factory-as-resolver contract
                       the host's profiles satisfy)
       controller returns nil ⇒ ack
@@ -467,7 +467,7 @@ func run(ctx context.Context) error {
                 ConflictAnalyzer(tango.New(cfg.Tango)),
         ).
         Queue(
-            submitqueue.NewQueue("monorepo/exp").
+            submitqueue.NewQueue("monorepo-exp").
                 ChangeProvider(github.New(cfg.GitHub)).
                 BuildRunner(local.New()).
                 Scorer(heuristic.New()).
@@ -500,7 +500,7 @@ app, err := submitqueue.New().
         BuildRunner(buildkite.New(cfg.CI)).
         ConflictAnalyzer(tango.New(cfg.Tango)),
     ).
-    Queue(base.Named("monorepo/exp").
+    Queue(base.Named("monorepo-exp").
         BuildRunner(local.New()).
         ConflictAnalyzer(pathoverlap.New()),
     ).

@@ -24,7 +24,7 @@ import "context"
 // integrator.
 type Config struct {
 	// QueueName is the name of the queue whose sequences the resolved Counter
-	// is scoped to.
+	// is scoped to (1–64 ASCII characters from [a-z0-9_-]).
 	QueueName string
 }
 

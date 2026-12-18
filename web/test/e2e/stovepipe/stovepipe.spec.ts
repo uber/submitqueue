@@ -16,7 +16,7 @@ test.describe("server-rendered styling", () => {
     test(`follows a ${scheme} system on first visit before JavaScript`, async ({ page, context }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await context.addCookies([{ name: "submitqueue.appearance", value: scheme, url: process.env.STOVEPIPE_E2E_WEB_URL! }]);
-      await page.goto("/web%2Fpagination");
+      await page.goto("/web-pagination");
       const expected = await page.locator(".sq-app").evaluate(element => ({
         background: getComputedStyle(element).backgroundColor,
         color: getComputedStyle(element).color,
@@ -30,7 +30,7 @@ test.describe("server-rendered styling", () => {
     });
   }
   test("styles the queue and its saved appearance before hydration", async ({ page, context }) => {
-    await page.goto("/web%2Fpagination");
+    await page.goto("/web-pagination");
     await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("font-size", "32px");
     await expect(page.getByRole("banner").getByRole("button", { name: /auto-refresh/i })).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByRole("table", { name: "Requests", exact: true }).locator("tbody tr")).toHaveCount(50);
@@ -45,7 +45,7 @@ test.describe("server-rendered styling", () => {
       await app.evaluate(element => getComputedStyle(element).backgroundColor));
   });
   test("renders grouped open issues and continuation links without JavaScript", async ({ page }) => {
-    await page.goto("/web%2Fpagination?view=issues");
+    await page.goto("/web-pagination?view=issues");
     await expect(page.getByRole("heading", { name: "buildtest", exact: true })).toBeVisible();
     const rows = page.getByRole("table", { name: "Issues for buildtest" }).locator("tbody tr");
     await expect(rows).toHaveCount(50);
@@ -53,10 +53,10 @@ test.describe("server-rendered styling", () => {
     await expect(page.getByRole("link", { name: "Load more", exact: true })).toHaveAttribute("href", /view=issues&page=/);
     await page.getByRole("link", { name: "Load more", exact: true }).click();
     await expect(page.getByRole("heading", { name: "expensive", exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: "First page", exact: true })).toHaveAttribute("href", "/web%2Fpagination?view=issues");
+    await expect(page.getByRole("link", { name: "First page", exact: true })).toHaveAttribute("href", "/web-pagination?view=issues");
   });
   test("browses issue history across requests without JavaScript", async ({ page }) => {
-    await page.goto("/web%2Fpagination?view=issues");
+    await page.goto("/web-pagination?view=issues");
     await page.getByRole("table", { name: "Issues for buildtest" }).locator("tbody tr").first().getByRole("link", { name: "View history" }).click();
     const table = page.getByRole("table", { name: "Issue history events" });
     await expect(table.locator("tbody tr")).toHaveCount(50);
@@ -74,7 +74,7 @@ test.describe("server-rendered styling", () => {
     await expect(page.getByRole("table", { name: "Reported Issues" })).toBeVisible();
   });
   test("renders request status and views without JavaScript", async ({ page }) => {
-    await page.goto("/web%2Fpagination/request/51");
+    await page.goto("/web-pagination/request/51");
     const status = page.getByRole("region", { name: "Request status" });
     await expect(status.getByText("Broken projects", { exact: true })).toBeVisible();
     await expect(status.getByText("2 of 51", { exact: true })).toBeVisible();
@@ -119,7 +119,7 @@ test.describe("server-rendered styling", () => {
     await expect(attempts).toHaveCount(50);
   });
   test("keeps continuation links usable without JavaScript", async ({ page }) => {
-    await page.goto("/web%2Fpagination");
+    await page.goto("/web-pagination");
     await page.getByRole("link", { name: "Older requests →" }).click();
     await expect(page.getByRole("table", { name: "Requests", exact: true }).locator("tbody tr")).toHaveCount(1);
     expect(new URL(page.url()).searchParams.get("page")).toBeTruthy();
@@ -128,7 +128,7 @@ test.describe("server-rendered styling", () => {
   });
   test("uses the available width on a wide screen", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await page.goto("/web%2Fpagination");
+    await page.goto("/web-pagination");
     const table = await page.getByRole("table", { name: "Requests", exact: true }).boundingBox();
     expect(table?.width).toBeGreaterThan(1920 * 0.95);
   });
@@ -137,7 +137,7 @@ test.describe("server-rendered styling", () => {
 test.describe("broken projects without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
   test("paginates recorded breakage and links opening and latest requests", async ({ page }) => {
-    await page.goto("/web%2Fpagination");
+    await page.goto("/web-pagination");
     await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Broken projects" }).click();
     const table = page.getByRole("table", { name: "Broken projects", exact: true });
     await expect(table.locator("tbody tr")).toHaveCount(50);
@@ -159,7 +159,7 @@ test.describe("broken projects without JavaScript", () => {
 test("retries broken-project reads and continuations without showing the wrong page", async ({ page }) => {
   let fail = true;
   await page.route("**/api/broken-projects?**", route => fail ? route.fulfill({ status: 503 }) : route.continue());
-  await page.goto("/web%2Fpagination");
+  await page.goto("/web-pagination");
   await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Broken projects" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Could not load these results." })).toBeVisible();
   fail = false;
@@ -183,7 +183,7 @@ test("retries broken-project reads and continuations without showing the wrong p
 });
 
 test("continues past an empty broken-project page without claiming the queue is healthy", async ({ page }) => {
-  await page.goto("/web%2Fempty?view=broken-projects");
+  await page.goto("/web-empty?view=broken-projects");
   await expect(page.getByText("No matching projects in this batch. More results are available.")).toBeVisible();
   await page.getByRole("link", { name: "Next projects →" }).click();
   await expect(page.getByRole("table", { name: "Broken projects", exact: true })).toContainText("tracked-project");
@@ -192,7 +192,7 @@ test("continues past an empty broken-project page without claiming the queue is 
 
 test("toggles and remembers appearance directly from the Stovepipe header", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.goto("/web%2Fpagination");
+  await page.goto("/web-pagination");
   const app = page.locator(".sq-app");
   const dark = await app.evaluate(element => getComputedStyle(element).backgroundColor);
   const toggle = page.getByRole("banner").getByRole("button", { name: /^Switch to (light|dark) mode$/ });
@@ -225,7 +225,7 @@ test("keeps the timestamp popover themed and aligned while toggling appearance",
     return count;
   };
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.goto("/web%2Fpagination/request/51");
+  await page.goto("/web-pagination/request/51");
   const app = page.locator(".sq-app");
   for (const mode of ["system", "light", "dark"] as const) {
     if (mode !== "system") {
@@ -261,7 +261,7 @@ function trackViewRequests(page: import("@playwright/test").Page) {
 }
 
 test("expands request issue projects with paginated links and browser history", async ({ page }) => {
-  await page.goto("/web%2Fpagination/request/51?view=issues");
+  await page.goto("/web-pagination/request/51?view=issues");
   const requests = trackViewRequests(page);
   const row = page.getByRole("table", { name: "Reported Issues" }).getByRole("row").filter({ hasText: "//packages/test-01:go_default_test" });
   await row.getByRole("link", { name: "Show projects" }).click();
@@ -278,7 +278,7 @@ test("expands request issue projects with paginated links and browser history", 
 });
 
 test("expands a project's request-scoped issues and pages them independently", async ({ page }) => {
-  await page.goto("/web%2Fpagination/request/51?projectPageSize=25");
+  await page.goto("/web-pagination/request/51?projectPageSize=25");
   const results = page.getByRole("table", { name: "Recorded project results", exact: true });
   const row = results.getByRole("row").filter({ has: page.getByRole("cell", { name: "project-01", exact: true }) }).first();
   const requests = trackViewRequests(page);
@@ -313,7 +313,7 @@ test("expands a project's request-scoped issues and pages them independently", a
 });
 
 test("switches request tabs without reloading the request or fetching already displayed views", async ({ page }) => {
-  await page.goto("/web%2Fpagination/request/51?projectPageSize=25");
+  await page.goto("/web-pagination/request/51?projectPageSize=25");
   const requests = trackViewRequests(page);
   const tabs = page.getByRole("navigation", { name: "Request views" });
   const status = await page.getByRole("region", { name: "Request status" }).elementHandle();
@@ -334,7 +334,7 @@ test("switches request tabs without reloading the request or fetching already di
 });
 
 test("pages past unreadable fix identities and returns recorded milestones over gRPC", async () => {
-  const request = { queue: "web/pagination", requestId: "49", pageSize: 1 };
+  const request = { queue: "web-pagination", requestId: "49", pageSize: 1 };
   const first = await client.listFixAttemptsByRequestID(request);
   expect(first.fixAttempts).toHaveLength(0);
   expect(first.nextPageToken).not.toBe("");
@@ -347,7 +347,7 @@ test("pages past unreadable fix identities and returns recorded milestones over 
 });
 
 test("paginates and retries fix attempts without reloading the request", async ({ page }) => {
-  await page.goto("/web%2Fpagination/request/51?view=fix-attempts&projectPageSize=25");
+  await page.goto("/web-pagination/request/51?view=fix-attempts&projectPageSize=25");
   const requests = trackViewRequests(page);
   const rows = page.getByRole("table", { name: "Recorded fix attempts" }).locator("tbody tr");
   await expect(rows).toHaveCount(50);
@@ -373,12 +373,12 @@ test("paginates and retries fix attempts without reloading the request", async (
   expect(requests).toEqual(["fix-attempts", "fix-attempts"]);
   await page.goBack();
   await expect(rows).toHaveCount(50);
-  await page.goto("/web%2Fpagination/request/50?view=fix-attempts");
+  await page.goto("/web-pagination/request/50?view=fix-attempts");
   await expect(section.getByText(/^No fix attempts recorded for this request/)).toBeVisible();
 });
 
 test("switches queue tabs with only the new view's data request", async ({ page }) => {
-  await page.goto("/web%2Fpagination");
+  await page.goto("/web-pagination");
   const requests = trackViewRequests(page);
   const tabs = page.getByRole("navigation", { name: "Queue views" });
   const table = await page.getByRole("table", { name: "Requests", exact: true }).elementHandle();
@@ -395,7 +395,7 @@ test("switches queue tabs with only the new view's data request", async ({ page 
 });
 
 test("loads and retries issue pages, merges task groups, and refreshes from the beginning", async ({ page }) => {
-  await page.goto("/web%2Fpagination");
+  await page.goto("/web-pagination");
   await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Open issues", exact: true }).click();
   const region = page.getByRole("region", { name: "Open issues", exact: true });
   const rows = region.locator("tbody tr");
@@ -413,7 +413,7 @@ test("loads and retries issue pages, merges task groups, and refreshes from the 
   await expect(page.getByRole("heading", { name: "buildtest", exact: true })).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "expensive", exact: true })).toBeVisible();
   await expect(region.getByRole("status")).toContainText("53 issues loaded");
-  await expect(rows.first().getByRole("link", { name: "51", exact: true })).toHaveAttribute("href", "/web%2Fpagination/request/51");
+  await expect(rows.first().getByRole("link", { name: "51", exact: true })).toHaveAttribute("href", "/web-pagination/request/51");
   for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
     const columns = await region.getByRole("table").evaluateAll(tables => tables.map(table =>
@@ -436,7 +436,7 @@ test("loads and retries issue pages, merges task groups, and refreshes from the 
 });
 
 test("shows retained history metadata, including zero values, in the details column", async ({ page }) => {
-  await page.goto("/web%2Fpagination/request/51?view=history");
+  await page.goto("/web-pagination/request/51?view=history");
   const history = page.getByRole("table", { name: "Request history", exact: true });
   await expect(history.getByRole("columnheader", { name: "Details", exact: true })).toBeVisible();
   const report = history.getByRole("row").filter({ has: page.getByRole("cell", { name: "Fix dispatched", exact: true }) });
@@ -466,13 +466,13 @@ test("shows retained history metadata, including zero values, in the details col
   await expect(accepted.getByRole("cell").last()).toHaveText("—");
   await page.screenshot({ path: `${process.env.TEST_UNDECLARED_OUTPUTS_DIR}/stovepipe-history-details.png` });
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.goto("/web%2Fpagination/request/50?view=history");
+  await page.goto("/web-pagination/request/50?view=history");
   const abandoned = page.getByRole("table", { name: "Request history", exact: true }).getByRole("row").filter({ has: page.getByRole("cell", { name: "issue_tracking_abandoned", exact: true }) });
   await expect(abandoned.getByRole("cell").last()).toHaveText("Build ID: runner/build/50");
 });
 
 test("continues past an empty issue batch instead of claiming the queue has no issues", async ({ page }) => {
-  await page.goto("/web%2Fempty?view=issues");
+  await page.goto("/web-empty?view=issues");
   await expect(page.getByText("No matching issues in this batch. More results are available.")).toBeVisible();
   await expect(page.getByText("No tracked open issues.", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Load more", exact: true }).click();
@@ -481,8 +481,8 @@ test("continues past an empty issue batch instead of claiming the queue has no i
   await expect(page.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
 });
 test("keeps auto-refresh enabled when an issue cursor refresh returns to the first page", async ({ page }) => {
-  const first = await client.listOpenIssues({ queue: "web/pagination", pageSize: 50 });
-  await page.goto(`/web%2Fpagination?view=issues&page=${encodeURIComponent(first.nextPageToken)}`);
+  const first = await client.listOpenIssues({ queue: "web-pagination", pageSize: 50 });
+  await page.goto(`/web-pagination?view=issues&page=${encodeURIComponent(first.nextPageToken)}`);
   const region = page.getByRole("region", { name: "Open issues", exact: true });
   await expect(region.getByRole("status")).toContainText("3 issues loaded");
   const now = new Date();
@@ -492,7 +492,7 @@ test("keeps auto-refresh enabled when an issue cursor refresh returns to the fir
   const automatic = page.getByRole("banner").getByRole("button", { name: /auto-refresh/i });
   await automatic.click();
   const response = page.waitForResponse(response =>
-    response.request().headers()["rsc"] === "1" && new URL(response.url()).pathname === "/web%2Fpagination");
+    response.request().headers()["rsc"] === "1" && new URL(response.url()).pathname === "/web-pagination");
   await page.clock.runFor(10_000);
   expect((await response).ok()).toBe(true);
   await expect(region.getByRole("status")).toContainText("50 issues loaded");
@@ -501,7 +501,7 @@ test("keeps auto-refresh enabled when an issue cursor refresh returns to the fir
   await expect(page.getByRole("banner").getByRole("status")).toHaveText("Live");
 });
 test("keeps loaded issue pages across polls until the viewer selects refreshed results", async ({ page }) => {
-  await page.goto("/web%2Fpagination?view=issues");
+  await page.goto("/web-pagination?view=issues");
   const region = page.getByRole("region", { name: "Open issues", exact: true });
   await region.getByRole("button", { name: "Load more", exact: true }).click();
   await expect(region.getByRole("status")).toContainText("53 issues loaded");
@@ -513,7 +513,7 @@ test("keeps loaded issue pages across polls until the viewer selects refreshed r
   await automatic.click();
   for (let cycle = 0; cycle < 2; cycle++) {
     const response = page.waitForResponse(response =>
-      response.request().headers()["rsc"] === "1" && new URL(response.url()).pathname === "/web%2Fpagination");
+      response.request().headers()["rsc"] === "1" && new URL(response.url()).pathname === "/web-pagination");
     await page.clock.runFor(10_000);
     expect((await response).ok()).toBe(true);
     await expect(page.getByRole("banner").getByRole("status")).toHaveText("Live");
@@ -529,7 +529,7 @@ test("keeps loaded issue pages across polls until the viewer selects refreshed r
 });
 test("keeps queue tables inside a narrow viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/web%2Fpagination");
+  await page.goto("/web-pagination");
   await expect(page.getByRole("table", { name: "Requests", exact: true }).locator("tbody tr")).toHaveCount(50);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole("link", { name: "51", exact: true }).click();
@@ -554,7 +554,7 @@ test("shows loading progress without shifting the controls and respects reduced 
     await route.continue();
   });
   try {
-    await page.goto("/web%2Fpagination");
+    await page.goto("/web-pagination");
     const rows = page.getByRole("table", { name: "Requests", exact: true }).locator("tbody tr");
     const pagination = page.getByRole("region", { name: "Queue pagination", exact: true });
     const control = page.getByRole("button", { name: "Load more requests", exact: true });
@@ -595,7 +595,7 @@ test("shows loading progress without shifting the controls and respects reduced 
   }
 });
 test("loads older requests on scroll, retries failures, and restores the list after a detail visit", async ({ page }) => {
-  await page.goto("/web%2Fpagination");
+  await page.goto("/web-pagination");
   const rows = page.getByRole("table", { name: "Requests", exact: true }).locator("tbody tr");
   await expect(rows).toHaveCount(50);
   const continuation = "**/api/queue-requests?*";
@@ -635,7 +635,7 @@ test("challenges anonymous continuation requests", async () => {
   expect(response.headers.get("www-authenticate")).toContain("Basic");
 });
 test("refreshes from the header only while auto-refresh is enabled", async ({ page }) => {
-  await page.goto("/web%2Fpagination");
+  await page.goto("/web-pagination");
   const automatic = page.getByRole("banner").getByRole("button", { name: /auto-refresh/i });
   await expect(automatic).toHaveAttribute("aria-pressed", "false");
   const now = new Date();
@@ -681,7 +681,7 @@ test.describe("time zone selection", () => {
     const timeZones = page.getByRole("dialog", { name: "Timestamp", exact: true });
     const openTimeZones = () => page.getByRole("button", { name: /timestamp options$/ }).first().click();
     const closeTimeZones = () => timeZones.getByRole("button", { name: "Close timestamp options" }).click();
-    await page.goto("/web%2Fpagination");
+    await page.goto("/web-pagination");
     await expect(page.getByRole("banner").getByRole("listbox", { name: "Time zone", exact: true })).toHaveCount(0);
     await openTimeZones();
     await expect(timeZones.getByRole("radio", { name: "Local", exact: true })).toBeChecked();
@@ -724,11 +724,11 @@ test("real ingestion, queue selection, cursors, request summaries, history, proj
   });
   const id =
     await test.step("Ingest a real request and wait for its projection", async () => {
-      const { id } = await client.ingest({ queue: "monorepo/main" });
+      const { id } = await client.ingest({ queue: "monorepo-main" });
       await expect
         .poll(
           async () =>
-            (await client.list({ queue: "monorepo/main" })).requests.some(
+            (await client.list({ queue: "monorepo-main" })).requests.some(
               (request) => request.requestId === id,
             ),
           { timeout: 0 },
@@ -740,9 +740,9 @@ test("real ingestion, queue selection, cursors, request summaries, history, proj
   const queues = page.getByRole("navigation", { name: "Queues" });
 
   await test.step("Open the ingested request, read history and refresh", async () => {
-    await page.goto("/monorepo%2Fmain");
+    await page.goto("/monorepo-main");
     await expect(
-      page.getByRole("heading", { name: "monorepo/main", exact: true }),
+      page.getByRole("heading", { name: "monorepo-main", exact: true }),
     ).toBeVisible();
     await page
       .getByRole("table", { name: "Requests", exact: true })
@@ -757,7 +757,7 @@ test("real ingestion, queue selection, cursors, request summaries, history, proj
     await expect(
       page.getByRole("table", { name: "Request history" }).locator("tbody tr"),
     ).not.toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`/monorepo%2Fmain/request/${id}\\?view=history$`));
+    await expect(page).toHaveURL(new RegExp(`/monorepo-main/request/${id}\\?view=history$`));
     await expect(
       page.getByRole("region", { name: "Request status" }),
     ).toBeVisible();
@@ -766,7 +766,7 @@ test("real ingestion, queue selection, cursors, request summaries, history, proj
   });
   await test.step("Select the populated queue", async () => {
     await queues
-      .getByRole("link", { name: "web/pagination", exact: true })
+      .getByRole("link", { name: "web-pagination", exact: true })
       .click();
     await expect(requests.locator("tbody tr")).toHaveCount(50);
     await expect(requests.getByRole("columnheader", { name: "Broken projects", exact: true })).toBeVisible();
@@ -786,7 +786,7 @@ test("real ingestion, queue selection, cursors, request summaries, history, proj
     await expect
       .poll(() => new URL(page.url()).pathname)
       .toBe(
-        "/web%2Fpagination/request/51",
+        "/web-pagination/request/51",
       );
     await page.reload();
     await expect(
@@ -858,7 +858,7 @@ test("real ingestion, queue selection, cursors, request summaries, history, proj
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
   await test.step("Keep another request's missing results distinct from green", async () => {
-    await page.goto("/web%2Fpagination/request/49");
+    await page.goto("/web-pagination/request/49");
     const section = page.getByRole("region", { name: "Project Results", exact: true });
     await expect(section.getByText("No project results recorded on this page.", { exact: true })).toBeVisible();
     const projects = section.getByRole("table", { name: "Recorded project results", exact: true });
@@ -874,7 +874,7 @@ test("real ingestion, queue selection, cursors, request summaries, history, proj
     await expect(requests.locator("tbody tr")).toHaveCount(51);
     expect(new URL(page.url()).searchParams.has("page")).toBe(false);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-    await queues.getByRole("link", { name: "web/empty", exact: true }).click();
+    await queues.getByRole("link", { name: "web-empty", exact: true }).click();
     await expect(
       page.getByText("No retained requests on this queue."),
     ).toBeVisible();
@@ -886,7 +886,7 @@ test("real ingestion, queue selection, cursors, request summaries, history, proj
 test("fills the available height and scrolls long results within each tab", async ({ page }) => {
   for (const [view, label] of [["projects", "Recorded project results"], ["history", "Request history"]]) {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`/web%2Fpagination/request/51?view=${view}`);
+    await page.goto(`/web-pagination/request/51?view=${view}`);
     const table = page.getByRole("region", { name: label, exact: true });
     const initialHeight = await table.evaluate(element => element.clientHeight);
     await page.setViewportSize({ width: 1280, height: 1200 });
@@ -900,7 +900,7 @@ test("fills the available height and scrolls long results within each tab", asyn
 
 test("pages through project results without reloading or moving the surrounding page", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 650 });
-  await page.goto("/web%2Fpagination/request/51");
+  await page.goto("/web-pagination/request/51");
   const requests = trackViewRequests(page);
   const summary = await page.getByRole("region", { name: "Request status" }).elementHandle();
   let release = () => {};
@@ -954,7 +954,7 @@ test("pages through project results without reloading or moving the surrounding 
 });
 
 test("retries a failed project page in place without showing rows for the wrong cursor", async ({ page }) => {
-  await page.goto("/web%2Fpagination/request/51");
+  await page.goto("/web-pagination/request/51");
   const requests = trackViewRequests(page);
   await page.route(url => url.pathname === "/api/request-section" && url.searchParams.get("section") === "project-results",
     route => route.fulfill({ status: 503 }), { times: 1 });
@@ -970,7 +970,7 @@ test("retries a failed project page in place without showing rows for the wrong 
 });
 
 test("retains project paging across views and resets the cursor when page size changes", async ({ page }) => {
-  await page.goto("/web%2Fpagination/request/51");
+  await page.goto("/web-pagination/request/51");
   const requests = trackViewRequests(page);
   const rows = page.getByRole("table", { name: "Recorded project results" }).locator("tbody tr");
   const views = page.getByRole("navigation", { name: "Request views" });
@@ -1020,7 +1020,7 @@ test("retains project paging across views and resets the cursor when page size c
 
 
 test("opens unit history from request issues with shareable URLs and accessible tables", async ({ page }) => {
-  await page.goto("/web%2Fpagination/request/51?view=issues");
+  await page.goto("/web-pagination/request/51?view=issues");
   const row = page.getByRole("table", { name: "Reported Issues" }).getByRole("row").filter({ hasText: "//packages/test-01:go_default_test" });
   await row.getByRole("link", { name: "View history" }).click();
   await expect(page).toHaveURL(/view=issue-history/);
@@ -1046,7 +1046,7 @@ test("opens unit history from request issues with shareable URLs and accessible 
 test.describe("project history without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
   test("opens history from broken projects and paginates retained observations", async ({ page }) => {
-    await page.goto("/web%2Fpagination?view=broken-projects");
+    await page.goto("/web-pagination?view=broken-projects");
     await page.getByRole("link", { name: "project-01", exact: true }).click();
     const table = page.getByRole("table", { name: "Project history observations" });
     await expect(table.locator("tbody tr")).toHaveCount(50);
@@ -1067,7 +1067,7 @@ test.describe("project history without JavaScript", () => {
 });
 
 test("opens project history from request results and preserves special project identities", async ({ page }) => {
-  await page.goto("/web%2Fpagination/request/51");
+  await page.goto("/web-pagination/request/51");
   await page.getByRole("link", { name: "project-01", exact: true }).click();
   const table = page.getByRole("table", { name: "Project history observations" });
   await expect(table.locator("tbody tr")).toHaveCount(50);
@@ -1076,7 +1076,7 @@ test("opens project history from request results and preserves special project i
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(table).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.goto("/web%2Fpagination?view=broken-projects");
+  await page.goto("/web-pagination?view=broken-projects");
   const project = "//services/checkout:api?x=1&y=2#unit";
   await page.getByRole("link", { name: project, exact: true }).click();
   await expect(page).toHaveURL(url => url.searchParams.get("project") === project);
@@ -1088,7 +1088,7 @@ test("opens project history from request results and preserves special project i
 test.describe("queue-wide project history without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
   test("lists all projects, paginates across requests, and opens a project's history", async ({ page }) => {
-    await page.goto("/web%2Fpagination");
+    await page.goto("/web-pagination");
     await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Project history", exact: true }).click();
     const table = page.getByRole("table", { name: "Project history observations" });
     await expect(table.locator("tbody tr")).toHaveCount(50);
@@ -1113,7 +1113,7 @@ test.describe("queue-wide project history without JavaScript", () => {
 test("switches queue history tabs in place, recovers failed reads, and preserves selection across queues", async ({ page }) => {
   let fail = true;
   await page.route("**/api/project-history?**", route => fail ? route.fulfill({ status: 503 }) : route.continue());
-  await page.goto("/web%2Fpagination");
+  await page.goto("/web-pagination");
   const documentLoads: string[] = [];
   page.on("request", request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentLoads.push(request.url()); });
   await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Project history", exact: true }).click();
@@ -1136,8 +1136,8 @@ test("switches queue history tabs in place, recovers failed reads, and preserves
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.reload();
   await expect(table.locator("tbody tr")).toHaveCount(50);
-  await page.getByRole("navigation", { name: "Queues" }).getByRole("link", { name: "web/empty", exact: true }).click();
-  await expect(page).toHaveURL(/web%2Fempty\?view=project-history$/);
+  await page.getByRole("navigation", { name: "Queues" }).getByRole("link", { name: "web-empty", exact: true }).click();
+  await expect(page).toHaveURL(/web-empty\?view=project-history$/);
   await expect(page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Project history", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText(/No retained project observations/)).toBeVisible();
 });
@@ -1145,7 +1145,7 @@ test("switches queue history tabs in place, recovers failed reads, and preserves
 test.describe("tracked projects without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
   test("lists initially green and broken projects, paginates, and links either to its history", async ({ page }) => {
-    await page.goto("/web%2Fpagination");
+    await page.goto("/web-pagination");
     const nav = page.getByRole("navigation", { name: "Queue views" });
     await expect(nav.getByRole("link")).toHaveText(["Requests", "Open issues", "Broken projects", "All projects", "Project history", "Issue history"]);
     await nav.getByRole("link", { name: "All projects", exact: true }).click();
@@ -1172,7 +1172,7 @@ test.describe("tracked projects without JavaScript", () => {
 test("retries tracked-project reads and keeps the selected tab when changing queues", async ({ page }) => {
   let fail = true;
   await page.route("**/api/projects?**", route => fail ? route.fulfill({ status: 503 }) : route.continue());
-  await page.goto("/web%2Fpagination");
+  await page.goto("/web-pagination");
   await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "All projects", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Could not load these results." })).toBeVisible();
   fail = false;
@@ -1181,15 +1181,15 @@ test("retries tracked-project reads and keeps the selected tab when changing que
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.getByRole("navigation", { name: "Queues" }).getByRole("link", { name: "web/empty", exact: true }).click();
-  await expect(page).toHaveURL(/web%2Fempty\?view=projects$/);
+  await page.getByRole("navigation", { name: "Queues" }).getByRole("link", { name: "web-empty", exact: true }).click();
+  await expect(page).toHaveURL(/web-empty\?view=projects$/);
   await expect(page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "All projects", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
 test.describe("queue-wide issue history without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
   test("paginates all retained issue events and links task-wide and unit histories", async ({ page }) => {
-    await page.goto("/web%2Fpagination");
+    await page.goto("/web-pagination");
     await page.getByRole("navigation", { name: "Queue views" }).getByRole("link", { name: "Issue history", exact: true }).click();
     const table = page.getByRole("table", { name: "Issue history events" });
     await expect(table.locator("tbody tr")).toHaveCount(50);
@@ -1217,7 +1217,7 @@ test.describe("queue-wide issue history without JavaScript", () => {
 test("retries queue history reads, switches tabs in place, and preserves history when changing queues", async ({ page }) => {
   let fail = true;
   await page.route("**/api/issue-history?**", route => fail ? route.fulfill({ status: 503 }) : route.continue());
-  await page.goto("/web%2Fpagination");
+  await page.goto("/web-pagination");
   const documentLoads: string[] = [];
   page.on("request", request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentLoads.push(request.url()); });
   const navigation = page.getByRole("navigation", { name: "Queue views" });
@@ -1245,8 +1245,8 @@ test("retries queue history reads, switches tabs in place, and preserves history
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.reload();
   await expect(table.locator("tbody tr")).toHaveCount(50);
-  await page.getByRole("navigation", { name: "Queues" }).getByRole("link", { name: "web/empty", exact: true }).click();
-  await expect(page).toHaveURL(/web%2Fempty\?view=issue-history$/);
+  await page.getByRole("navigation", { name: "Queues" }).getByRole("link", { name: "web-empty", exact: true }).click();
+  await expect(page).toHaveURL(/web-empty\?view=issue-history$/);
   await expect(navigation.getByRole("link", { name: "Issue history", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText(/No retained issue events/)).toBeVisible();
 });
@@ -1257,7 +1257,7 @@ test("shows saved project-analysis decisions next to Project Results", async ({ 
     { id: "50", label: "Analysis disabled" },
     { id: "49", label: "Enablement unavailable" },
   ]) {
-    await page.goto(`/web%2Fpagination/request/${id}`);
+    await page.goto(`/web-pagination/request/${id}`);
     const results = page.getByRole("region", { name: "Project Results", exact: true });
     await expect(results.getByLabel("Project analysis enablement")).toHaveText(label);
     if (id === "50") {

@@ -31,7 +31,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const queueStateTestQueue = "e2e-stovepipe/queue-state"
+const queueStateTestQueue = "e2e-stovepipe-queue-state"
 
 func (s *StovepipeE2ESuite) TestQueueStatusViaIngest() {
 	t := s.T()

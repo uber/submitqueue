@@ -25,7 +25,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const requestIssuesQueue = "e2e-stovepipe/request-issues"
+const requestIssuesQueue = "e2e-stovepipe-request-issues"
 
 func (s *StovepipeE2ESuite) TestGetIssuesByRequestID() {
 	t := s.T()

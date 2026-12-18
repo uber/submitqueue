@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	projectStatusQueue = "monorepo/main"
+	projectStatusQueue = "monorepo-main"
 	projectStatusURI   = "git://monorepo/main/abc"
 	projectStatusID    = "7"
 )
@@ -189,7 +189,7 @@ func TestGetProjectStatusByID(t *testing.T) {
 		{name: "recorded green fact", summary: summary, fact: entity.ValidationFact{URI: projectStatusURI, RequestID: projectStatusID, Degree: entity.DegreeGreen, CreatedAt: 20}},
 		{name: "unknown ID", summaryErr: storage.ErrNotFound, wantNotFound: true},
 		{name: "summary read failure", summaryErr: readErr, wantErr: readErr},
-		{name: "wrong queue", summary: entity.RequestSummary{RequestID: projectStatusID, Queue: "other/main", URI: projectStatusURI}, wantConsistency: true},
+		{name: "wrong queue", summary: entity.RequestSummary{RequestID: projectStatusID, Queue: "other-main", URI: projectStatusURI}, wantConsistency: true},
 		{name: "wrong ID", summary: entity.RequestSummary{RequestID: "8", Queue: projectStatusQueue, URI: projectStatusURI}, wantConsistency: true},
 		{name: "missing URI", summary: entity.RequestSummary{RequestID: projectStatusID, Queue: projectStatusQueue}, wantConsistency: true},
 		{name: "fact belongs to another request", summary: summary, fact: entity.ValidationFact{URI: projectStatusURI, RequestID: "8"}, wantConsistency: true},
@@ -391,7 +391,7 @@ func TestParseProjectStatusPageTokenRejectsMismatches(t *testing.T) {
 		},
 		{
 			name:   "other queue",
-			modify: func(token *projectStatusPageToken) { token.Queue = "other/main" },
+			modify: func(token *projectStatusPageToken) { token.Queue = "other-main" },
 		},
 		{
 			name:   "missing queue",

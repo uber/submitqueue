@@ -18,7 +18,7 @@ import "fmt"
 
 // QueueSummary is the current read model derived from retained queue history.
 type QueueSummary struct {
-	// Queue is the stable repo-and-ref namespace, at most 255 bytes.
+	// Queue is the stable repo-and-ref slug.
 	Queue string
 	// State is the latest materialized enabled/disabled value.
 	State QueueEnablement

@@ -23,7 +23,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const brokenProjectsQueue = "e2e-stovepipe/broken-projects"
+const brokenProjectsQueue = "e2e-stovepipe-broken-projects"
 
 func (s *StovepipeE2ESuite) TestListBrokenProjects() {
 	t := s.T()

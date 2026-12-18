@@ -69,7 +69,7 @@ func (c *requestHistoryController) GetRequestHistoryByID(ctx context.Context, re
 }
 
 func (c *requestHistoryController) readHistoryByID(ctx context.Context, req entity.GetRequestHistoryByIDRequest) (entity.RequestHistory, error) {
-	if err := validateHistoryIdentifier("queue", req.Queue); err != nil {
+	if err := validateQueueName(req.Queue); err != nil {
 		return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByID invalid queue=%q: %w", req.Queue, err)
 	}
 	if err := validateRequestID(req.ID); err != nil {
@@ -111,7 +111,7 @@ func (c *requestHistoryController) GetRequestHistoryByURI(ctx context.Context, r
 }
 
 func (c *requestHistoryController) readHistoryByURI(ctx context.Context, req entity.GetRequestHistoryByURIRequest) (entity.RequestHistory, error) {
-	if err := validateHistoryIdentifier("queue", req.Queue); err != nil {
+	if err := validateQueueName(req.Queue); err != nil {
 		return entity.RequestHistory{}, fmt.Errorf("GetRequestHistoryByURI invalid queue=%q: %w", req.Queue, err)
 	}
 	if err := validateHistoryIdentifier("URI", req.URI); err != nil {

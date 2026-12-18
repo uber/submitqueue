@@ -28,8 +28,8 @@ import (
 )
 
 const (
-	projectHistoryQueue      = "e2e-stovepipe/project-history"
-	projectHistoryOtherQueue = "e2e-stovepipe/project-history-other"
+	projectHistoryQueue      = "e2e-stovepipe-project-history"
+	projectHistoryOtherQueue = "e2e-stovepipe-project-history-other"
 )
 
 func (s *StovepipeE2ESuite) TestListProjectHistory() {

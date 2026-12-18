@@ -18,21 +18,18 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/uber/submitqueue/platform/base/id"
+	"github.com/uber/submitqueue/platform/base/identifier"
+	"github.com/uber/submitqueue/submitqueue/entity"
 )
 
 const (
-	maxQueueIdentifierBytes   = 235
 	maxStorageIdentifierBytes = 255
 	maxChangeRequestResults   = 100
 )
 
 func validateQueueIdentifier(queue string) error {
-	if queue == "" {
-		return fmt.Errorf("queue must be non-empty: %w", ErrInvalidRequest)
-	}
-	if len(queue) > maxQueueIdentifierBytes {
-		return fmt.Errorf("queue exceeds %d bytes: %w", maxQueueIdentifierBytes, ErrInvalidRequest)
+	if err := identifier.ValidateQueueName(queue); err != nil {
+		return fmt.Errorf("invalid queue: %v: %w", err, ErrInvalidRequest)
 	}
 	return nil
 }
@@ -100,9 +97,9 @@ func validateStoredIdentifier(name, value string) error {
 	return nil
 }
 
-func validateResourceID(name, value string) error {
-	if err := id.Validate(value); err != nil {
-		return fmt.Errorf("invalid %s %q: %v: %w", name, value, err, ErrInvalidRequest)
+func validateRequestID(value string) error {
+	if err := identifier.ValidateSlug(value, entity.MaxRequestIDLength); err != nil {
+		return fmt.Errorf("invalid sqid: %v: %w", err, ErrInvalidRequest)
 	}
 	return nil
 }

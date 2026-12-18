@@ -13,10 +13,10 @@ For a separate backend or development server, configure the environment below an
 | `STOVEPIPE_URL` | Backend origin; the local overlay sets `http://stovepipe-service:8080`. |
 | `STOVEPIPE_ALLOW_PLAINTEXT` | Set `true` for local HTTP/2 without TLS. |
 | `STOVEPIPE_WEB_TOKEN` | Required Basic authentication password; the local overlay defaults to `test`. |
-| `STOVEPIPE_WEB_QUEUES` | JSON array of queue objects with unique `name` values matching the backend. The local overlay supplies the demo queues. |
+| `STOVEPIPE_WEB_QUEUES` | JSON array of queue objects with unique `name` values matching the backend (1–64 ASCII characters from `[a-z0-9_-]`). The local overlay supplies the demo queues. |
 | `LOG_LEVEL` | JSON logging level; defaults to `info`. |
 
-A queue such as `monorepo/main` appears at `/monorepo%2Fmain`; request `7` appears at `/monorepo%2Fmain/request/7`.
+A queue such as `monorepo-main` appears at `/monorepo-main`; request `7` appears at `/monorepo-main/request/7`.
 
 ## Validation and images
 

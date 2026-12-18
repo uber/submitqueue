@@ -27,6 +27,7 @@ type RequestURIStore interface {
 	// Create inserts mapping and returns ErrAlreadyExists when its full primary key already exists.
 	Create(ctx context.Context, mapping entity.RequestURI) error
 
-	// ListByURI returns at most limit mappings ordered by received_at_ms descending, then request_id descending.
+	// ListByURI returns at most limit mappings, newest persisted receipt time first.
+	// Equal receipt times are ordered by opaque request ID in descending byte order.
 	ListByURI(ctx context.Context, changeURI string, limit int) ([]entity.RequestURI, error)
 }

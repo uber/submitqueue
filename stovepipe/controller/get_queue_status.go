@@ -54,7 +54,7 @@ func NewGetQueueStatusController(scope tally.Scope, stores storage.Factory, sour
 func (c *getQueueStatusController) GetQueueStatus(ctx context.Context, req entity.GetQueueStatusRequest) (result entity.GetQueueStatusResult, retErr error) {
 	op := metrics.Begin(c.scope, "get_queue_status", metrics.StorageLatencyBuckets, metrics.TagsFromContext(ctx)...)
 	defer func() { op.Complete(retErr) }()
-	if err := validateHistoryIdentifier("queue", req.Queue); err != nil {
+	if err := validateQueueName(req.Queue); err != nil {
 		return result, err
 	}
 	if req.ChangeURI != "" {

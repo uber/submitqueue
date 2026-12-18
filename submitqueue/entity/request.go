@@ -19,6 +19,9 @@ import (
 	"github.com/uber/submitqueue/platform/base/mergestrategy"
 )
 
+// MaxRequestIDLength is the maximum byte length of a SubmitQueue request ID.
+const MaxRequestIDLength = 32
+
 // RequestState defines the possible states of a land request. They are internal and used to implement a state machine. A separate RequestStatus type is used to track the customer-friendly status of a request.
 type RequestState string
 
@@ -73,7 +76,7 @@ type Request struct {
 	// Immutable fields, fixed at request entity creation
 	// ****************
 
-	// ID is the canonical decimal request identifier, unique within Queue.
+	// ID is the opaque request identifier, unique within Queue.
 	ID string `json:"id"`
 	// Queue is the name of the queue processing the land request. Queue name is defined in the configuration and should be unique within the system.
 	Queue string `json:"queue"`

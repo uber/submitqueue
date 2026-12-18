@@ -227,6 +227,7 @@ func (s *GatewayIntegrationSuite) TestLandAPI() {
 
 func (s *GatewayIntegrationSuite) TestListAPI() {
 	t := s.T()
+	const changeURI, firstID, pendingID, landedID = "uri/list-history", "z_first-01", "02", "a_later"
 	store, err := mysqlstorage.NewStorage(s.db, tally.NoopScope)
 	require.NoError(t, err)
 	factory := storagemock.NewMockFactory(gomock.NewController(t))
@@ -236,9 +237,9 @@ func (s *GatewayIntegrationSuite) TestListAPI() {
 	queueStore, err := store.For("test-queue")
 	require.NoError(t, err)
 	for _, summary := range []entity.RequestSummary{
-		{RequestID: "901", Queue: "test-queue", ChangeURIs: []string{"uri/1"}, ReceivedAtMs: 100, Status: entity.RequestStatusAccepted, StatusTimestampMs: 100, Version: 1, Metadata: map[string]string{}},
-		{RequestID: "902", Queue: "test-queue", ChangeURIs: []string{"uri/2"}, ReceivedAtMs: 200, Status: entity.RequestStatusAccepted, StatusTimestampMs: 200, Version: 1, Metadata: map[string]string{}},
-		{RequestID: "903", Queue: "test-queue", ChangeURIs: []string{"uri/3"}, ReceivedAtMs: 200, Status: entity.RequestStatusLanded, StatusTimestampMs: 200, Version: 1, Metadata: map[string]string{}},
+		{RequestID: firstID, Queue: "test-queue", ChangeURIs: []string{changeURI}, ReceivedAtMs: 100, Status: entity.RequestStatusAccepted, StatusTimestampMs: 400, Version: 1, Metadata: map[string]string{}},
+		{RequestID: pendingID, Queue: "test-queue", ChangeURIs: []string{changeURI}, ReceivedAtMs: 200, Status: entity.RequestStatusAccepted, StatusTimestampMs: 200, Version: 1, Metadata: map[string]string{}},
+		{RequestID: landedID, Queue: "test-queue", ChangeURIs: []string{changeURI}, ReceivedAtMs: 200, Status: entity.RequestStatusLanded, StatusTimestampMs: 200, Version: 1, Metadata: map[string]string{}},
 	} {
 		publicStatus := summary.Status
 		summary.Status = entity.RequestStatusAccepting
@@ -261,12 +262,12 @@ func (s *GatewayIntegrationSuite) TestListAPI() {
 	resp, err := s.client.List(s.ctx, &pb.ListRequest{Queue: "test-queue", ReceivedLowerBound: &pb.ListRequest_ReceivedAtOrAfterMs{ReceivedAtOrAfterMs: 50}, ReceivedUpperBound: &pb.ListRequest_ReceivedBeforeMs{ReceivedBeforeMs: 250}, PageSize: 1})
 	require.NoError(t, err)
 	require.Len(t, resp.Requests, 1)
-	assert.Equal(t, "903", resp.Requests[0].Sqid)
+	assert.Equal(t, landedID, resp.Requests[0].Sqid)
 	assert.Equal(t, string(entity.RequestStatusLanded), resp.Requests[0].Status)
 	require.NotEmpty(t, resp.NextPageToken)
 
 	// Lifecycle updates between pages must be visible without changing receipt order.
-	current, err := queueStore.GetRequestSummaryStore().Get(s.ctx, "902")
+	current, err := queueStore.GetRequestSummaryStore().Get(s.ctx, pendingID)
 	require.NoError(t, err)
 	updated := current
 	updated.Status = entity.RequestStatusError
@@ -278,10 +279,10 @@ func (s *GatewayIntegrationSuite) TestListAPI() {
 	resp, err = s.client.List(s.ctx, &pb.ListRequest{Queue: "test-queue", PageSize: 1, PageToken: resp.NextPageToken})
 	require.NoError(t, err)
 	require.Len(t, resp.Requests, 1)
-	assert.Equal(t, "902", resp.Requests[0].Sqid)
+	assert.Equal(t, pendingID, resp.Requests[0].Sqid)
 	assert.Equal(t, int64(50), resp.ReceivedAtOrAfterMs)
 	assert.Equal(t, int64(250), resp.ReceivedBeforeMs)
-	summary, err := s.client.GetRequestSummaryByID(s.ctx, &pb.GetRequestSummaryByIDRequest{Sqid: "902", Queue: "test-queue"})
+	summary, err := s.client.GetRequestSummaryByID(s.ctx, &pb.GetRequestSummaryByIDRequest{Sqid: pendingID, Queue: "test-queue"})
 	require.NoError(t, err)
 	assert.Equal(t, summary.Request, resp.Requests[0])
 	assert.Equal(t, string(entity.RequestStatusError), resp.Requests[0].Status)
@@ -293,14 +294,14 @@ func (s *GatewayIntegrationSuite) TestListAPI() {
 	resp, err = s.client.List(s.ctx, &pb.ListRequest{Queue: "test-queue", ReceivedLowerBound: &pb.ListRequest_ReceivedAtOrAfterMs{ReceivedAtOrAfterMs: 50}, ReceivedUpperBound: &pb.ListRequest_ReceivedBeforeMs{ReceivedBeforeMs: 250}, PageSize: 1, PageToken: resp.NextPageToken})
 	require.NoError(t, err)
 	require.Len(t, resp.Requests, 1)
-	assert.Equal(t, "901", resp.Requests[0].Sqid)
+	assert.Equal(t, firstID, resp.Requests[0].Sqid)
 	assert.Equal(t, string(entity.RequestStatusAccepted), resp.Requests[0].Status)
 	assert.Empty(t, resp.NextPageToken)
 
 	resp, err = s.client.List(s.ctx, &pb.ListRequest{Queue: "test-queue", ReceivedLowerBound: &pb.ListRequest_ReceivedAtOrAfterMs{ReceivedAtOrAfterMs: 100}, ReceivedUpperBound: &pb.ListRequest_ReceivedBeforeMs{ReceivedBeforeMs: 200}})
 	require.NoError(t, err)
 	require.Len(t, resp.Requests, 1)
-	assert.Equal(t, "901", resp.Requests[0].Sqid)
+	assert.Equal(t, firstID, resp.Requests[0].Sqid)
 
 	resp, err = s.client.List(s.ctx, &pb.ListRequest{
 		Queue: "test-queue", PageSize: 1, Statuses: []string{string(entity.RequestStatusAccepted), string(entity.RequestStatusError)},
@@ -308,20 +309,43 @@ func (s *GatewayIntegrationSuite) TestListAPI() {
 	})
 	require.NoError(t, err)
 	require.Len(t, resp.Requests, 1)
-	assert.Equal(t, "902", resp.Requests[0].Sqid, "the landed request 903 is newer but filtered out")
+	assert.Equal(t, pendingID, resp.Requests[0].Sqid, "the landed request is newer but filtered out")
 	require.NotEmpty(t, resp.NextPageToken)
 	resp, err = s.client.List(s.ctx, &pb.ListRequest{Queue: "test-queue", PageSize: 1, PageToken: resp.NextPageToken})
 	require.NoError(t, err)
 	require.Len(t, resp.Requests, 1)
-	assert.Equal(t, "901", resp.Requests[0].Sqid)
+	assert.Equal(t, firstID, resp.Requests[0].Sqid)
 	assert.Empty(t, resp.NextPageToken)
+
+	require.NoError(t, queueStore.GetRequestLogStore().Insert(s.ctx, entity.RequestLog{
+		Queue: "test-queue", RequestID: firstID, TimestampMs: 300, Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusAccepted,
+	}))
+	byID, err := s.client.GetRequestHistoryByID(s.ctx, &pb.GetRequestHistoryByIDRequest{Queue: "test-queue", Sqid: firstID})
+	require.NoError(t, err)
+	byChange, err := s.client.GetRequestHistoryByChangeURI(s.ctx, &pb.GetRequestHistoryByChangeURIRequest{Queue: "test-queue", ChangeUri: changeURI})
+	require.NoError(t, err)
+	require.Len(t, byChange.Histories, 3)
+	assert.Equal(t, []string{firstID, pendingID, landedID}, []string{byChange.Histories[0].Sqid, byChange.Histories[1].Sqid, byChange.Histories[2].Sqid})
+	byChangeSummary, err := s.client.GetRequestSummaryByChangeURI(s.ctx, &pb.GetRequestSummaryByChangeURIRequest{Queue: "test-queue", ChangeUri: changeURI})
+	require.NoError(t, err)
+	require.Len(t, byChangeSummary.Requests, 3)
+	assert.Equal(t, []string{landedID, pendingID, firstID}, []string{byChangeSummary.Requests[0].Sqid, byChangeSummary.Requests[1].Sqid, byChangeSummary.Requests[2].Sqid})
+	assert.Equal(t, byID.Events, byChange.Histories[0].Events)
+	require.Len(t, byID.Events, 2)
+	assert.Equal(t, int64(300), byID.Events[0].TimestampMs)
+	assert.Equal(t, int64(400), byID.Events[1].TimestampMs)
+	_, err = s.client.GetRequestHistoryByID(s.ctx, &pb.GetRequestHistoryByIDRequest{Queue: "another-queue", Sqid: firstID})
+	assert.Equal(t, codes.NotFound, status.Code(err))
 }
 
 // TestReadAPIErrorCodes verifies controller error classes reach stable gRPC codes.
 func (s *GatewayIntegrationSuite) TestReadAPIErrorCodes() {
 	t := s.T()
 
-	_, err := s.client.GetRequestSummaryByID(s.ctx, &pb.GetRequestSummaryByIDRequest{Sqid: "1", Queue: "missing"})
+	_, err := s.client.GetRequestHistoryByID(s.ctx, &pb.GetRequestHistoryByIDRequest{Queue: "test-queue", Sqid: "Z_FIRST-01"})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+
+	_, err = s.client.GetRequestSummaryByID(s.ctx, &pb.GetRequestSummaryByIDRequest{Sqid: "1", Queue: "missing"})
 	require.Error(t, err)
 	assert.Equal(t, codes.NotFound, status.Code(err))
 

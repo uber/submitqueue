@@ -23,7 +23,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const openIssuesQueue = "e2e-stovepipe/open-issues"
+const openIssuesQueue = "e2e-stovepipe-open-issues"
 
 func (s *StovepipeE2ESuite) TestListOpenIssues() {
 	t := s.T()
