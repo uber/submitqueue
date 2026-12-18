@@ -22,10 +22,17 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
@@ -195,8 +202,138 @@ func printCredentials(ctx context.Context, out io.Writer, dir string, m manifest
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Username: test\nPassword: %s\n", secret)
+	return writeBrowserCredentials(out, string(secret))
+}
+
+func writeBrowserCredentials(out io.Writer, password string) error {
+	_, err := fmt.Fprintf(out, "Username: test\nPassword: %s\n", password)
 	return err
+}
+
+func readLabPassword(prompt bool) (string, error) {
+	if !prompt {
+		return randomHex(32), nil
+	}
+	tty, err := openLabTerminal()
+	if err != nil {
+		return "", errors.New("--prompt-password requires a controlling terminal")
+	}
+	defer tty.Close()
+	if _, err := fmt.Fprint(tty, "Browser password: "); err != nil {
+		return "", errors.New("cannot prompt for the browser password")
+	}
+	input, err := term.ReadPassword(int(tty.Fd()))
+	_, _ = fmt.Fprintln(tty)
+	if err != nil {
+		return "", errors.New("could not read the browser password")
+	}
+	defer clear(input)
+	return validateLabPassword(input)
+}
+
+func openLabTerminal() (*os.File, error) {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	if !term.IsTerminal(int(tty.Fd())) {
+		_ = tty.Close()
+		return nil, errors.New("controlling terminal unavailable")
+	}
+	return tty, nil
+}
+
+func validateLabPassword(input []byte) (string, error) {
+	password := string(input)
+	if len(input) > 256 || !utf8.Valid(input) || strings.TrimSpace(password) == "" || strings.ContainsRune(password, '$') || strings.ContainsFunc(password, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return "", errors.New("browser password must contain 1–256 bytes of printable text, must not be all whitespace, and cannot contain $")
+	}
+	return password, nil
+}
+
+func writeLabReady(out io.Writer, m manifest, jsonOutput bool, forward string) error {
+	if jsonOutput {
+		view := publicView(m)
+		view.BrowserURL, view.Actionable = m.BrowserURL, true
+		return emitJSON(out, stateReady, struct {
+			labView
+			SSHForward string `json:"ssh_forward,omitempty"`
+		}{view, forward}, nil)
+	}
+	_, err := fmt.Fprintf(out, "Ready %s %s\n", m.ID, m.BrowserURL)
+	return err
+}
+
+func printLabTerminalDetails(diagnostic io.Writer, jsonOutput bool, password, forward string) {
+	if jsonOutput {
+		return
+	}
+	tty, err := openLabTerminal()
+	if err != nil {
+		return
+	}
+	defer tty.Close()
+	if err := writeBrowserCredentials(tty, password); err != nil {
+		_, _ = fmt.Fprintln(diagnostic, "could not print browser login in the terminal; use the credentials command")
+		return
+	}
+	if forward != "" {
+		_, _ = fmt.Fprintf(tty, "SSH forward (run where the browser is; substitute your usual SSH destination if needed):\n%s\n", forward)
+	}
+}
+
+func labSSHForward(browserURL string) string {
+	connection := os.Getenv("SSH_CONNECTION")
+	if connection == "" {
+		return ""
+	}
+	host, _ := os.Hostname()
+	var account string
+	if u, err := user.Current(); err == nil {
+		account = u.Username
+	}
+	return sshBrowserForward(connection, browserURL, host, account)
+}
+
+var sshHostnamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*$`)
+var sshAccountPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
+
+func sshBrowserForward(connection, browserURL, host, account string) string {
+	endpoints := strings.Fields(connection)
+	if len(endpoints) != 4 || len(host) > 253 {
+		return ""
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) > 63 || !sshHostnamePattern.MatchString(label) || strings.HasSuffix(label, "-") {
+			return ""
+		}
+	}
+	for _, i := range []int{0, 2} {
+		if ip, err := netip.ParseAddr(endpoints[i]); err != nil || ip.IsUnspecified() || ip.IsMulticast() {
+			return ""
+		}
+	}
+	if !validSSHPort(endpoints[1]) || !validSSHPort(endpoints[3]) {
+		return ""
+	}
+	u, err := url.Parse(browserURL)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.User != nil || u.Path != "" || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || !validSSHPort(u.Port()) {
+		return ""
+	}
+	if sshAccountPattern.MatchString(account) {
+		host = account + "@" + host
+	}
+	port := u.Port()
+	command := "ssh -N -L 127.0.0.1:" + port + ":127.0.0.1:" + port
+	if endpoints[3] != "22" {
+		command += " -p " + endpoints[3]
+	}
+	return command + " " + host
+}
+
+func validSSHPort(value string) bool {
+	port, err := strconv.ParseUint(value, 10, 16)
+	return err == nil && port != 0 && strconv.FormatUint(port, 10) == value
 }
 
 func startLab(parent context.Context, root string, opts commandOptions, out, diagnostic io.Writer) (startErr error) {
@@ -208,6 +345,13 @@ func startLab(parent context.Context, root string, opts commandOptions, out, dia
 	}
 	source, err := snapshotSource(ctx, rootPath, opts.includeDirty)
 	if err != nil {
+		return err
+	}
+	token, err := readLabPassword(opts.promptPassword)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	root, err = createExternalDirectory(root, source.Worktree)
@@ -267,7 +411,6 @@ func startLab(parent context.Context, root string, opts commandOptions, out, dia
 		}
 	}()
 	_, _ = fmt.Fprintf(diagnostic, "%s building %s\n", id, source.Head)
-	token := randomHex(32)
 	if err := os.WriteFile(filepath.Join(dir, "password"), []byte(token), 0o600); err != nil {
 		return err
 	}
@@ -282,16 +425,11 @@ func startLab(parent context.Context, root string, opts commandOptions, out, dia
 	if err := writeManifest(dir, m); err != nil {
 		return err
 	}
-	if opts.json {
-		view := publicView(m)
-		view.BrowserURL = m.BrowserURL
-		view.Actionable = true
-		if err := emitJSON(out, stateReady, view, nil); err != nil {
-			return err
-		}
-	} else if _, err := fmt.Fprintf(out, "Ready %s %s\n", id, m.BrowserURL); err != nil {
+	forward := labSSHForward(m.BrowserURL)
+	if err := writeLabReady(out, m, opts.json, forward); err != nil {
 		return err
 	}
+	printLabTerminalDetails(diagnostic, opts.json, token, forward)
 	<-parent.Done()
 	return nil
 }

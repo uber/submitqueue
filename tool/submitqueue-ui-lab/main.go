@@ -34,7 +34,7 @@ const (
 	labQueue        = "demo-queue"
 	usage           = `Submitqueue UI Lab
 
-  submitqueue-ui-lab start --worktree PATH [--include-dirty] [--json]
+  submitqueue-ui-lab start --worktree PATH [--include-dirty] [--prompt-password] [--json]
   submitqueue-ui-lab sessions [--json]
   submitqueue-ui-lab inspect SESSION [--json]
   submitqueue-ui-lab credentials SESSION
@@ -46,11 +46,12 @@ Cleanup only removes a verifiably stale session; it never interrupts an owner.
 )
 
 type commandOptions struct {
-	name         string
-	id           string
-	worktree     string
-	includeDirty bool
-	json         bool
+	name           string
+	id             string
+	worktree       string
+	includeDirty   bool
+	promptPassword bool
+	json           bool
 }
 
 type envelope struct {
@@ -84,6 +85,7 @@ func parseCommand(args []string) (commandOptions, error) {
 	case "start":
 		f.StringVar(&o.worktree, "worktree", "", "existing trusted source checkout")
 		f.BoolVar(&o.includeDirty, "include-dirty", false, "allow changed tracked and untracked inputs")
+		f.BoolVar(&o.promptPassword, "prompt-password", false, "read a browser password from the controlling terminal")
 	case "sessions":
 	case "inspect", "credentials", "cleanup":
 		if len(args) == 0 || !validSessionID(args[0]) {

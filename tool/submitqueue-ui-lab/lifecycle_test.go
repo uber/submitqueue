@@ -168,6 +168,78 @@ func TestOwnerMustMatchBothProcessAndLease(t *testing.T) {
 	require.NoError(t, cleanupStaleLab(context.Background(), dir, fresh))
 }
 
+func TestLabPasswordSelection(t *testing.T) {
+	first, err := readLabPassword(false)
+	require.NoError(t, err)
+	second, err := readLabPassword(false)
+	require.NoError(t, err)
+	assert.Regexp(t, `^[0-9a-f]{64}$`, first)
+	assert.NotEqual(t, first, second)
+	for _, tt := range []struct {
+		name, input string
+		ok          bool
+	}{
+		{"literal password", "  chosen café: pass!  ", true},
+		{"byte limit", strings.Repeat("a", 256), true},
+		{"empty", "", false},
+		{"blank", "  ", false},
+		{"too long", strings.Repeat("é", 129), false},
+		{"invalid UTF-8", string([]byte{0xff}), false},
+		{"terminal escape", "chosen\x1b[2J", false},
+		{"terminal newline", "chosen\nvalue", false},
+		{"terminal direction control", "chosen\u202evalue", false},
+		{"Compose interpolation", "chosen$VALUE", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := validateLabPassword([]byte(tt.input))
+			if !tt.ok {
+				require.Error(t, err)
+				assert.Empty(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.input, got)
+		})
+	}
+}
+
+func TestStartupReadyDoesNotIncludeBrowserCredentials(t *testing.T) {
+	view := manifest{labView: labView{ID: "lab-0123456789abcdef01234567", State: stateReady, BrowserURL: "http://127.0.0.1:31000"}}
+	for _, machine := range []bool{false, true} {
+		var output bytes.Buffer
+		require.NoError(t, writeLabReady(&output, view, machine, "ssh -N -L 127.0.0.1:31000:127.0.0.1:31000 lab"))
+		if machine {
+			assert.Contains(t, output.String(), `"ssh_forward":"ssh -N -L 127.0.0.1:31000:127.0.0.1:31000 lab"`)
+		}
+		assert.Contains(t, output.String(), view.BrowserURL)
+		assert.NotContains(t, output.String(), "Password")
+	}
+	var diagnostics bytes.Buffer
+	printLabTerminalDetails(&diagnostics, true, "fixture-browser-password", "ssh-safe-hint")
+	assert.Empty(t, diagnostics.String())
+}
+
+func TestSSHBrowserForwardUsesVerifiedLocalBrowserBinding(t *testing.T) {
+	const browser = "http://127.0.0.1:31000"
+	const conn = "192.0.2.12 50432 198.51.100.10 22"
+	for _, tt := range []struct{ name, connection, url, host, account, want string }{
+		{"not SSH", "", browser, "lab.example", "dev", ""},
+		{"ordinary SSH", conn, browser, "lab.example", "dev", "ssh -N -L 127.0.0.1:31000:127.0.0.1:31000 dev@lab.example"},
+		{"custom SSH port", "2001:db8::20 50000 2001:db8::10 2222", browser, "lab", "dev", "ssh -N -L 127.0.0.1:31000:127.0.0.1:31000 -p 2222 dev@lab"},
+		{"unusable account omitted", conn, browser, "lab", "dev;bad", "ssh -N -L 127.0.0.1:31000:127.0.0.1:31000 lab"},
+		{"bad endpoint", "host 50000 198.51.100.10 22", browser, "lab", "dev", ""},
+		{"bad SSH port", "192.0.2.12 50000 198.51.100.10 0", browser, "lab", "dev", ""},
+		{"shell syntax", conn, browser, "lab;touch", "dev", ""},
+		{"flag host", conn, browser, "-lab", "dev", ""},
+		{"wildcard URL", conn, "http://0.0.0.0:31000", "lab", "dev", ""},
+		{"browser path", conn, browser + "/queue/demo-queue", "lab", "dev", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, sshBrowserForward(tt.connection, tt.url, tt.host, tt.account))
+		})
+	}
+}
+
 func TestUIReadyRequiresAuthenticationAndObservedEmptyGatewayList(t *testing.T) {
 	for _, tt := range []struct {
 		name, payload             string
