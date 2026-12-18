@@ -244,8 +244,8 @@ func stageRuntimeInputs(source, dir string, b buildArtifacts) error {
 		if err != nil {
 			return err
 		}
-		if err := stageFile(path, filepath.Join(dir, "providers", name)); err != nil {
-			return err
+		if err := stageLabQueueConfig(path, filepath.Join(dir, "providers", name)); err != nil {
+			return fmt.Errorf("stage %s for the sandbox queue: %w", name, err)
 		}
 	}
 	groups := []struct {
@@ -297,27 +297,62 @@ func stageLabQueue(source, dir string) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(path)
+	return stageLabQueueConfig(path, filepath.Join(dir, "build", "gateway-service", queueFile))
+}
+
+func stageLabQueueConfig(source, destination string) error {
+	data, err := os.ReadFile(source)
 	if err != nil {
 		return err
 	}
-	var config struct {
-		Queues []map[string]any `yaml:"queues"`
-	}
-	if err := yaml.Unmarshal(data, &config); err != nil {
+	config, err := selectLabQueue(data)
+	if err != nil {
 		return err
 	}
-	for _, q := range config.Queues {
-		if q["name"] != labQueue {
+	return os.WriteFile(destination, config, 0o644)
+}
+
+func selectLabQueue(data []byte) ([]byte, error) {
+	var config yaml.Node
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, err
+	}
+	if len(config.Content) != 1 || config.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("sandbox queue configuration must be a mapping")
+	}
+	var queues *yaml.Node
+	mapping := config.Content[0].Content
+	for i := 0; i < len(mapping); i += 2 {
+		if mapping[i].Value != "queues" {
 			continue
 		}
-		out, err := yaml.Marshal(map[string]any{"queues": []map[string]any{q}})
-		if err != nil {
-			return err
+		if queues != nil || mapping[i+1].Kind != yaml.SequenceNode {
+			return nil, errors.New("sandbox queue configuration must declare one queues list")
 		}
-		return os.WriteFile(filepath.Join(dir, "build", "gateway-service", queueFile), out, 0o644)
+		queues = mapping[i+1]
 	}
-	return errors.New("selected checkout does not declare the sandbox queue")
+	var selected *yaml.Node
+	if queues != nil {
+		for _, queue := range queues.Content {
+			var identity struct {
+				Name string `yaml:"name"`
+			}
+			if err := queue.Decode(&identity); err != nil {
+				return nil, err
+			}
+			if identity.Name == labQueue {
+				if selected != nil {
+					return nil, errors.New("selected checkout declares the sandbox queue more than once")
+				}
+				selected = queue
+			}
+		}
+	}
+	if selected == nil {
+		return nil, errors.New("selected checkout does not declare the sandbox queue")
+	}
+	queues.Content = []*yaml.Node{selected}
+	return yaml.Marshal(&config)
 }
 
 func provisionSandbox(ctx context.Context, dir, sandbox string) (string, error) {

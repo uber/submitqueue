@@ -259,6 +259,47 @@ func TestComposeDropsOriginalPortPublicationAndExternalEdges(t *testing.T) {
 	}
 }
 
+func TestSelectLabQueuePreservesDefaultsAndSandboxStanza(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"profiles", `defaults: {buildRunner: {type: fake}}
+queues:
+  - name: demo-queue
+    changeProvider: {type: git, git: {remoteUrl: "file:///srv/git/sandbox.git", target: main}}
+    analyzer: {type: pathoverlap, by: directory}
+  - name: e2e-git-queue
+    analyzer: {type: none}
+`, `defaults: {buildRunner: {type: fake}}
+queues:
+  - name: demo-queue
+    changeProvider: {type: git, git: {remoteUrl: "file:///srv/git/sandbox.git", target: main}}
+    analyzer: {type: pathoverlap, by: directory}
+`},
+		{"mergers", `defaults: {merger: {type: noop}}
+queues:
+  - name: e2e-git-queue
+    merger: {type: git, defaultStrategy: REBASE}
+  - name: demo-queue
+    merger: {type: git, target: main, defaultStrategy: SQUASH_REBASE, checkStaleness: true}
+`, `defaults: {merger: {type: noop}}
+queues:
+  - name: demo-queue
+    merger: {type: git, target: main, defaultStrategy: SQUASH_REBASE, checkStaleness: true}
+`},
+		{"missing", "queues: [{name: e2e-git-queue}]", ""},
+		{"duplicate", "queues: [{name: demo-queue}, {name: demo-queue}]", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := selectLabQueue([]byte(tc.input))
+			if tc.want == "" {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.YAMLEq(t, tc.want, string(got))
+		})
+	}
+}
+
 func TestWildcardBrowserURLs(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
