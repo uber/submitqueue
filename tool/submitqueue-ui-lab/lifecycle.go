@@ -389,7 +389,7 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 	if err := verifyComposeIsolation(effective, m.Generation); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(builder.output); err != nil {
+	if err := removeLabBazelOutput(dir); err != nil {
 		return err
 	}
 	d, err = d.recheckPublicationDaemon(ctx, dir)
@@ -591,7 +591,8 @@ func stopLab(ctx context.Context, dir string, m manifest, ownerLease *os.File) e
 		}
 	}
 	if err == nil {
-		for _, name := range []string{"password", "compose.json", "build", "git", "gates", "providers", "pause", "schema", "source-compose", "docker-cli", "bazel-output", "web-image.tar", "gitsandbox"} {
+		err = removeLabBazelOutput(dir)
+		for _, name := range []string{"password", "compose.json", "build", "git", "gates", "providers", "pause", "schema", "source-compose", "docker-cli", "web-image.tar", "gitsandbox"} {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, name)))
 		}
 	}

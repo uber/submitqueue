@@ -23,13 +23,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 const webImageTarget = "//web/service/submitqueue:image_load"
 const sandboxTarget = "//tool/gitsandbox:gitsandbox"
+const bazelOutputDir = "bazel-output"
 
 var serverTargets = []struct{ service, label, binary, dockerfile string }{
 	{"gateway-service", "//service/submitqueue/gateway/server:gateway_linux", "gateway", "service/submitqueue/gateway/server/Dockerfile"},
@@ -60,7 +63,55 @@ func newBazelBuild(source, sessionDir string) (bazelBuild, error) {
 	if err != nil {
 		return bazelBuild{}, err
 	}
-	return bazelBuild{source: source, cache: cache, output: filepath.Join(sessionDir, "bazel-output")}, nil
+	return bazelBuild{source: source, cache: cache, output: filepath.Join(sessionDir, bazelOutputDir)}, nil
+}
+
+func removeLabBazelOutput(sessionDir string) error {
+	if err := privateDirectory(sessionDir); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(sessionDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Lstat(bazelOutputDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("lab Bazel output is not a directory")
+	}
+	// Bazel can leave read-only dependency directories; only those directories need repair.
+	err = fs.WalkDir(root.FS(), bazelOutputDir, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
+			return err
+		}
+		dir, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		info, err := dir.Stat()
+		if err != nil {
+			return err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || int(stat.Uid) != os.Geteuid() {
+			return errors.New("lab Bazel output contains a directory not owned by this user")
+		}
+		if info.Mode().Perm()&0o200 == 0 {
+			return dir.Chmod(info.Mode() | 0o200)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return root.RemoveAll(bazelOutputDir)
 }
 
 func (b bazelBuild) invocation(command string, extra ...string) []string {

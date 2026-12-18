@@ -106,6 +106,38 @@ func TestLabStorageNeverCreatesFilesUnderSource(t *testing.T) {
 	}
 }
 
+func TestRemoveLabBazelOutputWithReadOnlyDirectories(t *testing.T) {
+	state := t.TempDir()
+	session := filepath.Join(state, "session")
+	require.NoError(t, os.Mkdir(session, 0o700))
+	outside := filepath.Join(state, "shared-cache")
+	require.NoError(t, os.Mkdir(outside, 0o700))
+	sentinel := filepath.Join(outside, "keep")
+	require.NoError(t, os.WriteFile(sentinel, []byte("untouched"), 0o400))
+	require.NoError(t, os.Chmod(outside, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(outside, 0o700) })
+	output := filepath.Join(session, bazelOutputDir)
+	nested := filepath.Join(output, "deps", "package")
+	require.NoError(t, os.MkdirAll(nested, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(nested, "generated.d.ts"), nil, 0o400))
+	require.NoError(t, os.Symlink(outside, filepath.Join(nested, "external")))
+	require.NoError(t, os.Chmod(nested, 0o500))
+	require.NoError(t, os.Chmod(filepath.Dir(nested), 0o500))
+	require.NoError(t, os.Chmod(output, 0o500))
+	require.NoError(t, removeLabBazelOutput(session))
+	assert.NoDirExists(t, output)
+	got, err := os.ReadFile(sentinel)
+	require.NoError(t, err)
+	assert.Equal(t, "untouched", string(got))
+	info, err := os.Stat(outside)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o500), info.Mode().Perm())
+	require.NoError(t, removeLabBazelOutput(session))
+	require.NoError(t, os.Symlink(outside, output))
+	require.Error(t, removeLabBazelOutput(session))
+	assert.FileExists(t, sentinel)
+}
+
 func TestOwnerMustMatchBothProcessAndLease(t *testing.T) {
 	top := t.TempDir()
 	dir := filepath.Join(top, "lab-0123456789abcdef01234567")
