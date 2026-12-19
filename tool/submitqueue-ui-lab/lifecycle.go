@@ -221,7 +221,7 @@ func writeBrowserCredentials(out io.Writer, password string) error {
 	return err
 }
 
-func readLabPassword(prompt bool) (string, error) {
+func readLabPassword(ctx context.Context, prompt bool) (string, error) {
 	if !prompt {
 		return randomHex(32), nil
 	}
@@ -230,16 +230,9 @@ func readLabPassword(prompt bool) (string, error) {
 		return "", errors.New("--prompt-password requires a controlling terminal")
 	}
 	defer tty.Close()
-	if _, err := fmt.Fprint(tty, "Browser password: "); err != nil {
-		return "", errors.New("cannot prompt for the browser password")
-	}
-	input, err := term.ReadPassword(int(tty.Fd()))
+	password, err := readHiddenLabPassword(ctx, int(tty.Fd()))
 	_, _ = fmt.Fprintln(tty)
-	if err != nil {
-		return "", errors.New("could not read the browser password")
-	}
-	defer clear(input)
-	return validateLabPassword(input)
+	return password, err
 }
 
 func openLabTerminal() (*os.File, error) {
@@ -254,9 +247,11 @@ func openLabTerminal() (*os.File, error) {
 	return tty, nil
 }
 
+const maxLabPasswordBytes = 256
+
 func validateLabPassword(input []byte) (string, error) {
 	password := string(input)
-	if len(input) > 256 || !utf8.Valid(input) || strings.TrimSpace(password) == "" || strings.ContainsRune(password, '$') || strings.ContainsFunc(password, func(r rune) bool { return !unicode.IsPrint(r) }) {
+	if len(input) > maxLabPasswordBytes || !utf8.Valid(input) || strings.TrimSpace(password) == "" || strings.ContainsRune(password, '$') || strings.ContainsFunc(password, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return "", errors.New("browser password must contain 1–256 bytes of printable text, must not be all whitespace, and cannot contain $")
 	}
 	return password, nil
@@ -358,7 +353,7 @@ func startLab(parent context.Context, root string, opts commandOptions, out, dia
 	if err != nil {
 		return err
 	}
-	token, err := readLabPassword(opts.promptPassword)
+	token, err := readLabPassword(ctx, opts.promptPassword)
 	if err != nil {
 		return err
 	}
@@ -497,7 +492,7 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 	if err := os.WriteFile(filepath.Join(dir, "generation"), []byte(m.Generation), 0o444); err != nil {
 		return err
 	}
-	if err := stageRuntimeInputs(m.Source.Worktree, dir, b); err != nil {
+	if err := stageRuntimeInputs(ctx, m.Source, dir, b); err != nil {
 		return err
 	}
 	webArchive, err := stageLabImageArchive(b.web, filepath.Join(dir, "web-image.tar"), webService)

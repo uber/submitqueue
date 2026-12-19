@@ -31,19 +31,23 @@ import (
 const commandOutputLimit = 16 << 20
 
 type boundedBuffer struct {
-	bytes.Buffer
+	buffer   bytes.Buffer
 	overflow bool
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	n := len(p)
-	if remaining := commandOutputLimit - b.Len(); remaining < n {
+	if remaining := commandOutputLimit - b.buffer.Len(); remaining < n {
 		p = p[:remaining]
 		b.overflow = true
 	}
-	_, _ = b.Buffer.Write(p)
+	_, _ = b.buffer.Write(p)
 	return n, nil
 }
+
+func (b *boundedBuffer) Bytes() []byte { return b.buffer.Bytes() }
+
+func (b *boundedBuffer) String() string { return b.buffer.String() }
 
 func processCommand(ctx context.Context, executable, dir string, env []string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, executable, args...)

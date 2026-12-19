@@ -33,6 +33,8 @@ import (
 const mysqlImageTarget = "//web/test/e2e:mysql_image_load"
 const webImageTarget = "//web/service/submitqueue:image_load"
 const sandboxTarget = "//tool/gitsandbox:gitsandbox"
+
+// bazelOutputDir is the Lab-owned directory passed to Bazel as --output_base.
 const bazelOutputDir = "bazel-output"
 
 var serverTargets = []struct{ service, label, binary, dockerfile string }{
@@ -140,29 +142,59 @@ func (b bazelBuild) build(ctx context.Context, diagnostic io.Writer) (buildArtif
 	if err := cmd.Run(); err != nil {
 		return buildArtifacts{}, fmt.Errorf("build selected checkout (required targets/toolchains): %w", err)
 	}
+	root, err := b.executionRoot(ctx)
+	if err != nil {
+		return buildArtifacts{}, err
+	}
 	out := buildArtifacts{servers: make(map[string]string)}
 	for _, server := range serverTargets {
 		_, targetName, _ := strings.Cut(server.label, ":")
-		path, err := b.findOutput(ctx, server.label, "", targetName)
+		path, err := b.findOutput(ctx, root, server.label, "", targetName)
 		if err != nil {
 			return out, err
 		}
 		out.servers[server.service] = path
 	}
-	var err error
-	out.web, err = b.findOutput(ctx, webImageTarget, "tarball", ".tar")
+	out.web, err = b.findOutput(ctx, root, webImageTarget, "tarball", ".tar")
 	if err != nil {
 		return out, err
 	}
-	out.mysql, err = b.findOutput(ctx, mysqlImageTarget, "tarball", ".tar")
+	out.mysql, err = b.findOutput(ctx, root, mysqlImageTarget, "tarball", ".tar")
 	if err != nil {
 		return out, err
 	}
-	out.sandbox, err = b.findOutput(ctx, sandboxTarget, "", "gitsandbox")
+	out.sandbox, err = b.findOutput(ctx, root, sandboxTarget, "", "gitsandbox")
 	return out, err
 }
 
-func (b bazelBuild) findOutput(ctx context.Context, label, group, suffix string) (string, error) {
+func (b bazelBuild) executionRoot(ctx context.Context) (string, error) {
+	data, err := captureCommand(ctx, filepath.Join(b.source, "tool", "bazel"), b.source, bazelEnv(), nil, b.invocation("info", "execution_root")...)
+	if err != nil {
+		return "", err
+	}
+	reported := strings.TrimSuffix(string(data), "\n")
+	if !filepath.IsAbs(reported) {
+		return "", errors.New("Bazel reported a non-absolute execution root")
+	}
+	root, err := filepath.EvalSymlinks(reported)
+	if err != nil {
+		return "", err
+	}
+	base, err := filepath.EvalSymlinks(b.output)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || root == base || !pathInside(root, base) {
+		return "", errors.New("Bazel execution root is outside the lab output base")
+	}
+	return root, nil
+}
+
+func (b bazelBuild) findOutput(ctx context.Context, root, label, group, suffix string) (string, error) {
 	flags := []string{"--output=files", label}
 	if group != "" {
 		flags = append(flags, "--output_groups="+group)
@@ -177,7 +209,7 @@ func (b bazelBuild) findOutput(ctx context.Context, label, group, suffix string)
 			continue
 		}
 		if filepath.Base(l) == suffix || (suffix == ".tar" && strings.HasSuffix(l, suffix)) {
-			found = append(found, filepath.Join(b.output, "execroot", "_main", l))
+			found = append(found, filepath.Join(root, l))
 		}
 	}
 	if len(found) != 1 {
@@ -190,7 +222,14 @@ func (b bazelBuild) findOutput(ctx context.Context, label, group, suffix string)
 	if !info.Mode().IsRegular() {
 		return "", errors.New("declared Bazel artifact is not a regular file")
 	}
-	return found[0], nil
+	resolved, err := filepath.EvalSymlinks(found[0])
+	if err != nil {
+		return "", err
+	}
+	if !pathInside(resolved, root) {
+		return "", errors.New("declared Bazel artifact resolves outside the execution root")
+	}
+	return resolved, nil
 }
 
 func stageFile(source, destination string) error {

@@ -234,7 +234,8 @@ func verifyComposeIsolation(c composeFile, generation string) error {
 	return nil
 }
 
-func stageRuntimeInputs(source, dir string, b buildArtifacts) error {
+func stageRuntimeInputs(ctx context.Context, snapshot sourceIdentity, dir string, b buildArtifacts) error {
+	source := snapshot.Worktree
 	for _, d := range []string{"providers", "gates", "git", "pause"} {
 		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
 			return err
@@ -249,32 +250,8 @@ func stageRuntimeInputs(source, dir string, b buildArtifacts) error {
 			return fmt.Errorf("stage %s for the sandbox queue: %w", name, err)
 		}
 	}
-	groups := []struct {
-		service     string
-		directories []string
-	}{
-		{"mysql-app", []string{"platform/extension/counter/mysql/schema", "submitqueue/gateway/extension/storage/mysql/schema", "submitqueue/orchestrator/extension/storage/mysql/schema"}},
-		{"mysql-queue", []string{"platform/extension/messagequeue/mysql/schema"}},
-	}
-	for _, group := range groups {
-		for i, d := range group.directories {
-			files, err := filepath.Glob(filepath.Join(source, d, "*.sql"))
-			if err != nil {
-				return err
-			}
-			if len(files) == 0 {
-				return fmt.Errorf("selected checkout lacks schema directory %s", d)
-			}
-			for _, file := range files {
-				path, err := regularSourceFile(source, filepath.Join(d, filepath.Base(file)))
-				if err != nil {
-					return err
-				}
-				if err := stageFile(path, filepath.Join(dir, "schema", group.service, fmt.Sprintf("%02d-%s", i, filepath.Base(path)))); err != nil {
-					return err
-				}
-			}
-		}
+	if err := stageLabSchemas(ctx, snapshot, dir); err != nil {
+		return err
 	}
 	for _, server := range serverTargets {
 		path, err := regularSourceFile(source, server.dockerfile)
@@ -290,6 +267,50 @@ func stageRuntimeInputs(source, dir string, b buildArtifacts) error {
 		}
 	}
 	return stageLabQueue(source, dir)
+}
+
+func stageLabSchemas(ctx context.Context, snapshot sourceIdentity, dir string) error {
+	groups := []struct {
+		service     string
+		directories []string
+	}{
+		{"mysql-app", []string{"platform/extension/counter/mysql/schema", "submitqueue/gateway/extension/storage/mysql/schema", "submitqueue/orchestrator/extension/storage/mysql/schema"}},
+		{"mysql-queue", []string{"platform/extension/messagequeue/mysql/schema"}},
+	}
+	var directories []string
+	for _, group := range groups {
+		directories = append(directories, group.directories...)
+	}
+	source := snapshot.Worktree
+	files, err := sourceFileInventory(ctx, source, snapshot.Dirty, directories...)
+	if err != nil {
+		return err
+	}
+	for _, group := range groups {
+		for i, d := range group.directories {
+			count := 0
+			for _, file := range files {
+				if filepath.Dir(file) != d || filepath.Ext(file) != ".sql" {
+					continue
+				}
+				if _, err := os.Lstat(filepath.Join(source, file)); snapshot.Dirty && errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				path, err := regularSourceFile(source, file)
+				if err != nil {
+					return err
+				}
+				if err := stageFile(path, filepath.Join(dir, "schema", group.service, fmt.Sprintf("%02d-%s", i, filepath.Base(file)))); err != nil {
+					return err
+				}
+				count++
+			}
+			if count == 0 {
+				return fmt.Errorf("selected checkout lacks schema directory %s", d)
+			}
+		}
+	}
+	return nil
 }
 
 func stageLabQueue(source, dir string) error {

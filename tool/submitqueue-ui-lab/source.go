@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
@@ -120,23 +121,42 @@ func snapshotSource(ctx context.Context, root string, includeDirty bool) (source
 		if err != nil {
 			return m, err
 		}
-		files, err := gitOutput(ctx, root, "ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "-z")
+		files, err := sourceFileInventory(ctx, root, true)
 		if err != nil {
 			return m, err
 		}
 		_, _ = h.Write(status)
 		_, _ = h.Write(index)
-		for _, name := range bytes.Split(bytes.TrimSuffix(files, []byte{0}), []byte{0}) {
+		for _, name := range files {
 			if err := ctx.Err(); err != nil {
 				return m, err
 			}
-			if err := fingerprintSourceFile(h, root, string(name)); err != nil {
+			if err := fingerprintSourceFile(h, root, name); err != nil {
 				return m, err
 			}
 		}
 	}
 	m.Fingerprint = hex.EncodeToString(h.Sum(nil))
 	return m, nil
+}
+
+func sourceFileInventory(ctx context.Context, root string, includeUntracked bool, paths ...string) ([]string, error) {
+	args := []string{"ls-files", "--cached", "--deduplicate", "-z"}
+	if includeUntracked {
+		args = append(args, "--others", "--exclude-standard")
+	}
+	data, err := gitOutput(ctx, root, append(append(args, "--"), paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for name := range bytes.SplitSeq(data, []byte{0}) {
+		if len(name) != 0 {
+			files = append(files, string(name))
+		}
+	}
+	slices.Sort(files)
+	return files, nil
 }
 
 func fingerprintSourceFile(w io.Writer, root, name string) error {

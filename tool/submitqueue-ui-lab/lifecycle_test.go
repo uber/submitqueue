@@ -93,7 +93,12 @@ func TestCheckoutSnapshotProtectsDirtyInputs(t *testing.T) {
 	for _, name := range []string{".bazelversion", "MODULE.bazel", "tool/bazel", "service/submitqueue/docker-compose.yml"} {
 		write(name, "checked-in input")
 	}
-	write(".gitignore", "ignored\n")
+	const counterSchema = "platform/extension/counter/mysql/schema/"
+	for _, schema := range []string{counterSchema, "submitqueue/gateway/extension/storage/mysql/schema/", "submitqueue/orchestrator/extension/storage/mysql/schema/", "platform/extension/messagequeue/mysql/schema/"} {
+		write(schema+"base.sql", "-- tracked test input")
+	}
+	write(counterSchema+"deleted.sql", "-- included only while present")
+	write(".gitignore", "ignored\nignored.sql\n")
 	gitRun("add", ".")
 	gitRun("-c", "user.name=Lab Test", "-c", "user.email=lab@example.invalid", "commit", "-m", "test")
 	clean, err := snapshotSource(ctx, repo, false)
@@ -102,11 +107,19 @@ func TestCheckoutSnapshotProtectsDirtyInputs(t *testing.T) {
 	assert.Equal(t, "main", clean.Branch)
 
 	write("ignored", "never included")
+	write(counterSchema+"ignored.sql", "-- never staged")
 	require.NoError(t, verifySourceSnapshot(ctx, clean, false))
+	cleanDir := t.TempDir()
+	require.NoError(t, stageLabSchemas(ctx, clean, cleanDir))
+	assert.FileExists(t, filepath.Join(cleanDir, "schema/mysql-app/00-base.sql"))
+	assert.FileExists(t, filepath.Join(cleanDir, "schema/mysql-app/00-deleted.sql"))
+	assert.NoFileExists(t, filepath.Join(cleanDir, "schema/mysql-app/00-ignored.sql"))
 	write("tracked", "stage this")
 	gitRun("add", "tracked")
 	write("tracked", "then edit the worktree")
 	write("untracked", "optional input")
+	write(counterSchema+"opt-in.sql", "-- opted-in dirty SQL")
+	require.NoError(t, os.Remove(filepath.Join(repo, counterSchema, "deleted.sql")))
 	_, err = snapshotSource(ctx, repo, false)
 	require.Error(t, err)
 	dirty, err := snapshotSource(ctx, repo, true)
@@ -114,7 +127,13 @@ func TestCheckoutSnapshotProtectsDirtyInputs(t *testing.T) {
 	assert.True(t, dirty.Dirty)
 	assert.Equal(t, clean.Head, dirty.Head)
 	require.NoError(t, verifySourceSnapshot(ctx, dirty, true))
-	write("untracked", "content changed without changing porcelain status")
+	dirtyDir := t.TempDir()
+	require.NoError(t, stageLabSchemas(ctx, dirty, dirtyDir))
+	assert.FileExists(t, filepath.Join(dirtyDir, "schema/mysql-app/00-base.sql"))
+	assert.FileExists(t, filepath.Join(dirtyDir, "schema/mysql-app/00-opt-in.sql"))
+	assert.NoFileExists(t, filepath.Join(dirtyDir, "schema/mysql-app/00-deleted.sql"))
+	assert.NoFileExists(t, filepath.Join(dirtyDir, "schema/mysql-app/00-ignored.sql"))
+	write(counterSchema+"opt-in.sql", "-- content changed without changing porcelain status")
 	require.Error(t, verifySourceSnapshot(ctx, dirty, true))
 
 	gitRun("checkout", "--detach", "HEAD")
@@ -199,9 +218,9 @@ func TestOwnerMustMatchBothProcessAndLease(t *testing.T) {
 }
 
 func TestLabPasswordSelection(t *testing.T) {
-	first, err := readLabPassword(false)
+	first, err := readLabPassword(context.Background(), false)
 	require.NoError(t, err)
-	second, err := readLabPassword(false)
+	second, err := readLabPassword(context.Background(), false)
 	require.NoError(t, err)
 	assert.Regexp(t, `^[0-9a-f]{64}$`, first)
 	assert.NotEqual(t, first, second)
@@ -727,4 +746,41 @@ func TestRestartedDockerPeerCannotDischargeAnOldGeneration(t *testing.T) {
 	m.Docker.Peer.StartTicks = "789"
 	_, err := d.ownedResources(context.Background(), m)
 	require.Error(t, err)
+}
+
+func TestBazelArtifactUsesReportedPrivateExecutionRoot(t *testing.T) {
+	ctx := context.Background()
+	source, output := t.TempDir(), t.TempDir()
+	root := filepath.Join(output, "execroot", "different_workspace_name")
+	artifact := filepath.Join(root, "bazel-out", "config", "bin", "gateway")
+	require.NoError(t, os.MkdirAll(filepath.Dir(artifact), 0o700))
+	require.NoError(t, os.WriteFile(artifact, []byte("test artifact"), 0o600))
+	bazel := filepath.Join(source, "tool", "bazel")
+	require.NoError(t, os.MkdirAll(filepath.Dir(bazel), 0o700))
+	writeLauncher := func(reported string) {
+		t.Helper()
+		script := fmt.Sprintf("#!/bin/sh\n[ \"$4\" = '--output_base=%s' ] || exit 2\ncase \"$5\" in\ninfo) printf '%%s\\n' '%s' ;;\ncquery) printf '%%s\\n' 'bazel-out/config/bin/gateway' ;;\n*) exit 3 ;;\nesac\n", output, reported)
+		require.NoError(t, os.WriteFile(bazel, []byte(script), 0o700))
+	}
+	b := bazelBuild{source: source, cache: t.TempDir(), output: output}
+	writeLauncher(root)
+	detected, err := b.executionRoot(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, root, detected)
+	path, err := b.findOutput(ctx, detected, "//:gateway", "", "gateway")
+	require.NoError(t, err)
+	assert.Equal(t, artifact, path)
+
+	outside := filepath.Join(source, "outside")
+	require.NoError(t, os.WriteFile(outside, []byte("outside"), 0o600))
+	require.NoError(t, os.Remove(artifact))
+	require.NoError(t, os.Symlink(outside, artifact))
+	_, err = b.findOutput(ctx, detected, "//:gateway", "", "gateway")
+	require.ErrorContains(t, err, "outside the execution root")
+
+	aliased := filepath.Join(output, "aliased")
+	require.NoError(t, os.Symlink(source, aliased))
+	writeLauncher(aliased)
+	_, err = b.executionRoot(ctx)
+	require.ErrorContains(t, err, "outside the lab output base")
 }
