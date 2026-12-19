@@ -62,20 +62,22 @@ type processIdentity struct {
 }
 
 type labView struct {
-	ID           string            `json:"session_id"`
-	Generation   string            `json:"generation"`
-	State        string            `json:"lifecycle"`
-	Source       sourceIdentity    `json:"source"`
-	ReadyAtMs    int64             `json:"ready_at_ms,omitempty"`
-	BrowserURL   string            `json:"browser_url,omitempty"`
-	Queue        string            `json:"queue"`
-	SandboxBase  string            `json:"sandbox_base,omitempty"`
+	ID          string         `json:"session_id"`
+	Generation  string         `json:"generation"`
+	State       string         `json:"lifecycle"`
+	Source      sourceIdentity `json:"source"`
+	ReadyAtMs   int64          `json:"ready_at_ms,omitempty"`
+	BrowserURL  string         `json:"browser_url,omitempty"`
+	Queue       string         `json:"queue"`
+	SandboxBase string         `json:"sandbox_base,omitempty"`
+	// SandboxTip is the last observed main-branch commit in the disposable repository.
 	SandboxTip   string            `json:"sandbox_tip,omitempty"`
 	ImageDigests map[string]string `json:"image_digests,omitempty"`
-	GateScopes   []gateScope       `json:"gate_scopes,omitempty"`
-	Capabilities []string          `json:"capabilities,omitempty"`
-	Actionable   bool              `json:"actionable"`
-	Diagnostic   string            `json:"diagnostic,omitempty"`
+	// GateScopes lists the exact Runway gate scopes supported by this session.
+	GateScopes   []gateScope `json:"gate_scopes,omitempty"`
+	Capabilities []string    `json:"capabilities,omitempty"`
+	Actionable   bool        `json:"actionable"`
+	Diagnostic   string      `json:"diagnostic,omitempty"`
 }
 
 type manifest struct {

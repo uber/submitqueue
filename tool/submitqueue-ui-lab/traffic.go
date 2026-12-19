@@ -30,6 +30,7 @@ import (
 const scopedTraffic = "scoped-traffic"
 const mutationLimit = 14 * time.Second
 
+// trafficOptions holds the scoped arguments for one sandbox traffic command.
 type trafficOptions struct {
 	queue      string
 	ids        stringList

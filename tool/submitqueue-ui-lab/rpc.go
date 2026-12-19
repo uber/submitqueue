@@ -43,34 +43,58 @@ const (
 	maxObservation        = 100
 )
 
+// gatewayOperation carries one bounded request to the private gateway client.
 type gatewayOperation struct {
-	Generation string   `json:"generation"`
-	Action     string   `json:"action"`
-	URIs       []string `json:"change_uris,omitempty"`
-	Request    string   `json:"request_id,omitempty"`
-	Limit      int      `json:"limit,omitempty"`
+	// Generation binds the operation to the mounted lab generation.
+	Generation string `json:"generation"`
+	// Action selects a Land submission or request lookup.
+	Action string `json:"action"`
+	// URIs contains the ordered, pinned changes in one submission.
+	URIs []string `json:"change_uris,omitempty"`
+	// Request selects an exact request; empty asks for a queue listing.
+	Request string `json:"request_id,omitempty"`
+	// Limit caps returned request or history records.
+	Limit int `json:"limit,omitempty"`
 }
 
+// gatewayObservation contains the outcome and bounded data from the gateway.
 type gatewayObservation struct {
-	State     string            `json:"state"`
-	Request   string            `json:"request_id,omitempty"`
-	Summary   json.RawMessage   `json:"summary,omitempty"`
-	Requests  []json.RawMessage `json:"requests"`
-	History   []json.RawMessage `json:"history"`
-	Truncated bool              `json:"history_truncated,omitempty"`
-	ErrorCode string            `json:"error_code,omitempty"`
+	// State distinguishes a successful read from a submitted, denied, or unknown Land.
+	State string `json:"state"`
+	// Request is the opaque gateway request ID when known.
+	Request string `json:"request_id,omitempty"`
+	// Summary is the gateway summary for an exact request.
+	Summary json.RawMessage `json:"summary,omitempty"`
+	// Requests contains the summaries from a queue listing.
+	Requests []json.RawMessage `json:"requests"`
+	// History contains the bounded event history of an exact request.
+	History []json.RawMessage `json:"history"`
+	// Truncated reports that older history was omitted.
+	Truncated bool `json:"history_truncated,omitempty"`
+	// ErrorCode is a machine-readable failure classification, not a diagnostic message.
+	ErrorCode string `json:"error_code,omitempty"`
 }
 
+// landReceipt records one submission attempt and its known gateway outcome.
 type landReceipt struct {
-	ID             string          `json:"operation_id"`
-	Queue          string          `json:"queue"`
-	AttemptedAtMs  int64           `json:"attempted_at_ms"`
-	Changes        []sandboxChange `json:"changes"`
-	State          string          `json:"state"`
-	Request        string          `json:"request_id,omitempty"`
-	Link           string          `json:"browser_url,omitempty"`
-	ErrorCode      string          `json:"error_code,omitempty"`
-	ReceiptWarning string          `json:"receipt_warning,omitempty"`
+	// ID is a session-local correlation ID, not a gateway idempotency key.
+	ID string `json:"operation_id"`
+	// Queue is the destination sandbox queue.
+	Queue string `json:"queue"`
+	// AttemptedAtMs is the submission attempt time in Unix milliseconds.
+	AttemptedAtMs int64 `json:"attempted_at_ms"`
+	// Changes contains the pinned changes in the requested stack order.
+	Changes []sandboxChange `json:"changes"`
+	// State is submitted, denied, or unknown.
+	State string `json:"state"`
+	// Request is the gateway request ID after a confirmed submission.
+	Request string `json:"request_id,omitempty"`
+	// Link locates the confirmed request in the lab UI.
+	Link string `json:"browser_url,omitempty"`
+	// ErrorCode classifies a denied or uncertain outcome.
+	ErrorCode string `json:"error_code,omitempty"`
+	// ReceiptWarning reports that the known gateway result could not be saved locally.
+	ReceiptWarning string `json:"receipt_warning,omitempty"`
 }
 
 func stageLabClient(dir string) error {

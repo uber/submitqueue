@@ -42,23 +42,36 @@ var (
 	pathComponentPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 )
 
+// changeInput describes one pinned commit to create in the sandbox.
 type changeInput struct {
-	Base  string `json:"base"`
+	// Base is the initial sandbox pin selector or an existing session change ID.
+	Base string `json:"base"`
+	// Files contains the complete file replacements in the new commit.
 	Files []edit `json:"files"`
 }
 
+// edit replaces or creates a single UTF-8 text file.
 type edit struct {
-	Path     string `json:"path"`
+	// Path is a slash-separated relative path inside the sandbox checkout.
+	Path string `json:"path"`
+	// Contents is the complete replacement text.
 	Contents string `json:"contents"`
 }
 
+// sandboxChange identifies an immutable proposed commit in one lab generation.
 type sandboxChange struct {
-	ID     string   `json:"change_id"`
-	Ref    string   `json:"ref"`
-	Parent string   `json:"parent"`
-	Pin    string   `json:"pin"`
-	URI    string   `json:"change_uri"`
-	Paths  []string `json:"paths"`
+	// ID is the session-local identifier accepted by land.
+	ID string `json:"change_id"`
+	// Ref is the sandbox branch retaining the commit.
+	Ref string `json:"ref"`
+	// Parent is the base commit hash used to create the change.
+	Parent string `json:"parent"`
+	// Pin is the exact commit hash, even if Ref later moves.
+	Pin string `json:"pin"`
+	// URI is the pinned change reference accepted by the gateway.
+	URI string `json:"change_uri"`
+	// Paths lists the edited paths relative to the sandbox checkout.
+	Paths []string `json:"paths"`
 }
 
 func decodeBoundedJSON(in io.Reader, max int64, value any) error {
