@@ -183,20 +183,25 @@ func executeGatewayOperation(ctx context.Context, gw *client.Client, input gatew
 			return result, errors.New("invalid opaque request ID")
 		}
 		summary, err := gw.Summary(ctx, labQueue, input.Request)
-		if err != nil {
-			if status.Code(err) == codes.NotFound {
-				return gatewayObservation{State: "not_found", Request: input.Request}, nil
-			}
+		summaryMissing := status.Code(err) == codes.NotFound
+		if err != nil && !summaryMissing {
 			return result, err
 		}
 		result.Request = input.Request
-		result.Summary, err = marshalObservation(summary)
-		if err != nil {
+		history, err := gw.History(ctx, labQueue, input.Request)
+		if err != nil && status.Code(err) != codes.NotFound {
 			return result, err
 		}
-		history, err := gw.History(ctx, labQueue, input.Request)
-		if err != nil {
-			return result, err
+		if summaryMissing {
+			if len(history) == 0 {
+				return gatewayObservation{State: "not_found", Request: input.Request}, nil
+			}
+			result.State = "history_only"
+		} else {
+			result.Summary, err = marshalObservation(summary)
+			if err != nil {
+				return result, err
+			}
 		}
 		if len(history) > input.Limit {
 			result.Truncated = true

@@ -172,6 +172,8 @@ func runTrafficCommand(ctx context.Context, in io.Reader, out io.Writer, dir str
 	return errors.New("unsupported traffic command")
 }
 
+// loadChangeInput lets the one-shot change CLI exit on cancellation without waiting for stdin.
+// A generic Reader cannot be interrupted; process exit ends a blocked read, and the buffered send never waits for the caller.
 func loadChangeInput(ctx context.Context, in io.Reader, result *changeInput) error {
 	type parsed struct {
 		input changeInput
@@ -185,6 +187,9 @@ func loadChangeInput(ctx context.Context, in io.Reader, result *changeInput) err
 	}()
 	select {
 	case p := <-ready:
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		*result = p.input
 		return p.err
 	case <-ctx.Done():
