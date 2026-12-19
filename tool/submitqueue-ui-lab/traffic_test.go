@@ -18,7 +18,6 @@ import (
 	"context"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,7 +27,6 @@ import (
 	gatewaypb "github.com/uber/submitqueue/api/submitqueue/gateway/protopb"
 	"github.com/uber/submitqueue/platform/extension/consumergate"
 	gatefile "github.com/uber/submitqueue/platform/extension/consumergate/file"
-	gitexectest "github.com/uber/submitqueue/platform/git/exectest"
 	"github.com/uber/submitqueue/submitqueue/client"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -36,13 +34,7 @@ import (
 )
 
 func TestSandboxChangesArePinnedAndSessionScoped(t *testing.T) {
-	if os.Getenv(gitexectest.GitEnv) != "" {
-		g := gitexectest.Git(t)
-		t.Setenv("PATH", filepath.Dir(g)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	}
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("Git is required for the lab")
-	}
+	t.Setenv("PATH", t.TempDir())
 	ctx := context.Background()
 	dir, seed := t.TempDir(), t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Dir(sandboxRepo(dir)), 0o700))
