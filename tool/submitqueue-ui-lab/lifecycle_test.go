@@ -564,6 +564,31 @@ func TestInterruptedDaemonOperationIsNotReportedStopped(t *testing.T) {
 	assert.False(t, publicView(fresh).Actionable)
 }
 
+func TestDirectDockerRequiresVerifiableEngine(t *testing.T) {
+	for _, tt := range []struct {
+		version string
+		major   int
+	}{
+		{"27.5.1", 0}, {"28.5.2", 28}, {"29.0.0", 29}, {"29.1.0+distribution", 29}, {"invalid", 0},
+	} {
+		t.Run(tt.version, func(t *testing.T) {
+			got, err := directDockerMajor(tt.version)
+			if tt.major == 0 {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.major, got)
+		})
+	}
+}
+
+func TestComposeWaitCapabilities(t *testing.T) {
+	assert.True(t, supportsComposeWait([]byte("  --wait    Wait until healthy\n  --wait-timeout int  Maximum duration")))
+	assert.False(t, supportsComposeWait([]byte("  --wait-placeholder    Example\n  --wait-timeout int  Maximum duration")))
+	assert.False(t, supportsComposeWait([]byte("  --wait    Wait until healthy")))
+}
+
 func TestDaemonRoutingRequiresExplicitSafePolicy(t *testing.T) {
 	for _, tt := range []struct {
 		name, version string
@@ -579,7 +604,9 @@ func TestDaemonRoutingRequiresExplicitSafePolicy(t *testing.T) {
 		{"explicit Docker 29 backend", "29.0.0", []string{"--allow-direct-routing=false", "--iptables=true", "--firewall-backend=iptables"}, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, safeDockerRoutingFlags(append([]string{"/usr/bin/dockerd"}, tt.flags...), tt.version))
+			major, err := directDockerMajor(tt.version)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, safeDockerRoutingFlags(append([]string{"/usr/bin/dockerd"}, tt.flags...), major))
 		})
 	}
 }

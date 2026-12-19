@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -94,8 +95,8 @@ func localDockerSocket(ctx context.Context, executable string) (string, int, err
 
 func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (dockerClient, error) {
 	var d dockerClient
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return d, errors.New("Submitqueue UI Lab requires Linux amd64 for the selected service images")
+	if runtime.GOOS != "linux" {
+		return d, errors.New("Submitqueue UI Lab requires Linux to verify local process ownership and Docker networking")
 	}
 	exe, err := exec.LookPath("docker")
 	if err != nil {
@@ -135,13 +136,13 @@ func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (d
 		return d, fmt.Errorf("query local Docker daemon: %w", err)
 	}
 	var info struct {
-		ID, ServerVersion, OSType, Architecture string
-		SecurityOptions                         []string
+		ID, ServerVersion, OSType string
+		SecurityOptions           []string
 	}
 	if err := json.Unmarshal(out, &info); err != nil {
 		return d, err
 	}
-	if info.ID == "" || info.OSType != "linux" || (info.Architecture != "amd64" && info.Architecture != "x86_64") {
+	if info.ID == "" || info.OSType != "linux" {
 		return d, errors.New("unsupported or unidentified Docker daemon")
 	}
 	d.identity.ID = info.ID
@@ -158,7 +159,7 @@ func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (d
 			}
 		}
 		if _, err := d.output(ctx, "", nil, nil, "compose", "version", "--short"); err != nil {
-			return d, fmt.Errorf("Docker Compose v2 is required: %w", err)
+			return d, fmt.Errorf("the docker compose plugin must be visible to the Docker CLI with a private configuration (install it in a system plugin directory): %w", err)
 		}
 	}
 	if pid != 0 {
@@ -173,6 +174,22 @@ func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (d
 	}
 
 	return d, nil
+}
+
+func (d dockerClient) verifyComposeStartup(ctx context.Context) error {
+	help, err := d.output(ctx, "", nil, nil, "compose", "up", "--help")
+	if err != nil {
+		return err
+	}
+	if !supportsComposeWait(help) {
+		return errors.New("docker compose must support up --wait and --wait-timeout")
+	}
+	return nil
+}
+
+func supportsComposeWait(help []byte) bool {
+	flags := strings.Fields(string(help))
+	return slices.Contains(flags, "--wait") && slices.Contains(flags, "--wait-timeout")
 }
 
 func (d dockerClient) recheckPublicationDaemon(ctx context.Context, dir string) (dockerClient, error) {
@@ -254,25 +271,41 @@ func verifyDockerCLIConfig(dir string) error {
 }
 
 func verifyDockerRoutingPolicy(pid int, version string) error {
+	major, err := directDockerMajor(version)
+	if err != nil {
+		return err
+	}
 	f, err := os.Open(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
 	if err != nil {
 		return errors.New("cannot read local dockerd startup policy")
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, 65537))
-	if err != nil || len(data) == 65537 || !safeDockerRoutingFlags(strings.Split(string(data), "\x00"), version) {
-		return errors.New("dockerd must verifiably disable direct routing and enable the iptables firewall in its startup flags")
+	if err != nil || len(data) == 65537 || !safeDockerRoutingFlags(strings.Split(string(data), "\x00"), major) {
+		flags := "--allow-direct-routing=false and --iptables=true"
+		if major >= 29 {
+			flags += " and --firewall-backend=iptables"
+		}
+		return fmt.Errorf("direct dockerd must have explicit startup flags %s", flags)
 	}
 	return nil
 }
 
-func safeDockerRoutingFlags(args []string, version string) bool {
+func directDockerMajor(version string) (int, error) {
+	majorText, rest, dotted := strings.Cut(version, ".")
+	major, err := strconv.Atoi(majorText)
+	if err != nil || !dotted || rest == "" || strconv.Itoa(major) != majorText || major < 28 {
+		return 0, errors.New("direct Unix Docker requires Engine 28 or newer to verify safe routing flags")
+	}
+	return major, nil
+}
+
+func safeDockerRoutingFlags(args []string, major int) bool {
 	if len(args) == 0 || filepath.Base(args[0]) != "dockerd" {
 		return false
 	}
-	major, _, _ := strings.Cut(version, ".")
 	required := map[string]string{"--allow-direct-routing": "false", "--iptables": "true"}
-	if major != "28" {
+	if major >= 29 {
 		required["--firewall-backend"] = "iptables"
 	}
 	seen := make(map[string]bool)

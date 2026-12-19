@@ -35,9 +35,9 @@ const sandboxTarget = "//tool/gitsandbox:gitsandbox"
 const bazelOutputDir = "bazel-output"
 
 var serverTargets = []struct{ service, label, binary, dockerfile string }{
-	{"gateway-service", "//service/submitqueue/gateway/server:gateway_linux", "gateway", "service/submitqueue/gateway/server/Dockerfile"},
-	{"orchestrator-service", "//service/submitqueue/orchestrator/server:orchestrator_linux", "orchestrator", "service/submitqueue/orchestrator/server/Dockerfile"},
-	{"runway-service", "//service/runway/server:runway_linux", "runway", "service/runway/server/Dockerfile"},
+	{"gateway-service", "//service/submitqueue/gateway/server:gateway", "gateway", "service/submitqueue/gateway/server/Dockerfile"},
+	{"orchestrator-service", "//service/submitqueue/orchestrator/server:orchestrator", "orchestrator", "service/submitqueue/orchestrator/server/Dockerfile"},
+	{"runway-service", "//service/runway/server:runway", "runway", "service/runway/server/Dockerfile"},
 }
 
 type buildArtifacts struct {

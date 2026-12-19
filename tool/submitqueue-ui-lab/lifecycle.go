@@ -378,6 +378,9 @@ func startLab(parent context.Context, root string, opts commandOptions, out, dia
 	}
 	probe, cancelProbe := context.WithTimeout(ctx, probeLimit)
 	docker, err := newDockerClient(probe, dir, true)
+	if err == nil {
+		err = docker.verifyComposeStartup(probe)
+	}
 	cancelProbe()
 	if err != nil {
 		return err

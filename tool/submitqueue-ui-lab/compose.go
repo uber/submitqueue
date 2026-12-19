@@ -52,7 +52,6 @@ type composeFile struct {
 type composeService struct {
 	Image      string                     `json:"image"`
 	PullPolicy string                     `json:"pull_policy,omitempty"`
-	Platform   string                     `json:"platform,omitempty"`
 	User       string                     `json:"user,omitempty"`
 	Env        map[string]string          `json:"environment,omitempty"`
 	Labels     map[string]string          `json:"labels,omitempty"`
@@ -160,7 +159,7 @@ func labCompose(selected composeFile, dir string, m manifest, token string, root
 			return p, fmt.Errorf("selected Compose revision is missing %s", name)
 		}
 		s.Labels, s.Networks = labels, map[string]json.RawMessage{privateNetwork: nil}
-		s.Platform, s.PullPolicy = "linux/amd64", "never"
+		s.PullPolicy = "never"
 		s.Ports, s.Mounts = nil, nil
 		s.User = ""
 		switch name {
@@ -379,7 +378,7 @@ func stageImages(ctx context.Context, d dockerClient, dir string, m *manifest, p
 	for _, server := range serverTargets {
 		tag := labImage(m.ID, server.service)
 		buildDir := filepath.Join(dir, "build", server.service)
-		if _, err := d.output(ctx, dir, nil, nil, "build", "--quiet", "--platform", "linux/amd64", "--label", generationLabel+"="+m.Generation, "-t", tag, "-f", filepath.Join(buildDir, server.dockerfile), buildDir); err != nil {
+		if _, err := d.output(ctx, dir, nil, nil, "build", "--quiet", "--label", generationLabel+"="+m.Generation, "-t", tag, "-f", filepath.Join(buildDir, server.dockerfile), buildDir); err != nil {
 			return fmt.Errorf("stage %s image: %w", server.service, err)
 		}
 		id, err := d.imageID(ctx, tag)
