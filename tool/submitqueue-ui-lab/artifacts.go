@@ -30,6 +30,7 @@ import (
 	"syscall"
 )
 
+const mysqlImageTarget = "//web/test/e2e:mysql_image_load"
 const webImageTarget = "//web/service/submitqueue:image_load"
 const sandboxTarget = "//tool/gitsandbox:gitsandbox"
 const bazelOutputDir = "bazel-output"
@@ -43,6 +44,7 @@ var serverTargets = []struct{ service, label, binary, dockerfile string }{
 type buildArtifacts struct {
 	servers map[string]string
 	web     string
+	mysql   string
 	sandbox string
 }
 
@@ -128,7 +130,7 @@ func bazelEnv() []string {
 }
 
 func (b bazelBuild) build(ctx context.Context, diagnostic io.Writer) (buildArtifacts, error) {
-	labels := []string{webImageTarget, sandboxTarget}
+	labels := []string{webImageTarget, mysqlImageTarget, sandboxTarget}
 	for _, server := range serverTargets {
 		labels = append(labels, server.label)
 	}
@@ -149,6 +151,10 @@ func (b bazelBuild) build(ctx context.Context, diagnostic io.Writer) (buildArtif
 	}
 	var err error
 	out.web, err = b.findOutput(ctx, webImageTarget, "tarball", ".tar")
+	if err != nil {
+		return out, err
+	}
+	out.mysql, err = b.findOutput(ctx, mysqlImageTarget, "tarball", ".tar")
 	if err != nil {
 		return out, err
 	}

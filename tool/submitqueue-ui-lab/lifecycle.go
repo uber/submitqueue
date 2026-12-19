@@ -489,8 +489,11 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 	if err := stageRuntimeInputs(m.Source.Worktree, dir, b); err != nil {
 		return err
 	}
-	archive := filepath.Join(dir, "web-image.tar")
-	artifactDigest, err := stageArtifact(b.web, archive, 0o400)
+	webArchive, err := stageLabImageArchive(b.web, filepath.Join(dir, "web-image.tar"), webService)
+	if err != nil {
+		return err
+	}
+	mysqlArchive, err := stageLabImageArchive(b.mysql, filepath.Join(dir, "mysql-image.tar"), mysqlImage)
 	if err != nil {
 		return err
 	}
@@ -543,7 +546,7 @@ func prepareLab(ctx context.Context, d dockerClient, builder bazelBuild, dir str
 		return err
 	}
 	t0 = time.Now()
-	if err := stageImages(ctx, d, dir, m, plan, archive, artifactDigest); err != nil {
+	if err := stageImages(ctx, d, dir, m, mysqlArchive, webArchive); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(diagnostic, "%s image staging complete (%s)\n", m.ID, time.Since(t0).Round(time.Millisecond))
@@ -772,7 +775,7 @@ func stopLab(ctx context.Context, dir string, m manifest, ownerLease *os.File) e
 	}
 	if err == nil {
 		err = removeLabBazelOutput(dir)
-		for _, name := range []string{"password", "compose.json", "build", "git", "gates", "providers", "pause", "schema", "source-compose", "docker-cli", "web-image.tar", "gitsandbox"} {
+		for _, name := range []string{"password", "compose.json", "build", "git", "gates", "providers", "pause", "schema", "source-compose", "docker-cli", "web-image.tar", "mysql-image.tar", "gitsandbox"} {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, name)))
 		}
 	}

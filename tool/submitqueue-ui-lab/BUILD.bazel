@@ -1,4 +1,10 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+load(":git_runtime.bzl", "git_runtime")
+
+git_runtime(
+    name = "git_runtime",
+    git = "@git//:git",
+)
 
 go_library(
     name = "go_default_library",
@@ -14,12 +20,17 @@ go_library(
         "source.go",
         "state.go",
     ],
+    data = [
+        ":git_runtime",
+        "@rules_docker_compose//docker_compose",
+    ],
     importpath = "github.com/uber/submitqueue/tool/submitqueue-ui-lab",
     visibility = ["//visibility:private"],
     deps = [
         "//platform/git/exec:go_default_library",
         "@in_gopkg_yaml_v3//:go_default_library",
         "@org_golang_x_term//:go_default_library",
+        "@rules_go//go/runfiles:go_default_library",
     ],
 )
 
@@ -36,7 +47,6 @@ go_test(
     embed = [":go_default_library"],
     env = {"SUBMITQUEUE_TEST_GIT": "$(location @git//:git)"},
     deps = [
-        "//platform/git/exectest:go_default_library",
         "@com_github_stretchr_testify//assert:go_default_library",
         "@com_github_stretchr_testify//require:go_default_library",
     ],

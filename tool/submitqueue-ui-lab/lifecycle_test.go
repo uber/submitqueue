@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -31,18 +32,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	gitexectest "github.com/uber/submitqueue/platform/git/exectest"
 )
 
 func TestCheckoutSnapshotProtectsDirtyInputs(t *testing.T) {
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Skip("Git is required for the lab")
-	}
-	if os.Getenv(gitexectest.GitEnv) != "" {
-		git = gitexectest.Git(t)
-		t.Setenv("PATH", filepath.Dir(git)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	}
+	git, err := pinnedGit()
+	require.NoError(t, err)
+	t.Setenv("PATH", t.TempDir())
 	ctx := context.Background()
 	repo := t.TempDir()
 	gitRun := func(args ...string) {
@@ -579,6 +574,62 @@ func TestDirectDockerRequiresVerifiableEngine(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.major, got)
+		})
+	}
+}
+
+func TestComposeConfigUsesPinnedExecutableWithoutDockerPlugin(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	t.Setenv("DOCKER_CONTEXT", "untrusted-context")
+	t.Setenv("DOCKER_HOST", "tcp://untrusted.invalid:2375")
+	cfg := t.TempDir()
+	client := dockerClient{executable: filepath.Join(cfg, "not-a-docker-cli"), configDir: cfg, identity: dockerIdentity{Socket: filepath.Join(cfg, "daemon.sock")}}
+	plan := `{"services":{"web":{"image":"example.invalid/web:latest"}}}`
+	require.NoError(t, os.WriteFile(filepath.Join(cfg, "compose.json"), []byte(plan), 0o600))
+	out, err := client.compose(context.Background(), cfg, "lab-probe", "config", "--format", "json")
+	require.NoError(t, err)
+	var config composeFile
+	require.NoError(t, json.Unmarshal(out, &config))
+	assert.Equal(t, "example.invalid/web:latest", config.Services["web"].Image)
+}
+
+func TestRemoveLabResourcesChecksOwnedMySQLImageIdentity(t *testing.T) {
+	for _, matches := range []bool{true, false} {
+		t.Run(fmt.Sprintf("recorded image matches: %t", matches), func(t *testing.T) {
+			dir := t.TempDir()
+			id := "lab-0123456789abcdef01234567"
+			tag := labImage(id, mysqlImage)
+			removed := filepath.Join(dir, "removed")
+			recorded := "sha256:" + strings.Repeat("a", 64)
+			actual := recorded
+			if !matches {
+				actual = "sha256:" + strings.Repeat("b", 64)
+			}
+			script := fmt.Sprintf(`#!/bin/sh
+shift 4
+case "$1 $2" in
+  'container ls'|'network ls'|'volume ls') ;;
+  'image ls')
+    if [ "$6" = %q ]; then printf '%%s\n' %q; fi ;;
+  'image rm') printf '%%s\n' "$4" >> %q ;;
+  *) exit 2 ;;
+esac
+`, "reference="+tag, actual, removed)
+			exe := filepath.Join(dir, "docker")
+			require.NoError(t, os.WriteFile(exe, []byte(script), 0o700))
+			d := dockerClient{configDir: dir, executable: exe, identity: dockerIdentity{ID: "local", Socket: filepath.Join(dir, "docker.sock")}}
+			m := manifest{Docker: d.identity, labView: labView{ID: id, Generation: "generation"}, Images: map[string]string{mysqlImage: recorded}}
+			err := d.removeLabResources(context.Background(), m)
+			if !matches {
+				require.Error(t, err)
+				assert.NoFileExists(t, removed)
+				return
+			}
+			require.NoError(t, err)
+			data, err := os.ReadFile(removed)
+			require.NoError(t, err)
+			assert.Equal(t, tag+"\n", string(data))
 		})
 	}
 }

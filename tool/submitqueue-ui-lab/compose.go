@@ -34,6 +34,7 @@ const (
 	privateNetwork          = "private"
 	edgeNetwork             = "edge"
 	webService              = "web-service"
+	mysqlImage              = "mysql"
 	bridgeIPv4Mode          = "com.docker.network.bridge.gateway_mode_ipv4"
 	bridgeHostBind          = "com.docker.network.bridge.host_binding_ipv4"
 	bridgeInhibitIPv4       = "com.docker.network.bridge.inhibit_ipv4"
@@ -104,7 +105,7 @@ func volumeMount(name, target string) composeMount {
 func renderSourceCompose(ctx context.Context, d dockerClient, root, dir string, m manifest, token string) (composeFile, error) {
 	var selected composeFile
 	sourceFiles := []string{"docker-compose.yml", "docker-compose.git.yml", "docker-compose.web.yml"}
-	args := []string{"compose", "--env-file", os.DevNull, "--project-directory", dir, "--project-name", m.ID}
+	args := []string{"--env-file", os.DevNull, "--project-directory", dir, "--project-name", m.ID}
 	for _, filename := range sourceFiles {
 		original, err := regularSourceFile(root, filepath.Join("service", "submitqueue", filename))
 		if err != nil {
@@ -123,7 +124,7 @@ func renderSourceCompose(ctx context.Context, d dockerClient, root, dir string, 
 		"SQ_CONSUMER_GATE_DIR=" + filepath.Join(dir, "gates"), "SQ_QUEUE_PAUSE_DIR=" + filepath.Join(dir, "pause"),
 		"MQ_TENANTS=" + labQueue, "SUBMITQUEUE_WEB_TOKEN=" + token,
 	}
-	data, err := d.output(ctx, dir, env, nil, args...)
+	data, err := d.composeOutput(ctx, dir, env, args...)
 	if err != nil {
 		return selected, fmt.Errorf("selected Compose inputs are incompatible: %w", err)
 	}
@@ -167,6 +168,7 @@ func labCompose(selected composeFile, dir string, m manifest, token string, root
 			if !strings.HasPrefix(s.Image, "mysql:8.0") || len(s.Health) == 0 {
 				return p, errors.New("selected Compose revision must declare health-checked MySQL 8.0")
 			}
+			s.Image = labImage(m.ID, mysqlImage)
 			s.Env = map[string]string{"MYSQL_ROOT_PASSWORD": "root", "MYSQL_DATABASE": "submitqueue", "MYSQL_INITDB_SKIP_TZINFO": "1"}
 			s.Mounts = []composeMount{volumeMount(name+"-data", "/var/lib/mysql"), bindMount(dir, "schema/"+name, "/docker-entrypoint-initdb.d", true)}
 		case webService:
@@ -355,26 +357,30 @@ func selectLabQueue(data []byte) ([]byte, error) {
 }
 
 func provisionSandbox(ctx context.Context, dir, sandbox string) (string, error) {
-	if _, err := captureCommand(ctx, sandbox, dir, inheritedEnv("PATH", "TMPDIR"), nil, "-sandbox-dir", filepath.Join(dir, "git")); err != nil {
+	git, err := pinnedGit()
+	if err != nil {
+		return "", err
+	}
+	env := append(inheritedEnv("TMPDIR"), "PATH="+filepath.Dir(git))
+	if _, err := captureCommand(ctx, sandbox, dir, env, nil, "-git", git, "-sandbox-dir", filepath.Join(dir, "git")); err != nil {
 		return "", err
 	}
 	base, err := gitOutput(ctx, filepath.Join(dir, "git", "sandbox.git"), "rev-parse", "--verify", "refs/heads/main^{commit}")
 	return strings.TrimSpace(string(base)), err
 }
 
-func stageImages(ctx context.Context, d dockerClient, dir string, m *manifest, plan composeFile, archive, archiveDigest string) error {
-	for _, name := range []string{"mysql-app", "mysql-queue"} {
-		tag := plan.Services[name].Image
-		id, err := d.imageID(ctx, tag)
-		if err != nil {
-			return err
-		}
-		if id == "" {
-			if _, err := d.output(ctx, dir, nil, nil, "image", "pull", tag); err != nil {
-				return err
-			}
-		}
-	}
+type labImageArchive struct {
+	service string
+	path    string
+	digest  string
+}
+
+func stageLabImageArchive(source, destination, service string) (labImageArchive, error) {
+	digest, err := stageArtifact(source, destination, 0o400)
+	return labImageArchive{service: service, path: destination, digest: digest}, err
+}
+
+func stageImages(ctx context.Context, d dockerClient, dir string, m *manifest, archives ...labImageArchive) error {
 	for _, server := range serverTargets {
 		tag := labImage(m.ID, server.service)
 		buildDir := filepath.Join(dir, "build", server.service)
@@ -390,19 +396,24 @@ func stageImages(ctx context.Context, d dockerClient, dir string, m *manifest, p
 			return err
 		}
 	}
-	return loadWebImage(ctx, d, dir, m, archive, archiveDigest)
+	for _, archive := range archives {
+		if err := loadLabImageArchive(ctx, d, dir, m, archive); err != nil {
+			return fmt.Errorf("stage %s image: %w", archive.service, err)
+		}
+	}
+	return nil
 }
 
-func loadWebImage(ctx context.Context, d dockerClient, dir string, m *manifest, artifact, expected string) error {
-	f, err := os.Open(artifact)
+func loadLabImageArchive(ctx context.Context, d dockerClient, dir string, m *manifest, archive labImageArchive) error {
+	f, err := os.Open(archive.path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if digest, err := hashArtifact(artifact); err != nil || digest != expected {
-		return errors.Join(err, errors.New("staged UI archive digest no longer matches the selected build"))
+	if digest, err := hashArtifact(archive.path); err != nil || digest != archive.digest {
+		return errors.Join(err, errors.New("staged image archive digest no longer matches the selected build"))
 	}
-	tag := labImage(m.ID, webService)
+	tag := labImage(m.ID, archive.service)
 	meta, err := readDockerArchiveManifest(f, tag)
 	if err != nil {
 		return err
@@ -414,7 +425,7 @@ func loadWebImage(ctx context.Context, d dockerClient, dir string, m *manifest, 
 	if err != nil {
 		return err
 	}
-	m.Images[webService] = configID
+	m.Images[archive.service] = configID
 	if err := writeManifest(dir, *m); err != nil {
 		return err
 	}
@@ -438,7 +449,7 @@ func loadWebImage(ctx context.Context, d dockerClient, dir string, m *manifest, 
 		return err
 	}
 	if got != configID {
-		return errors.New("loaded UI image does not match the selected Bazel artifact")
+		return errors.New("loaded image does not match the selected Bazel artifact")
 	}
 	return nil
 }
@@ -489,7 +500,11 @@ func verifyLabContainerPorts(r ownedResources, m manifest, ready bool) ([]string
 			return nil, errors.New("unexpected or inactive lab service")
 		}
 		serviceSeen[name] = true
-		if image, ok := m.Images[name]; ok && image != c.Image {
+		imageService := name
+		if name == "mysql-app" || name == "mysql-queue" {
+			imageService = mysqlImage
+		}
+		if image, ok := m.Images[imageService]; ok && image != c.Image {
 			return nil, fmt.Errorf("%s does not use the selected build artifact", name)
 		}
 		if _, ok := c.NetworkSettings.Networks[privateName]; !ok || c.HostConfig.PublishAllPorts {

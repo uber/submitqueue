@@ -31,6 +31,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/bazelbuild/rules_go/go/runfiles"
 )
 
 const (
@@ -158,9 +160,7 @@ func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (d
 				return d, err
 			}
 		}
-		if _, err := d.output(ctx, "", nil, nil, "compose", "version", "--short"); err != nil {
-			return d, fmt.Errorf("the docker compose plugin must be visible to the Docker CLI with a private configuration (install it in a system plugin directory): %w", err)
-		}
+
 	}
 	if pid != 0 {
 		freshPID, err := localDockerPeer(ctx, d.identity.Socket)
@@ -177,12 +177,12 @@ func newDockerClient(ctx context.Context, dir string, requirePublishing bool) (d
 }
 
 func (d dockerClient) verifyComposeStartup(ctx context.Context) error {
-	help, err := d.output(ctx, "", nil, nil, "compose", "up", "--help")
+	help, err := d.composeOutput(ctx, "", nil, "up", "--help")
 	if err != nil {
 		return err
 	}
 	if !supportsComposeWait(help) {
-		return errors.New("docker compose must support up --wait and --wait-timeout")
+		return errors.New("the pinned Compose tool must support up --wait and --wait-timeout")
 	}
 	return nil
 }
@@ -324,22 +324,49 @@ func safeDockerRoutingFlags(args []string, major int) bool {
 	return len(seen) == len(required)
 }
 
+func (d dockerClient) endpoint() string {
+	if d.identity.TLSHost != "" {
+		return d.identity.TLSHost
+	}
+	return "unix://" + d.identity.Socket
+}
+
+func (d dockerClient) privateConfigEnv() []string {
+	clean := append(inheritedEnv("PATH"), "HOME="+d.configDir, "XDG_CONFIG_HOME="+d.configDir, "DOCKER_CONFIG="+d.configDir)
+	if d.identity.TLSHost != "" {
+		clean = append(clean, "DOCKER_TLS_VERIFY=1", "DOCKER_CERT_PATH="+d.tlsDir)
+	}
+	return clean
+}
+
 func (d dockerClient) output(ctx context.Context, dir string, env []string, input io.Reader, args ...string) ([]byte, error) {
-	base := []string{"--config", d.configDir, "--host", "unix://" + d.identity.Socket}
-	clean := append(inheritedEnv("PATH"), "HOME="+d.configDir, "XDG_CONFIG_HOME="+d.configDir)
+	base := []string{"--config", d.configDir, "--host", d.endpoint()}
 	if d.identity.TLSHost != "" {
 		if err := verifyLoopbackDockerEndpoint(ctx, d.identity.TLSHost); err != nil {
 			return nil, err
 		}
-		base = []string{"--config", d.configDir, "--host", d.identity.TLSHost, "--tlsverify"}
-		clean = append(clean, "DOCKER_TLS_VERIFY=1", "DOCKER_CERT_PATH="+d.tlsDir)
+		base = append(base, "--tlsverify")
 	}
-	return captureLeasedCommand(ctx, d.executable, dir, append(clean, env...), input, d.ownerLease, append(base, args...)...)
+	return captureLeasedCommand(ctx, d.executable, dir, append(d.privateConfigEnv(), env...), input, d.ownerLease, append(base, args...)...)
+}
+
+func (d dockerClient) composeOutput(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+	if d.identity.TLSHost != "" {
+		if err := verifyLoopbackDockerEndpoint(ctx, d.identity.TLSHost); err != nil {
+			return nil, err
+		}
+	}
+	executable, err := runfiles.Rlocation("rules_docker_compose/docker_compose/current_docker_compose_toolchain/docker-compose")
+	if err != nil {
+		return nil, fmt.Errorf("locate pinned Compose in the lab CLI's Bazel runfiles: %w", err)
+	}
+	clean := append(d.privateConfigEnv(), "DOCKER_HOST="+d.endpoint())
+	return captureLeasedCommand(ctx, executable, dir, append(clean, env...), nil, d.ownerLease, args...)
 }
 
 func (d dockerClient) compose(ctx context.Context, dir, id string, args ...string) ([]byte, error) {
-	prefix := []string{"compose", "--env-file", os.DevNull, "--project-name", id, "-f", filepath.Join(dir, "compose.json")}
-	return d.output(ctx, dir, nil, nil, append(prefix, args...)...)
+	prefix := []string{"--env-file", os.DevNull, "--project-name", id, "-f", filepath.Join(dir, "compose.json")}
+	return d.composeOutput(ctx, dir, nil, append(prefix, args...)...)
 }
 
 func labImage(id, service string) string { return id + "-" + service + ":latest" }
@@ -482,7 +509,7 @@ func (d dockerClient) removeLabResources(ctx context.Context, m manifest) error 
 		_, err := d.output(ctx, "", nil, nil, "volume", "rm", "--", v.Name)
 		result = errors.Join(result, err)
 	}
-	for _, service := range []string{"gateway-service", "orchestrator-service", "runway-service", "web-service"} {
+	for _, service := range []string{"gateway-service", "orchestrator-service", "runway-service", webService, mysqlImage} {
 		tag := labImage(m.ID, service)
 		id, err := d.imageID(ctx, tag)
 		if err != nil {
@@ -493,7 +520,7 @@ func (d dockerClient) removeLabResources(ctx context.Context, m manifest) error 
 			continue
 		}
 		if id != m.Images[service] {
-			if m.Images[service] != "" || service == webService || !d.hasImageGeneration(ctx, id, m.Generation) {
+			if m.Images[service] != "" || (service == webService || service == mysqlImage) || !d.hasImageGeneration(ctx, id, m.Generation) {
 				result = errors.Join(result, fmt.Errorf("image %s has no matching recorded identity; refusing removal", tag))
 				continue
 			}

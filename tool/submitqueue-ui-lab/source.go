@@ -23,9 +23,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/bazelbuild/rules_go/go/runfiles"
 
 	gitexec "github.com/uber/submitqueue/platform/git/exec"
 )
@@ -38,12 +39,20 @@ func canonicalWorktree(path string) (string, error) {
 	return filepath.EvalSymlinks(absolute)
 }
 
+func pinnedGit() (string, error) {
+	path, err := runfiles.Rlocation("_main/tool/submitqueue-ui-lab/git_runtime/git")
+	if err != nil {
+		return "", fmt.Errorf("locate pinned Git in the lab CLI's Bazel runfiles: %w", err)
+	}
+	return path, nil
+}
+
 func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	git, err := exec.LookPath("git")
+	git, err := pinnedGit()
 	if err != nil {
 		return nil, err
 	}
-	env := gitexec.Env(gitexec.EnvOptions{Passthrough: []string{"PATH"}, Literal: []string{"GIT_OPTIONAL_LOCKS=0"}})
+	env := gitexec.Env(gitexec.EnvOptions{Literal: []string{"PATH=" + filepath.Dir(git), "GIT_EXEC_PATH=" + filepath.Dir(git), "GIT_OPTIONAL_LOCKS=0"}})
 	return captureCommand(ctx, git, dir, env, nil, append([]string{"-c", "core.fsmonitor=false"}, args...)...)
 }
 
