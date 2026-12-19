@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -109,7 +110,8 @@ func TestCheckoutSnapshotProtectsDirtyInputs(t *testing.T) {
 	write("ignored", "never included")
 	write(counterSchema+"ignored.sql", "-- never staged")
 	require.NoError(t, verifySourceSnapshot(ctx, clean, false))
-	cleanDir := t.TempDir()
+	cleanDir := filepath.Join(t.TempDir(), "lab")
+	require.NoError(t, os.Mkdir(cleanDir, 0o700))
 	require.NoError(t, stageLabSchemas(ctx, clean, cleanDir))
 	assert.FileExists(t, filepath.Join(cleanDir, "schema/mysql-app/00-base.sql"))
 	assert.FileExists(t, filepath.Join(cleanDir, "schema/mysql-app/00-deleted.sql"))
@@ -127,7 +129,8 @@ func TestCheckoutSnapshotProtectsDirtyInputs(t *testing.T) {
 	assert.True(t, dirty.Dirty)
 	assert.Equal(t, clean.Head, dirty.Head)
 	require.NoError(t, verifySourceSnapshot(ctx, dirty, true))
-	dirtyDir := t.TempDir()
+	dirtyDir := filepath.Join(t.TempDir(), "lab")
+	require.NoError(t, os.Mkdir(dirtyDir, 0o700))
 	require.NoError(t, stageLabSchemas(ctx, dirty, dirtyDir))
 	assert.FileExists(t, filepath.Join(dirtyDir, "schema/mysql-app/00-base.sql"))
 	assert.FileExists(t, filepath.Join(dirtyDir, "schema/mysql-app/00-opt-in.sql"))
@@ -140,6 +143,64 @@ func TestCheckoutSnapshotProtectsDirtyInputs(t *testing.T) {
 	detached, err := snapshotSource(ctx, repo, true)
 	require.NoError(t, err)
 	assert.Empty(t, detached.Branch)
+}
+
+func TestMySQLInitPermissionsUnderRestrictiveUmask(t *testing.T) {
+	if os.Getenv("SQ_LAB_MYSQL_MODE_FIXTURE_CHILD") != "1" {
+		child := exec.Command(os.Args[0], "-test.run=^TestMySQLInitPermissionsUnderRestrictiveUmask$")
+		child.Env = append(os.Environ(), "SQ_LAB_MYSQL_MODE_FIXTURE_CHILD=1")
+		output, err := child.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+	syscall.Umask(0o077)
+	ctx := context.Background()
+	source := t.TempDir()
+	_, err := gitOutput(ctx, source, "init", "-b", "main")
+	require.NoError(t, err)
+	for _, schema := range []string{"platform/extension/counter/mysql/schema", "submitqueue/gateway/extension/storage/mysql/schema", "submitqueue/orchestrator/extension/storage/mysql/schema", "platform/extension/messagequeue/mysql/schema"} {
+		dir := filepath.Join(source, schema)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "base.sql"), []byte("-- MySQL initialization fixture\n"), 0o644))
+	}
+	_, err = gitOutput(ctx, source, "add", ".")
+	require.NoError(t, err)
+
+	generation := filepath.Join(t.TempDir(), "lab")
+	require.NoError(t, os.Mkdir(generation, 0o700))
+	for _, name := range []string{"password", "compose.json", "neighbor"} {
+		require.NoError(t, os.WriteFile(filepath.Join(generation, name), []byte("private fixture"), 0o600))
+	}
+	snapshot := sourceIdentity{Worktree: source}
+	require.NoError(t, stageLabSchemas(ctx, snapshot, generation))
+	for name, expected := range map[string]os.FileMode{
+		".": 0o700, "schema": 0o700,
+		"schema/mysql-app": 0o755, "schema/mysql-queue": 0o755,
+		"schema/mysql-app/00-base.sql": 0o644, "schema/mysql-app/01-base.sql": 0o644,
+		"schema/mysql-app/02-base.sql": 0o644, "schema/mysql-queue/00-base.sql": 0o644,
+		"password": 0o600, "compose.json": 0o600, "neighbor": 0o600,
+	} {
+		entry, err := os.Lstat(filepath.Join(generation, name))
+		require.NoError(t, err)
+		assert.Equal(t, expected, entry.Mode().Perm(), "%s", name)
+		if filepath.Ext(name) == ".sql" {
+			assert.True(t, entry.Mode().IsRegular())
+			data, err := os.ReadFile(filepath.Join(generation, name))
+			require.NoError(t, err)
+			assert.Equal(t, "-- MySQL initialization fixture\n", string(data))
+		}
+	}
+	unowned := filepath.Join(t.TempDir(), "not-private")
+	require.NoError(t, os.Mkdir(unowned, 0o700))
+	require.NoError(t, os.Chmod(unowned, 0o755))
+	require.Error(t, stageLabSchemas(ctx, snapshot, unowned))
+	assert.NoDirExists(t, filepath.Join(unowned, "schema"))
+
+	aliased := filepath.Join(t.TempDir(), "aliased-lab")
+	require.NoError(t, os.Mkdir(aliased, 0o700))
+	require.NoError(t, os.Symlink(unowned, filepath.Join(aliased, "schema")))
+	require.Error(t, stageLabSchemas(ctx, snapshot, aliased))
+	assert.NoDirExists(t, filepath.Join(unowned, "mysql-app"))
 }
 
 func TestLabStorageNeverCreatesFilesUnderSource(t *testing.T) {
@@ -345,8 +406,12 @@ func TestComposeDropsOriginalPortPublicationAndExternalEdges(t *testing.T) {
 		}
 	}
 	m := manifest{labView: labView{ID: "lab-0123456789abcdef01234567", Generation: "generation"}}
-	plan, err := labCompose(selected, t.TempDir(), m, "token", true)
+	dir := t.TempDir()
+	plan, err := labCompose(selected, dir, m, "token", true)
 	require.NoError(t, err)
+	for _, service := range []string{"mysql-app", "mysql-queue"} {
+		assert.Contains(t, plan.Services[service].Mounts, bindMount(dir, "schema/"+service, "/docker-entrypoint-initdb.d", true))
+	}
 	for _, service := range labServices {
 		assert.NotContains(t, plan.Services[service].Env, "UNAUTHORIZED_URL")
 		assert.NotContains(t, plan.Services[service].Networks, "external")

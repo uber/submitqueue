@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"gopkg.in/yaml.v3"
 )
@@ -286,7 +287,30 @@ func stageLabSchemas(ctx context.Context, snapshot sourceIdentity, dir string) e
 	if err != nil {
 		return err
 	}
+	if err := privateDirectory(dir); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Mkdir("schema", 0o700); err != nil {
+		return err
+	}
 	for _, group := range groups {
+		schemaDir := filepath.Join("schema", group.service)
+		if err := root.Mkdir(schemaDir, 0o700); err != nil {
+			return err
+		}
+		mount, err := root.OpenFile(schemaDir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return err
+		}
+		// MySQL drops privileges before reading this mount. The host generation remains private.
+		if err := errors.Join(mount.Chmod(0o755), mount.Close()); err != nil {
+			return err
+		}
 		for i, d := range group.directories {
 			count := 0
 			for _, file := range files {
@@ -300,7 +324,7 @@ func stageLabSchemas(ctx context.Context, snapshot sourceIdentity, dir string) e
 				if err != nil {
 					return err
 				}
-				if err := stageFile(path, filepath.Join(dir, "schema", group.service, fmt.Sprintf("%02d-%s", i, filepath.Base(file)))); err != nil {
+				if err := stageMySQLInitFile(root, path, filepath.Join(schemaDir, fmt.Sprintf("%02d-%s", i, filepath.Base(file)))); err != nil {
 					return err
 				}
 				count++
@@ -311,6 +335,23 @@ func stageLabSchemas(ctx context.Context, snapshot sourceIdentity, dir string) e
 		}
 	}
 	return nil
+}
+
+func stageMySQLInitFile(root *os.Root, source, destination string) (retErr error) {
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := root.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, out.Close()) }()
+	if _, err := io.Copy(out, in); err != nil {
+		return err
+	}
+	return out.Chmod(0o644)
 }
 
 func stageLabQueue(source, dir string) error {
