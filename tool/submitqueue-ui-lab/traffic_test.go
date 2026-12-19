@@ -16,11 +16,13 @@ package main
 
 import (
 	"context"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -168,4 +170,109 @@ func TestGatewayLandUsesOrderedChangesOnceAndDoesNotRetryAmbiguousResults(t *tes
 			}
 		})
 	}
+}
+
+type readingLabGateway struct {
+	gatewaypb.UnimplementedSubmitQueueGatewayServer
+	summaryCode, historyCode codes.Code
+	events                   []*gatewaypb.HistoryEvent
+	calls                    chan string
+}
+
+func (s *readingLabGateway) GetRequestSummaryByID(_ context.Context, req *gatewaypb.GetRequestSummaryByIDRequest) (*gatewaypb.GetRequestSummaryByIDResponse, error) {
+	s.calls <- "summary:" + req.GetQueue() + ":" + req.GetSqid()
+	if s.summaryCode != codes.OK {
+		return nil, status.Error(s.summaryCode, "summary response")
+	}
+	return &gatewaypb.GetRequestSummaryByIDResponse{Request: &gatewaypb.RequestSummary{Sqid: req.GetSqid(), Queue: req.GetQueue(), Status: "started"}}, nil
+}
+
+func (s *readingLabGateway) GetRequestHistoryByID(_ context.Context, req *gatewaypb.GetRequestHistoryByIDRequest) (*gatewaypb.GetRequestHistoryByIDResponse, error) {
+	s.calls <- "history:" + req.GetQueue() + ":" + req.GetSqid()
+	if s.historyCode != codes.OK {
+		return nil, status.Error(s.historyCode, "history response")
+	}
+	return &gatewaypb.GetRequestHistoryByIDResponse{Events: s.events}, nil
+}
+
+func TestExactRequestReadsHistoryIndependentlyOfSummary(t *testing.T) {
+	events := []*gatewaypb.HistoryEvent{{Status: "started"}, {Status: "landed"}}
+	for _, tt := range []struct {
+		name                 string
+		summaryCode, history codes.Code
+		events               []*gatewaypb.HistoryEvent
+		state                string
+		failed               codes.Code
+	}{
+		{"projection missing", codes.NotFound, codes.OK, events, "history_only", codes.OK},
+		{"no evidence", codes.NotFound, codes.NotFound, nil, "not_found", codes.OK},
+		{"empty history", codes.NotFound, codes.OK, nil, "not_found", codes.OK},
+		{"complete", codes.OK, codes.OK, events, "ok", codes.OK},
+		{"summary but expired history", codes.OK, codes.NotFound, nil, "ok", codes.OK},
+		{"history unavailable", codes.NotFound, codes.Unavailable, nil, "", codes.Unavailable},
+		{"summary unavailable", codes.Unavailable, codes.OK, events, "", codes.Unavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			server := grpc.NewServer()
+			recorder := &readingLabGateway{summaryCode: tt.summaryCode, historyCode: tt.history, events: tt.events, calls: make(chan string, 5)}
+			gatewaypb.RegisterSubmitQueueGatewayServer(server, recorder)
+			go func() { _ = server.Serve(listener) }()
+			t.Cleanup(server.Stop)
+			gw, err := client.New(client.Options{Addr: listener.Addr().String()})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = gw.Close() })
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			result, err := executeGatewayOperation(ctx, gw, gatewayOperation{Action: "requests", Request: "demo-queue/7", Limit: 1})
+			assert.Equal(t, tt.failed, status.Code(err))
+			if tt.failed == codes.OK {
+				assert.Equal(t, tt.state, result.State)
+				assert.Equal(t, "demo-queue/7", result.Request)
+				assert.Equal(t, tt.summaryCode == codes.OK, len(result.Summary) > 0)
+				if len(tt.events) != 0 {
+					require.Len(t, result.History, 1)
+					assert.JSONEq(t, `{"status":"landed"}`, string(result.History[0]))
+					assert.True(t, result.Truncated)
+				} else {
+					assert.Empty(t, result.History)
+				}
+			}
+			expected := []string{"summary:demo-queue:demo-queue/7"}
+			if tt.summaryCode != codes.Unavailable {
+				expected = append(expected, "history:demo-queue:demo-queue/7")
+			}
+			require.Len(t, recorder.calls, len(expected))
+			for _, call := range expected {
+				assert.Equal(t, call, <-recorder.calls)
+			}
+		})
+	}
+}
+
+func TestChangeCancellationReturnsBeforeTouchingSessionWithOpenInput(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	input, writer := io.Pipe()
+	defer input.Close()
+	defer writer.Close()
+	dir := t.TempDir()
+	initial := manifest{labView: labView{Capabilities: []string{scopedTraffic}}}
+	result := make(chan error, 1)
+	go func() {
+		result <- runTrafficCommand(ctx, input, io.Discard, dir, commandOptions{name: "change"}, initial)
+	}()
+	_, err := io.WriteString(writer, `{"base":`)
+	require.NoError(t, err)
+	cancel()
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled change waited for input EOF")
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 }
