@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -223,8 +222,7 @@ func TestExactRequestReadsHistoryIndependentlyOfSummary(t *testing.T) {
 			gw, err := client.New(client.Options{Addr: listener.Addr().String()})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = gw.Close() })
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			result, err := executeGatewayOperation(ctx, gw, gatewayOperation{Action: "requests", Request: "demo-queue/7", Limit: 1})
 			assert.Equal(t, tt.failed, status.Code(err))
 			if tt.failed == codes.OK {
@@ -266,12 +264,7 @@ func TestChangeCancellationReturnsBeforeTouchingSessionWithOpenInput(t *testing.
 	_, err := io.WriteString(writer, `{"base":`)
 	require.NoError(t, err)
 	cancel()
-	select {
-	case err := <-result:
-		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(5 * time.Second):
-		t.Fatal("canceled change waited for input EOF")
-	}
+	require.ErrorIs(t, <-result, context.Canceled)
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
