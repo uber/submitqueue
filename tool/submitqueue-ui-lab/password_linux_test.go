@@ -15,16 +15,15 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,22 +43,20 @@ func TestLabPasswordRestoresTerminal(t *testing.T) {
 	}
 	for _, mode := range []string{"ctrl-c", "sigterm", "success"} {
 		t.Run(mode, func(t *testing.T) {
-			master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+			master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 			require.NoError(t, err)
-			t.Cleanup(func() { _ = unix.Close(master) })
+			pty := os.NewFile(uintptr(master), "lab-password-pty")
+			t.Cleanup(func() { _ = pty.Close() })
 			require.NoError(t, unix.IoctlSetPointerInt(master, unix.TIOCSPTLCK, 0))
 			id, err := unix.IoctlGetInt(master, unix.TIOCGPTN)
 			require.NoError(t, err)
 			terminal, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", id), os.O_RDWR|unix.O_NOCTTY, 0)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = terminal.Close() })
-			fd := int(terminal.Fd())
-			original, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+			original, err := unix.IoctlGetTermios(master, unix.TCGETS)
 			require.NoError(t, err)
 			require.NotZero(t, original.Lflag&unix.ECHO)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestLabPasswordRestoresTerminal$")
+			child := exec.Command(os.Args[0], "-test.run=^TestLabPasswordRestoresTerminal$")
 			child.Stdin, child.Stdout, child.Stderr = terminal, terminal, terminal
 			child.Env = append(os.Environ(), "SQ_LAB_TEST_PTY_CHILD="+mode)
 			child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
@@ -71,20 +68,12 @@ func TestLabPasswordRestoresTerminal(t *testing.T) {
 					_ = child.Wait()
 				}
 			}()
-			var shown []byte
-			var buffer [256]byte
-			for !bytes.Contains(shown, []byte("Browser password: ")) && ctx.Err() == nil {
-				n, err := unix.Read(master, buffer[:])
-				if n > 0 {
-					shown = append(shown, buffer[:n]...)
-				}
-				if !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EINTR) {
-					require.NoError(t, err)
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
-			require.Contains(t, string(shown), "Browser password: ")
-			hidden, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+			require.NoError(t, terminal.Close())
+			prompt := make([]byte, len("Browser password: "))
+			_, err = io.ReadFull(pty, prompt)
+			require.NoError(t, err)
+			require.Equal(t, "Browser password: ", string(prompt))
+			hidden, err := unix.IoctlGetTermios(master, unix.TCGETS)
 			require.NoError(t, err)
 			require.Zero(t, hidden.Lflag&unix.ECHO)
 			switch mode {
@@ -99,16 +88,11 @@ func TestLabPasswordRestoresTerminal(t *testing.T) {
 			err = child.Wait()
 			waited = true
 			require.NoError(t, err)
-			restored, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+			restored, err := unix.IoctlGetTermios(master, unix.TCGETS)
 			require.NoError(t, err)
 			assert.Equal(t, original, restored)
-			for {
-				n, _ := unix.Read(master, buffer[:])
-				if n <= 0 {
-					break
-				}
-				shown = append(shown, buffer[:n]...)
-			}
+			shown, err := io.ReadAll(pty)
+			require.ErrorIs(t, err, unix.EIO)
 			assert.NotContains(t, string(shown), testPassword)
 		})
 	}
