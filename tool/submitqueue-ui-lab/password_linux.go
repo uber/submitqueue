@@ -18,13 +18,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 
 	"golang.org/x/sys/unix"
 )
 
 // readHiddenLabPassword owns the terminal read until echo has been restored.
-func readHiddenLabPassword(ctx context.Context, fd int) (_ string, err error) {
+func readHiddenLabPassword(ctx context.Context, fd int) (password string, err error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -44,12 +45,15 @@ func readHiddenLabPassword(ctx context.Context, fd int) (_ string, err error) {
 		return "", err
 	}
 	defer func() {
-		for {
-			restoreErr := unix.IoctlSetTermios(fd, unix.TCSETS, original)
-			if !errors.Is(restoreErr, unix.EINTR) {
-				err = errors.Join(err, restoreErr)
-				break
+		if err != nil {
+			// Canonical reads can leave an overlong line queued for the user's shell.
+			if flushErr := retryLabTerminalIoctl(func() error { return unix.IoctlSetInt(fd, unix.TCFLSH, unix.TCIFLUSH) }); flushErr != nil {
+				err = errors.Join(err, fmt.Errorf("discard unread browser password input: %w", flushErr))
 			}
+		}
+		if restoreErr := retryLabTerminalIoctl(func() error { return unix.IoctlSetTermios(fd, unix.TCSETS, original) }); restoreErr != nil {
+			password = ""
+			err = errors.Join(err, fmt.Errorf("restore browser password terminal modes: %w", restoreErr))
 		}
 	}()
 	prompt := []byte("Browser password: ")
@@ -86,5 +90,14 @@ func readHiddenLabPassword(ctx context.Context, fd int) (_ string, err error) {
 			return "", err
 		}
 		return validateLabPassword(bytes.TrimSuffix(line[:n], []byte{'\n'}))
+	}
+}
+
+func retryLabTerminalIoctl(operation func() error) error {
+	for {
+		err := operation()
+		if !errors.Is(err, unix.EINTR) {
+			return err
+		}
 	}
 }

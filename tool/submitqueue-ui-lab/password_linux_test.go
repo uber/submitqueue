@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -36,12 +37,23 @@ func TestLabPasswordRestoresTerminal(t *testing.T) {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		password, err := readLabPassword(ctx, true)
-		if mode == "success" && err == nil && password == testPassword || mode != "success" && errors.Is(err, context.Canceled) {
-			os.Exit(0)
+		switch mode {
+		case "success":
+			if err == nil && password == testPassword {
+				os.Exit(0)
+			}
+		case "overlong":
+			if err != nil && password == "" {
+				os.Exit(0)
+			}
+		default:
+			if errors.Is(err, context.Canceled) {
+				os.Exit(0)
+			}
 		}
 		os.Exit(2)
 	}
-	for _, mode := range []string{"ctrl-c", "sigterm", "success"} {
+	for _, mode := range []string{"ctrl-c", "sigterm", "success", "overlong"} {
 		t.Run(mode, func(t *testing.T) {
 			master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 			require.NoError(t, err)
@@ -68,7 +80,9 @@ func TestLabPasswordRestoresTerminal(t *testing.T) {
 					_ = child.Wait()
 				}
 			}()
-			require.NoError(t, terminal.Close())
+			if mode != "overlong" {
+				require.NoError(t, terminal.Close())
+			}
 			prompt := make([]byte, len("Browser password: "))
 			_, err = io.ReadFull(pty, prompt)
 			require.NoError(t, err)
@@ -83,6 +97,8 @@ func TestLabPasswordRestoresTerminal(t *testing.T) {
 				err = child.Process.Signal(syscall.SIGTERM)
 			case "success":
 				_, err = unix.Write(master, []byte(testPassword+"\n"))
+			case "overlong":
+				_, err = unix.Write(master, []byte(strings.Repeat("x", 300)+testPassword+"\n"))
 			}
 			require.NoError(t, err)
 			err = child.Wait()
@@ -91,6 +107,15 @@ func TestLabPasswordRestoresTerminal(t *testing.T) {
 			restored, err := unix.IoctlGetTermios(master, unix.TCGETS)
 			require.NoError(t, err)
 			assert.Equal(t, original, restored)
+			if mode == "overlong" {
+				fd := int(terminal.Fd())
+				require.NoError(t, unix.SetNonblock(fd, true))
+				var residue [64]byte
+				n, err := unix.Read(fd, residue[:])
+				assert.LessOrEqual(t, n, 0)
+				require.ErrorIs(t, err, unix.EAGAIN)
+				require.NoError(t, terminal.Close())
+			}
 			shown, err := io.ReadAll(pty)
 			require.ErrorIs(t, err, unix.EIO)
 			assert.NotContains(t, string(shown), testPassword)
