@@ -31,26 +31,42 @@ var (
 	holdPattern = regexp.MustCompile(`^hold-[0-9a-f]{24}$`)
 )
 
+// gateScope identifies one Runway gate for a tenant-scoped partition.
 type gateScope struct {
-	Group     string `json:"group"`
-	Tenant    string `json:"tenant"`
+	// Group is the stable consumer group of the gated Runway stage.
+	Group string `json:"group"`
+	// Tenant is the sandbox queue tenant.
+	Tenant string `json:"tenant"`
+	// Partition is the exact partition key within Tenant.
 	Partition string `json:"partition"`
 }
 
+// gateObservation separates configured gate state from a snapshot of parked deliveries.
 type gateObservation struct {
+	// gateScope identifies the partition to which both observations apply.
 	gateScope
-	State                  string            `json:"configured_state"`
-	HoldID                 string            `json:"hold_id,omitempty"`
-	HeldAtMs               int64             `json:"held_at_ms,omitempty"`
-	Parcels                []parkObservation `json:"observed_parked"`
-	ObservationUnavailable bool              `json:"park_observation_unavailable,omitempty"`
-	Truncated              bool              `json:"observations_truncated,omitempty"`
+	// State is open, closed at this scope, or blocked by a broader closure.
+	State string `json:"configured_state"`
+	// HoldID identifies the exact lab-owned closure required to reopen this gate.
+	HoldID string `json:"hold_id,omitempty"`
+	// HeldAtMs is the closure time in Unix milliseconds, absent for a broader closure.
+	HeldAtMs int64 `json:"held_at_ms,omitempty"`
+	// Parcels contains observed deliveries, not a guarantee they still wait.
+	Parcels []parkObservation `json:"observed_parked"`
+	// ObservationUnavailable means the parked records could not be read.
+	ObservationUnavailable bool `json:"park_observation_unavailable,omitempty"`
+	// Truncated means the scoped parked records exceeded the response limit.
+	Truncated bool `json:"observations_truncated,omitempty"`
 }
 
+// parkObservation identifies a parked delivery without disclosing its payload.
 type parkObservation struct {
-	Topic      string `json:"topic"`
-	MessageID  string `json:"message_id"`
-	ParkedAtMs int64  `json:"parked_at_ms"`
+	// Topic is the queue topic key.
+	Topic string `json:"topic"`
+	// MessageID is the message identifier on that topic.
+	MessageID string `json:"message_id"`
+	// ParkedAtMs is the most recent observed park time in Unix milliseconds.
+	ParkedAtMs int64 `json:"parked_at_ms"`
 }
 
 func labGateKey(scope gateScope) (consumergate.Key, error) {

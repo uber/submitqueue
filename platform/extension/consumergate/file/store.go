@@ -206,7 +206,10 @@ func (s *Store) Close(_ context.Context, key consumergate.Key, meta consumergate
 	return nil
 }
 
-// ReadClosure returns an exact gate's metadata, without inheriting a broader closure.
+// ReadClosure returns (metadata, true, nil) for a closure at key.
+// It returns (zero, false, nil) if that exact key has no closure, or
+// (zero, false, err) if its record cannot be read or decoded. A broader gate
+// can still block delivery; Enter checks effective admission.
 func (s *Store) ReadClosure(key consumergate.Key) (consumergate.Metadata, bool, error) {
 	path := s.gatePath(key)
 	data, err := os.ReadFile(path)
