@@ -206,10 +206,11 @@ func (s *Store) Close(_ context.Context, key consumergate.Key, meta consumergate
 	return nil
 }
 
-// ReadClosure returns (metadata, true, nil) for a closure at key.
-// It returns (zero, false, nil) if that exact key has no closure, or
-// (zero, false, err) if its record cannot be read or decoded. A broader gate
-// can still block delivery; Enter checks effective admission.
+// ReadClosure returns (metadata, true, nil) for the exact key, (zero, false, nil) if absent,
+// or (zero, false, err) if unreadable or invalid. Enter checks effective admission, including broader gates.
+// The Lab CLI shares this file backend with Runway and uses the metadata to identify the active hold
+// before reopening and to distinguish configured from effective status. If more backends or admin tools
+// need this exact lookup, add it to consumergate.Admin, not the consumer Gate.
 func (s *Store) ReadClosure(key consumergate.Key) (consumergate.Metadata, bool, error) {
 	path := s.gatePath(key)
 	data, err := os.ReadFile(path)
