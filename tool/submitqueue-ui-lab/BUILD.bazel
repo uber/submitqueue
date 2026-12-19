@@ -73,9 +73,7 @@ go_test(
         "process_test.go",
         "traffic_test.go",
     ],
-    data = ["@git"],
     embed = [":go_default_library"],
-    env = {"SUBMITQUEUE_TEST_GIT": "$(location @git//:git)"},
     deps = [
         "//api/submitqueue/gateway/protopb:go_default_library",
         "//platform/extension/consumergate:go_default_library",
