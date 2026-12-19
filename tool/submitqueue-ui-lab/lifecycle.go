@@ -45,6 +45,17 @@ const (
 )
 
 func runCommand(ctx context.Context, opts commandOptions, out, diagnostic io.Writer) error {
+	if opts.name == "resolve-worktree" {
+		root, err := resolveLabWorktree(ctx, opts.worktree)
+		if err != nil {
+			return err
+		}
+		if opts.json {
+			return emitJSON(out, "ok", map[string]string{"worktree": root}, nil)
+		}
+		_, err = fmt.Fprintln(out, root)
+		return err
+	}
 	root, err := stateRoot()
 	if err != nil {
 		return err

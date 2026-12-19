@@ -39,6 +39,34 @@ func canonicalWorktree(path string) (string, error) {
 	return filepath.EvalSymlinks(absolute)
 }
 
+func resolveLabWorktree(ctx context.Context, path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", errors.New("--path must be absolute")
+	}
+	start, err := canonicalWorktree(path)
+	if err != nil {
+		return "", err
+	}
+	top, err := gitOutput(ctx, start, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", fmt.Errorf("--path must name a directory inside an existing Git worktree: %w", err)
+	}
+	root, err := canonicalWorktree(strings.TrimSuffix(string(top), "\n"))
+	if err != nil {
+		return "", err
+	}
+	return root, verifyLabCheckout(root)
+}
+
+func verifyLabCheckout(root string) error {
+	for _, name := range []string{".bazelversion", "MODULE.bazel", "tool/bazel", "service/submitqueue/docker-compose.yml"} {
+		if _, err := regularSourceFile(root, name); err != nil {
+			return fmt.Errorf("not a compatible SubmitQueue checkout: %w", err)
+		}
+	}
+	return nil
+}
+
 func pinnedGit() (string, error) {
 	path, err := runfiles.Rlocation("_main/tool/submitqueue-ui-lab/git_runtime/git")
 	if err != nil {
@@ -62,10 +90,8 @@ func snapshotSource(ctx context.Context, root string, includeDirty bool) (source
 	if err != nil || strings.TrimSpace(string(top)) != root {
 		return m, errors.New("--worktree must name an existing Git worktree root")
 	}
-	for _, name := range []string{".bazelversion", "MODULE.bazel", "tool/bazel", "service/submitqueue/docker-compose.yml"} {
-		if _, err := regularSourceFile(root, name); err != nil {
-			return m, fmt.Errorf("not a compatible SubmitQueue checkout: %w", err)
-		}
+	if err := verifyLabCheckout(root); err != nil {
+		return m, err
 	}
 	head, err := gitOutput(ctx, root, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {

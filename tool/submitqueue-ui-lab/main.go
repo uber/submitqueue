@@ -34,6 +34,7 @@ const (
 	labQueue        = "demo-queue"
 	usage           = `Submitqueue UI Lab
 
+  submitqueue-ui-lab resolve-worktree --path ABS [--json]
   submitqueue-ui-lab start --worktree PATH [--include-dirty] [--prompt-password] [--json]
   submitqueue-ui-lab sessions [--json]
   submitqueue-ui-lab inspect SESSION [--json]
@@ -82,6 +83,8 @@ func parseCommand(args []string) (commandOptions, error) {
 		f.BoolVar(&o.json, "json", false, "emit a versioned JSON result")
 	}
 	switch o.name {
+	case "resolve-worktree":
+		f.StringVar(&o.worktree, "path", "", "existing directory inside a trusted checkout")
 	case "start":
 		f.StringVar(&o.worktree, "worktree", "", "existing trusted source checkout")
 		f.BoolVar(&o.includeDirty, "include-dirty", false, "allow changed tracked and untracked inputs")
@@ -97,6 +100,9 @@ func parseCommand(args []string) (commandOptions, error) {
 	}
 	if err := f.Parse(args); err != nil {
 		return o, err
+	}
+	if o.name == "resolve-worktree" && (o.worktree == "" || f.NArg() != 0) {
+		return o, errors.New("resolve-worktree requires --path ABS and no positional arguments")
 	}
 	if f.NArg() != 0 || (o.name == "start" && o.worktree == "") {
 		return o, errors.New("unexpected arguments or missing --worktree PATH")

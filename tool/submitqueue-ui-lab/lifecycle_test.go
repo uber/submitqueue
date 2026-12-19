@@ -34,6 +34,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestResolveWorktreeUsesPinnedGitWithoutLabState(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", "invalid-relative-state")
+	t.Setenv("DOCKER_HOST", "tcp://untrusted.invalid:2375")
+	ctx := context.Background()
+	checkout, err := canonicalWorktree(t.TempDir())
+	require.NoError(t, err)
+	_, err = gitOutput(ctx, checkout, "init", "-b", "main")
+	require.NoError(t, err)
+	for _, name := range []string{".bazelversion", "MODULE.bazel", "tool/bazel", "service/submitqueue/docker-compose.yml"} {
+		path := filepath.Join(checkout, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+	}
+	var output, diagnostic bytes.Buffer
+	require.Zero(t, runCLI(ctx, []string{"resolve-worktree", "--path", filepath.Join(checkout, "service", "submitqueue"), "--json"}, &output, &diagnostic))
+	assert.Empty(t, diagnostic.String())
+	var result struct {
+		Data struct{ Worktree string } `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(output.Bytes(), &result))
+	assert.Equal(t, checkout, result.Data.Worktree)
+	foreign := t.TempDir()
+	_, err = gitOutput(ctx, foreign, "init", "-b", "main")
+	require.NoError(t, err)
+	for _, path := range []string{"relative", filepath.Join(checkout, "missing"), foreign} {
+		t.Run(path, func(t *testing.T) {
+			output.Reset()
+			diagnostic.Reset()
+			assert.NotZero(t, runCLI(ctx, []string{"resolve-worktree", "--path", path, "--json"}, &output, &diagnostic))
+			assert.NotEmpty(t, diagnostic.String())
+		})
+	}
+}
+
 func TestCheckoutSnapshotProtectsDirtyInputs(t *testing.T) {
 	git, err := pinnedGit()
 	require.NoError(t, err)

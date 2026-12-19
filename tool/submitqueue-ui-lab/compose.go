@@ -369,6 +369,7 @@ func provisionSandbox(ctx context.Context, dir, sandbox string) (string, error) 
 	return strings.TrimSpace(string(base)), err
 }
 
+// labImageArchive binds a staged archive digest to a generation-owned image role.
 type labImageArchive struct {
 	service string
 	path    string
