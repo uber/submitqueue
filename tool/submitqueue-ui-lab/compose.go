@@ -193,7 +193,7 @@ func labCompose(selected composeFile, dir string, m manifest, token string, root
 			switch name {
 			case "gateway-service":
 				s.Env["QUEUE_CONFIG_PATH"] = "/app/queues.yaml"
-				s.Mounts = append(s.Mounts, bindMount(dir, "generation", identityMount, true))
+				s.Mounts = append(s.Mounts, bindMount(dir, "client", clientMount, true), bindMount(dir, "generation", identityMount, true))
 			case "orchestrator-service":
 				s.Env["PROFILES_CONFIG_PATH"] = "/etc/submitqueue/profiles.yaml"
 				s.Mounts = append(s.Mounts, bindMount(dir, "providers", "/etc/submitqueue", true), bindMount(dir, "git", "/srv/git", true), volumeMount("orchestrator-changerepos", "/var/submitqueue/changerepos"))
