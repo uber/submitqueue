@@ -125,7 +125,7 @@ func (m *Materializer) PersistLog(ctx context.Context, log entity.RequestLog) er
 		if err := ensureRequestReceiptMapping(ctx, stores.GetRequestReceiptStore(), summary); err != nil {
 			return err
 		}
-		return m.announceFinish(ctx, log, summary)
+		return m.announceFinish(ctx, logs, log, summary)
 	}
 }
 
@@ -199,9 +199,13 @@ func (m *Materializer) announceStatusChange(ctx context.Context, summary entity.
 // announceFinish announces the finish whenever log restates a finished summary.
 // It is announced on every delivery of its log, so a failed publish is returned
 // and the log's redelivery repairs it.
-func (m *Materializer) announceFinish(ctx context.Context, log entity.RequestLog, summary entity.RequestSummary) error {
+func (m *Materializer) announceFinish(ctx context.Context, logs basestorage.RequestLogStore, log entity.RequestLog, summary entity.RequestSummary) error {
 	if !m.publishesHooks || !logRestatesSummary(log, summary) {
 		return nil
+	}
+	summary, err := withStageFromHistory(ctx, logs, summary)
+	if err != nil {
+		return err
 	}
 	for _, event := range hookevent.NewRequestFinished(summary) {
 		if err := m.publishRequestHookEvent(ctx, summary, event); err != nil {
@@ -209,6 +213,45 @@ func (m *Materializer) announceFinish(ctx context.Context, log entity.RequestLog
 		}
 	}
 	return nil
+}
+
+// stageStatuses are the statuses a request can finish in, which a terminal log
+// names as its stage.
+var stageStatuses = map[entity.RequestStatus]bool{
+	entity.RequestStatusStarted:     true,
+	entity.RequestStatusValidating:  true,
+	entity.RequestStatusValidated:   true,
+	entity.RequestStatusBatching:    true,
+	entity.RequestStatusBatched:     true,
+	entity.RequestStatusSpeculating: true,
+	entity.RequestStatusSpeculated:  true,
+	entity.RequestStatusLanding:     true,
+}
+
+// withStageFromHistory returns summary with a stage for a failed or cancelled
+// request whose terminal log names none: the last pipeline status in its
+// history. A path that ends a whole batch, such as cancelling one, cannot tell
+// the stage, which the request's own history records.
+func withStageFromHistory(ctx context.Context, logs basestorage.RequestLogStore, summary entity.RequestSummary) (entity.RequestSummary, error) {
+	finishedWithStage := summary.Status == entity.RequestStatusError || summary.Status == entity.RequestStatusCancelled
+	if !finishedWithStage || summary.Metadata[entity.RequestLogMetadataKeyStage] != "" {
+		return summary, nil
+	}
+	history, err := logs.List(ctx, summary.RequestID)
+	if err != nil && !errors.Is(err, basestorage.ErrNotFound) {
+		return summary, fmt.Errorf("failed to list request logs request_id=%s: %w", summary.RequestID, err)
+	}
+	// List orders by timestamp, so the last match is the latest.
+	stage := entity.RequestStatusUnknown
+	for _, entry := range history {
+		if entry.Type == entity.RequestLogTypeStatus && stageStatuses[entry.Status] {
+			stage = entry.Status
+		}
+	}
+	if stage != entity.RequestStatusUnknown {
+		summary.Metadata = entity.StageMetadata(summary.Metadata, stage)
+	}
+	return summary, nil
 }
 
 func (m *Materializer) publishRequestHookEvent(ctx context.Context, summary entity.RequestSummary, event *basehook.HookEvent) error {

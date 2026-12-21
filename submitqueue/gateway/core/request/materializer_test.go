@@ -224,6 +224,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 			}
 			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.logs.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, storage.ErrNotFound).AnyTimes()
 
 			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
 
@@ -356,6 +357,7 @@ func TestMaterializer_KeepsFinishedDetails(t *testing.T) {
 			}
 			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.logs.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, storage.ErrNotFound).AnyTimes()
 
 			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
 
@@ -400,6 +402,7 @@ func TestMaterializer_RepublishesTheSameFailedPayload(t *testing.T) {
 			}
 			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.logs.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, storage.ErrNotFound).AnyTimes()
 
 			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
 
@@ -557,6 +560,7 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 			}
 			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.logs.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, storage.ErrNotFound).AnyTimes()
 
 			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
 
@@ -573,6 +577,92 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 				tt.wantPublished = []published{}
 			}
 			assert.Equal(t, tt.wantPublished, got)
+		})
+	}
+}
+
+func TestMaterializer_FillsAMissingStageFromHistory(t *testing.T) {
+	started := testRequestSummary()
+	started.Status, started.RequestVersion, started.StatusTimestampMs, started.Version = entity.RequestStatusStarted, 1, 16, 3
+	statusLog := func(status entity.RequestStatus, timestampMs int64, metadata map[string]string) entity.RequestLog {
+		return entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: status, RequestVersion: 2, TimestampMs: timestampMs, Metadata: metadata}
+	}
+	building := entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeEvent, Event: entity.RequestEventBuilding, TimestampMs: 18}
+	speculatingHistory := []entity.RequestLog{
+		statusLog(entity.RequestStatusAccepted, 15, nil),
+		statusLog(entity.RequestStatusStarted, 16, nil),
+		statusLog(entity.RequestStatusSpeculating, 17, nil),
+		building,
+		statusLog(entity.RequestStatusCancelling, 19, nil),
+	}
+
+	tests := []struct {
+		name      string
+		log       entity.RequestLog
+		history   []entity.RequestLog
+		listErr   error
+		wantStage string
+		wantErr   bool
+	}{
+		{
+			name:      "a cancel without a stage takes the last pipeline status",
+			log:       statusLog(entity.RequestStatusCancelled, 20, nil),
+			history:   speculatingHistory,
+			wantStage: "speculating",
+		},
+		{
+			name:      "a failure without a stage takes the last pipeline status",
+			log:       statusLog(entity.RequestStatusError, 20, nil),
+			history:   speculatingHistory,
+			wantStage: "speculating",
+		},
+		{
+			name:      "a recorded stage is kept",
+			log:       statusLog(entity.RequestStatusCancelled, 20, map[string]string{entity.RequestLogMetadataKeyStage: "validated"}),
+			history:   speculatingHistory,
+			wantStage: "validated",
+		},
+		{
+			name:    "a history without a pipeline status leaves the stage out",
+			log:     statusLog(entity.RequestStatusCancelled, 20, nil),
+			history: []entity.RequestLog{statusLog(entity.RequestStatusAccepted, 15, nil), statusLog(entity.RequestStatusCancelling, 19, nil)},
+		},
+		{
+			name:    "a history that cannot be read fails the delivery for a retry",
+			log:     statusLog(entity.RequestStatusCancelled, 20, nil),
+			listErr: errors.New("db down"),
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			var messages []entityqueue.Message
+			registry := newHookRegistry(t, ctrl, func(msg entityqueue.Message) error {
+				messages = append(messages, msg)
+				return nil
+			})
+			f := newMaterializerReceiptFixture(ctrl, WithHookPublishing(registry))
+			f.logs.EXPECT().Insert(gomock.Any(), tt.log).Return(nil)
+			f.logs.EXPECT().List(gomock.Any(), started.RequestID).Return(tt.history, tt.listErr).AnyTimes()
+			f.summaries.EXPECT().Get(gomock.Any(), started.RequestID).Return(started, nil)
+			f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), started.Version, started.Version+1).Return(nil)
+			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+			err := f.materializer.PersistLog(context.Background(), tt.log)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Empty(t, messages)
+				return
+			}
+			require.NoError(t, err)
+			require.NotEmpty(t, messages)
+			for _, msg := range messages {
+				event := &basehook.HookEvent{}
+				require.NoError(t, basehook.Unmarshal(msg.Payload, event))
+				assert.Equal(t, tt.wantStage, event.GetPayload().GetFields()[hookevent.PayloadKeyStage].GetStringValue())
+			}
 		})
 	}
 }
