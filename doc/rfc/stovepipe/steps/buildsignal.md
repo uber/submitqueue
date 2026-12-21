@@ -144,7 +144,7 @@ Two things keep a blip from stalling a queue, and a backend needs both:
 
 When the budget does run out the message dead-letters, and the buildsignal DLQ reconciler maps the build back to its request and releases the slot before reconciling the request's terminal outcome. A recorded terminal build verdict determines the request's state, terminal build identity, and outcome reason; only a build without a terminal verdict forces `failed` with `build_polling_exhausted`. A competing terminal request winner is preserved. A deployment that registers the primary consumers but not that reconciler has no fail-closed path for this stage, and loses a slot for good every time this happens.
 
-Recovery retries a matching terminal outcome's state log without repeating the state write or slot release. It leaves the build unchanged and does not poll the runner, enqueue analysis or recording, advance the last-green bookmark, or invoke hooks directly. This is terminal state and history reconciliation, not resumption of the normal workflow; downstream validation facts and promotion remain subject to their existing primary paths.
+Recovery repairs `build_finished` and the matching terminal outcome's state log without repeating the state write or slot release. If the build-finished entry is missing, its timestamp is when recovery records it, not when CI finished. It leaves the build unchanged and does not poll the runner, enqueue analysis or recording, advance the last-green bookmark, or invoke hooks directly. This is terminal state and history reconciliation, not resumption of the normal workflow; downstream validation facts and promotion remain subject to their existing primary paths.
 
 ## Idempotency
 
