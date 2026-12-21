@@ -40,6 +40,12 @@ const (
   submitqueue-ui-lab inspect SESSION [--json]
   submitqueue-ui-lab credentials SESSION
   submitqueue-ui-lab cleanup SESSION [--json]
+  submitqueue-ui-lab change SESSION --json
+  submitqueue-ui-lab land SESSION --queue QUEUE --change ID [--change ID ...] --json
+  submitqueue-ui-lab requests SESSION [--queue QUEUE] [--request SQID] [--limit N] --json
+  submitqueue-ui-lab gate SESSION list --json
+  submitqueue-ui-lab gate SESSION close --group GROUP --tenant QUEUE --partition QUEUE --json
+  submitqueue-ui-lab gate SESSION open --group GROUP --tenant QUEUE --partition QUEUE --hold ID --json
 
 Start owns the session in the foreground. Interrupt that process to stop it.
 Cleanup only removes a verifiably stale session; it never interrupts an owner.
@@ -52,6 +58,7 @@ type commandOptions struct {
 	worktree       string
 	includeDirty   bool
 	promptPassword bool
+	traffic        trafficOptions
 	json           bool
 }
 
@@ -90,11 +97,16 @@ func parseCommand(args []string) (commandOptions, error) {
 		f.BoolVar(&o.includeDirty, "include-dirty", false, "allow changed tracked and untracked inputs")
 		f.BoolVar(&o.promptPassword, "prompt-password", false, "read a browser password from the controlling terminal")
 	case "sessions":
-	case "inspect", "credentials", "cleanup":
+	case "inspect", "credentials", "cleanup", "change", "land", "requests", "gate":
 		if len(args) == 0 || !validSessionID(args[0]) {
 			return o, errors.New("an exact session ID is required")
 		}
 		o.id, args = args[0], args[1:]
+		var err error
+		args, err = parseTrafficFlags(o.name, &o.traffic, f, args)
+		if err != nil {
+			return o, err
+		}
 	default:
 		return o, fmt.Errorf("unknown command %q", o.name)
 	}
@@ -103,6 +115,9 @@ func parseCommand(args []string) (commandOptions, error) {
 	}
 	if o.name == "resolve-worktree" && (o.worktree == "" || f.NArg() != 0) {
 		return o, errors.New("resolve-worktree requires --path ABS and no positional arguments")
+	}
+	if isTrafficCommand(o.name) && !o.json {
+		return o, errors.New("traffic commands require --json")
 	}
 	if f.NArg() != 0 || (o.name == "start" && o.worktree == "") {
 		return o, errors.New("unexpected arguments or missing --worktree PATH")
@@ -125,7 +140,11 @@ func runCLI(ctx context.Context, args []string, out, diagnostic io.Writer) int {
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
 		if opts.json && opts.name != "start" {
-			_ = emitJSON(out, "error", nil, err)
+			state := "error"
+			if opts.name == "land" {
+				state = "failed"
+			}
+			_ = emitJSON(out, state, nil, err)
 		}
 		return 1
 	}
@@ -135,5 +154,12 @@ func runCLI(ctx context.Context, args []string, out, diagnostic io.Writer) int {
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if len(os.Args) == 2 && os.Args[1] == gatewayControlCommand {
+		if err := runGatewayControl(ctx, os.Stdin, os.Stdout); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "gateway control did not produce a confirmed response")
+			os.Exit(1)
+		}
+		return
+	}
 	os.Exit(runCLI(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
