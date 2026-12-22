@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS project_log (
-    queue                    VARBINARY(255)  NOT NULL,
+    queue                    VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin  NOT NULL,
     project                  VARBINARY(1020) NOT NULL,
     request_id               BIGINT         NOT NULL,
     degree                   DOUBLE         NOT NULL,
