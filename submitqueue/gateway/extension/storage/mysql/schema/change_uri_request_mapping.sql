@@ -1,11 +1,10 @@
--- change_uri_request_mapping is the reverse index from a change URI to the requests that
--- claimed it, serving bounded newest-first Status lookup by change URI. queue leads the PK so
--- the table is shardable by queue: a change URI landed into several queues is looked up one
--- queue at a time, and each queue's mappings are unreachable through another queue's binding.
+-- One row per submitted change and request. The review prefix groups pinned changes;
+-- an exact change prefix keeps receipt ordering. All URI comparisons are binary.
 CREATE TABLE IF NOT EXISTS change_uri_request_mapping (
-    queue VARCHAR(255) NOT NULL,
-    change_uri VARCHAR(255) NOT NULL,
+    queue VARBINARY(255) NOT NULL,
+    change_uri VARBINARY(255) NOT NULL,
     received_at_ms BIGINT NOT NULL,
-    request_id VARCHAR(255) NOT NULL,
-    PRIMARY KEY (queue, change_uri, received_at_ms, request_id)
+    request_id VARBINARY(255) NOT NULL,
+    review_uri VARBINARY(255) NOT NULL,
+    PRIMARY KEY (queue, review_uri, change_uri, received_at_ms, request_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -18,7 +18,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/uber/submitqueue/platform/base/change"
 	"github.com/uber/submitqueue/platform/base/id"
+	"github.com/uber/submitqueue/platform/errs"
+	"github.com/uber/submitqueue/submitqueue/entity"
 )
 
 const (
@@ -122,4 +125,13 @@ func validateChangeURIs(changeURIs []string) error {
 		seen[changeURI] = struct{}{}
 	}
 	return nil
+}
+
+func parseExactChangeReviewURI(parser change.URIParser, original string) (change.ReviewURI, error) {
+	parsed, err := change.ParseIdentities(change.Change{URIs: []string{original}}, parser)
+	// An unindexable URI cannot occur in the migrated table. Preserve the exact miss response.
+	if err != nil || entity.ValidateRequestURILengths(parsed[0].ReviewURI(), original) != nil {
+		return "", errs.NewUserError(&RequestNotFoundError{ChangeURI: original})
+	}
+	return parsed[0].ReviewURI(), nil
 }

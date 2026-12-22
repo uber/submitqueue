@@ -17,8 +17,9 @@
 // provider URIs; the URI parsers live in the github, phabricator, and git subpackages.
 package change
 
-// Change represents a code change identified by URIs from a code change provider (e.g., GitHub Pull Request, Phabricator Diff).
-// The provider is extracted from the URI scheme. The object is immutable after creation.
+// Change is the untrusted wire-compatible envelope of an ordered stack of pinned Change URIs.
+// ParseIdentities is required before admission or projection; a URI-only envelope is not parsed identity.
+// Successful parsing guarantees a fully scoped Review URI for every original, without metadata calls.
 type Change struct {
 	// URIs identifies the change(s) to land (RFC 3986 compliant): scheme://<host[:port]>/<path>.
 	// The scheme identifies the change provider, the authority is the provider instance the

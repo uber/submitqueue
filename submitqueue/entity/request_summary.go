@@ -56,16 +56,3 @@ type RequestSummary struct {
 	// Metadata is display and debugging metadata associated with the current status.
 	Metadata map[string]string
 }
-
-// RequestURI maps one change URI to one received request.
-type RequestURI struct {
-	// ChangeURI is the exact canonical URI supplied at receipt.
-	ChangeURI string
-	// Queue is the name of the queue the request was received into. It scopes the
-	// mapping: the same change URI landed into several queues maps separately in each.
-	Queue string
-	// ReceivedAtMs is the immutable receipt timestamp in Unix milliseconds.
-	ReceivedAtMs int64
-	// RequestID is the canonical decimal request identifier, unique within Queue.
-	RequestID string
-}

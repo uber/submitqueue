@@ -11,6 +11,8 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//api/base/hook:go_default_library",
+        "//platform/base/change:go_default_library",
+        "//platform/base/change/identity:go_default_library",
         "//platform/consumer:go_default_library",
         "//platform/hook:go_default_library",
         "//platform/metrics:go_default_library",
@@ -32,6 +34,7 @@ go_test(
     embed = [":go_default_library"],
     deps = [
         "//api/base/hook:go_default_library",
+        "//platform/base/change:go_default_library",
         "//platform/base/messagequeue:go_default_library",
         "//platform/consumer:go_default_library",
         "//platform/extension/messagequeue/mock:go_default_library",

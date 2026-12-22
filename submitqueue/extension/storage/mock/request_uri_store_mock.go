@@ -13,7 +13,9 @@ import (
 	context "context"
 	reflect "reflect"
 
+	change "github.com/uber/submitqueue/platform/base/change"
 	entity "github.com/uber/submitqueue/submitqueue/entity"
+	storage "github.com/uber/submitqueue/submitqueue/extension/storage"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -55,17 +57,17 @@ func (mr *MockRequestURIStoreMockRecorder) Create(ctx, mapping any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockRequestURIStore)(nil).Create), ctx, mapping)
 }
 
-// ListByURI mocks base method.
-func (m *MockRequestURIStore) ListByURI(ctx context.Context, changeURI string, limit int) ([]entity.RequestURI, error) {
+// ListByChangeURI mocks base method.
+func (m *MockRequestURIStore) ListByChangeURI(ctx context.Context, reviewURI change.ReviewURI, changeURI string, before storage.RequestReceiptCursor, limit int) ([]entity.RequestURI, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListByURI", ctx, changeURI, limit)
+	ret := m.ctrl.Call(m, "ListByChangeURI", ctx, reviewURI, changeURI, before, limit)
 	ret0, _ := ret[0].([]entity.RequestURI)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// ListByURI indicates an expected call of ListByURI.
-func (mr *MockRequestURIStoreMockRecorder) ListByURI(ctx, changeURI, limit any) *gomock.Call {
+// ListByChangeURI indicates an expected call of ListByChangeURI.
+func (mr *MockRequestURIStoreMockRecorder) ListByChangeURI(ctx, reviewURI, changeURI, before, limit any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByURI", reflect.TypeOf((*MockRequestURIStore)(nil).ListByURI), ctx, changeURI, limit)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByChangeURI", reflect.TypeOf((*MockRequestURIStore)(nil).ListByChangeURI), ctx, reviewURI, changeURI, before, limit)
 }

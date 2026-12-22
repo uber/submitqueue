@@ -22,6 +22,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	"github.com/uber/submitqueue/platform/base/change"
+	"github.com/uber/submitqueue/platform/base/change/identity"
+	changemock "github.com/uber/submitqueue/platform/base/change/mock"
 	"github.com/uber/submitqueue/platform/errs"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	basestorage "github.com/uber/submitqueue/submitqueue/extension/storage"
@@ -29,6 +32,9 @@ import (
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
 )
+
+const exactReadReviewURI = change.ReviewURI("phab://review.example.com/D1")
+const exactReadChangeURI = "phab://review.example.com/D1/1?hint=A%2fB"
 
 func TestGetRequestSummaryByID(t *testing.T) {
 	ctrl := gomock.NewController(t)
@@ -44,7 +50,7 @@ func TestGetRequestSummaryByID(t *testing.T) {
 		Metadata:     map[string]string{"k": "v"},
 	}, nil)
 
-	controller := NewRequestSummaryController(zap.NewNop().Sugar(), tally.NoopScope, readModelFactory(ctrl, summaryStore, nil, uriStore))
+	controller := NewRequestSummaryController(zap.NewNop().Sugar(), tally.NoopScope, readModelFactory(ctrl, summaryStore, nil, uriStore), identity.Builtins())
 	summary, err := controller.GetRequestSummaryByID(context.Background(), entity.GetRequestSummaryByIDRequest{ID: "1", Queue: "test-queue"})
 
 	require.NoError(t, err)
@@ -61,19 +67,40 @@ func TestGetRequestSummaryByChangeURI(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	summaryStore := storagemock.NewMockRequestSummaryStore(ctrl)
 	uriStore := storagemock.NewMockRequestURIStore(ctrl)
-	uriStore.EXPECT().ListByURI(gomock.Any(), "uri", 101).Return([]entity.RequestURI{
-		{ChangeURI: "uri", ReceivedAtMs: 200, RequestID: "2"},
-		{ChangeURI: "uri", ReceivedAtMs: 100, RequestID: "1"},
+	uriStore.EXPECT().ListByChangeURI(gomock.Any(), exactReadReviewURI, exactReadChangeURI, basestorage.RequestReceiptCursor{}, 101).Return([]entity.RequestURI{
+		{ReviewURI: exactReadReviewURI, ChangeURI: exactReadChangeURI, ReceivedAtMs: 200, RequestID: "2"},
+		{ReviewURI: exactReadReviewURI, ChangeURI: exactReadChangeURI, ReceivedAtMs: 100, RequestID: "1"},
 	}, nil)
 	summaryStore.EXPECT().Get(gomock.Any(), "2").Return(entity.RequestSummary{RequestID: "2", ReceivedAtMs: 200, Status: entity.RequestStatusLanded, ChangeURIs: []string{}}, nil)
 	summaryStore.EXPECT().Get(gomock.Any(), "1").Return(entity.RequestSummary{RequestID: "1", ReceivedAtMs: 100, Status: entity.RequestStatusError, ChangeURIs: []string{}}, nil)
 
-	controller := NewRequestSummaryController(zap.NewNop().Sugar(), tally.NoopScope, readModelFactory(ctrl, summaryStore, nil, uriStore))
-	summaries, err := controller.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: "uri", Queue: "queue"})
+	controller := NewRequestSummaryController(zap.NewNop().Sugar(), tally.NoopScope, readModelFactory(ctrl, summaryStore, nil, uriStore), identity.Builtins())
+	summaries, err := controller.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: exactReadChangeURI, Queue: "queue"})
 
 	require.NoError(t, err)
 	require.Len(t, summaries, 2)
 	assert.Equal(t, []string{"2", "1"}, []string{summaries[0].RequestID, summaries[1].RequestID})
+}
+
+func TestExactChangeReadersUseRegisteredGrammar(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	parser := changemock.NewMockURIParser(ctrl)
+	summaryStore := storagemock.NewMockRequestSummaryStore(ctrl)
+	logStore := storagemock.NewMockRequestLogStore(ctrl)
+	uriStore := storagemock.NewMockRequestURIStore(ctrl)
+	factory := readModelFactory(ctrl, summaryStore, logStore, uriStore)
+	const original = "custom://review.example.com/v/13/r/4?hint=A%2fB"
+	const review = change.ReviewURI("custom://review.example.com/r/4")
+	parsed, err := change.NewIdentity(original, review)
+	require.NoError(t, err)
+	parser.EXPECT().ParseURI(original).Return(parsed, nil).Times(2)
+	uriStore.EXPECT().ListByChangeURI(gomock.Any(), review, original, basestorage.RequestReceiptCursor{}, 101).Return(nil, nil).Times(2)
+	summary := NewRequestSummaryController(zap.NewNop().Sugar(), tally.NoopScope, factory, parser)
+	history := NewRequestHistoryController(zap.NewNop().Sugar(), tally.NoopScope, factory, parser)
+	_, err = summary.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: original, Queue: "queue"})
+	require.True(t, IsRequestNotFound(err))
+	_, err = history.GetRequestHistoryByChangeURI(context.Background(), entity.GetRequestHistoryByChangeURIRequest{ChangeURI: original, Queue: "queue"})
+	require.True(t, IsRequestNotFound(err))
 }
 
 func TestStatusErrors(t *testing.T) {
@@ -153,12 +180,21 @@ func TestStatusErrors(t *testing.T) {
 			},
 		},
 		{
+			name: "unregistered Change URI is a miss without a storage lookup",
+			call: func(c RequestSummaryController) error {
+				_, err := c.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: "unregistered://review.example.com/D1/1", Queue: "queue"})
+				return err
+			},
+			wantNotFound: true,
+			wantUser:     true,
+		},
+		{
 			name: "change URI not found",
 			setup: func(_ *storagemock.MockRequestSummaryStore, uriStore *storagemock.MockRequestURIStore) {
-				uriStore.EXPECT().ListByURI(gomock.Any(), "uri", 101).Return([]entity.RequestURI{}, nil)
+				uriStore.EXPECT().ListByChangeURI(gomock.Any(), exactReadReviewURI, exactReadChangeURI, basestorage.RequestReceiptCursor{}, 101).Return([]entity.RequestURI{}, nil)
 			},
 			call: func(c RequestSummaryController) error {
-				_, err := c.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: "uri", Queue: "queue"})
+				_, err := c.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: exactReadChangeURI, Queue: "queue"})
 				return err
 			},
 			wantNotFound: true,
@@ -167,10 +203,10 @@ func TestStatusErrors(t *testing.T) {
 		{
 			name: "too many change matches",
 			setup: func(_ *storagemock.MockRequestSummaryStore, uriStore *storagemock.MockRequestURIStore) {
-				uriStore.EXPECT().ListByURI(gomock.Any(), "uri", 101).Return(make([]entity.RequestURI, 101), nil)
+				uriStore.EXPECT().ListByChangeURI(gomock.Any(), exactReadReviewURI, exactReadChangeURI, basestorage.RequestReceiptCursor{}, 101).Return(make([]entity.RequestURI, 101), nil)
 			},
 			call: func(c RequestSummaryController) error {
-				_, err := c.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: "uri", Queue: "queue"})
+				_, err := c.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: exactReadChangeURI, Queue: "queue"})
 				return err
 			},
 			wantTooMany: true,
@@ -179,11 +215,11 @@ func TestStatusErrors(t *testing.T) {
 		{
 			name: "mapped summary missing",
 			setup: func(summaryStore *storagemock.MockRequestSummaryStore, uriStore *storagemock.MockRequestURIStore) {
-				uriStore.EXPECT().ListByURI(gomock.Any(), "uri", 101).Return([]entity.RequestURI{{RequestID: "1"}}, nil)
+				uriStore.EXPECT().ListByChangeURI(gomock.Any(), exactReadReviewURI, exactReadChangeURI, basestorage.RequestReceiptCursor{}, 101).Return([]entity.RequestURI{{RequestID: "1"}}, nil)
 				summaryStore.EXPECT().Get(gomock.Any(), "1").Return(entity.RequestSummary{}, basestorage.ErrNotFound)
 			},
 			call: func(c RequestSummaryController) error {
-				_, err := c.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: "uri", Queue: "queue"})
+				_, err := c.GetRequestSummaryByChangeURI(context.Background(), entity.GetRequestSummaryByChangeURIRequest{ChangeURI: exactReadChangeURI, Queue: "queue"})
 				return err
 			},
 			wantInternal: true,
@@ -198,7 +234,7 @@ func TestStatusErrors(t *testing.T) {
 			if tt.setup != nil {
 				tt.setup(summaryStore, uriStore)
 			}
-			controller := NewRequestSummaryController(zap.NewNop().Sugar(), tally.NoopScope, readModelFactory(ctrl, summaryStore, nil, uriStore))
+			controller := NewRequestSummaryController(zap.NewNop().Sugar(), tally.NoopScope, readModelFactory(ctrl, summaryStore, nil, uriStore), identity.Builtins())
 
 			err := tt.call(controller)
 

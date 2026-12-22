@@ -298,6 +298,19 @@ func TestGet_MalformedURIIsAnError(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestGet_RejectsDecoratedGitURI(t *testing.T) {
+	f := newFixture(t)
+	original := f.uri("main", f.mainSHA())
+	for _, suffix := range []string{"?", "?hint=x%2Fy", "?sq-fake=build-fail"} {
+		t.Run(suffix, func(t *testing.T) {
+			_, err := f.provider.Get(context.Background(), entity.Request{
+				Queue: "q", Change: change.Change{URIs: []string{original + suffix}},
+			})
+			require.Error(t, err)
+		})
+	}
+}
+
 // A change sharing no history with the target is reported as an error rather
 // than as a change that happens to touch everything.
 func TestGet_UnrelatedHistoryIsAnError(t *testing.T) {
