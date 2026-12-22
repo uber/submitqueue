@@ -76,6 +76,48 @@ Both endpoints return durable lifecycle summaries, the whole-repository fact whe
 
 A dedicated ordering mapping makes listing a bounded primary-key range read, not a sort over all facts. Listing reads at most `page_size + 1` ordering mappings and hydrates only the returned facts, plus the cursor fact on continuations. The continuation token identifies the last project; its immutable fact supplies the degree needed to resume this ordering.
 
+## Nearest Green Change
+
+The protobuf defines the contract below. Until the read controller is wired, the server returns `Unimplemented` for this RPC.
+
+`GetNearestGreenChange` accepts `queue`, `change_uri`, and `project`. It returns the first indexed change at or after the requested change on the queue's ordered trunk with an explicit zero-degree fact for that project. The response carries a `match` (`change_uri` and `request_id`) only when a pass is found; no match leaves `match` unset, as with other optional results in this API. The match's `change_uri` can be passed directly to `GetProjectStatusByURI`; `request_id` identifies the validation. Both URIs are opaque identifiers of immutable source-control changes, not branch names or pending reviews. The input need not have been ingested. A project can pass in a failed batch, and a missing project result is not a pass. The lookup does not carry forward earlier results or translate off-trunk changes, such as pre-squash Git commits.
+
+For example, if changes `B` and `C` both come after `A`, and `payments` passes at `B` while `search` first passes at `C`, a lookup from `A` returns `B` for `payments` and `C` for `search`. `A` need not have its own request.
+
+### Resolving an input change to a trunk position
+
+The lookup uses two different mappings. `SourceControl.TrunkPosition` resolves an input `change_uri` to `(lineage, position)` on the queue's current ordered trunk. Stovepipe uses that pair to seek the next pass for the requested project in `green_project_by_position`. The input only needs to be on trunk; it does not need an ingest request, validation fact, or project index row. In the example above, `A`'s trunk position is the lower bound, and the returned URI is `B` or `C`, not `A`.
+
+A Git adapter can use its existing URI parser and authenticated ref fetch to maintain a shared position map for the queue's validation ref. Define the ordered trunk as the first-parent chain of the fetched tip, not every reachable commit. A side-branch commit reachable only through a merge's second parent has no trunk position; the merge commit itself does. `TrunkPosition` is a lookup in that map, not a Git history walk on each RPC. Stovepipe supplies the interface and a reference fake; this stack does not ship a persistent Git position map.
+
+- **Initialize:** Pin the fetched tip SHA and enumerate `git rev-list --first-parent --reverse <tip>`. Assign positive ordinals from oldest to newest under a new lineage token. Keep the lineage and mapped tip durable and shared by the adapter instances that read and write the project projection.
+- **Advance:** If the previously indexed tip is on the new tip's first-parent chain, append the new positions, for example by enumerating `git rev-list --first-parent --reverse <old-tip>..<new-tip>`. Keep the lineage and all existing positions unchanged. A general Git ancestry check alone is insufficient: the old tip could be reachable only through a non-first parent.
+- **Rewrite:** If the new first-parent chain no longer contains the indexed tip, build the new position map under a fresh lineage, including positions for any retained common prefix. Do not reuse a lineage token even if the new tip matches a previously seen tip. Rebuilding Git positions does not backfill project verdicts into the new lineage.
+
+Expose the position map and its indexed tip as a consistent snapshot; a partially written refresh must not appear complete. Report refresh lag or insufficient fetched history as retryable rather than `NotFound`. `NotFound` means the URI cannot be resolved on the ordered trunk, while a successful `GetNearestGreenChange` response with no `match` means its trunk position was found but there is no matching project pass in the index.
+
+### Index design
+
+`validation_fact` remains the source of truth, keyed by `(queue, change_uri, project)`. The `green_project_by_position` projection has one row per explicit project pass at a validated change. Its primary key is `(queue, lineage, project, position)`, and its value is the validated `change_uri`. The source-control provider assigns positions on the ordered trunk, including for changes Stovepipe never ingested. A fast-forward preserves the lineage and existing positions; an incompatible rewrite starts a new lineage, so old rows cannot answer current-trunk lookups.
+
+This is a separate key-value mapping, not a secondary index over validation facts. Reads fix the `(queue, lineage, project)` prefix and seek to the first `position >= requested_position`, then fetch that row's validation fact by exact key for its `request_id`. The lookup does not walk change history or scan failed builds. Writes are independent create-if-absent operations; a backend can batch them, but replay must work after a partial write.
+
+### Pipeline placement
+
+```text
+buildsignal → buildanalysis → projectanalysis
+                               ├─→ record             (repository verdict)
+                               └─→ greenprojectindex  (project lookup)
+```
+
+After project analysis durably records its results and completion, it hands off repository recording before publishing the index job. This is publish order, not execution order: `record` does not wait for `greenprojectindex`, and the indexer does not wait for the repository verdict. A passing project can therefore be indexed even when the repository result is red. The index message carries only the queue and request ID; the worker reloads the request, reads its retained project facts in bounded pages, and indexes explicit passes. A retry reuses those facts without calling either project-analysis provider again. Builds that skip project analysis do not produce index work, and a request with no recorded project passes adds no rows.
+
+### Visibility and rollout
+
+Unknown or off-trunk input URIs return `NotFound`. For a valid trunk change, a response with no `match` means there is no indexed match yet. Because indexing runs asynchronously, a farther match can become visible before a nearer one. The projection fills as validations record explicit passes; it starts empty at rollout and after an incompatible rewrite. Historical facts remain queryable by exact URI, but are not backfilled into this index.
+
+Before enabling the API on a production queue, measure trunk-position resolution for old and un-ingested changes as well as the tip. Monitor projection queue age, write latency, and row growth; a wide validation writes one index row per passing project. Inactive lineages are excluded from lookups but are not automatically pruned.
+
 ## Errors and Authorization
 
 - Invalid selectors, an invalid project ID, duplicate project IDs, or malformed page tokens are user errors.
