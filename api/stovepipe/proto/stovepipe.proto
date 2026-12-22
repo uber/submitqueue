@@ -129,6 +129,8 @@ message HistoryEventData {
         HistoryFixAvailableData fix_available = 13;
         // Tracking information recorded for an accepted repair. Once per request, executor and fix.
         HistoryFixDispatchedData fix_dispatched = 14;
+        // Outcome retained after a green-project indexing pass finishes.
+        HistoryGreenProjectIndexData green_project_index_finished = 15;
     }
 }
 
@@ -760,6 +762,16 @@ message ListFixAttemptsByRequestIDResponse {
     // so a page can be empty even with a continuation.
     repeated FixAttempt fix_attempts = 1;
     string next_page_token = 2;
+}
+
+// HistoryGreenProjectIndexData describes the outcome for one request, not index freshness for its queue.
+message HistoryGreenProjectIndexData {
+    // One of indexed, no_green_facts, or off_trunk.
+    string outcome = 1;
+    // Opaque trunk lineage. Set only when the request's passes were indexed.
+    string lineage = 2;
+    // Number of passing projects covered, including rows already present on replay.
+    uint64 covered_project_count = 3;
 }
 
 // GetNearestGreenChangeRequest selects where to start looking for a project pass.

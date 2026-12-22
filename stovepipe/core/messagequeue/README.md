@@ -16,6 +16,7 @@ Payloads are defined in proto3 (`proto/`, generated into `protopb/`) and seriali
 - **buildanalysis** (`TopicKeyBuildAnalysis`, `BuildAnalysis`) — identifies a persisted build for issue detection, partitioned by build id. Build publishes a start notice and buildsignal publishes a completion notice with a distinct message id. See [build analysis](../../controller/buildanalysis/README.md) for polling and persistence behavior.
 - **fixtrack** (`TopicKeyFixTrack`, `FixTrack`) — one task per stored fix report, partitioned by executor, fix and report ID. See [fix tracking](../../controller/fixtrack/README.md).
 - **record** (`TopicKeyRecord`, `Record`) — buildsignal publishes the request id after persisting the terminal outcome; record reloads the request and records its validation fact. Partitioned by request id.
+- **greenprojectindex** (`TopicKeyGreenProjectIndex`, `GreenProjectIndex`) — project analysis publishes the request ID after the repository-recording handoff. A separate consumer indexes the retained green project facts; it does not repeat analysis or repository recording. Partitioned by request ID.
 
 ## Issue tracking handoff
 

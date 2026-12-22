@@ -124,6 +124,21 @@ func historyEventDataToProto(log entity.RequestLog) *pb.HistoryEventData {
 		return &pb.HistoryEventData{Payload: &pb.HistoryEventData_ProjectFactsRecorded{
 			ProjectFactsRecorded: facts,
 		}}
+	case entity.RequestEventGreenProjectIndexFinished:
+		result := &pb.HistoryGreenProjectIndexData{Outcome: log.Metadata[requestlog.MetadataKeyGreenProjectIndexOutcome]}
+		switch entity.GreenProjectIndexOutcome(result.Outcome) {
+		case entity.GreenProjectIndexOutcomeIndexed:
+			count, err := strconv.ParseUint(log.Metadata[requestlog.MetadataKeyGreenProjectIndexCoveredCount], 10, 64)
+			result.Lineage = log.Metadata[requestlog.MetadataKeyGreenProjectIndexLineage]
+			if err != nil || count == 0 || result.Lineage == "" {
+				return nil
+			}
+			result.CoveredProjectCount = count
+		case entity.GreenProjectIndexOutcomeNoGreenFacts, entity.GreenProjectIndexOutcomeOffTrunk:
+		default:
+			return nil
+		}
+		return &pb.HistoryEventData{Payload: &pb.HistoryEventData_GreenProjectIndexFinished{GreenProjectIndexFinished: result}}
 	case entity.RequestEventBuildAnalysisCompleted:
 		analysis := &pb.HistoryBuildAnalysisData{BuildId: log.Metadata[requestlog.MetadataKeyBuildID]}
 		if analysis.BuildId == "" {

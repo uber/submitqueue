@@ -38,6 +38,8 @@ const (
 	RequestEventProjectAnalysisCompleted RequestEvent = "project_analysis_completed"
 	// RequestEventProjectAnalysisAbandoned records unfinished project analysis after primary processing stopped.
 	RequestEventProjectAnalysisAbandoned RequestEvent = "project_analysis_abandoned"
+	// RequestEventGreenProjectIndexFinished records the outcome of indexing a request's green project facts.
+	RequestEventGreenProjectIndexFinished RequestEvent = "green_project_index_finished"
 	// RequestEventRecordAbandoned records that record-stage work stopped after exhausting retries.
 	RequestEventRecordAbandoned RequestEvent = "record_abandoned"
 	// RequestEventBuildAnalysisAbandoned records incomplete build analysis, not a validation outcome.
@@ -60,6 +62,20 @@ const (
 	RequestEventFixSubmissionSkipped RequestEvent = "fix_submission_skipped"
 	// RequestEventFixSubmissionAbandoned records stopped repair submission with an unknown acceptance outcome.
 	RequestEventFixSubmissionAbandoned RequestEvent = "fix_submission_abandoned"
+)
+
+// GreenProjectIndexOutcome describes a finished indexing pass for a request.
+type GreenProjectIndexOutcome string
+
+const (
+	// GreenProjectIndexOutcomeUnknown is the unset outcome.
+	GreenProjectIndexOutcomeUnknown GreenProjectIndexOutcome = ""
+	// GreenProjectIndexOutcomeIndexed means all recorded passes were indexed for a lineage.
+	GreenProjectIndexOutcomeIndexed GreenProjectIndexOutcome = "indexed"
+	// GreenProjectIndexOutcomeNoGreenFacts means the request had no recorded project passes.
+	GreenProjectIndexOutcomeNoGreenFacts GreenProjectIndexOutcome = "no_green_facts"
+	// GreenProjectIndexOutcomeOffTrunk means the request's change was not on the ordered trunk.
+	GreenProjectIndexOutcomeOffTrunk GreenProjectIndexOutcome = "off_trunk"
 )
 
 // RequestOutcomeReason identifies the durable domain reason for a terminal request state.
@@ -167,7 +183,7 @@ func (e RequestLog) validateEvent() error {
 	switch e.Event {
 	case RequestEventAdmitted, RequestEventBuildTriggered, RequestEventBuildFinished, RequestEventValidationFactRecorded,
 		RequestEventProjectFactsRecorded, RequestEventProjectIssuesRecorded, RequestEventProjectAnalysisCompleted, RequestEventProjectAnalysisAbandoned,
-		RequestEventRecordAbandoned, RequestEventBuildAnalysisAbandoned, RequestEventBuildAnalysisCompleted,
+		RequestEventGreenProjectIndexFinished, RequestEventRecordAbandoned, RequestEventBuildAnalysisAbandoned, RequestEventBuildAnalysisCompleted,
 		RequestEventIssueTrackingStarted, RequestEventIssuesReconciled, RequestEventIssueTrackingAbandoned,
 		RequestEventFixSubmitted, RequestEventFixDispatched, RequestEventFixAvailable, RequestEventFixSubmissionSkipped, RequestEventFixSubmissionAbandoned:
 	default:
