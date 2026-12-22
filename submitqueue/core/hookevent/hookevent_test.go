@@ -303,3 +303,50 @@ func TestNewRequestFinished_FailureFields(t *testing.T) {
 		})
 	}
 }
+
+func TestNewBuildStatusChanged(t *testing.T) {
+	build := entity.Build{ID: "ci/builds/42", BatchID: "acme/monorepo/batch/7", PathID: "path-1", Attempt: 2, Status: entity.BuildStatusRunning}
+	tests := []struct {
+		name    string
+		build   entity.Build
+		url     string
+		wantURL bool
+	}{
+		{name: "a running build with its URL", build: build, url: "https://buildkite.com/acme/ci/builds/42", wantURL: true},
+		{name: "an accepted build before the runner reports a URL", build: func() entity.Build {
+			b := build
+			b.Status = entity.BuildStatusAccepted
+			return b
+		}()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			event := NewBuildStatusChanged("acme/monorepo", tt.build, tt.url, 300)
+
+			require.NoError(t, basehook.Validate(event))
+			assert.Equal(t, Source, event.GetSource())
+			assert.Equal(t, string(TypeBuildStatusChanged), event.GetType())
+			assert.Equal(t, int64(300), event.GetTimestampMs())
+			assert.Equal(t, event.GetId(), NewBuildStatusChanged("acme/monorepo", tt.build, tt.url, 400).GetId(),
+				"a republish of the same move mints the same id")
+			other := tt.build
+			other.Status = entity.BuildStatusSucceeded
+			assert.NotEqual(t, event.GetId(), NewBuildStatusChanged("acme/monorepo", other, tt.url, 300).GetId(),
+				"each status of a build is its own event")
+			assert.Equal(t, 3, strings.Count(event.GetId(), "/"), "the queue and build id slashes stay out of the id")
+
+			fields := event.GetPayload().GetFields()
+			assert.Equal(t, "acme/monorepo", fields[PayloadKeyQueue].GetStringValue())
+			assert.Equal(t, tt.build.BatchID, fields[PayloadKeyBatchID].GetStringValue())
+			assert.Equal(t, tt.build.ID, fields[PayloadKeyBuildID].GetStringValue())
+			assert.Equal(t, tt.build.PathID, fields[PayloadKeyPathID].GetStringValue())
+			assert.Equal(t, "2", fields[PayloadKeyAttempt].GetStringValue())
+			assert.Equal(t, string(tt.build.Status), fields[PayloadKeyStatus].GetStringValue())
+			if tt.wantURL {
+				assert.Equal(t, tt.url, fields[PayloadKeyBuildURL].GetStringValue())
+			} else {
+				assert.NotContains(t, fields, PayloadKeyBuildURL)
+			}
+		})
+	}
+}

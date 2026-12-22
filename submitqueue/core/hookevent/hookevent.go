@@ -24,6 +24,18 @@
 // every hook in step with what a user sees, including a request whose start
 // failed before the pipeline saved it.
 //
+// Alongside them, build.status_changed reports each move of a build verifying
+// one of a batch's speculation paths: accepted when SubmitQueue triggers it and
+// links it to its path, then every status the poll loop observes. It names the
+// build, its batch, path and attempt, and the build's URL once the runner reports
+// one; a hook resolves the requests it verifies from the orchestrator's stores.
+// A cancelled build names no canceller: SubmitQueue stopping a build nothing
+// wants any more, a person, and the runner all report cancelled. A hook tells
+// them apart from the build's batch and path, which misses a cancel made just
+// before SubmitQueue stopped wanting the build and reads it as SubmitQueue's.
+// The orchestrator publishes it, partitioned by build, so one build's events keep
+// their order but carry none relative to its requests' events.
+//
 // Each status announces one event per change of the request, so a hook that
 // retries one change's failed side effect never repeats the others'. Payloads
 // carry the queue, the request id, and that change's URI. A request.failed
@@ -68,6 +80,7 @@ package hookevent
 import (
 	"crypto/sha256"
 	"fmt"
+	"strconv"
 	"unicode/utf8"
 
 	basehook "github.com/uber/submitqueue/api/base/hook"
@@ -99,6 +112,10 @@ const (
 	// moved to the pipeline status in the payload. Its id names the request,
 	// change and status, so a repeated announcement dedups.
 	TypeRequestStatusChanged Type = "request.status_changed"
+	// TypeBuildStatusChanged announces that the build named in the payload moved
+	// to the build status in the payload. It is published at most once per build
+	// and status.
+	TypeBuildStatusChanged Type = "build.status_changed"
 )
 
 // Payload keys. The failure keys appear only on request.failed, and only when
@@ -123,8 +140,18 @@ const (
 	// status the request was in when it finished (see entity.RequestLogMetadataKeyStage),
 	// when its history has one.
 	PayloadKeyStage = "stage"
-	// PayloadKeyStatus holds, on request.status_changed, the status the request moved to.
+	// PayloadKeyStatus holds, on request.status_changed, the status the request
+	// moved to, and on build.status_changed the build status the build moved to.
 	PayloadKeyStatus = "status"
+	// PayloadKeyBatchID, PayloadKeyBuildID, PayloadKeyPathID, PayloadKeyAttempt
+	// and PayloadKeyBuildURL hold, on build.status_changed, the batch, the runner's
+	// build id, the speculation path, the path's build attempt and, when the
+	// runner reports one, the build's URL.
+	PayloadKeyBatchID  = "batch_id"
+	PayloadKeyBuildID  = "build_id"
+	PayloadKeyPathID   = "path_id"
+	PayloadKeyAttempt  = "attempt"
+	PayloadKeyBuildURL = "build_url"
 )
 
 // failureMetadataPayloadKeys maps the summary metadata a failed payload may carry
@@ -197,6 +224,34 @@ func NewRequestStatusChanged(summary entity.RequestSummary) []*basehook.HookEven
 	return newRequestEvents(TypeRequestStatusChanged, summary, 0, summary.StatusTimestampMs)
 }
 
+// NewBuildStatusChanged builds the event announcing that build, of a batch in
+// queue, moved to its current status. url is the build's web address, or empty
+// when the runner has not reported one. A build enters each status once, so the
+// id names the build and the status and carries version 0: every republish of
+// the same move mints the same id.
+func NewBuildStatusChanged(queue string, build entity.Build, url string, timestampMs int64) *basehook.HookEvent {
+	fields := map[string]*structpb.Value{
+		PayloadKeyQueue:   structpb.NewStringValue(queue),
+		PayloadKeyBatchID: structpb.NewStringValue(build.BatchID),
+		PayloadKeyBuildID: structpb.NewStringValue(build.ID),
+		PayloadKeyPathID:  structpb.NewStringValue(build.PathID),
+		PayloadKeyAttempt: structpb.NewStringValue(strconv.Itoa(build.Attempt)),
+		PayloadKeyStatus:  structpb.NewStringValue(string(build.Status)),
+	}
+	if url != "" {
+		fields[PayloadKeyBuildURL] = structpb.NewStringValue(url)
+	}
+	// Build statuses never contain the id separator.
+	subject := buildSubject(queue, build.ID) + "." + string(build.Status)
+	return &basehook.HookEvent{
+		Id:          basehook.NewEventID(Source, string(TypeBuildStatusChanged), subject, 0),
+		Source:      Source,
+		Type:        string(TypeBuildStatusChanged),
+		TimestampMs: timestampMs,
+		Payload:     &structpb.Struct{Fields: fields},
+	}
+}
+
 func newRequestEvents(eventType Type, summary entity.RequestSummary, version int32, timestampMs int64) []*basehook.HookEvent {
 	events := make([]*basehook.HookEvent, 0, len(summary.ChangeURIs))
 	for _, uri := range summary.ChangeURIs {
@@ -262,5 +317,11 @@ func truncateRunes(text string, max int) string {
 // component.
 func changeSubject(summary entity.RequestSummary, uri string) string {
 	identity := fmt.Sprintf("%d:%s%d:%s%d:%s", len(summary.Queue), summary.Queue, len(summary.RequestID), summary.RequestID, len(uri), uri)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+}
+
+// buildSubject names a build within its queue, as changeSubject names a change.
+func buildSubject(queue, buildID string) string {
+	identity := fmt.Sprintf("%d:%s%d:%s", len(queue), queue, len(buildID), buildID)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
 }
