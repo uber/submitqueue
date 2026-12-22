@@ -29,13 +29,12 @@ import (
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	queuemysql "github.com/uber/submitqueue/platform/extension/messagequeue/mysql"
-	"github.com/uber/submitqueue/platform/progress"
-	progressmock "github.com/uber/submitqueue/platform/progress/mock"
 	"github.com/uber/submitqueue/platform/publish"
 	"github.com/uber/submitqueue/stovepipe/controller/projectanalysis"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/projectissues"
 	projectissuesmock "github.com/uber/submitqueue/stovepipe/extension/projectissues/mock"
 	projectissuesnoop "github.com/uber/submitqueue/stovepipe/extension/projectissues/noop"
 	"github.com/uber/submitqueue/stovepipe/extension/projectstatus"
@@ -145,8 +144,8 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	})
 	require.NoError(t, err)
 	reporters := projectissuesmock.NewMockAttributionReporterFactory(ctrl)
-	reporters.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (progress.Reporter, error) {
-		return progressmock.NewMockReporter(ctrl), nil
+	reporters.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectissues.AttributionProgress, error) {
+		return projectissuesmock.NewMockAttributionProgress(ctrl), nil
 	}).AnyTimes()
 	controller := projectanalysis.NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, history, resolvers, projectissuesnoop.New(), reporters, registry, stovepipemq.TopicKeyProjectAnalysis, "batch-test")
 	payload, err := stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: request.ID, QueueName: request.Queue})

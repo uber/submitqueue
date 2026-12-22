@@ -29,7 +29,6 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/hook"
 	"github.com/uber/submitqueue/platform/metrics"
-	"github.com/uber/submitqueue/platform/progress"
 	"github.com/uber/submitqueue/platform/publish"
 	"github.com/uber/submitqueue/stovepipe/core/hookevent"
 	"github.com/uber/submitqueue/stovepipe/core/loader"
@@ -300,7 +299,7 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 	return nil
 }
 
-func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.Storage, request entity.Request, reporter progress.Reporter) error {
+func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.Storage, request entity.Request, reporter projectissues.AttributionProgress) error {
 	attributer, err := c.attributers.For(projectissues.AttributerConfig{QueueName: request.Queue})
 	if err != nil {
 		return fmt.Errorf("resolve project issue attributer: %w", err)

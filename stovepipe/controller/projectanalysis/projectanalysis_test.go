@@ -32,8 +32,6 @@ import (
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
-	"github.com/uber/submitqueue/platform/progress"
-	progressmock "github.com/uber/submitqueue/platform/progress/mock"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	requestlogmock "github.com/uber/submitqueue/stovepipe/core/requestlog/mock"
@@ -239,11 +237,11 @@ func newFixture(t *testing.T) *fixture {
 	attributers := projectissuesmock.NewMockAttributerFactory(ctrl)
 	attributer := projectissuesmock.NewMockAttributer(ctrl)
 	reporters := projectissuesmock.NewMockAttributionReporterFactory(ctrl)
-	reporters.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (progress.Reporter, error) {
+	reporters.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectissues.AttributionProgress, error) {
 		if err := f.fail("reporter/new"); err != nil {
 			return nil, err
 		}
-		reporter := progressmock.NewMockReporter(ctrl)
+		reporter := projectissuesmock.NewMockAttributionProgress(ctrl)
 		reporter.EXPECT().Checkpoint(gomock.Any()).DoAndReturn(func(context.Context) error {
 			return f.fail("checkpoint")
 		}).AnyTimes()
@@ -252,7 +250,7 @@ func newFixture(t *testing.T) *fixture {
 	attributers.EXPECT().For(projectissues.AttributerConfig{QueueName: testQueue}).DoAndReturn(func(projectissues.AttributerConfig) (projectissues.Attributer, error) {
 		return attributer, f.fail("attributer/for")
 	}).AnyTimes()
-	attributer.EXPECT().Attribute(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, request entity.Request, reporter progress.Reporter) ([]projectissues.Attribution, error) {
+	attributer.EXPECT().Attribute(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, request entity.Request, reporter projectissues.AttributionProgress) ([]projectissues.Attribution, error) {
 		require.Equal(t, f.request, request)
 		f.attributerCalls++
 		if err := reporter.Checkpoint(ctx); err != nil {
@@ -346,10 +344,10 @@ func TestProcessPassesDeliveryReporterToSharedAttributer(t *testing.T) {
 	for _, checkpointErr := range []error{assert.AnError, context.Canceled} {
 		delivery := consumermock.NewMockDelivery(f.ctrl)
 		delivery.EXPECT().Message().Return(f.message(t))
-		reporter := progressmock.NewMockReporter(f.ctrl)
+		reporter := projectissuesmock.NewMockAttributionProgress(f.ctrl)
 		reporters.EXPECT().For(delivery).Return(reporter, nil)
 		reporter.EXPECT().Checkpoint(ctx).Return(checkpointErr)
-		attributer.EXPECT().Attribute(ctx, f.request, reporter).DoAndReturn(func(ctx context.Context, _ entity.Request, reporter progress.Reporter) ([]projectissues.Attribution, error) {
+		attributer.EXPECT().Attribute(ctx, f.request, reporter).DoAndReturn(func(ctx context.Context, _ entity.Request, reporter projectissues.AttributionProgress) ([]projectissues.Attribution, error) {
 			return nil, reporter.Checkpoint(ctx)
 		})
 

@@ -36,13 +36,19 @@ type Attribution struct {
 	Projects []string
 }
 
+// AttributionProgress supports checkpoints and blocking work for one delivery.
+type AttributionProgress interface {
+	progress.Reporter
+	progress.Waiter
+}
+
 // Attributer attributes confirmed build issues within the request's validation scope.
 // Return an error for incomplete attribution, including any task-wide failure.
 // Returning no results is valid.
 // Calls must be concurrency-safe and leave inputs unchanged.
 // Results returned with an error must not be used.
 type Attributer interface {
-	Attribute(ctx context.Context, request entity.Request, reporter progress.Reporter) ([]Attribution, error)
+	Attribute(ctx context.Context, request entity.Request, reporter AttributionProgress) ([]Attribution, error)
 }
 
 // AttributerConfig identifies the queue whose attributer is requested.
@@ -59,5 +65,5 @@ type AttributerFactory interface {
 // AttributionReporterFactory must support concurrent calls without sharing
 // delivery-specific state.
 type AttributionReporterFactory interface {
-	For(delivery consumer.Delivery) (progress.Reporter, error)
+	For(delivery consumer.Delivery) (AttributionProgress, error)
 }
