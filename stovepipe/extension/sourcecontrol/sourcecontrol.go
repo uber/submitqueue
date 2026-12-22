@@ -57,6 +57,37 @@ func WrapNotFound(err error) error {
 	return fmt.Errorf("%w: %w", ErrNotFound, err)
 }
 
+// ErrTrunkPositionUnavailable is returned by TrunkPosition when the URI cannot be
+// placed yet but might be later: the position map has not caught up with the ref
+// (a newly ingested tip is the common case) or the fetched history is too shallow
+// to decide. It is retryable and must never be reported as ErrNotFound, which
+// permanently classifies a change as off the ordered trunk.
+var ErrTrunkPositionUnavailable = errors.New("trunk position unavailable")
+
+// IsTrunkPositionUnavailable returns true if any error in the chain is an
+// ErrTrunkPositionUnavailable.
+func IsTrunkPositionUnavailable(err error) bool {
+	return errors.Is(err, ErrTrunkPositionUnavailable)
+}
+
+// WrapTrunkPositionUnavailable wraps ErrTrunkPositionUnavailable with the original error.
+func WrapTrunkPositionUnavailable(err error) error {
+	return fmt.Errorf("%w: %w", ErrTrunkPositionUnavailable, err)
+}
+
+// MaxTrunkLineageBytes is the byte limit for an opaque trunk lineage token.
+const MaxTrunkLineageBytes = 255
+
+// TrunkPosition identifies a change's place on a queue's ordered trunk.
+type TrunkPosition struct {
+	// Lineage is a 1–255 byte token identifying one order preserved by fast-forwards.
+	// An incompatible rewrite starts a new, never-reused lineage, including for
+	// the retained prefix.
+	Lineage string
+	// Position is positive and strictly increases along trunk within Lineage.
+	Position int64
+}
+
 // SourceControl resolves, compares, and promotes commit URIs for the single
 // queue it is bound to. Implementations interpret URIs; callers treat them as
 // opaque tokens.
@@ -90,6 +121,11 @@ type SourceControl interface {
 	// the greenness/status of each commit. Returns ErrNotFound if the cursor does
 	// not refer to a position on the ref.
 	History(ctx context.Context, cursor string, limit int) (page.Page[string], error)
+
+	// TrunkPosition resolves a change on the current trunk, even if it has never
+	// been ingested. It returns ErrNotFound for URIs outside the ordered trunk
+	// (including off-trunk merge parents). Positions never change within a lineage.
+	TrunkPosition(ctx context.Context, uri string) (TrunkPosition, error)
 
 	// ChangeInfo returns immutable metadata for uri. The returned CreatedAt must
 	// be positive. Returns ErrNotFound when uri cannot be resolved.
