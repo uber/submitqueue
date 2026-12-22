@@ -53,3 +53,41 @@ func (mr *MockReporterMockRecorder) Checkpoint(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Checkpoint", reflect.TypeOf((*MockReporter)(nil).Checkpoint), ctx)
 }
+
+// MockWaiter is a mock of Waiter interface.
+type MockWaiter struct {
+	ctrl     *gomock.Controller
+	recorder *MockWaiterMockRecorder
+	isgomock struct{}
+}
+
+// MockWaiterMockRecorder is the mock recorder for MockWaiter.
+type MockWaiterMockRecorder struct {
+	mock *MockWaiter
+}
+
+// NewMockWaiter creates a new mock instance.
+func NewMockWaiter(ctrl *gomock.Controller) *MockWaiter {
+	mock := &MockWaiter{ctrl: ctrl}
+	mock.recorder = &MockWaiterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockWaiter) EXPECT() *MockWaiterMockRecorder {
+	return m.recorder
+}
+
+// WaitFor mocks base method.
+func (m *MockWaiter) WaitFor(ctx context.Context, work func(context.Context) error) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WaitFor", ctx, work)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// WaitFor indicates an expected call of WaitFor.
+func (mr *MockWaiterMockRecorder) WaitFor(ctx, work any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WaitFor", reflect.TypeOf((*MockWaiter)(nil).WaitFor), ctx, work)
+}

@@ -46,7 +46,6 @@ import (
 	extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 	queueMySQL "github.com/uber/submitqueue/platform/extension/messagequeue/mysql"
 	platformhook "github.com/uber/submitqueue/platform/hook"
-	"github.com/uber/submitqueue/platform/progress"
 	"github.com/uber/submitqueue/service/logging"
 	servicemq "github.com/uber/submitqueue/service/messagequeue"
 	"github.com/uber/submitqueue/service/stovepipe/server/handler"
@@ -77,6 +76,7 @@ import (
 	buildrunnerfake "github.com/uber/submitqueue/stovepipe/extension/buildrunner/fake"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
 	fixernoop "github.com/uber/submitqueue/stovepipe/extension/fixer/noop"
+	"github.com/uber/submitqueue/stovepipe/extension/projectissues"
 	projectissuesnoop "github.com/uber/submitqueue/stovepipe/extension/projectissues/noop"
 	projectstatusnoop "github.com/uber/submitqueue/stovepipe/extension/projectstatus/noop"
 	queueconfigprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
@@ -121,13 +121,17 @@ func (fakeBuildRunnerFactory) For(cfg buildrunner.Config) (buildrunner.BuildRunn
 
 type noopReporterFactory struct{}
 
-func (noopReporterFactory) For(consumer.Delivery) (progress.Reporter, error) {
+func (noopReporterFactory) For(consumer.Delivery) (projectissues.AttributionProgress, error) {
 	return noopReporter{}, nil
 }
 
 type noopReporter struct{}
 
 func (noopReporter) Checkpoint(context.Context) error { return nil }
+
+func (noopReporter) WaitFor(ctx context.Context, work func(context.Context) error) error {
+	return work(ctx)
+}
 
 type noopRepairExecutorFactory struct{}
 

@@ -55,6 +55,21 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestNoopReporterWaitForRunsWork(t *testing.T) {
+	for _, workErr := range []error{nil, assert.AnError} {
+		ctx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		err := (noopReporter{}).WaitFor(ctx, func(got context.Context) error {
+			calls++
+			assert.Same(t, ctx, got)
+			return workErr
+		})
+		cancel()
+		require.ErrorIs(t, err, workErr)
+		assert.Equal(t, 1, calls)
+	}
+}
+
 func testQueueConfigs(t *testing.T) queueconfigprovider.Store {
 	t.Helper()
 
