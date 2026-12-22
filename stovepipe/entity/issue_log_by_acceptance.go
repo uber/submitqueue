@@ -22,6 +22,6 @@ type IssueLogByAcceptance struct {
 	UnitID string
 	// AcceptedAtMs is the source request's original positive acceptance timestamp in Unix milliseconds.
 	AcceptedAtMs int64
-	// RequestID is the canonical decimal source request ID and breaks acceptance-time ties bytewise.
-	RequestID string
+	// RequestID is the positive source request ID and breaks acceptance-time ties numerically.
+	RequestID int64
 }

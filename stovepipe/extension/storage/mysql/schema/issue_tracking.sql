@@ -1,7 +1,7 @@
 -- Persistent source-order boundary; unfinished passes are resumed before admitting another source.
 CREATE TABLE IF NOT EXISTS issue_tracking (
     queue                VARBINARY(255)  NOT NULL,
-    request_id           VARBINARY(255)  NOT NULL,
+    request_id           BIGINT  NOT NULL,
     build_id             VARBINARY(1020) NOT NULL,
     notification_id      VARBINARY(1020) NOT NULL,
 

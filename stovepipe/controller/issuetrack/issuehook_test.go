@@ -31,7 +31,7 @@ func TestIssueHookLifecycle(t *testing.T) {
 	key := issueKey{"task", "unit"}
 	for i, reported := range []bool{true, true, false, false, true} {
 		build := []string{"build/100", "build/101", "build/102", "build/103", "build/104"}[i]
-		request := []string{"100", "101", "102", "103", "104"}[i]
+		request := []int64{100, 101, 102, 103, 104}[i]
 		f.source(build, request, entity.BuildStatusSucceeded)
 		progress := currentCursor()
 		progress.BuildID, progress.RequestID = build, request
@@ -85,7 +85,7 @@ func TestIssueHookDoesNotReplayOlderTransitionsAtCursor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
 			key := issueKey{"task", "unit"}
-			f.source("build/100", "100", entity.BuildStatusSucceeded)
+			f.source("build/100", 100, entity.BuildStatusSucceeded)
 			f.seedIssue(key.task, key.unit, tt.status)
 			progress := currentCursor()
 			progress.Phase, progress.Finalize = entity.IssueTrackingPhaseFinalizing, true
@@ -126,11 +126,11 @@ func TestIssueHookRetriesAfterDurableHistory(t *testing.T) {
 				f := newFixture(t)
 				status := entity.IssueStatusOpen
 				if closed {
-					f.source("build/100", "100", entity.BuildStatusSucceeded)
+					f.source("build/100", 100, entity.BuildStatusSucceeded)
 					f.seedIssue("task", "unit", entity.IssueStatusOpen)
 					status = entity.IssueStatusClosed
 				} else {
-					f.source("build/100", "100", entity.BuildStatusRunning)
+					f.source("build/100", 100, entity.BuildStatusRunning)
 					f.reportIssue("build/100", "task", "unit")
 				}
 				f.failures[failedStep] = 1
@@ -174,11 +174,11 @@ func TestIssueHookSkippedByDLQ(t *testing.T) {
 				f := newFixture(t)
 				status := entity.IssueStatusOpen
 				if closed {
-					f.source("build/100", "100", entity.BuildStatusSucceeded)
+					f.source("build/100", 100, entity.BuildStatusSucceeded)
 					f.seedIssue("task", "unit", entity.IssueStatusOpen)
 					status = entity.IssueStatusClosed
 				} else {
-					f.source("build/100", "100", entity.BuildStatusRunning)
+					f.source("build/100", 100, entity.BuildStatusRunning)
 					f.reportIssue("build/100", "task", "unit")
 				}
 				f.failures[failedStep] = 1

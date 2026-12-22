@@ -101,6 +101,9 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		// Non-retryable: a malformed message will never succeed regardless of retries.
 		return fmt.Errorf("failed to deserialize process request: %w", err)
 	}
+	if err := entity.ValidateRequestID(pr.GetId()); err != nil {
+		return fmt.Errorf("invalid message identity: %w", err)
+	}
 	if err := entityqueue.ValidatePayloadQueue(msg, pr.GetQueueName()); err != nil {
 		return fmt.Errorf("invalid message identity: %w", err)
 	}
@@ -121,7 +124,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	// mismatch is a malformed message. Non-retryable — reject to the DLQ.
 	if pr.GetQueueName() != "" && pr.GetQueueName() != request.Queue {
 		metrics.NamedCounter(c.metricsScope, _opName, "queue_mismatch", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("payload queue %q does not match queue %q of request %s", pr.GetQueueName(), request.Queue, request.ID)
+		return fmt.Errorf("payload queue %q does not match queue %q of request %d", pr.GetQueueName(), request.Queue, request.ID)
 	}
 
 	switch request.State {
@@ -139,7 +142,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		}
 		if err := c.publishBuild(ctx, request.ID, request.Queue); err != nil {
 			metrics.NamedCounter(c.metricsScope, _opName, "publish_errors", 1, metrics.TagsFromContext(ctx)...)
-			return fmt.Errorf("failed to publish request %s to build: %w", request.ID, err)
+			return fmt.Errorf("failed to publish request %d to build: %w", request.ID, err)
 		}
 		return nil
 	case entity.RequestStateSuperseded:
@@ -152,7 +155,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		return c.processAccepted(ctx, store, delivery, request)
 	default:
 		c.logger.Warnw("ignored request in unexpected state",
-			"request_id", request.ID,
+			"request_id", entity.FormatRequestID(request.ID),
 			"queue", request.Queue,
 			"state", string(request.State),
 		)
@@ -170,9 +173,9 @@ func (c *Controller) processAccepted(ctx context.Context, store storage.Storage,
 		return err
 	}
 
-	if queueRow.LatestRequestID == "" {
+	if queueRow.LatestRequestID == 0 {
 		c.logger.Infow("latest head awaiting queue.latest_request_id stamp from ingest",
-			"request_id", request.ID,
+			"request_id", entity.FormatRequestID(request.ID),
 			"queue", request.Queue,
 			"uri", request.URI,
 		)
@@ -194,7 +197,7 @@ func (c *Controller) processAccepted(ctx context.Context, store storage.Storage,
 
 // coalesce returns true when this delivery needs no admission. A full override that wins
 // a supersession CAS race is returned through request so admission honors it.
-func (c *Controller) coalesce(ctx context.Context, store storage.Storage, request *entity.Request, latestRequestID string) (bool, error) {
+func (c *Controller) coalesce(ctx context.Context, store storage.Storage, request *entity.Request, latestRequestID int64) (bool, error) {
 	if request.BuildStrategy == entity.BuildStrategyFull {
 		return false, nil
 	}
@@ -218,9 +221,9 @@ func (c *Controller) coalesce(ctx context.Context, store storage.Storage, reques
 	}
 	metrics.NamedCounter(c.metricsScope, _opName, "superseded", 1, metrics.TagsFromContext(ctx)...)
 	c.logger.Debugw("superseded request for newer head",
-		"request_id", request.ID,
+		"request_id", entity.FormatRequestID(request.ID),
 		"queue", request.Queue,
-		"latest_request_id", latestRequestID,
+		"latest_request_id", entity.FormatRequestID(latestRequestID),
 	)
 	return true, nil
 }
@@ -308,14 +311,14 @@ func (c *Controller) admitRequest(ctx context.Context, store storage.Storage, de
 
 	if err := c.publishBuild(ctx, request.ID, request.Queue); err != nil {
 		metrics.NamedCounter(c.metricsScope, _opName, "publish_errors", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("failed to publish request %s to build: %w", request.ID, err)
+		return fmt.Errorf("failed to publish request %d to build: %w", request.ID, err)
 	}
 
 	metrics.NamedCounter(c.metricsScope, _opName, "admitted", 1,
 		metrics.TagsFromContext(ctx, metrics.NewTag("strategy", string(request.BuildStrategy)))...,
 	)
 	c.logger.Debugw("admitted request to build",
-		"request_id", request.ID,
+		"request_id", entity.FormatRequestID(request.ID),
 		"queue", request.Queue,
 		"uri", request.URI,
 		"build_strategy", string(request.BuildStrategy),
@@ -329,9 +332,9 @@ func (c *Controller) persistAdmissionLogs(ctx context.Context, store storage.Sto
 		return err
 	}
 
-	log := requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil)
+	log := requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, entity.FormatRequestID(request.ID), nil)
 	if err := c.materializer.PersistLog(ctx, store, log); err != nil {
-		return fmt.Errorf("failed to record admission for request %s: %w", request.ID, err)
+		return fmt.Errorf("failed to record admission for request %d: %w", request.ID, err)
 	}
 	return nil
 }
@@ -339,7 +342,7 @@ func (c *Controller) persistAdmissionLogs(ctx context.Context, store storage.Sto
 func (c *Controller) persistStateLog(ctx context.Context, store storage.Storage, request entity.Request, reason entity.RequestOutcomeReason) error {
 	log := requestlog.NewRequestStateLog(request, reason)
 	if err := c.materializer.PersistLog(ctx, store, log); err != nil {
-		return fmt.Errorf("failed to record %s state for request %s: %w", request.State, request.ID, err)
+		return fmt.Errorf("failed to record %s state for request %d: %w", request.State, request.ID, err)
 	}
 	return nil
 }
@@ -434,12 +437,12 @@ func (c *Controller) markProcessing(ctx context.Context, store storage.Storage, 
 			if errors.Is(err, storage.ErrVersionMismatch) {
 				got, getErr := reqStore.Get(ctx, request.ID)
 				if getErr != nil {
-					return false, fmt.Errorf("failed to reload request %s after version mismatch: %w", request.ID, getErr)
+					return false, fmt.Errorf("failed to reload request %d after version mismatch: %w", request.ID, getErr)
 				}
 				*request = got
 				continue
 			}
-			return false, fmt.Errorf("failed to mark request %s processing: %w", request.ID, err)
+			return false, fmt.Errorf("failed to mark request %d processing: %w", request.ID, err)
 		}
 		updated.Version = newVersion
 		*request = updated
@@ -468,12 +471,12 @@ func (c *Controller) supersedeRequest(ctx context.Context, store storage.Storage
 			if errors.Is(err, storage.ErrVersionMismatch) {
 				got, getErr := reqStore.Get(ctx, request.ID)
 				if getErr != nil {
-					return entity.Request{}, fmt.Errorf("failed to reload request %s after version mismatch: %w", request.ID, getErr)
+					return entity.Request{}, fmt.Errorf("failed to reload request %d after version mismatch: %w", request.ID, getErr)
 				}
 				request = got
 				continue
 			}
-			return entity.Request{}, fmt.Errorf("failed to supersede request %s: %w", request.ID, err)
+			return entity.Request{}, fmt.Errorf("failed to supersede request %d: %w", request.ID, err)
 		}
 		updated.Version = newVersion
 		return updated, nil
@@ -492,7 +495,7 @@ func (c *Controller) holdForBuildSlot(ctx context.Context, delivery consumer.Del
 
 	delivery.Hold(delayMs)
 	c.logger.Debugw("holding request awaiting build slot",
-		"request_id", request.ID,
+		"request_id", entity.FormatRequestID(request.ID),
 		"queue", request.Queue,
 		"uri", request.URI,
 		"in_flight_count", inFlightCount,
@@ -502,7 +505,7 @@ func (c *Controller) holdForBuildSlot(ctx context.Context, delivery consumer.Del
 }
 
 // loadRequest returns the request for id.
-func (c *Controller) loadRequest(ctx context.Context, store storage.Storage, id string) (entity.Request, error) {
+func (c *Controller) loadRequest(ctx context.Context, store storage.Storage, id int64) (entity.Request, error) {
 	return loader.ByID(ctx, id, store.GetRequestStore().Get, "request")
 }
 
@@ -517,7 +520,7 @@ func (c *Controller) loadQueue(ctx context.Context, store storage.Storage, name 
 //
 // The request ID is the message ID with no cause: a request is admitted to
 // build once, so a redelivery that re-admits it is meant to dedup away.
-func (c *Controller) publishBuild(ctx context.Context, id, queue string) error {
+func (c *Controller) publishBuild(ctx context.Context, id int64, queue string) error {
 	payload, err := stovepipemq.Marshal(&stovepipemq.BuildRequest{Id: id, QueueName: queue})
 	if err != nil {
 		return fmt.Errorf("failed to serialize build request: %w", err)
@@ -525,9 +528,9 @@ func (c *Controller) publishBuild(ctx context.Context, id, queue string) error {
 
 	if err := publish.Message(ctx, c.registry, stovepipemq.TopicKeyBuild, publish.MessageParams{
 		Tenant:       queue,
-		ID:           publish.IntentID(id),
+		ID:           publish.IntentID(entity.FormatRequestID(id)),
 		Payload:      payload,
-		PartitionKey: id,
+		PartitionKey: entity.FormatRequestID(id),
 	}); err != nil {
 		return fmt.Errorf("failed to publish build request: %w", err)
 	}
@@ -540,10 +543,10 @@ func (c *Controller) publishIssueTracking(ctx context.Context, request entity.Re
 		return fmt.Errorf("serialize issue tracking registration: %w", err)
 	}
 	if err := publish.Message(ctx, c.registry, stovepipemq.TopicKeyIssueTrack, publish.MessageParams{
-		Tenant: request.Queue, ID: publish.IntentID(request.ID, "issues"),
+		Tenant: request.Queue, ID: publish.IntentID(entity.FormatRequestID(request.ID), "issues"),
 		Payload: payload, PartitionKey: request.Queue,
 	}); err != nil {
-		return fmt.Errorf("register issue tracking for request %s: %w", request.ID, err)
+		return fmt.Errorf("register issue tracking for request %d: %w", request.ID, err)
 	}
 	return nil
 }
@@ -554,10 +557,10 @@ func (c *Controller) publishProjectTracking(ctx context.Context, request entity.
 		return fmt.Errorf("serialize project tracking registration: %w", err)
 	}
 	if err := publish.Message(ctx, c.registry, stovepipemq.TopicKeyProjectTrack, publish.MessageParams{
-		Tenant: request.Queue, ID: publish.IntentID(request.ID, "projects"),
+		Tenant: request.Queue, ID: publish.IntentID(entity.FormatRequestID(request.ID), "projects"),
 		Payload: payload, PartitionKey: request.Queue,
 	}); err != nil {
-		return fmt.Errorf("register project tracking for request %s: %w", request.ID, err)
+		return fmt.Errorf("register project tracking for request %d: %w", request.ID, err)
 	}
 	return nil
 }
@@ -571,9 +574,9 @@ func (c *Controller) publishProjectTracking(ctx context.Context, request entity.
 // Partitioning by request id matches the process topic's own, carrying
 // per-request ordering across the seam.
 func (c *Controller) publishHookEvent(ctx context.Context, request entity.Request, event *basehook.HookEvent) error {
-	if err := platformhook.Publish(ctx, c.registry, request.Queue, event, request.ID); err != nil {
+	if err := platformhook.Publish(ctx, c.registry, request.Queue, event, entity.FormatRequestID(request.ID)); err != nil {
 		metrics.NamedCounter(c.metricsScope, _opName, "hook_errors", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("failed to announce %s for request %s: %w", event.GetType(), request.ID, err)
+		return fmt.Errorf("failed to announce %s for request %d: %w", event.GetType(), request.ID, err)
 	}
 
 	metrics.NamedCounter(c.metricsScope, _opName, "hook_events_published", 1,
@@ -581,7 +584,7 @@ func (c *Controller) publishHookEvent(ctx context.Context, request entity.Reques
 	)
 	c.logger.Debugw("announced validation event",
 		"queue", request.Queue,
-		"request_id", request.ID,
+		"request_id", entity.FormatRequestID(request.ID),
 		"uri", request.URI,
 		"event_type", event.GetType(),
 		"event_id", event.GetId(),

@@ -27,8 +27,8 @@ import (
 )
 
 func TestListRejectsInconsistentRecordsWithoutPartialResults(t *testing.T) {
-	first := listTestSummary(900, "9")
-	second := listTestSummary(800, "1")
+	first := listTestSummary(900, 9)
+	second := listTestSummary(800, 1)
 	mapping := entity.RequestAcceptance{Queue: second.Queue, AcceptedAtMs: second.AcceptedAtMs, RequestID: second.RequestID}
 	for _, tt := range []struct {
 		name       string
@@ -93,11 +93,11 @@ func TestListRejectsInconsistentRecordsWithoutPartialResults(t *testing.T) {
 
 func TestListRejectsInvalidMappingBeforeSummaryLookup(t *testing.T) {
 	for _, mapping := range []entity.RequestAcceptance{
-		{Queue: "other/main", AcceptedAtMs: 900, RequestID: "request/other/main/1"},
-		{Queue: "monorepo/main", AcceptedAtMs: 0, RequestID: "request/monorepo/main/1"},
+		{Queue: "other/main", AcceptedAtMs: 900, RequestID: int64(1)},
+		{Queue: "monorepo/main", AcceptedAtMs: 0, RequestID: int64(1)},
 		{Queue: "monorepo/main", AcceptedAtMs: 900},
 	} {
-		t.Run(mapping.RequestID, func(t *testing.T) {
+		t.Run(entity.FormatRequestID(mapping.RequestID), func(t *testing.T) {
 			f := newListTestFixture(t)
 			f.factory.EXPECT().For(gomock.Any()).Return(f.stores, nil)
 			f.acceptances.EXPECT().List(gomock.Any(), gomock.Any()).Return([]entity.RequestAcceptance{mapping}, nil)

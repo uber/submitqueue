@@ -77,7 +77,7 @@ func (s *QueueStoreContractSuite) TestQueueStore_Create() {
 	require.NoError(t, err)
 	assert.Equal(t, entity.Queue{
 		Name:            name,
-		LatestRequestID: "",
+		LatestRequestID: int64(0),
 		Version:         1,
 	}, got)
 }
@@ -90,8 +90,8 @@ func (s *QueueStoreContractSuite) TestQueueStore_CreateWithFields() {
 	toCreate := entity.Queue{
 		Name:               name,
 		LastGreenURI:       "git://remote/monorepo/main/green-bbbb",
-		LastGreenRequestID: "98",
-		LatestRequestID:    "99",
+		LastGreenRequestID: int64(98),
+		LatestRequestID:    int64(99),
 		Version:            1,
 	}
 	require.NoError(t, s.storeFor(name).Create(s.ctx, toCreate))
@@ -106,13 +106,13 @@ func (s *QueueStoreContractSuite) TestQueueStore_CreateAlreadyExists() {
 	t := s.T()
 	const name = "contract/already-exists"
 
-	first := entity.Queue{Name: name, LatestRequestID: "3", Version: 1}
+	first := entity.Queue{Name: name, LatestRequestID: int64(3), Version: 1}
 	require.NoError(t, s.storeFor(name).Create(s.ctx, first))
 
 	err := s.storeFor(name).Create(s.ctx, entity.Queue{
 		Name:            name,
 		LastGreenURI:    "git://remote/monorepo/main/ignored-on-race",
-		LatestRequestID: "500",
+		LatestRequestID: int64(500),
 		Version:         1,
 	})
 	assert.ErrorIs(t, err, storage.ErrAlreadyExists)
@@ -140,16 +140,16 @@ func (s *QueueStoreContractSuite) TestQueueStore_UpdateCAS() {
 
 	updated := created
 	updated.LastGreenURI = "git://remote/monorepo/main/green-cccc"
-	updated.LastGreenRequestID = "41"
-	updated.LatestRequestID = "42"
+	updated.LastGreenRequestID = int64(41)
+	updated.LatestRequestID = int64(42)
 	updated.InFlightCount = 1
 	require.NoError(t, s.storeFor(name).Update(s.ctx, updated, 1, 2))
 
 	got, err := s.storeFor(name).Get(s.ctx, name)
 	require.NoError(t, err)
 	assert.Equal(t, updated.LastGreenURI, got.LastGreenURI)
-	assert.Equal(t, "41", got.LastGreenRequestID)
-	assert.Equal(t, "42", got.LatestRequestID)
+	assert.Equal(t, int64(41), got.LastGreenRequestID)
+	assert.Equal(t, int64(42), got.LatestRequestID)
 	assert.Equal(t, int32(1), got.InFlightCount)
 	assert.Equal(t, int32(2), got.Version)
 
@@ -172,15 +172,15 @@ func (s *QueueStoreContractSuite) TestQueueStore_UpdateSequentialCAS() {
 
 	require.NoError(t, s.storeFor(name).Create(s.ctx, entity.Queue{Name: name, Version: 1}))
 
-	v2 := entity.Queue{Name: name, LatestRequestID: "10", Version: 1}
+	v2 := entity.Queue{Name: name, LatestRequestID: int64(10), Version: 1}
 	require.NoError(t, s.storeFor(name).Update(s.ctx, v2, 1, 2))
 
-	v3 := entity.Queue{Name: name, LatestRequestID: "10", InFlightCount: 1, Version: 2}
+	v3 := entity.Queue{Name: name, LatestRequestID: int64(10), InFlightCount: 1, Version: 2}
 	require.NoError(t, s.storeFor(name).Update(s.ctx, v3, 2, 3))
 
 	got, err := s.storeFor(name).Get(s.ctx, name)
 	require.NoError(t, err)
-	assert.Equal(t, "10", got.LatestRequestID)
+	assert.Equal(t, int64(10), got.LatestRequestID)
 	assert.Equal(t, int32(1), got.InFlightCount)
 	assert.Equal(t, int32(3), got.Version)
 }
@@ -209,7 +209,7 @@ func (s *RequestLogStoreContractSuite) storeFor(queue string) storage.RequestLog
 	return bound.GetRequestLogStore()
 }
 
-func (s *RequestLogStoreContractSuite) entry(queue, requestID, id string, timestampMs int64, version int32) entity.RequestLog {
+func (s *RequestLogStoreContractSuite) entry(queue string, requestID int64, id string, timestampMs int64, version int32) entity.RequestLog {
 	return entity.RequestLog{
 		ID:             id,
 		Queue:          queue,
@@ -225,7 +225,7 @@ func (s *RequestLogStoreContractSuite) entry(queue, requestID, id string, timest
 func (s *RequestLogStoreContractSuite) TestRequestLogStore_CreateAndGet() {
 	const (
 		queue     = "contract/history-create"
-		requestID = "1"
+		requestID = int64(1)
 	)
 	entry := entity.RequestLog{
 		ID:          "fact/repository",
@@ -250,7 +250,7 @@ func (s *RequestLogStoreContractSuite) TestRequestLogStore_CreateAndGet() {
 func (s *RequestLogStoreContractSuite) TestRequestLogStore_CreateAlreadyExists() {
 	const (
 		queue     = "contract/history-duplicate"
-		requestID = "1"
+		requestID = int64(1)
 	)
 	store := s.storeFor(queue)
 	entry := s.entry(queue, requestID, "state/1", 1735689600000, 1)
@@ -266,7 +266,7 @@ func (s *RequestLogStoreContractSuite) TestRequestLogStore_CreateAlreadyExists()
 
 // TestRequestLogStore_GetNotFound verifies a missing stable identity returns ErrNotFound.
 func (s *RequestLogStoreContractSuite) TestRequestLogStore_GetNotFound() {
-	_, err := s.storeFor("contract/history-missing").Get(s.ctx, "1", "state/1")
+	_, err := s.storeFor("contract/history-missing").Get(s.ctx, 1, "state/1")
 	assert.True(s.T(), storage.IsNotFound(err))
 }
 
@@ -274,7 +274,7 @@ func (s *RequestLogStoreContractSuite) TestRequestLogStore_GetNotFound() {
 func (s *RequestLogStoreContractSuite) TestRequestLogStore_List() {
 	const (
 		queue     = "contract/history-list"
-		requestID = "1"
+		requestID = int64(1)
 	)
 	store := s.storeFor(queue)
 	last := s.entry(queue, requestID, "state/z", 2000, 3)
@@ -291,13 +291,13 @@ func (s *RequestLogStoreContractSuite) TestRequestLogStore_List() {
 
 // TestRequestLogStore_ListNotFound verifies a request with no retained records returns ErrNotFound.
 func (s *RequestLogStoreContractSuite) TestRequestLogStore_ListNotFound() {
-	_, err := s.storeFor("contract/history-list-missing").List(s.ctx, "1")
+	_, err := s.storeFor("contract/history-list-missing").List(s.ctx, 1)
 	assert.ErrorIs(s.T(), err, storage.ErrNotFound)
 }
 
 // TestRequestLogStore_QueueIsolation verifies identical request and entry IDs remain queue-scoped.
 func (s *RequestLogStoreContractSuite) TestRequestLogStore_QueueIsolation() {
-	const requestID = "1"
+	const requestID = int64(1)
 	entryA := s.entry("contract/history-a", requestID, "state/1", 1000, 1)
 	entryB := s.entry("contract/history-b", requestID, "state/1", 2000, 1)
 	require.NoError(s.T(), s.storeFor(entryA.Queue).Create(s.ctx, entryA))
@@ -346,7 +346,7 @@ func (s *BuildStoreContractSuite) TestBuildStore_CreateAndGet() {
 
 	build := entity.Build{
 		ID:        id,
-		RequestID: "1",
+		RequestID: int64(1),
 		Status:    entity.BuildStatusAccepted,
 		Version:   1,
 	}
@@ -366,7 +366,7 @@ func (s *BuildStoreContractSuite) TestBuildStore_CreateAlreadyExists() {
 
 	first := entity.Build{
 		ID:        id,
-		RequestID: "1",
+		RequestID: int64(1),
 		Status:    entity.BuildStatusAccepted,
 		Version:   1,
 	}
@@ -374,7 +374,7 @@ func (s *BuildStoreContractSuite) TestBuildStore_CreateAlreadyExists() {
 
 	err := s.buildStore.Create(s.ctx, entity.Build{
 		ID:        id,
-		RequestID: "2",
+		RequestID: int64(2),
 		Status:    entity.BuildStatusRunning,
 		Version:   1,
 	})
@@ -404,7 +404,7 @@ func (s *BuildStoreContractSuite) TestBuildStore_UpdateCAS() {
 
 	created := entity.Build{
 		ID:        id,
-		RequestID: "1",
+		RequestID: int64(1),
 		Status:    entity.BuildStatusAccepted,
 		Version:   1,
 	}
@@ -443,7 +443,7 @@ func (s *BuildStoreContractSuite) TestBuildStore_UpdateSequentialCAS() {
 
 	require.NoError(t, s.buildStore.Create(s.ctx, entity.Build{
 		ID:        id,
-		RequestID: "1",
+		RequestID: int64(1),
 		Status:    entity.BuildStatusAccepted,
 		Version:   1,
 	}))
@@ -471,11 +471,11 @@ func (s *BuildStoreContractSuite) TestBuildStore_QueueIsolation() {
 	)
 
 	require.NoError(t, s.buildStore.Create(s.ctx, entity.Build{
-		ID: idA, RequestID: "1",
+		ID: idA, RequestID: int64(1),
 		Status: entity.BuildStatusAccepted, Version: 1,
 	}))
 	require.NoError(t, s.buildStore.Create(s.ctx, entity.Build{
-		ID: idB, RequestID: "1",
+		ID: idB, RequestID: int64(1),
 		Status: entity.BuildStatusAccepted, Version: 1,
 	}))
 
@@ -483,7 +483,7 @@ func (s *BuildStoreContractSuite) TestBuildStore_QueueIsolation() {
 	require.NoError(t, err)
 
 	updatedA := entity.Build{
-		ID: idA, RequestID: "1",
+		ID: idA, RequestID: int64(1),
 		Status: entity.BuildStatusRunning, Version: 1,
 	}
 	require.NoError(t, s.buildStore.Update(s.ctx, updatedA, 1, 2))
@@ -514,7 +514,7 @@ func (s *QueueStoreContractSuite) TestQueueStore_QueueIsolation() {
 	updatedA := entity.Queue{
 		Name:            nameA,
 		LastGreenURI:    "git://remote/monorepo/a/green",
-		LatestRequestID: "7",
+		LatestRequestID: int64(7),
 		InFlightCount:   2,
 		Version:         1,
 	}
@@ -568,7 +568,7 @@ func (s *ValidationFactStoreContractSuite) TestValidationFactStore_CreateAndGet(
 	fact := entity.ValidationFact{
 		URI:       "git://remote/contract/fact-create/aaaa",
 		Degree:    entity.DegreeGreen,
-		RequestID: "1",
+		RequestID: int64(1),
 		CreatedAt: 1735689600000,
 	}
 	require.NoError(t, s.storeFor(queue).Create(s.ctx, fact))
@@ -587,7 +587,7 @@ func (s *ValidationFactStoreContractSuite) TestValidationFactStore_CreateAlready
 	first := entity.ValidationFact{
 		URI:       "git://remote/contract/fact-exists/aaaa",
 		Degree:    entity.DegreeGreen,
-		RequestID: "1",
+		RequestID: int64(1),
 		CreatedAt: 1735689600000,
 	}
 	require.NoError(t, s.storeFor(queue).Create(s.ctx, first))
@@ -595,7 +595,7 @@ func (s *ValidationFactStoreContractSuite) TestValidationFactStore_CreateAlready
 	err := s.storeFor(queue).Create(s.ctx, entity.ValidationFact{
 		URI:       first.URI,
 		Degree:    entity.DegreeBroken,
-		RequestID: "2",
+		RequestID: int64(2),
 		CreatedAt: 1735689700000,
 	})
 	assert.ErrorIs(t, err, storage.ErrAlreadyExists)
@@ -624,14 +624,14 @@ func (s *ValidationFactStoreContractSuite) TestValidationFactStore_ProjectIsPart
 	wholeRepo := entity.ValidationFact{
 		URI:       uri,
 		Degree:    entity.DegreeGreen,
-		RequestID: "1",
+		RequestID: int64(1),
 		CreatedAt: 1735689600000,
 	}
 	scoped := entity.ValidationFact{
 		URI:       uri,
 		Project:   "billing",
 		Degree:    entity.DegreeBroken,
-		RequestID: "1",
+		RequestID: int64(1),
 		CreatedAt: 1735689600000,
 	}
 	require.NoError(t, s.storeFor(queue).Create(s.ctx, wholeRepo))
@@ -659,7 +659,7 @@ func (s *ValidationFactStoreContractSuite) TestValidationFactStore_QueueIsolatio
 	factA := entity.ValidationFact{
 		URI:       uri,
 		Degree:    entity.DegreeGreen,
-		RequestID: "1",
+		RequestID: int64(1),
 		CreatedAt: 1735689600000,
 	}
 	require.NoError(t, s.storeFor(queueA).Create(s.ctx, factA))
@@ -672,7 +672,7 @@ func (s *ValidationFactStoreContractSuite) TestValidationFactStore_QueueIsolatio
 	factB := entity.ValidationFact{
 		URI:       uri,
 		Degree:    entity.DegreeBroken,
-		RequestID: "1",
+		RequestID: int64(1),
 		CreatedAt: 1735689700000,
 	}
 	require.NoError(t, s.storeFor(queueB).Create(s.ctx, factB))
@@ -683,13 +683,13 @@ func (s *ValidationFactStoreContractSuite) TestValidationFactStore_QueueIsolatio
 }
 
 func (s *ValidationFactStoreContractSuite) TestValidationFactStore_CreateBatch() {
-	first := entity.ValidationFact{URI: "commit-a", Project: "service-a", ProjectType: "service", Degree: 0.25, RequestID: "1", CreatedAt: 10}
-	second := entity.ValidationFact{URI: "commit-a", Project: "library-b", ProjectType: "library", Degree: 1, RequestID: "1", CreatedAt: 20}
-	repository := entity.ValidationFact{URI: "commit-b", Degree: 0, RequestID: "2", CreatedAt: 30}
+	first := entity.ValidationFact{URI: "commit-a", Project: "service-a", ProjectType: "service", Degree: 0.25, RequestID: int64(1), CreatedAt: 10}
+	second := entity.ValidationFact{URI: "commit-a", Project: "library-b", ProjectType: "library", Degree: 1, RequestID: int64(1), CreatedAt: 20}
+	repository := entity.ValidationFact{URI: "commit-b", Degree: 0, RequestID: int64(2), CreatedAt: 30}
 	changed := first
 	changed.ProjectType = "different-type"
 	changed.Degree = 1
-	changed.RequestID = "other-request"
+	changed.RequestID = int64(42)
 	changed.CreatedAt = 999
 	tests := []struct {
 		name     string
@@ -748,12 +748,12 @@ func (s *ValidationFactStoreContractSuite) TestValidationFactStore_CreateBatchLa
 	for i := range facts {
 		facts[i] = entity.ValidationFact{
 			URI: "commit", Project: fmt.Sprintf("project-%03d", i), ProjectType: "service",
-			Degree: float64(i % 2), RequestID: "1", CreatedAt: int64(i + 1),
+			Degree: float64(i % 2), RequestID: int64(1), CreatedAt: int64(i + 1),
 		}
 	}
 	otherStore := s.storeFor("contract/fact-batch/other-queue")
 	other := facts[0]
-	other.RequestID = "other-request"
+	other.RequestID = int64(42)
 	other.Degree = 1
 	require.NoError(t, otherStore.Create(s.ctx, other))
 
@@ -773,12 +773,12 @@ func (s *ValidationFactStoreContractSuite) TestValidationFactStore_CreateBatchCo
 	t := s.T()
 	store := s.storeFor("contract/fact-batch/concurrent")
 	first := []entity.ValidationFact{
-		{URI: "commit", Project: "a", Degree: 0, RequestID: "1", CreatedAt: 10},
-		{URI: "commit", Project: "b", Degree: 1, RequestID: "1", CreatedAt: 10},
+		{URI: "commit", Project: "a", Degree: 0, RequestID: int64(1), CreatedAt: 10},
+		{URI: "commit", Project: "b", Degree: 1, RequestID: int64(1), CreatedAt: 10},
 	}
 	second := append([]entity.ValidationFact(nil), first...)
 	for i := range second {
-		second[i].RequestID = "2"
+		second[i].RequestID = int64(2)
 		second[i].Degree = 0.5
 	}
 	start := make(chan struct{})
@@ -805,18 +805,18 @@ func (s *ValidationFactStoreContractSuite) TestValidationFactStore_ListProjects(
 	const queue = "contract/fact-list-projects"
 	const uri = "git://remote/contract/fact-list-projects/aaaa"
 	store := s.storeFor(queue)
-	failedA := entity.ValidationFact{URI: uri, Project: "a", ProjectType: "future-type", Degree: 0.25, RequestID: "1", CreatedAt: 10}
-	failedC := entity.ValidationFact{URI: uri, Project: "c", Degree: 1, RequestID: "1", CreatedAt: 20}
-	greenB := entity.ValidationFact{URI: uri, Project: "b", ProjectType: "service", Degree: 0, RequestID: "1", CreatedAt: 30}
+	failedA := entity.ValidationFact{URI: uri, Project: "a", ProjectType: "future-type", Degree: 0.25, RequestID: int64(1), CreatedAt: 10}
+	failedC := entity.ValidationFact{URI: uri, Project: "c", Degree: 1, RequestID: int64(1), CreatedAt: 20}
+	greenB := entity.ValidationFact{URI: uri, Project: "b", ProjectType: "service", Degree: 0, RequestID: int64(1), CreatedAt: 30}
 	for _, fact := range []entity.ValidationFact{
 		failedC, failedA,
 		greenB,
-		{URI: uri, Degree: 1, RequestID: "1", CreatedAt: 40},
-		{URI: uri + "-other", Project: "other-uri", Degree: 1, RequestID: "2", CreatedAt: 50},
+		{URI: uri, Degree: 1, RequestID: int64(1), CreatedAt: 40},
+		{URI: uri + "-other", Project: "other-uri", Degree: 1, RequestID: int64(2), CreatedAt: 50},
 	} {
 		require.NoError(t, store.Create(s.ctx, fact))
 	}
-	require.NoError(t, s.storeFor(queue+"-other").Create(s.ctx, entity.ValidationFact{URI: uri, Project: "other-queue", Degree: 1, RequestID: "1", CreatedAt: 60}))
+	require.NoError(t, s.storeFor(queue+"-other").Create(s.ctx, entity.ValidationFact{URI: uri, Project: "other-queue", Degree: 1, RequestID: int64(1), CreatedAt: 60}))
 	first, err := store.ListProjects(s.ctx, uri, "", 1)
 	require.NoError(t, err)
 	assert.Equal(t, []entity.ValidationFact{failedA}, first)

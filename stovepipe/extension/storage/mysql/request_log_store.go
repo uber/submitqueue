@@ -62,7 +62,7 @@ func (r *requestLogStore) Create(ctx context.Context, log entity.RequestLog) (re
 	}
 	metadataJSON, err := json.Marshal(metadata)
 	if err != nil {
-		return fmt.Errorf("failed to marshal request log metadata request_id=%q log_id=%q: %w", log.RequestID, log.ID, err)
+		return fmt.Errorf("failed to marshal request log metadata request_id=%d log_id=%q: %w", log.RequestID, log.ID, err)
 	}
 
 	_, err = r.db.ExecContext(ctx, `
@@ -82,16 +82,20 @@ func (r *requestLogStore) Create(ctx context.Context, log entity.RequestLog) (re
 	)
 	if err != nil {
 		if isDuplicateEntry(err) {
-			return fmt.Errorf("request log request_id=%q log_id=%q: %w", log.RequestID, log.ID, storage.ErrAlreadyExists)
+			return fmt.Errorf("request log request_id=%d log_id=%q: %w", log.RequestID, log.ID, storage.ErrAlreadyExists)
 		}
-		return fmt.Errorf("failed to insert request log request_id=%q log_id=%q: %w", log.RequestID, log.ID, err)
+		return fmt.Errorf("failed to insert request log request_id=%d log_id=%q: %w", log.RequestID, log.ID, err)
 	}
 	return nil
 }
 
-func (r *requestLogStore) Get(ctx context.Context, requestID, logID string) (ret entity.RequestLog, retErr error) {
+func (r *requestLogStore) Get(ctx context.Context, requestID int64, logID string) (ret entity.RequestLog, retErr error) {
 	op := metrics.Begin(r.scope, "get", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
+
+	if err := entity.ValidateRequestID(requestID); err != nil {
+		return ret, err
+	}
 
 	log, err := scanRequestLog(r.db.QueryRowContext(ctx, `
 		SELECT queue, request_id, log_id, timestamp_ms, state, event,
@@ -104,22 +108,22 @@ func (r *requestLogStore) Get(ctx context.Context, requestID, logID string) (ret
 		return entity.RequestLog{}, storage.WrapNotFound(err)
 	}
 	if err != nil {
-		return entity.RequestLog{}, fmt.Errorf("failed to get request log request_id=%q log_id=%q: %w", requestID, logID, err)
+		return entity.RequestLog{}, fmt.Errorf("failed to get request log request_id=%d log_id=%q: %w", requestID, logID, err)
 	}
 	return log, nil
 }
 
-func (r *requestLogStore) List(ctx context.Context, requestID string) (ret []entity.RequestLog, retErr error) {
+func (r *requestLogStore) List(ctx context.Context, requestID int64) (ret []entity.RequestLog, retErr error) {
 	op := metrics.Begin(r.scope, "list", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
-	if requestID == "" {
+	if requestID <= 0 {
 		return nil, fmt.Errorf("request log request ID must not be empty")
 	}
 
 	rows, err := r.db.QueryContext(ctx, listRequestLogQuery, r.queue, requestID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list request log request_id=%q: %w", requestID, err)
+		return nil, fmt.Errorf("failed to list request log request_id=%d: %w", requestID, err)
 	}
 	defer rows.Close()
 
@@ -127,15 +131,15 @@ func (r *requestLogStore) List(ctx context.Context, requestID string) (ret []ent
 	for rows.Next() {
 		log, err := scanRequestLog(rows)
 		if err != nil {
-			return nil, fmt.Errorf("failed to scan request log request_id=%q: %w", requestID, err)
+			return nil, fmt.Errorf("failed to scan request log request_id=%d: %w", requestID, err)
 		}
 		logs = append(logs, log)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failed to iterate request log request_id=%q: %w", requestID, err)
+		return nil, fmt.Errorf("failed to iterate request log request_id=%d: %w", requestID, err)
 	}
 	if len(logs) == 0 {
-		return nil, fmt.Errorf("no request log records for queue=%q request_id=%q: %w", r.queue, requestID, storage.ErrNotFound)
+		return nil, fmt.Errorf("no request log records for queue=%q request_id=%d: %w", r.queue, requestID, storage.ErrNotFound)
 	}
 	return logs, nil
 }

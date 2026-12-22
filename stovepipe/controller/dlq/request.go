@@ -90,7 +90,7 @@ func (c *requestController) Process(ctx context.Context, delivery consumer.Deliv
 		metrics.NamedCounter(c.metricsScope, _opName, "queue_identity_errors", 1, metrics.TagsFromContext(ctx)...)
 		return nil
 	}
-	if pr.Id == "" {
+	if pr.Id <= 0 {
 		metrics.NamedCounter(c.metricsScope, _opName, "empty_id_errors", 1, metrics.TagsFromContext(ctx)...)
 		return fmt.Errorf("dlq payload decoded to empty request id")
 	}
@@ -104,7 +104,7 @@ func (c *requestController) Process(ctx context.Context, delivery consumer.Deliv
 
 	dmeta := delivery.Metadata()
 	c.logger.Debugw("dlq message received",
-		"request_id", pr.Id,
+		"request_id", entity.FormatRequestID(pr.Id),
 		"attempt", delivery.Attempt(),
 		"dlq_original_topic", dmeta["dlq.original_topic"],
 		"dlq_failure_count", dmeta["dlq.failure_count"],

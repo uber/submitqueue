@@ -65,7 +65,7 @@ func newBuildSignalController(t *testing.T, ctrl *gomock.Controller) (consumer.C
 	m.history = storagemock.NewMockRequestLogStore(ctrl)
 	m.retainedLogs = map[string]entity.RequestLog{}
 	m.store.EXPECT().GetRequestLogStore().Return(m.history).AnyTimes()
-	m.history.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _ string, id string) (entity.RequestLog, error) {
+	m.history.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _ int64, id string) (entity.RequestLog, error) {
 		if log, ok := m.retainedLogs[id]; ok {
 			return log, nil
 		}
@@ -169,7 +169,7 @@ func TestBuildSignalProcess(t *testing.T) {
 			name: "build without a request id is a no-op",
 			setup: func(m buildSignalDLQMocks) {
 				b := build()
-				b.RequestID = ""
+				b.RequestID = int64(0)
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(b, nil)
 			},
 		},

@@ -89,7 +89,7 @@ func TestResolveListRangeRejectsInvalidRequest(t *testing.T) {
 func validListToken() listPageToken {
 	return listPageToken{
 		Version: listPageTokenVersion, Queue: "monorepo/main", AcceptedAtOrAfterMs: 0, AcceptedBeforeMs: 1000,
-		LastAcceptedAtMs: 800, LastRequestID: "request/monorepo/main/9",
+		LastAcceptedAtMs: 800, LastRequestID: int64(9),
 	}
 }
 
@@ -160,11 +160,11 @@ func TestResolveListRangePreservesCursorBoundaries(t *testing.T) {
 	for _, tt := range []struct {
 		name                    string
 		lower, upper, timestamp int64
-		requestID               string
+		requestID               int64
 	}{
-		{"inclusive lower", 800, 1000, 800, "request/monorepo/main/9"},
-		{"opaque bytewise ID", 0, 1000, 800, "request/monorepo/main/é<&> "},
-		{"large integer timestamps", 1<<63 - 100, 1<<63 - 1, 1<<63 - 2, "request/monorepo/main/9"},
+		{"inclusive lower", 800, 1000, 800, 9},
+		{"machine-precision boundary", 0, 1000, 800, 9007199254740993},
+		{"large integer timestamps", 1<<63 - 100, 1<<63 - 1, 1<<63 - 2, 9},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			token := listPageToken{
@@ -199,9 +199,10 @@ func TestDecodeListPageTokenRejectsInvalidFields(t *testing.T) {
 		name   string
 		change func(*listPageToken)
 	}{
+		{"old bytewise cursor version", func(token *listPageToken) { token.Version = 1 }},
 		{"unknown version", func(token *listPageToken) { token.Version++ }},
 		{"missing queue", func(token *listPageToken) { token.Queue = "" }},
-		{"missing ID", func(token *listPageToken) { token.LastRequestID = "" }},
+		{"missing ID", func(token *listPageToken) { token.LastRequestID = int64(0) }},
 		{"negative lower", func(token *listPageToken) { token.AcceptedAtOrAfterMs = -1 }},
 		{"inverted window", func(token *listPageToken) { token.AcceptedBeforeMs = -1 }},
 		{"unknown acceptance time", func(token *listPageToken) { token.LastAcceptedAtMs = 0 }},

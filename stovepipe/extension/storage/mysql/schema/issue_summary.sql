@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS issue_summary (
 
     status              VARBINARY(32)   NOT NULL,
     first_seen_build_id VARBINARY(1020) NOT NULL,
-    request_id          VARBINARY(255)  NOT NULL,
+    request_id          BIGINT  NOT NULL,
     build_id            VARBINARY(1020) NOT NULL,
     changed_at_ms       BIGINT          NOT NULL,
     version             INT             NOT NULL,

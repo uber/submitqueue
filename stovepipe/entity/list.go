@@ -34,7 +34,7 @@ type ListRequest struct {
 
 // ListResult is one page of current summaries, not a snapshot across pages.
 type ListResult struct {
-	// Requests contains summaries ordered by descending acceptance time, then descending bytewise request ID.
+	// Requests contains summaries ordered by descending acceptance time, then descending numeric request ID.
 	Requests []RequestSummary
 	// NextPageToken continues after the last returned key; empty means no further mapping was observed.
 	NextPageToken string

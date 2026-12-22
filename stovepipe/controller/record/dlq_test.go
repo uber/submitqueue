@@ -224,7 +224,7 @@ func TestDLQControllerRetriesFailedRepositoryRecording(t *testing.T) {
 						m.factStore.EXPECT().Get(gomock.Any(), testURI, "").Return(entity.ValidationFact{}, sentinel)
 					} else {
 						m.factStore.EXPECT().Get(gomock.Any(), testURI, "").Return(entity.ValidationFact{
-							URI: testURI, RequestID: "another-request", Degree: entity.DegreeGreen,
+							URI: testURI, RequestID: int64(41), Degree: entity.DegreeGreen,
 						}, nil)
 					}
 				case "fact history", "hook publish":
@@ -395,7 +395,7 @@ func newDLQDelivery(
 ) *consumermock.MockDelivery {
 	t.Helper()
 	delivery := consumermock.NewMockDelivery(ctrl)
-	msg := entityqueue.NewMessage(testID, payload, testID, nil)
+	msg := entityqueue.NewMessage(entity.FormatRequestID(testID), payload, entity.FormatRequestID(testID), nil)
 	msg.Tenant = tenant
 	delivery.EXPECT().Message().Return(msg).AnyTimes()
 	delivery.EXPECT().Attempt().Return(1).AnyTimes()

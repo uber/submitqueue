@@ -39,28 +39,28 @@ func testRequestIssuesByProject(t *testing.T, ctx context.Context, backend *mysq
 		{TaskID: "test", UnitID: "a", Project: "other"},
 	}
 	for _, entry := range entries {
-		require.NoError(t, bound.GetRequestProjectsByIssueStore().Create(ctx, "1", entry))
+		require.NoError(t, bound.GetRequestProjectsByIssueStore().Create(ctx, 1, entry))
 	}
-	page, err := store.List(ctx, "1", "service", entity.ProjectIssueAttribution{}, 2)
+	page, err := store.List(ctx, 1, "service", entity.ProjectIssueAttribution{}, 2)
 	require.NoError(t, err)
 	require.Empty(t, page)
 	for _, entry := range entries {
-		require.NoError(t, store.Create(ctx, "1", entry))
-		require.ErrorIs(t, store.Create(ctx, "1", entry), storage.ErrAlreadyExists)
+		require.NoError(t, store.Create(ctx, 1, entry))
+		require.ErrorIs(t, store.Create(ctx, 1, entry), storage.ErrAlreadyExists)
 	}
 
 	other, err := backend.For("other")
 	require.NoError(t, err)
 	unrelated := entity.ProjectIssueAttribution{TaskID: "other", UnitID: "unit", Project: "service"}
-	require.NoError(t, other.GetRequestIssuesByProjectStore().Create(ctx, "1", unrelated))
-	require.NoError(t, store.Create(ctx, "2", unrelated))
+	require.NoError(t, other.GetRequestIssuesByProjectStore().Create(ctx, 1, unrelated))
+	require.NoError(t, store.Create(ctx, 2, unrelated))
 
 	want := []entity.ProjectIssueAttribution{entries[1], entries[2], entries[3], entries[0], entries[4]}
 	for _, pageSize := range []int{1, 2, 3, 20} {
 		var got []entity.ProjectIssueAttribution
 		var after entity.ProjectIssueAttribution
 		for {
-			page, err := store.List(ctx, "1", "service", after, pageSize)
+			page, err := store.List(ctx, 1, "service", after, pageSize)
 			require.NoError(t, err)
 			require.LessOrEqual(t, len(page), pageSize)
 			if len(page) == 0 {
@@ -72,16 +72,16 @@ func testRequestIssuesByProject(t *testing.T, ctx context.Context, backend *mysq
 		}
 		require.Equal(t, want, got)
 	}
-	page, err = store.List(ctx, "1", "Service", entity.ProjectIssueAttribution{}, 2)
+	page, err = store.List(ctx, 1, "Service", entity.ProjectIssueAttribution{}, 2)
 	require.NoError(t, err)
 	require.Equal(t, []entity.ProjectIssueAttribution{entries[5]}, page)
-	page, err = store.List(ctx, "1", "service", entity.ProjectIssueAttribution{TaskID: "test", UnitID: "az", Project: "service"}, 2)
+	page, err = store.List(ctx, 1, "service", entity.ProjectIssueAttribution{TaskID: "test", UnitID: "az", Project: "service"}, 2)
 	require.NoError(t, err)
 	require.Equal(t, want[3:], page)
-	page, err = store.List(ctx, "1", "missing", entity.ProjectIssueAttribution{}, 2)
+	page, err = store.List(ctx, 1, "missing", entity.ProjectIssueAttribution{}, 2)
 	require.NoError(t, err)
 	require.Empty(t, page)
-	page, err = store.List(ctx, "3", "service", entity.ProjectIssueAttribution{}, 2)
+	page, err = store.List(ctx, 3, "service", entity.ProjectIssueAttribution{}, 2)
 	require.NoError(t, err)
 	require.Empty(t, page)
 }
@@ -93,11 +93,11 @@ func testRequestIssuesByProjectKeyLimits(t *testing.T, ctx context.Context, back
 	entry := entity.ProjectIssueAttribution{
 		TaskID: strings.Repeat("t", 255), UnitID: strings.Repeat("u", 1024), Project: strings.Repeat("界", 340),
 	}
-	require.NoError(t, store.Create(ctx, "9223372036854775807", entry))
-	page, err := store.List(ctx, "9223372036854775807", entry.Project, entity.ProjectIssueAttribution{}, 1)
+	require.NoError(t, store.Create(ctx, 9223372036854775807, entry))
+	page, err := store.List(ctx, 9223372036854775807, entry.Project, entity.ProjectIssueAttribution{}, 1)
 	require.NoError(t, err)
 	require.Equal(t, []entity.ProjectIssueAttribution{entry}, page)
-	page, err = store.List(ctx, "9223372036854775807", entry.Project, entry, 1)
+	page, err = store.List(ctx, 9223372036854775807, entry.Project, entry, 1)
 	require.NoError(t, err)
 	require.Empty(t, page)
 }

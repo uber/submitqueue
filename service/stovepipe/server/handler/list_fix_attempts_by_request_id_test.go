@@ -43,14 +43,14 @@ func TestListFixAttemptsByRequestID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reader := controllermock.NewMockListFixAttemptsByRequestIDController(gomock.NewController(t))
 			reader.EXPECT().ListFixAttemptsByRequestID(gomock.Any(), entity.ListFixAttemptsByRequestIDRequest{
-				Queue: "main", RequestID: "12", PageSize: 10, PageToken: "opaque",
+				Queue: "main", RequestID: int64(12), PageSize: 10, PageToken: "opaque",
 			}).Return(entity.ListFixAttemptsByRequestIDResult{NextPageToken: "next", FixAttempts: []entity.FixSummary{
 				{ExecutorID: "repair", FixID: "run/1", SubmittedAtMs: 12, DispatchedAtMs: 13},
 				{ExecutorID: "repair", FixID: "run/2", AvailableAtMs: 14, ChangeURL: "https://example.test/pull/1"},
 			}}, tc.err)
 			server := &StovepipeServer{fixAttemptsController: reader}
 			response, err := server.ListFixAttemptsByRequestID(context.Background(), &pb.ListFixAttemptsByRequestIDRequest{
-				Queue: "main", RequestId: "12", PageSize: 10, PageToken: "opaque",
+				Queue: "main", RequestId: int64(12), PageSize: 10, PageToken: "opaque",
 			})
 			require.Equal(t, tc.code, status.Code(err))
 			if tc.code == codes.OK {

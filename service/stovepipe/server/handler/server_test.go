@@ -47,15 +47,15 @@ func TestGetRequestHistoryByID(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			history := entity.RequestHistory{
-				RequestID: "1", Events: tt.logs,
-				RequestSummary: entity.RequestSummary{RequestID: "1", Queue: "monorepo/main", URI: "uri", State: entity.RequestStateSucceeded},
+				RequestID: int64(1), Events: tt.logs,
+				RequestSummary: entity.RequestSummary{RequestID: int64(1), Queue: "monorepo/main", URI: "uri", State: entity.RequestStateSucceeded},
 			}
 			historyController := controllermock.NewMockRequestHistoryController(gomock.NewController(t))
-			historyController.EXPECT().GetRequestHistoryByID(gomock.Any(), entity.GetRequestHistoryByIDRequest{Queue: "monorepo/main", ID: "1"}).Return(history, tt.err)
+			historyController.EXPECT().GetRequestHistoryByID(gomock.Any(), entity.GetRequestHistoryByIDRequest{Queue: "monorepo/main", ID: int64(1)}).Return(history, tt.err)
 			srv := &StovepipeServer{requestHistoryController: historyController}
 
 			resp, err := srv.GetRequestHistoryByID(context.Background(), &pb.GetRequestHistoryByIDRequest{
-				Queue: "monorepo/main", RequestId: "1",
+				Queue: "monorepo/main", RequestId: int64(1),
 			})
 
 			if tt.err != nil {
@@ -78,9 +78,9 @@ func TestGetRequestHistoryByID(t *testing.T) {
 func TestGetRequestHistoryByURI(t *testing.T) {
 	controllerErr := errors.New("controller failed")
 	histories := []entity.RequestHistory{{
-		RequestID:      "1",
+		RequestID:      int64(1),
 		Events:         []entity.RequestLog{{ID: "occurrence/1", State: entity.RequestStateAccepted}},
-		RequestSummary: entity.RequestSummary{RequestID: "1", Queue: "monorepo/main", URI: "git://monorepo/abc", State: entity.RequestStateProcessing},
+		RequestSummary: entity.RequestSummary{RequestID: int64(1), Queue: "monorepo/main", URI: "git://monorepo/abc", State: entity.RequestStateProcessing},
 	}}
 	tests := []struct {
 		name          string
@@ -113,7 +113,7 @@ func TestGetRequestHistoryByURI(t *testing.T) {
 			if tt.wantHistories > 0 {
 				require.NotNil(t, resp.Histories[0].RequestSummary)
 				assert.Equal(t, "processing", resp.Histories[0].RequestSummary.GetRequestState())
-				assert.Equal(t, "1", resp.Histories[0].RequestId)
+				assert.Equal(t, int64(1), resp.Histories[0].RequestId)
 				require.Len(t, resp.Histories[0].Events, 1)
 				assert.Equal(t, "accepted", resp.Histories[0].Events[0].GetRequestState())
 			}
@@ -132,18 +132,18 @@ func TestGetProjectStatus(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				wantReq := entity.GetProjectStatusRequest{Queue: "queue", Projects: []string{"project-a"}, PageSize: 25, PageToken: "token"}
 				if selector == "ID" {
-					wantReq.RequestID = "7"
+					wantReq.RequestID = int64(7)
 				} else {
 					wantReq.ChangeURI = "uri"
 				}
 				projectStatusController := controllermock.NewMockProjectStatusController(gomock.NewController(t))
 				projectStatusController.EXPECT().GetProjectStatus(gomock.Any(), wantReq).Return(entity.GetProjectStatusResult{
-					RequestSummary: entity.RequestSummary{RequestID: "7", Queue: "queue", URI: "uri", State: entity.RequestStateSucceeded},
+					RequestSummary: entity.RequestSummary{RequestID: int64(7), Queue: "queue", URI: "uri", State: entity.RequestStateSucceeded},
 				}, callErr)
 				srv := &StovepipeServer{projectStatusController: projectStatusController}
 				if selector == "ID" {
 					response, err := srv.GetProjectStatusByID(context.Background(), &pb.GetProjectStatusByIDRequest{
-						Queue: "queue", RequestId: "7", Projects: []string{"project-a"}, PageSize: 25, PageToken: "token",
+						Queue: "queue", RequestId: int64(7), Projects: []string{"project-a"}, PageSize: 25, PageToken: "token",
 					})
 					if callErr != nil {
 						require.ErrorIs(t, err, callErr)
@@ -151,7 +151,7 @@ func TestGetProjectStatus(t *testing.T) {
 						return
 					}
 					require.NoError(t, err)
-					assert.Equal(t, "7", response.GetRequestId())
+					assert.Equal(t, int64(7), response.GetRequestId())
 					assert.Equal(t, "succeeded", response.GetRequestState())
 				} else {
 					response, err := srv.GetProjectStatusByURI(context.Background(), &pb.GetProjectStatusByURIRequest{
@@ -163,7 +163,7 @@ func TestGetProjectStatus(t *testing.T) {
 						return
 					}
 					require.NoError(t, err)
-					assert.Equal(t, "7", response.GetRequestId())
+					assert.Equal(t, int64(7), response.GetRequestId())
 					assert.Equal(t, "succeeded", response.GetRequestState())
 				}
 			})

@@ -32,8 +32,8 @@ func testBrokenProjectStore(t *testing.T, ctx context.Context, backend *mysqlsto
 		stores, err := backend.For("broken-projects/guards")
 		require.NoError(t, err)
 		index := stores.GetBrokenProjectStore()
-		first := entity.BrokenProject{Project: "service", FirstBrokenRequestID: "9"}
-		next := entity.BrokenProject{Project: "service", FirstBrokenRequestID: "10"}
+		first := entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(9)}
+		next := entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(10)}
 
 		_, err = index.Get(ctx, first.Project)
 		require.ErrorIs(t, err, storage.ErrNotFound)
@@ -82,24 +82,24 @@ func testBrokenProjectStore(t *testing.T, ctx context.Context, backend *mysqlsto
 		index := stores.GetBrokenProjectStore()
 		longProject := strings.Repeat("𐐷", 255)
 		for _, project := range []string{"z", "service ", "service", "Service", longProject} {
-			require.NoError(t, index.Create(ctx, entity.BrokenProject{Project: project, FirstBrokenRequestID: "9"}))
+			require.NoError(t, index.Create(ctx, entity.BrokenProject{Project: project, FirstBrokenRequestID: int64(9)}))
 		}
 
 		bounds := storage.BrokenProjectRange{Limit: 2}
 		rows, err := index.List(ctx, bounds)
 		require.NoError(t, err)
-		require.Equal(t, []entity.BrokenProject{{Project: "Service", FirstBrokenRequestID: "9"}, {Project: "service", FirstBrokenRequestID: "9"}}, rows)
+		require.Equal(t, []entity.BrokenProject{{Project: "Service", FirstBrokenRequestID: int64(9)}, {Project: "service", FirstBrokenRequestID: int64(9)}}, rows)
 		bounds.AfterProject = rows[1].Project
 		deleted, err := index.Delete(ctx, rows[1])
 		require.NoError(t, err)
 		require.True(t, deleted)
 		rows, err = index.List(ctx, bounds)
 		require.NoError(t, err)
-		require.Equal(t, []entity.BrokenProject{{Project: "service ", FirstBrokenRequestID: "9"}, {Project: "z", FirstBrokenRequestID: "9"}}, rows)
+		require.Equal(t, []entity.BrokenProject{{Project: "service ", FirstBrokenRequestID: int64(9)}, {Project: "z", FirstBrokenRequestID: int64(9)}}, rows)
 		bounds.AfterProject = rows[1].Project
 		rows, err = index.List(ctx, bounds)
 		require.NoError(t, err)
-		require.Equal(t, []entity.BrokenProject{{Project: longProject, FirstBrokenRequestID: "9"}}, rows)
+		require.Equal(t, []entity.BrokenProject{{Project: longProject, FirstBrokenRequestID: int64(9)}}, rows)
 		bounds.AfterProject = rows[0].Project
 		rows, err = index.List(ctx, bounds)
 		require.NoError(t, err)
@@ -113,10 +113,10 @@ func testBrokenProjectStore(t *testing.T, ctx context.Context, backend *mysqlsto
 		require.Empty(t, rows)
 		_, err = otherIndex.Get(ctx, "z")
 		require.ErrorIs(t, err, storage.ErrNotFound)
-		entry := entity.BrokenProject{Project: "z", FirstBrokenRequestID: "10"}
+		entry := entity.BrokenProject{Project: "z", FirstBrokenRequestID: int64(10)}
 		require.NoError(t, otherIndex.Create(ctx, entry))
-		entry.FirstBrokenRequestID = "11"
-		replaced, err := otherIndex.Replace(ctx, entry, "10")
+		entry.FirstBrokenRequestID = int64(11)
+		replaced, err := otherIndex.Replace(ctx, entry, 10)
 		require.NoError(t, err)
 		require.True(t, replaced)
 		deleted, err = otherIndex.Delete(ctx, entry)
@@ -124,14 +124,14 @@ func testBrokenProjectStore(t *testing.T, ctx context.Context, backend *mysqlsto
 		require.True(t, deleted)
 		got, err := index.Get(ctx, entry.Project)
 		require.NoError(t, err)
-		require.Equal(t, entity.BrokenProject{Project: "z", FirstBrokenRequestID: "9"}, got)
+		require.Equal(t, entity.BrokenProject{Project: "z", FirstBrokenRequestID: int64(9)}, got)
 	})
 
 	t.Run("concurrent replacement preserves the winning opening", func(t *testing.T) {
 		stores, err := backend.For("broken-projects/race")
 		require.NoError(t, err)
 		index := stores.GetBrokenProjectStore()
-		entry := entity.BrokenProject{Project: "service", FirstBrokenRequestID: "9"}
+		entry := entity.BrokenProject{Project: "service", FirstBrokenRequestID: int64(9)}
 		require.NoError(t, index.Create(ctx, entry))
 
 		type result struct {
@@ -140,8 +140,8 @@ func testBrokenProjectStore(t *testing.T, ctx context.Context, backend *mysqlsto
 			err      error
 		}
 		results := make(chan result, 2)
-		for _, opening := range []string{"10", "11"} {
-			go func(opening string) {
+		for _, opening := range []int64{10, 11} {
+			go func(opening int64) {
 				next := entity.BrokenProject{Project: entry.Project, FirstBrokenRequestID: opening}
 				replaced, err := index.Replace(ctx, next, entry.FirstBrokenRequestID)
 				results <- result{entry: next, replaced: replaced, err: err}

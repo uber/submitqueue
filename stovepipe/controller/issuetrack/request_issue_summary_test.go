@@ -26,7 +26,7 @@ import (
 
 func TestRequestIssuesAcrossBatches(t *testing.T) {
 	f := newFixture(t)
-	f.source("build/100", "100", entity.BuildStatusFailed)
+	f.source("build/100", 100, entity.BuildStatusFailed)
 	f.seedIssue("closed", "unit", entity.IssueStatusClosed)
 	f.seedIssue("close-me", "unit", entity.IssueStatusOpen)
 	f.seedIssue("existing", "unit", entity.IssueStatusOpen)
@@ -45,7 +45,7 @@ func TestRequestIssuesAcrossBatches(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, next, f.progress)
 	}
-	results := f.requestIssues["100"]
+	results := f.requestIssues[100]
 	require.Len(t, results, 233)
 	require.Equal(t, entity.RequestIssueKindReported, results[issueKey{"existing", "unit"}].Kind)
 	require.Equal(t, "older", results[issueKey{"existing", "unit"}].FirstSeenBuildID)
@@ -56,9 +56,9 @@ func TestRequestIssuesAcrossBatches(t *testing.T) {
 		require.Equal(t, entity.RequestIssueKindOpened, results[issueKey{"test", fmt.Sprintf("unit-%03d", i)}].Kind)
 	}
 
-	f.source("build/101", "101", entity.BuildStatusSucceeded)
+	f.source("build/101", 101, entity.BuildStatusSucceeded)
 	next := currentCursor()
-	next.RequestID, next.BuildID = "101", "build/101"
+	next.RequestID, next.BuildID = 101, "build/101"
 	next.Version = f.progress.Version
 	next.Finalize = true
 	next.CursorTaskID, next.CursorUnitID = "", ""
@@ -67,16 +67,16 @@ func TestRequestIssuesAcrossBatches(t *testing.T) {
 		_, err := f.controller.reconcileBatch(context.Background(), f.store, testQueue, f.progress, true)
 		require.NoError(t, err)
 	}
-	require.Equal(t, results, f.requestIssues["100"])
-	require.Equal(t, entity.RequestIssueKindOpened, f.requestIssues["100"][issueKey{"reopen", "unit"}].Kind)
-	require.Equal(t, entity.RequestIssueKindClosed, f.requestIssues["101"][issueKey{"reopen", "unit"}].Kind)
+	require.Equal(t, results, f.requestIssues[100])
+	require.Equal(t, entity.RequestIssueKindOpened, f.requestIssues[100][issueKey{"reopen", "unit"}].Kind)
+	require.Equal(t, entity.RequestIssueKindClosed, f.requestIssues[101][issueKey{"reopen", "unit"}].Kind)
 }
 
 func TestRequestIssueFailureKeepsCursor(t *testing.T) {
 	for _, existing := range []bool{false, true} {
 		t.Run(fmt.Sprint(existing), func(t *testing.T) {
 			f := newFixture(t)
-			f.source("build/100", "100", entity.BuildStatusRunning)
+			f.source("build/100", 100, entity.BuildStatusRunning)
 			if existing {
 				f.seedIssue("task", "unit", entity.IssueStatusOpen)
 			}
@@ -103,8 +103,8 @@ func TestRequestIssueFailureKeepsCursor(t *testing.T) {
 			if existing {
 				kind = entity.RequestIssueKindReported
 			}
-			require.Equal(t, kind, f.requestIssues["100"][issueKey{"task", "unit"}].Kind)
-			require.Len(t, f.requestIssues["100"], 2)
+			require.Equal(t, kind, f.requestIssues[100][issueKey{"task", "unit"}].Kind)
+			require.Len(t, f.requestIssues[100], 2)
 			require.Equal(t, retained, f.logs[logKey{issueKey{"task", "unit"}, "build/100", event}])
 		})
 	}
@@ -114,7 +114,7 @@ func TestRecoveryRepairsRequestIssueBeforeAbandoning(t *testing.T) {
 	for _, kind := range []entity.RequestIssueKind{entity.RequestIssueKindOpened, entity.RequestIssueKindReported, entity.RequestIssueKindClosed} {
 		t.Run(string(kind), func(t *testing.T) {
 			f := newRecoveryFixture(t)
-			f.source("build/100", "100", entity.BuildStatusFailed)
+			f.source("build/100", 100, entity.BuildStatusFailed)
 			progress := currentCursor()
 			if kind != entity.RequestIssueKindOpened {
 				f.seedIssue("task", "unit", entity.IssueStatusOpen)
@@ -135,14 +135,14 @@ func TestRecoveryRepairsRequestIssueBeforeAbandoning(t *testing.T) {
 			require.Equal(t, entity.IssueTrackingPhaseAbandoning, f.progress.Phase)
 			require.NoError(t, f.recover(msg, false))
 			require.Equal(t, entity.IssueTrackingPhaseAbandoned, f.progress.Phase)
-			require.Equal(t, kind, f.requestIssues["100"][issueKey{"task", "unit"}].Kind)
+			require.Equal(t, kind, f.requestIssues[100][issueKey{"task", "unit"}].Kind)
 		})
 	}
 }
 
 func TestRecoveryDoesNotAttributeUnappliedCursor(t *testing.T) {
 	f := newRecoveryFixture(t)
-	f.source("build/100", "100", entity.BuildStatusFailed)
+	f.source("build/100", 100, entity.BuildStatusFailed)
 	f.seedIssue("task", "unit", entity.IssueStatusOpen)
 	progress := currentCursor()
 	msg := f.message("build/100", true)
@@ -154,35 +154,35 @@ func TestRecoveryDoesNotAttributeUnappliedCursor(t *testing.T) {
 
 func TestTaskWideSuppressionDoesNotReportUnseenIssues(t *testing.T) {
 	f := newFixture(t)
-	f.source("build/100", "100", entity.BuildStatusFailed)
+	f.source("build/100", 100, entity.BuildStatusFailed)
 	f.seedIssue("old", "unit", entity.IssueStatusOpen)
 	f.reportIssue("build/100", "entry", "")
 	msg := f.message("build/100", true)
 	require.NoError(t, f.deliver(msg, false))
 	require.Equal(t, entity.IssueTrackingPhaseFinalized, f.progress.Phase)
-	require.Len(t, f.requestIssues["100"], 1)
-	require.Equal(t, entity.RequestIssueKindOpened, f.requestIssues["100"][issueKey{"entry", ""}].Kind)
-	require.NotContains(t, f.requestIssues["100"], issueKey{"old", "unit"})
+	require.Len(t, f.requestIssues[100], 1)
+	require.Equal(t, entity.RequestIssueKindOpened, f.requestIssues[100][issueKey{"entry", ""}].Kind)
+	require.NotContains(t, f.requestIssues[100], issueKey{"old", "unit"})
 }
 
 func TestRequestIssueReplayRejectsConflict(t *testing.T) {
 	f := newFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	progress := currentCursor()
 	f.retain(progress)
 	f.reportIssue("build/100", "task", "unit")
 	_, err := f.controller.processIssue(context.Background(), f.store, testQueue, progress, issueKey{"task", "unit"}, true)
 	require.NoError(t, err)
-	retained := f.requestIssues["100"][issueKey{"task", "unit"}]
+	retained := f.requestIssues[100][issueKey{"task", "unit"}]
 	retained.Kind = entity.RequestIssueKindReported
-	f.requestIssues["100"][issueKey{"task", "unit"}] = retained
+	f.requestIssues[100][issueKey{"task", "unit"}] = retained
 	_, err = f.controller.processIssue(context.Background(), f.store, testQueue, f.progress, issueKey{"task", "unit"}, true)
 	require.ErrorContains(t, err, "conflicts")
 }
 
 func TestReportedIssueFailureKeepsCursor(t *testing.T) {
 	f := newFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	f.seedIssue("task", "unit", entity.IssueStatusOpen)
 	f.reportIssue("build/100", "task", "unit")
 	progress := currentCursor()
@@ -192,9 +192,9 @@ func TestReportedIssueFailureKeepsCursor(t *testing.T) {
 	_, err := f.controller.reconcileBatch(context.Background(), f.store, testQueue, progress, true)
 	require.ErrorIs(t, err, assert.AnError)
 	require.Equal(t, "task", f.progress.CursorTaskID)
-	require.Empty(t, f.requestIssues["100"])
+	require.Empty(t, f.requestIssues[100])
 	_, err = f.controller.reconcileBatch(context.Background(), f.store, testQueue, f.progress, true)
 	require.NoError(t, err)
 	require.Contains(t, f.logs, logKey{issueKey{"task", "unit"}, "build/100", entity.IssueEventReported})
-	require.Equal(t, entity.RequestIssueKindReported, f.requestIssues["100"][issueKey{"task", "unit"}].Kind)
+	require.Equal(t, entity.RequestIssueKindReported, f.requestIssues[100][issueKey{"task", "unit"}].Kind)
 }

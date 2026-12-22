@@ -57,7 +57,7 @@ func (mr *MockRequestIssueSummaryStoreMockRecorder) Create(arg0, arg1 any) *gomo
 }
 
 // Get mocks base method.
-func (m *MockRequestIssueSummaryStore) Get(ctx context.Context, requestID, taskID, unitID string) (entity.RequestIssueSummary, error) {
+func (m *MockRequestIssueSummaryStore) Get(ctx context.Context, requestID int64, taskID, unitID string) (entity.RequestIssueSummary, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Get", ctx, requestID, taskID, unitID)
 	ret0, _ := ret[0].(entity.RequestIssueSummary)
@@ -72,7 +72,7 @@ func (mr *MockRequestIssueSummaryStoreMockRecorder) Get(ctx, requestID, taskID, 
 }
 
 // List mocks base method.
-func (m *MockRequestIssueSummaryStore) List(ctx context.Context, requestID string, bounds storage.RequestIssueSummaryRange) ([]entity.RequestIssueSummary, error) {
+func (m *MockRequestIssueSummaryStore) List(ctx context.Context, requestID int64, bounds storage.RequestIssueSummaryRange) ([]entity.RequestIssueSummary, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "List", ctx, requestID, bounds)
 	ret0, _ := ret[0].([]entity.RequestIssueSummary)

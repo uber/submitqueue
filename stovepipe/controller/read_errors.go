@@ -18,8 +18,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/errs"
+	"github.com/uber/submitqueue/stovepipe/entity"
 )
 
 const maxHistoryIdentifierBytes = 255
@@ -45,9 +45,9 @@ func validateHistoryIdentifier(name, value string) error {
 	return nil
 }
 
-func validateRequestID(value string) error {
-	if err := id.Validate(value); err != nil {
-		return fmt.Errorf("invalid request ID %q: %v: %w", value, err, ErrInvalidRequest)
+func validateRequestID(value int64) error {
+	if err := entity.ValidateRequestID(value); err != nil {
+		return fmt.Errorf("invalid request ID %d: %v: %w", value, err, ErrInvalidRequest)
 	}
 	return nil
 }
@@ -55,12 +55,12 @@ func validateRequestID(value string) error {
 // RequestHistoryByIDNotFoundError indicates that no retained history exists for a request ID.
 type RequestHistoryByIDNotFoundError struct {
 	// RequestID is the selected request identifier.
-	RequestID string
+	RequestID int64
 }
 
 // Error implements error.
 func (e *RequestHistoryByIDNotFoundError) Error() string {
-	return fmt.Sprintf("request history not found for request ID %q", e.RequestID)
+	return fmt.Sprintf("request history not found for request ID %d", e.RequestID)
 }
 
 // RequestHistoryByURINotFoundError indicates that no retained history exists for a URI.
@@ -89,13 +89,13 @@ type RequestHistoryConsistencyError struct {
 	// Queue is the selected queue.
 	Queue string
 	// RequestID identifies the selected request.
-	RequestID string
+	RequestID int64
 	// Reason describes the disagreement with the persisted summary.
 	Reason string
 }
 
 func (e *RequestHistoryConsistencyError) Error() string {
-	return fmt.Sprintf("request history %s queue=%q request_id=%q", e.Reason, e.Queue, e.RequestID)
+	return fmt.Sprintf("request history %s queue=%q request_id=%d", e.Reason, e.Queue, e.RequestID)
 }
 
 // ListConsistencyError indicates an invalid acceptance mapping, a missing summary,
@@ -104,7 +104,7 @@ type ListConsistencyError struct {
 	// Queue is the selected queue.
 	Queue string
 	// RequestID identifies the mapped request; empty when the mapping lacks an ID.
-	RequestID string
+	RequestID int64
 	// Reason describes the inconsistency in the mapping or summary.
 	Reason string
 	// Err is the underlying summary-read failure, if any.
@@ -112,7 +112,7 @@ type ListConsistencyError struct {
 }
 
 func (e *ListConsistencyError) Error() string {
-	return fmt.Sprintf("List %s queue=%q request_id=%q", e.Reason, e.Queue, e.RequestID)
+	return fmt.Sprintf("List %s queue=%q request_id=%d", e.Reason, e.Queue, e.RequestID)
 }
 
 // Unwrap preserves the underlying summary-read failure, when present.

@@ -17,7 +17,7 @@ package entity
 // FixSummary is the versioned milestone projection for one fix associated with a request.
 type FixSummary struct {
 	// RequestID identifies the request within the queue.
-	RequestID string
+	RequestID int64
 	// ExecutorID identifies the executor within the queue.
 	ExecutorID string
 	// FixID identifies the fix within the executor.

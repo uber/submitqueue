@@ -38,7 +38,7 @@ import (
 
 const (
 	testQueue = "monorepo/main"
-	testID    = "7"
+	testID    = int64(7)
 )
 
 func queueContext() context.Context {
@@ -96,7 +96,7 @@ func delivery(t *testing.T, ctrl *gomock.Controller, payload []byte, tenants ...
 	if len(tenants) > 0 && tenants[0] != "" {
 		tenant = tenants[0]
 	}
-	msg := entityqueue.NewMessage(testID, payload, testQueue, nil)
+	msg := entityqueue.NewMessage(entity.FormatRequestID(testID), payload, testQueue, nil)
 	msg.Tenant = tenant
 	d := consumermock.NewMockDelivery(ctrl)
 	d.EXPECT().Message().Return(msg).AnyTimes()
@@ -109,7 +109,7 @@ func delivery(t *testing.T, ctrl *gomock.Controller, payload []byte, tenants ...
 	return d
 }
 
-func processPayload(t *testing.T, id string) []byte {
+func processPayload(t *testing.T, id int64) []byte {
 	t.Helper()
 	b, err := stovepipemq.Marshal(&stovepipemq.ProcessRequest{Id: id, QueueName: testQueue})
 	require.NoError(t, err)
@@ -266,7 +266,7 @@ func TestProcess(t *testing.T) {
 		},
 		{
 			name:       "empty request id is not retryable",
-			payload:    processPayload(t, ""),
+			payload:    processPayload(t, 0),
 			setup:      func(m dlqMocks) {},
 			wantErr:    true,
 			wantMetric: "test.process_dlq_controller.process_dlq.empty_id_errors+queue=monorepo/main",

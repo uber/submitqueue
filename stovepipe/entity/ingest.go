@@ -29,8 +29,8 @@ type IngestRequest struct {
 
 // IngestResult is the outcome of a successful ingest operation.
 type IngestResult struct {
-	// ID is the canonical decimal request identifier assigned within the selected queue.
-	ID string
+	// ID is the positive request identifier within the selected queue.
+	ID int64
 	// Enablement is the applied decision or the observed durable enablement.
 	Enablement QueueState
 }

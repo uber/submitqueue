@@ -17,8 +17,6 @@ package entity
 import (
 	"fmt"
 	"math"
-
-	"github.com/uber/submitqueue/platform/base/id"
 )
 
 // ProjectStateSource identifies the evidence used to determine a project's state.
@@ -41,15 +39,15 @@ type ProjectLog struct {
 	// Project identifies the project within the queue.
 	Project string
 	// RequestID identifies the request responsible for this occurrence.
-	RequestID string
+	RequestID int64
 	// Degree is the observed breakage degree in [0, 1]; zero is green.
 	Degree float64
 	// TimestampMs is when this occurrence was first retained, in Unix milliseconds.
 	TimestampMs int64
 	// StateSource identifies the evidence used to determine the recorded state.
 	StateSource ProjectStateSource
-	// FirstBrokenRequestID identifies the associated breakage's opening; empty when none applies.
-	FirstBrokenRequestID string
+	// FirstBrokenRequestID identifies the associated breakage's opening; zero when none applies.
+	FirstBrokenRequestID int64
 	// BrokenSinceMs is when the associated breakage was first observed, in Unix milliseconds; zero when none applies.
 	BrokenSinceMs int64
 }
@@ -59,7 +57,7 @@ func (l ProjectLog) Validate() error {
 	if l.Project == "" {
 		return fmt.Errorf("project log requires a project")
 	}
-	if err := id.Validate(l.RequestID); err != nil {
+	if err := ValidateRequestID(l.RequestID); err != nil {
 		return fmt.Errorf("invalid project log request ID: %w", err)
 	}
 	if l.TimestampMs <= 0 {
@@ -77,7 +75,7 @@ func (l ProjectLog) Validate() error {
 	default:
 		return fmt.Errorf("invalid project state source %q", l.StateSource)
 	}
-	if l.FirstBrokenRequestID == "" {
+	if l.FirstBrokenRequestID == 0 {
 		if l.BrokenSinceMs != 0 {
 			return fmt.Errorf("project log opening timestamp requires an opening request")
 		}
@@ -86,7 +84,7 @@ func (l ProjectLog) Validate() error {
 		}
 		return nil
 	}
-	order, err := id.Compare(l.FirstBrokenRequestID, l.RequestID)
+	order, err := CompareRequestID(l.FirstBrokenRequestID, l.RequestID)
 	if err != nil {
 		return fmt.Errorf("invalid project log opening: %w", err)
 	}

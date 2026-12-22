@@ -56,17 +56,17 @@ func (r *requestAcceptanceStore) Create(ctx context.Context, acceptance entity.R
 	if acceptance.Queue != r.queue {
 		return fmt.Errorf("request acceptance queue %q does not match the store's bound queue %q", acceptance.Queue, r.queue)
 	}
-	if acceptance.AcceptedAtMs <= 0 || acceptance.RequestID == "" {
-		return fmt.Errorf("request acceptance requires a positive timestamp and nonempty request ID")
+	if acceptance.AcceptedAtMs <= 0 || acceptance.RequestID <= 0 {
+		return fmt.Errorf("request acceptance requires a positive timestamp and positive request ID")
 	}
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO request_acceptance (queue, accepted_at_ms, request_id)
 		VALUES (?, ?, ?)`, acceptance.Queue, acceptance.AcceptedAtMs, acceptance.RequestID)
 	if err != nil {
 		if isDuplicateEntry(err) {
-			return fmt.Errorf("request acceptance request_id=%q: %w", acceptance.RequestID, storage.ErrAlreadyExists)
+			return fmt.Errorf("request acceptance request_id=%d: %w", acceptance.RequestID, storage.ErrAlreadyExists)
 		}
-		return fmt.Errorf("failed to insert request acceptance request_id=%q: %w", acceptance.RequestID, err)
+		return fmt.Errorf("failed to insert request acceptance request_id=%d: %w", acceptance.RequestID, err)
 	}
 	return nil
 }
@@ -87,8 +87,8 @@ func validateRequestAcceptanceRange(bounds storage.RequestAcceptanceRange) error
 		return fmt.Errorf("request acceptance range requires ordered nonnegative bounds and a positive limit")
 	}
 	cursor := bounds.Before
-	if cursor.AcceptedAtMs < 0 || (cursor.AcceptedAtMs == 0) != (cursor.RequestID == "") {
-		return fmt.Errorf("request acceptance cursor requires a positive timestamp and nonempty request ID, or the zero value")
+	if cursor.AcceptedAtMs < 0 || cursor.RequestID < 0 || (cursor.AcceptedAtMs == 0) != (cursor.RequestID == 0) {
+		return fmt.Errorf("request acceptance cursor requires a positive timestamp and positive request ID, or the zero value")
 	}
 	return nil
 }

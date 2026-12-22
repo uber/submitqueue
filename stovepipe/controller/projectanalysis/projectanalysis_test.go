@@ -77,7 +77,7 @@ func newFixture(t *testing.T) *fixture {
 	ctrl := gomock.NewController(t)
 	f := &fixture{
 		ctrl:    ctrl,
-		request: entity.Request{ID: "7", Queue: testQueue, URI: "git://repository/main/commit", State: entity.RequestStateFailed, TerminalBuildID: "build/7"},
+		request: entity.Request{ID: int64(7), Queue: testQueue, URI: "git://repository/main/commit", State: entity.RequestStateFailed, TerminalBuildID: "build/7"},
 		projectStatuses: []projectstatus.Result{
 			{ProjectInfo: projectstatus.ProjectInfo{Name: "a", ProjectType: "service"}, Degree: entity.DegreeBroken},
 			{ProjectInfo: projectstatus.ProjectInfo{Name: "b", ProjectType: "service"}, Degree: entity.DegreeGreen},
@@ -110,10 +110,10 @@ func newFixture(t *testing.T) *fixture {
 	store.EXPECT().GetProjectFactByDegreeStore().Return(indexes).AnyTimes()
 	store.EXPECT().GetRequestProjectsByIssueStore().Return(source).AnyTimes()
 	store.EXPECT().GetRequestIssuesByProjectStore().Return(reverse).AnyTimes()
-	requests.EXPECT().Get(gomock.Any(), "7").DoAndReturn(func(context.Context, string) (entity.Request, error) {
+	requests.EXPECT().Get(gomock.Any(), int64(7)).DoAndReturn(func(context.Context, int64) (entity.Request, error) {
 		return f.request, f.fail("request/get")
 	}).AnyTimes()
-	history.EXPECT().Get(gomock.Any(), "7", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, id string) (entity.RequestLog, error) {
+	history.EXPECT().Get(gomock.Any(), int64(7), gomock.Any()).DoAndReturn(func(_ context.Context, _ int64, id string) (entity.RequestLog, error) {
 		projectAnalysisAbandonedLog := requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectAnalysisAbandoned, "projects", nil)
 		operation := "analysis/get"
 		if id == f.completion().ID {
@@ -188,8 +188,8 @@ func newFixture(t *testing.T) *fixture {
 		}
 		return nil
 	}).AnyTimes()
-	source.EXPECT().Create(gomock.Any(), "7", gomock.Any()).DoAndReturn(f.retainAttribution(f.source, "source/create")).AnyTimes()
-	reverse.EXPECT().Create(gomock.Any(), "7", gomock.Any()).DoAndReturn(f.retainAttribution(f.reverse, "reverse/create")).AnyTimes()
+	source.EXPECT().Create(gomock.Any(), int64(7), gomock.Any()).DoAndReturn(f.retainAttribution(f.source, "source/create")).AnyTimes()
+	reverse.EXPECT().Create(gomock.Any(), int64(7), gomock.Any()).DoAndReturn(f.retainAttribution(f.reverse, "reverse/create")).AnyTimes()
 	requestLogMaterializer := requestlogmock.NewMockMaterializer(ctrl)
 	requestLogMaterializer.EXPECT().PersistLog(gomock.Any(), store, gomock.Any()).DoAndReturn(func(_ context.Context, _ storage.Storage, log entity.RequestLog) error {
 		validationComplete := f.logs[analysis.ID].Metadata[requestlog.MetadataKeyValidationComplete] == "true"
@@ -262,7 +262,7 @@ func newFixture(t *testing.T) *fixture {
 	publisher.EXPECT().Publish(gomock.Any(), "hook", gomock.Any()).DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
 		require.Contains(t, f.logs, f.completion().ID)
 		require.Equal(t, testQueue, msg.Tenant)
-		require.Equal(t, f.request.ID, msg.PartitionKey)
+		require.Equal(t, entity.FormatRequestID(f.request.ID), msg.PartitionKey)
 		f.hookAttempts = append(f.hookAttempts, msg)
 		return f.fail("hook/publish")
 	}).AnyTimes()
@@ -305,8 +305,8 @@ func (f *fixture) fail(operation string) error {
 	return err
 }
 
-func (f *fixture) retainAttribution(rows map[entity.ProjectIssueAttribution]bool, operation string) func(context.Context, string, entity.ProjectIssueAttribution) error {
-	return func(_ context.Context, _ string, entry entity.ProjectIssueAttribution) error {
+func (f *fixture) retainAttribution(rows map[entity.ProjectIssueAttribution]bool, operation string) func(context.Context, int64, entity.ProjectIssueAttribution) error {
+	return func(_ context.Context, _ int64, entry entity.ProjectIssueAttribution) error {
 		if err := f.fail(operation); err != nil {
 			return err
 		}
@@ -320,7 +320,7 @@ func (f *fixture) retainAttribution(rows map[entity.ProjectIssueAttribution]bool
 
 func (f *fixture) message(t *testing.T) entityqueue.Message {
 	t.Helper()
-	payload, err := stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: "7", QueueName: testQueue})
+	payload, err := stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: int64(7), QueueName: testQueue})
 	require.NoError(t, err)
 	return entityqueue.Message{ID: "7", Tenant: testQueue, PartitionKey: "7", Payload: payload}
 }
@@ -423,7 +423,7 @@ func TestProcessRecordsProjectStatuses(t *testing.T) {
 			require.NoError(t, basehook.Unmarshal(f.hookAttempts[0].Payload, event))
 			require.Equal(t, "project.analysis.completed", event.GetType())
 			require.Equal(t, int64(1234), event.GetTimestampMs())
-			require.Equal(t, map[string]any{"queue": testQueue, "request_id": f.request.ID}, event.GetPayload().AsMap())
+			require.Equal(t, map[string]any{"queue": testQueue, "request_id": "7"}, event.GetPayload().AsMap())
 			require.Len(t, f.records, 1)
 			record := &stovepipemq.Record{}
 			require.NoError(t, stovepipemq.Unmarshal(f.records[0].Payload, record))
@@ -554,7 +554,7 @@ func TestProcessSkipsUnrequestedFactsAcrossPages(t *testing.T) {
 	f := newFixture(t)
 	for i := 0; i <= projectFactReadPageSize; i++ {
 		project := fmt.Sprintf("0-unrelated-%03d", i)
-		f.facts[project] = entity.ValidationFact{URI: f.request.URI, Project: project, Degree: 1, RequestID: "other"}
+		f.facts[project] = entity.ValidationFact{URI: f.request.URI, Project: project, Degree: 1, RequestID: int64(73)}
 	}
 	require.NoError(t, f.deliver(context.Background(), f.message(t)))
 	require.Equal(t, 2, f.factListCalls)
@@ -567,7 +567,7 @@ func TestProcessSkipsUnrequestedFactsAcrossPages(t *testing.T) {
 
 func TestProcessRejectsFactsOwnedByAnotherRequest(t *testing.T) {
 	f := newFixture(t)
-	f.facts["a"] = entity.ValidationFact{URI: f.request.URI, Project: "a", Degree: 1, RequestID: "other"}
+	f.facts["a"] = entity.ValidationFact{URI: f.request.URI, Project: "a", Degree: 1, RequestID: int64(73)}
 	require.Error(t, f.deliver(context.Background(), f.message(t)))
 	require.Empty(t, f.indexes)
 	require.Empty(t, f.records)
@@ -733,7 +733,7 @@ func TestProcessRejectsInvalidIdentity(t *testing.T) {
 				msg.Payload = []byte("not json")
 			case "invalid request ID":
 				var err error
-				msg.Payload, err = stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: "invalid", QueueName: testQueue})
+				msg.Payload, err = stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: int64(-1), QueueName: testQueue})
 				require.NoError(t, err)
 			case "tenant mismatch":
 				msg.Tenant = "another/queue"
@@ -828,7 +828,7 @@ func projectStatusContext() context.Context {
 
 func projectStatusTestRequest() entity.Request {
 	return entity.Request{
-		ID: "7", Queue: projectStatusTestQueue, URI: "git://remote/monorepo/main/head-sha",
+		ID: int64(7), Queue: projectStatusTestQueue, URI: "git://remote/monorepo/main/head-sha",
 		State: entity.RequestStateFailed, Version: 2, TerminalBuildID: "bk-1",
 		BaseURI: "git://remote/monorepo/main/base-sha", BuildStrategy: entity.BuildStrategyIncrementalSinceGreen,
 	}

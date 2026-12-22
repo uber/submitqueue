@@ -9,7 +9,6 @@ go_library(
     importpath = "github.com/uber/submitqueue/stovepipe/controller/projectanalysis",
     visibility = ["//visibility:public"],
     deps = [
-        "//platform/base/id:go_default_library",
         "//platform/base/messagequeue:go_default_library",
         "//platform/consumer:go_default_library",
         "//platform/hook:go_default_library",

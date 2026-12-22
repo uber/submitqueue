@@ -43,7 +43,7 @@ const (
 	processConsumerGroup = "stovepipe-process"
 )
 
-func (s *StovepipeE2ESuite) ingest(queue string) string {
+func (s *StovepipeE2ESuite) ingest(queue string) int64 {
 	s.T().Helper()
 	resp, err := s.client.Ingest(s.ctx, &pb.IngestRequest{Queue: queue})
 	require.NoError(s.T(), err, "Ingest failed for queue %s", queue)
@@ -51,14 +51,14 @@ func (s *StovepipeE2ESuite) ingest(queue string) string {
 	return resp.Id
 }
 
-func (s *StovepipeE2ESuite) assertIngestPersisted(queue, id string) {
+func (s *StovepipeE2ESuite) assertIngestPersisted(queue string, id int64) {
 	s.T().Helper()
 	var count int
 	require.NoError(s.T(), s.db.QueryRowContext(s.ctx,
 		"SELECT COUNT(*) FROM request WHERE queue = ? AND id = ?", queue, id).Scan(&count))
 	assert.Equal(s.T(), 1, count)
 
-	var mappedID string
+	var mappedID int64
 	require.NoError(s.T(), s.db.QueryRowContext(s.ctx,
 		"SELECT request_id FROM request_uri WHERE queue = ?", queue).Scan(&mappedID))
 	assert.Equal(s.T(), id, mappedID)
@@ -82,15 +82,15 @@ func (s *StovepipeE2ESuite) awaitProcessed(queue string) {
 	})
 }
 
-func (s *StovepipeE2ESuite) awaitRequestState(queue, id, want string) {
+func (s *StovepipeE2ESuite) awaitRequestState(queue string, id int64, want string) {
 	s.T().Helper()
 	pollUntil(convergencePollInterval, func() bool {
 		var state string
 		if err := s.db.QueryRowContext(s.ctx, "SELECT state FROM request WHERE queue = ? AND id = ?", queue, id).Scan(&state); err != nil {
-			s.log.Logf("request queue=%s id=%s state not readable yet: %v", queue, id, err)
+			s.log.Logf("request queue=%s id=%d state not readable yet: %v", queue, id, err)
 			return false
 		}
-		s.log.Logf("request queue=%s id=%s state = %q (want %q)", queue, id, state, want)
+		s.log.Logf("request queue=%s id=%d state = %q (want %q)", queue, id, state, want)
 		return state == want
 	})
 }
@@ -102,16 +102,16 @@ func (s *StovepipeE2ESuite) inFlightCount(queue string) int32 {
 	return count
 }
 
-func (s *StovepipeE2ESuite) awaitBuildStatus(queue, requestID, want string) {
+func (s *StovepipeE2ESuite) awaitBuildStatus(queue string, requestID int64, want string) {
 	s.T().Helper()
 	pollUntil(convergencePollInterval, func() bool {
 		var status string
 		err := s.db.QueryRowContext(s.ctx, "SELECT status FROM build WHERE queue = ? AND request_id = ?", queue, requestID).Scan(&status)
 		if err != nil {
-			s.log.Logf("build for queue=%s request=%s not readable yet: %v", queue, requestID, err)
+			s.log.Logf("build for queue=%s request=%d not readable yet: %v", queue, requestID, err)
 			return false
 		}
-		s.log.Logf("build for queue=%s request=%s status = %q (want %q)", queue, requestID, status, want)
+		s.log.Logf("build for queue=%s request=%d status = %q (want %q)", queue, requestID, status, want)
 		return status == want
 	})
 }
@@ -124,7 +124,7 @@ func (s *StovepipeE2ESuite) listRequests(req *pb.ListRequest) *pb.ListResponse {
 	return response
 }
 
-func (s *StovepipeE2ESuite) awaitListedRequest(queue, requestID, state string) *pb.RequestSummary {
+func (s *StovepipeE2ESuite) awaitListedRequest(queue string, requestID int64, state string) *pb.RequestSummary {
 	s.T().Helper()
 	var found *pb.RequestSummary
 	pollUntil(convergencePollInterval, func() bool {
@@ -139,8 +139,8 @@ func (s *StovepipeE2ESuite) awaitListedRequest(queue, requestID, state string) *
 				matches++
 			}
 		}
-		require.LessOrEqual(s.T(), matches, 1, "duplicate listing for %s", requestID)
-		s.log.Logf("List queue=%s id=%s matches=%d state=%q (want %q)",
+		require.LessOrEqual(s.T(), matches, 1, "duplicate listing for %d", requestID)
+		s.log.Logf("List queue=%s id=%d matches=%d state=%q (want %q)",
 			queue, requestID, matches, found.GetRequestState(), state)
 		return matches == 1 && (state == "" || found.RequestState == state)
 	})
@@ -157,10 +157,10 @@ func (s *StovepipeE2ESuite) assertListSummaries(response *pb.ListResponse, want 
 
 // Fixed read-path fixtures guarantee timestamp ties without depending on clock resolution.
 // Projection behavior is covered by the real-ingest scenarios, not these seeded records.
-func (s *StovepipeE2ESuite) seedListSummary(queue, requestID string, acceptedAtMs int64) *pb.RequestSummary {
+func (s *StovepipeE2ESuite) seedListSummary(queue string, requestID int64, acceptedAtMs int64) *pb.RequestSummary {
 	s.T().Helper()
 	summary := entity.RequestSummary{
-		Queue: queue, RequestID: requestID, URI: "git://" + queue + "/" + requestID,
+		Queue: queue, RequestID: requestID, URI: "git://" + queue + "/" + entity.FormatRequestID(requestID),
 		BaseURI: "git://repo/base", State: entity.RequestStateSucceeded, StateTimestampMs: acceptedAtMs + 100,
 		AcceptedAtMs: acceptedAtMs, OutcomeReason: entity.RequestOutcomeReasonBuildSucceeded,
 		RequestVersion: 3, Version: 1,
@@ -182,9 +182,9 @@ func (s *StovepipeE2ESuite) seedListSummary(queue, requestID string, acceptedAtM
 
 func (s *StovepipeE2ESuite) seedListPaginationSummaries(queue string) []*pb.RequestSummary {
 	s.T().Helper()
-	lower := s.seedListSummary(queue, "list/lower", 1000)
-	ten := s.seedListSummary(queue, "list/10", 1500)
-	z := s.seedListSummary(queue, "list/z", 1500)
-	nine := s.seedListSummary(queue, "list/9", 1500)
-	return []*pb.RequestSummary{z, nine, ten, lower}
+	lower := s.seedListSummary(queue, 5, 1000)
+	ten := s.seedListSummary(queue, 10, 1500)
+	z := s.seedListSummary(queue, 15, 1500)
+	nine := s.seedListSummary(queue, 9, 1500)
+	return []*pb.RequestSummary{z, ten, nine, lower}
 }

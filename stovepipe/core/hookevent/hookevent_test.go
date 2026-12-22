@@ -26,7 +26,7 @@ import (
 
 const (
 	testQueue = "monorepo/main"
-	testID    = "7"
+	testID    = int64(7)
 )
 
 func testRequest() entity.Request {
@@ -75,7 +75,7 @@ func TestConstructors(t *testing.T) {
 			// resolves those from storage.
 			assert.Equal(t, map[string]any{
 				"queue":      testQueue,
-				"request_id": testID,
+				"request_id": "7",
 			}, event.GetPayload().AsMap())
 		})
 	}
@@ -154,10 +154,11 @@ func TestProjectAnalysisCompletedIdentity(t *testing.T) {
 	assert.Equal(t, Source, event.GetSource())
 	assert.Equal(t, string(TypeProjectAnalysisCompleted), event.GetType())
 	assert.Equal(t, int64(1234), event.GetTimestampMs())
-	assert.Equal(t, map[string]any{"queue": testQueue, "request_id": testID}, event.GetPayload().AsMap())
+	assert.Equal(t, map[string]any{"queue": testQueue, "request_id": "7"}, event.GetPayload().AsMap())
+	assert.Equal(t, basehook.NewEventID(Source, string(TypeProjectAnalysisCompleted), "62155a34b022586e3d0ee04b3014d5a2e342b74a3db10443bde33cc0ffc58dbf", unversioned), event.GetId())
 	assert.Equal(t, event, NewProjectAnalysisCompleted(log))
 	other := log
-	other.RequestID = "8"
+	other.RequestID = int64(8)
 	assert.NotEqual(t, event.GetId(), NewProjectAnalysisCompleted(other).GetId())
 	other = log
 	other.Queue = "another/main"
@@ -204,14 +205,22 @@ func TestFixLifecycleEventReferencesTheRetainedOccurrence(t *testing.T) {
 	}}
 	dispatched := FixLifecycleEvent(log)
 	require.Equal(t, string(TypeFixDispatched), dispatched.GetType())
-	require.Equal(t, map[string]any{"queue": testQueue, "request_id": testID, "request_log_id": "dispatched"}, dispatched.GetPayload().AsMap())
+	require.Equal(t, map[string]any{"queue": testQueue, "request_id": "7", "request_log_id": "dispatched"}, dispatched.GetPayload().AsMap())
 	log.Event, log.ID = entity.RequestEventFixAvailable, "change-1"
 	log.Metadata[requestlog.MetadataKeyChangeURL] = "https://example.org/pull/1"
 	available := FixLifecycleEvent(log)
 	require.Equal(t, string(TypeFixAvailable), available.GetType())
-	require.Equal(t, map[string]any{"queue": testQueue, "request_id": testID, "request_log_id": "change-1"}, available.GetPayload().AsMap())
+	require.Equal(t, map[string]any{"queue": testQueue, "request_id": "7", "request_log_id": "change-1"}, available.GetPayload().AsMap())
 	log.ID = "change-2"
 	require.NotEqual(t, available.GetId(), FixLifecycleEvent(log).GetId())
 	log.Event = entity.RequestEventFixSubmitted
 	require.Nil(t, FixLifecycleEvent(log))
+}
+
+func TestRequestEventDecimalPrecision(t *testing.T) {
+	request := testRequest()
+	request.ID = 9007199254740993
+	got := NewValidationRepositoryRecorded(request)
+	require.Equal(t, "9007199254740993", got.GetPayload().AsMap()["request_id"])
+	require.Equal(t, basehook.NewEventID(Source, string(TypeValidationRepositoryRecorded), "9007199254740993", unversioned), got.GetId())
 }

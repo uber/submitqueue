@@ -24,15 +24,15 @@ import (
 type RequestProjectsByIssueStore interface {
 	// Create puts one row by request, task, unit, and project.
 	// Duplicates return ErrAlreadyExists.
-	Create(ctx context.Context, requestID string, entry entity.ProjectIssueAttribution) error
+	Create(ctx context.Context, requestID int64, entry entity.ProjectIssueAttribution) error
 
 	// List scans one request in ascending bytewise task/unit/project order.
 	// after is exclusive; its zero value starts the range. limit must be positive.
 	// An empty page ends the range, not evidence that attribution completed.
-	List(ctx context.Context, requestID string, after entity.ProjectIssueAttribution, limit int) ([]entity.ProjectIssueAttribution, error)
+	List(ctx context.Context, requestID int64, after entity.ProjectIssueAttribution, limit int) ([]entity.ProjectIssueAttribution, error)
 
 	// ListByIssue scans the request/task/unit prefix in ascending bytewise project order.
 	// afterProject is exclusive; empty starts the range. limit must be positive.
 	// Pages are full unless the selected prefix is exhausted.
-	ListByIssue(ctx context.Context, requestID, taskID, unitID, afterProject string, limit int) ([]entity.ProjectIssueAttribution, error)
+	ListByIssue(ctx context.Context, requestID int64, taskID, unitID, afterProject string, limit int) ([]entity.ProjectIssueAttribution, error)
 }

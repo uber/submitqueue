@@ -13,7 +13,7 @@ export function mapRequestSummary(
   paths: StovepipePaths,
 ): RequestSummaryModel {
   return {
-    id: request.requestId,
+    id: request.requestId.toString(),
     href: paths.request(request.queue, request.requestId),
     changeUri: request.changeUri,
     baseUri: request.baseUri,

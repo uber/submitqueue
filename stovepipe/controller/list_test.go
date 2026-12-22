@@ -54,10 +54,10 @@ func newListTestFixture(t *testing.T) listTestFixture {
 	return f
 }
 
-func listTestSummary(timestamp int64, suffix string) entity.RequestSummary {
+func listTestSummary(timestamp, id int64) entity.RequestSummary {
 	return entity.RequestSummary{
-		Queue: "monorepo/main", RequestID: "request/monorepo/main/" + suffix,
-		URI: "git://repo/" + suffix, BaseURI: "git://repo/base", AcceptedAtMs: timestamp,
+		Queue: "monorepo/main", RequestID: id,
+		URI: "git://repo/" + entity.FormatRequestID(id), BaseURI: "git://repo/base", AcceptedAtMs: timestamp,
 		State: entity.RequestStateProcessing, RequestVersion: 2, StateTimestampMs: 2000, Version: 2,
 	}
 }
@@ -75,7 +75,7 @@ func (f listTestFixture) expectPage(query storage.RequestAcceptanceRange, summar
 }
 
 func TestListReadsOnePage(t *testing.T) {
-	first, second, lookahead := listTestSummary(900, "9"), listTestSummary(900, "10"), listTestSummary(800, "1")
+	first, second, lookahead := listTestSummary(900, 10), listTestSummary(900, 9), listTestSummary(800, 1)
 	for _, tt := range []struct {
 		name string
 		rows []entity.RequestSummary
@@ -110,7 +110,7 @@ func TestListReadsOnePage(t *testing.T) {
 func TestListContinuationPreservesWindowAndReadsCurrentState(t *testing.T) {
 	f := newListTestFixture(t)
 	ctx := context.Background()
-	first, second, third := listTestSummary(900, "9"), listTestSummary(900, "10"), listTestSummary(800, "1")
+	first, second, third := listTestSummary(900, 10), listTestSummary(900, 9), listTestSummary(800, 1)
 	f.expectPage(storage.RequestAcceptanceRange{AcceptedBeforeMs: 1000, Limit: 2}, []entity.RequestSummary{first, second})
 	page, err := f.controller.List(ctx, entity.ListRequest{Queue: "monorepo/main", PageSize: 1})
 	require.NoError(t, err)
@@ -180,10 +180,10 @@ func TestListPreservesStorageFailures(t *testing.T) {
 			f.factory.EXPECT().For(storage.Config{QueueName: "monorepo/main"}).Return(f.stores, tt.resolveErr)
 			if tt.resolveErr == nil {
 				f.acceptances.EXPECT().List(gomock.Any(), gomock.Any()).Return([]entity.RequestAcceptance{
-					{Queue: "monorepo/main", AcceptedAtMs: 900, RequestID: "request/monorepo/main/1"},
+					{Queue: "monorepo/main", AcceptedAtMs: 900, RequestID: int64(1)},
 				}, tt.mappingErr)
 				if tt.mappingErr == nil {
-					f.summaries.EXPECT().Get(gomock.Any(), "request/monorepo/main/1").Return(entity.RequestSummary{}, tt.summaryErr)
+					f.summaries.EXPECT().Get(gomock.Any(), int64(1)).Return(entity.RequestSummary{}, tt.summaryErr)
 				}
 			}
 			result, err := f.controller.List(context.Background(), entity.ListRequest{Queue: "monorepo/main"})

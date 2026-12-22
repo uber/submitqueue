@@ -47,7 +47,7 @@ func TestReconciliationHistoryClosureModes(t *testing.T) {
 			if mode == "suppressed_cancelled" {
 				status = entity.BuildStatusCancelled
 			}
-			f.source("build", "10", status)
+			f.source("build", 10, status)
 			f.seedIssue("old", "unit", entity.IssueStatusOpen)
 			if mode == "suppressed_task_wide_issue" {
 				f.reportIssue("build", "task", "")
@@ -74,7 +74,7 @@ func TestReconciliationHistoryClosureModes(t *testing.T) {
 
 func TestReconciledHistoryReplaysWithoutCoverageMetadata(t *testing.T) {
 	f := newFixture(t)
-	f.source("build", "10", entity.BuildStatusFailed)
+	f.source("build", 10, entity.BuildStatusFailed)
 	f.seedIssue("task", "unit", entity.IssueStatusOpen)
 	msg := f.message("build", true)
 	require.NoError(t, f.deliver(msg, true))
@@ -92,7 +92,7 @@ func TestReconciledHistoryReplaysWithoutCoverageMetadata(t *testing.T) {
 
 func TestCompletedReconciliationRepairsHistoryBeforeReplacingCheckpoint(t *testing.T) {
 	f := newFixture(t)
-	f.source("old", "10", entity.BuildStatusSucceeded)
+	f.source("old", 10, entity.BuildStatusSucceeded)
 	msg := f.message("old", true)
 	require.NoError(t, f.deliver(msg, true))
 	f.failures["request-history/create"] = 1
@@ -100,7 +100,7 @@ func TestCompletedReconciliationRepairsHistoryBeforeReplacingCheckpoint(t *testi
 	require.Equal(t, entity.IssueTrackingPhaseFinalized, f.progress.Phase)
 	require.NotContains(t, f.requestHistory, "10:event/issues_reconciled/old")
 	completed := f.progress
-	f.source("new", "11", entity.BuildStatusRunning)
+	f.source("new", 11, entity.BuildStatusRunning)
 	newer := f.message("new", false)
 	f.failures["request-history/create"] = 1
 	err := f.deliver(newer, false)
@@ -114,7 +114,7 @@ func TestCompletedReconciliationRepairsHistoryBeforeReplacingCheckpoint(t *testi
 
 func TestIssueTrackingDLQRepairsCompletedPassInsteadOfAbandoning(t *testing.T) {
 	f := newFixture(t)
-	f.source("build", "10", entity.BuildStatusSucceeded)
+	f.source("build", 10, entity.BuildStatusSucceeded)
 	msg := f.message("build", true)
 	require.NoError(t, f.deliver(msg, true))
 	f.failures["request-history/create"] = 1

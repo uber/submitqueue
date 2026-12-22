@@ -44,9 +44,9 @@ func TestQueueStore_Create(t *testing.T) {
 	queue := entity.Queue{
 		Name:               "monorepo/main",
 		LastGreenURI:       "git://remote/monorepo/main/green",
-		LastGreenRequestID: "1",
+		LastGreenRequestID: int64(1),
 		InFlightCount:      0,
-		LatestRequestID:    "1",
+		LatestRequestID:    int64(1),
 		Version:            1,
 	}
 
@@ -110,9 +110,9 @@ func TestQueueStore_Get(t *testing.T) {
 	want := entity.Queue{
 		Name:               "monorepo/main",
 		LastGreenURI:       "git://remote/monorepo/main/green",
-		LastGreenRequestID: "2",
+		LastGreenRequestID: int64(2),
 		InFlightCount:      2,
-		LatestRequestID:    "3",
+		LatestRequestID:    int64(3),
 		Version:            3,
 	}
 
@@ -185,9 +185,9 @@ func TestQueueStore_Update(t *testing.T) {
 	queue := entity.Queue{
 		Name:               "monorepo/main",
 		LastGreenURI:       "git://remote/monorepo/main/green",
-		LastGreenRequestID: "1",
+		LastGreenRequestID: int64(1),
 		InFlightCount:      1,
-		LatestRequestID:    "2",
+		LatestRequestID:    int64(2),
 	}
 	const oldVersion, newVersion = int32(1), int32(2)
 

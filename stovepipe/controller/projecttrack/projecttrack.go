@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/metrics"
@@ -81,7 +80,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 	if err := entityqueue.ValidatePayloadQueue(message, queue); err != nil {
 		return fmt.Errorf("invalid project tracking identity: %w", err)
 	}
-	if err := id.Validate(requestID); err != nil {
+	if err := entity.ValidateRequestID(requestID); err != nil {
 		return err
 	}
 	if message.PartitionKey != queue {
@@ -116,7 +115,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 			return err
 		}
 
-		order, err := id.Compare(request.ID, checkpoint.RequestID)
+		order, err := entity.CompareRequestID(request.ID, checkpoint.RequestID)
 		if err != nil {
 			return err
 		}
@@ -196,7 +195,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 		}
 
 		checkpoint = newCheckpoint
-		c.logger.Debugw("tracking project results", "queue", queue, "request_id", request.ID)
+		c.logger.Debugw("tracking project results", "queue", queue, "request_id", entity.FormatRequestID(request.ID))
 	}
 
 	switch checkpoint.Phase {

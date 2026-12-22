@@ -21,7 +21,6 @@ import (
 	"math"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/extension/counter"
 	"github.com/uber/submitqueue/platform/metrics"
@@ -150,7 +149,7 @@ func (c *IngestController) Ingest(ctx context.Context, req entity.IngestRequest)
 
 	if !request.State.IsTerminal() {
 		if err := store.GetActiveRequestStore().Create(ctx, request.ID); err != nil && !errors.Is(err, storage.ErrAlreadyExists) {
-			return entity.IngestResult{}, fmt.Errorf("track active request %s: %w", request.ID, err)
+			return entity.IngestResult{}, fmt.Errorf("track active request %d: %w", request.ID, err)
 		}
 	}
 
@@ -159,7 +158,7 @@ func (c *IngestController) Ingest(ctx context.Context, req entity.IngestRequest)
 		accepted := entity.Request{ID: request.ID, Queue: request.Queue, State: entity.RequestStateAccepted, Version: 1}
 		log := requestlog.NewRequestStateLog(accepted, entity.RequestOutcomeReasonUnknown)
 		if err := c.materializer.PersistLog(ctx, store, log); err != nil {
-			return entity.IngestResult{}, fmt.Errorf("failed to record accepted state for request %s: %w", id, err)
+			return entity.IngestResult{}, fmt.Errorf("failed to record accepted state for request %d: %w", id, err)
 		}
 	}
 
@@ -173,12 +172,12 @@ func (c *IngestController) Ingest(ctx context.Context, req entity.IngestRequest)
 	// process advances the request past Accepted, ingest stops re-publishing.
 	if request.State == entity.RequestStateAccepted {
 		if err := c.publishProcess(ctx, id, queue); err != nil {
-			return entity.IngestResult{}, fmt.Errorf("failed to publish request %s to process: %w", id, err)
+			return entity.IngestResult{}, fmt.Errorf("failed to publish request %d to process: %w", id, err)
 		}
 	}
 
 	c.logger.Debugw("ingested request",
-		"id", request.ID,
+		"id", entity.FormatRequestID(request.ID),
 		"queue", request.Queue,
 		"uri", request.URI,
 		"state", request.State,
@@ -205,44 +204,43 @@ func (c *IngestController) applyEnablementDecision(ctx context.Context, queue st
 // pair is not yet mapped. Claiming the mapping is the dedup gate: a concurrent ingest that loses
 // the claim re-reads and returns the winner's id, so no orphan request row is created (only the
 // minted counter value is spent).
-func (c *IngestController) resolveID(ctx context.Context, store storage.Storage, queue, uri string) (string, error) {
+func (c *IngestController) resolveID(ctx context.Context, store storage.Storage, queue, uri string) (int64, error) {
 	uriStore := store.GetRequestURIStore()
 
 	if id, err := uriStore.GetIDByURI(ctx, uri); err == nil {
 		return id, nil
 	} else if !errors.Is(err, storage.ErrNotFound) {
-		return "", fmt.Errorf("failed to look up existing request for queue=%s: %w", queue, err)
+		return 0, fmt.Errorf("failed to look up existing request for queue=%s: %w", queue, err)
 	}
 
 	// Mint a request ID within the queue's request sequence.
 	queueCounter, err := c.counters.For(counter.Config{QueueName: queue})
 	if err != nil {
-		return "", fmt.Errorf("failed to resolve counter for queue=%s: %w", queue, err)
+		return 0, fmt.Errorf("failed to resolve counter for queue=%s: %w", queue, err)
 	}
-	seq, err := queueCounter.Next(ctx, counterDomainRequest)
+	requestID, err := queueCounter.Next(ctx, counterDomainRequest)
 	if err != nil {
-		return "", fmt.Errorf("failed to generate request ID for queue=%s: %w", queue, err)
+		return 0, fmt.Errorf("failed to generate request ID for queue=%s: %w", queue, err)
 	}
-	requestID, err := id.FromCounter(seq)
-	if err != nil {
-		return "", fmt.Errorf("generated invalid request ID for queue=%s: %w", queue, err)
+	if err := entity.ValidateRequestID(requestID); err != nil {
+		return 0, fmt.Errorf("generated invalid request ID for queue=%s: %w", queue, err)
 	}
 
 	if err := uriStore.Create(ctx, uri, requestID); err != nil {
 		if errors.Is(err, storage.ErrAlreadyExists) {
 			existing, getErr := uriStore.GetIDByURI(ctx, uri)
 			if getErr != nil {
-				return "", fmt.Errorf("failed to resolve raced request for queue=%s: %w", queue, getErr)
+				return 0, fmt.Errorf("failed to resolve raced request for queue=%s: %w", queue, getErr)
 			}
 			return existing, nil
 		}
-		return "", fmt.Errorf("failed to map URI for queue=%s: %w", queue, err)
+		return 0, fmt.Errorf("failed to map URI for queue=%s: %w", queue, err)
 	}
 	return requestID, nil
 }
 
 // ensureRequest converges on the request row and applies a full override only while accepted.
-func (c *IngestController) ensureRequest(ctx context.Context, store storage.Storage, id, queue, uri string, forceFull bool) (entity.Request, error) {
+func (c *IngestController) ensureRequest(ctx context.Context, store storage.Storage, id int64, queue, uri string, forceFull bool) (entity.Request, error) {
 	reqStore := store.GetRequestStore()
 
 	got, err := reqStore.Get(ctx, id)
@@ -250,7 +248,7 @@ func (c *IngestController) ensureRequest(ctx context.Context, store storage.Stor
 		return c.ensureFullStrategy(ctx, reqStore, got, forceFull)
 	}
 	if !errors.Is(err, storage.ErrNotFound) {
-		return entity.Request{}, fmt.Errorf("failed to load request %s: %w", id, err)
+		return entity.Request{}, fmt.Errorf("failed to load request %d: %w", id, err)
 	}
 
 	request := entity.Request{
@@ -265,7 +263,7 @@ func (c *IngestController) ensureRequest(ctx context.Context, store storage.Stor
 	}
 	if err := reqStore.Create(ctx, request); err != nil {
 		if !errors.Is(err, storage.ErrAlreadyExists) {
-			return entity.Request{}, fmt.Errorf("failed to persist request %s: %w", id, err)
+			return entity.Request{}, fmt.Errorf("failed to persist request %d: %w", id, err)
 		}
 		// Raced with a concurrent creator; read the canonical row.
 		got, getErr := reqStore.Get(ctx, id)
@@ -283,7 +281,7 @@ func (c *IngestController) ensureFullStrategy(ctx context.Context, reqStore stor
 	}
 	for {
 		if request.State != entity.RequestStateAccepted {
-			return entity.Request{}, fmt.Errorf("cannot force full request %s in state %q: %w", request.ID, request.State, ErrInvalidRequest)
+			return entity.Request{}, fmt.Errorf("cannot force full request %d in state %q: %w", request.ID, request.State, ErrInvalidRequest)
 		}
 		if request.BuildStrategy == entity.BuildStrategyFull && request.BaseURI == "" {
 			return request, nil
@@ -299,12 +297,12 @@ func (c *IngestController) ensureFullStrategy(ctx context.Context, reqStore stor
 			if errors.Is(err, storage.ErrVersionMismatch) {
 				got, getErr := reqStore.Get(ctx, request.ID)
 				if getErr != nil {
-					return entity.Request{}, fmt.Errorf("failed to reload request %s after version mismatch: %w", request.ID, getErr)
+					return entity.Request{}, fmt.Errorf("failed to reload request %d after version mismatch: %w", request.ID, getErr)
 				}
 				request = got
 				continue
 			}
-			return entity.Request{}, fmt.Errorf("failed to force full request %s: %w", request.ID, err)
+			return entity.Request{}, fmt.Errorf("failed to force full request %d: %w", request.ID, err)
 		}
 		updated.Version = newVersion
 		return updated, nil
@@ -340,7 +338,7 @@ func (c *IngestController) ensureQueue(ctx context.Context, store storage.Storag
 
 // advanceQueueLatestRequestID CAS-updates queue.latest_request_id to id when id is newer.
 // Retries on optimistic-lock conflicts so concurrent ingests converge.
-func (c *IngestController) advanceQueueLatestRequestID(ctx context.Context, store storage.Storage, queue, id string) error {
+func (c *IngestController) advanceQueueLatestRequestID(ctx context.Context, store storage.Storage, queue string, id int64) error {
 	queueStore := store.GetQueueStore()
 
 	for {
@@ -348,7 +346,7 @@ func (c *IngestController) advanceQueueLatestRequestID(ctx context.Context, stor
 		if err != nil {
 			return err
 		}
-		if queueRow.LatestRequestID != "" {
+		if queueRow.LatestRequestID != 0 {
 			cmp, err := entity.CompareRequestID(id, queueRow.LatestRequestID)
 			if err != nil {
 				return fmt.Errorf("failed to compare request ids for queue %s: %w", queue, err)
@@ -376,7 +374,7 @@ func (c *IngestController) advanceQueueLatestRequestID(ctx context.Context, stor
 //
 // The request ID is the message ID with no cause: a request is handed to
 // process once, so a redelivery that re-announces it is meant to dedup away.
-func (c *IngestController) publishProcess(ctx context.Context, id, queue string) error {
+func (c *IngestController) publishProcess(ctx context.Context, id int64, queue string) error {
 	payload, err := stovepipemq.Marshal(&stovepipemq.ProcessRequest{Id: id, QueueName: queue})
 	if err != nil {
 		return fmt.Errorf("failed to serialize process request: %w", err)
@@ -384,7 +382,7 @@ func (c *IngestController) publishProcess(ctx context.Context, id, queue string)
 
 	if err := publish.Message(ctx, c.registry, stovepipemq.TopicKeyProcess, publish.MessageParams{
 		Tenant:       queue,
-		ID:           publish.IntentID(id),
+		ID:           publish.IntentID(entity.FormatRequestID(id)),
 		Payload:      payload,
 		PartitionKey: queue,
 	}); err != nil {

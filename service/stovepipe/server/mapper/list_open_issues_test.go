@@ -30,12 +30,12 @@ func TestProtoToListOpenIssuesRequest(t *testing.T) {
 
 func TestListOpenIssuesResultToProto(t *testing.T) {
 	result := entity.ListOpenIssuesResult{Issues: []entity.IssueSummary{
-		{TaskID: "task", UnitID: "unit", Status: entity.IssueStatusOpen, FirstSeenBuildID: "opening", RequestID: "100", BuildID: "source", ChangedAtMs: 1000, Version: 9},
-		{TaskID: "task-wide", Status: entity.IssueStatusOpen, FirstSeenBuildID: "other", RequestID: "101", BuildID: "other", ChangedAtMs: 2000, Version: 1},
+		{TaskID: "task", UnitID: "unit", Status: entity.IssueStatusOpen, FirstSeenBuildID: "opening", RequestID: int64(100), BuildID: "source", ChangedAtMs: 1000, Version: 9},
+		{TaskID: "task-wide", Status: entity.IssueStatusOpen, FirstSeenBuildID: "other", RequestID: int64(101), BuildID: "other", ChangedAtMs: 2000, Version: 1},
 	}, NextPageToken: "next"}
 	require.Equal(t, &pb.ListOpenIssuesResponse{Issues: []*pb.IssueSummary{
-		{TaskId: "task", UnitId: "unit", Status: "open", FirstSeenBuildId: "opening", RequestId: "100", BuildId: "source", ChangedAtMs: 1000},
-		{TaskId: "task-wide", Status: "open", FirstSeenBuildId: "other", RequestId: "101", BuildId: "other", ChangedAtMs: 2000},
+		{TaskId: "task", UnitId: "unit", Status: "open", FirstSeenBuildId: "opening", RequestId: int64(100), BuildId: "source", ChangedAtMs: 1000},
+		{TaskId: "task-wide", Status: "open", FirstSeenBuildId: "other", RequestId: int64(101), BuildId: "other", ChangedAtMs: 2000},
 	}, NextPageToken: "next"}, ListOpenIssuesResultToProto(result))
 	empty := ListOpenIssuesResultToProto(entity.ListOpenIssuesResult{})
 	require.Empty(t, empty.GetIssues())

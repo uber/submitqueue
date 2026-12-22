@@ -1,3 +1,4 @@
+import { parseRequestID } from "../core/route.js";
 import type { StovepipeService } from "../extension/service/index.js";
 import type { StovepipePaths } from "../core/paths.js";
 import type { OpenIssuesModel, RequestIssuesModel, IssueProjectsModel, IssueHistoryModel } from "../entity/index.js";
@@ -18,7 +19,7 @@ export async function loadOpenIssues(
       taskId: issue.taskId,
       unitId: issue.unitId,
       firstSeenAtMs: issue.changedAtMs.toString(),
-      requestId: issue.requestId,
+      requestId: issue.requestId.toString(),
       requestHref: paths.request(queue, issue.requestId),
       historyHref: paths.issueHistory(queue, issue.taskId, issue.unitId),
     })),
@@ -35,7 +36,7 @@ export async function loadRequestIssues(
   signal?: AbortSignal,
 ): Promise<RequestIssuesModel> {
   const result = await service.getIssuesByRequestID(
-    { queue, requestId, pageSize: 50, pageToken }, signal ? { signal } : {},
+    { queue, requestId: parseRequestID(requestId), pageSize: 50, pageToken }, signal ? { signal } : {},
   );
   return {
     issues: result.issues.map(issue => ({
@@ -62,7 +63,7 @@ export async function loadIssueProjects(
   signal?: AbortSignal,
 ): Promise<IssueProjectsModel> {
   const result = await service.listRequestProjectsByIssue(
-    { queue, requestId, taskId, unitId, pageSize: 50, pageToken }, signal ? { signal } : {},
+    { queue, requestId: parseRequestID(requestId), taskId, unitId, pageSize: 50, pageToken }, signal ? { signal } : {},
   );
   if (result.attributions.some(entry => entry.taskId !== taskId || entry.unitId !== unitId || !entry.project))
     throw new Error("Project attribution response does not identify the selected issue");
@@ -91,9 +92,10 @@ export async function loadIssueHistory(
     unitId,
     events: result.events.map(event => ({
       ...event,
+      requestId: event.requestId > 0n ? event.requestId.toString() : "",
       historyHref: paths.issueHistory(queue, event.taskId, event.unitId),
       timestampMs: event.timestampMs.toString(),
-      requestHref: event.requestId ? paths.requestIssues(queue, event.requestId) : null,
+      requestHref: event.requestId > 0n ? paths.requestIssues(queue, event.requestId) : null,
     })),
     firstHref: pageToken ? paths.issueHistory(queue, taskId, unitId) : null,
     nextHref: result.nextPageToken ? paths.issueHistory(queue, taskId, unitId, result.nextPageToken) : null,

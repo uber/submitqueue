@@ -19,5 +19,5 @@ type BrokenProject struct {
 	// Project identifies the project within the queue.
 	Project string
 	// FirstBrokenRequestID identifies the request that opened this broken period.
-	FirstBrokenRequestID string
+	FirstBrokenRequestID int64
 }

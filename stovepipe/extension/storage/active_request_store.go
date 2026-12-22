@@ -22,10 +22,10 @@ import "context"
 // Entries are hints: readers must reload the request before interpreting or removing one.
 type ActiveRequestStore interface {
 	// Create retains an identity, returning ErrAlreadyExists if present.
-	Create(ctx context.Context, requestID string) error
-	// List returns at most limit identities in ascending bytewise primary-key order.
-	// An empty after starts the range; otherwise the bound is exclusive.
-	List(ctx context.Context, after string, limit int) ([]string, error)
+	Create(ctx context.Context, requestID int64) error
+	// List returns at most limit identities in ascending numeric primary-key order.
+	// A zero after starts the range; otherwise the bound is exclusive.
+	List(ctx context.Context, after int64, limit int) ([]int64, error)
 	// Delete removes an identity idempotently, only after its request is durably terminal.
-	Delete(ctx context.Context, requestID string) error
+	Delete(ctx context.Context, requestID int64) error
 }

@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/metrics"
@@ -79,7 +78,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		c.logger.Errorw("discarding issue tracking dlq message without a message ID", "queue", queue)
 		return nil
 	}
-	if notification.GetRequestId() == "" {
+	if notification.GetRequestId() <= 0 {
 		c.logger.Errorw("discarding issue tracking dlq message without a request ID", "message_id", msg.ID, "queue", queue)
 		return nil
 	}
@@ -102,10 +101,10 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		return err
 	}
 	if request.Queue != queue {
-		c.logger.Errorw("discarding issue tracking dlq message for request in another queue", "message_id", msg.ID, "request_id", request.ID)
+		c.logger.Errorw("discarding issue tracking dlq message for request in another queue", "message_id", msg.ID, "request_id", entity.FormatRequestID(request.ID))
 		return nil
 	}
-	if err := id.Validate(request.ID); err != nil {
+	if err := entity.ValidateRequestID(request.ID); err != nil {
 		c.logger.Errorw("discarding issue tracking dlq message with invalid request id", "message_id", msg.ID, "error", err)
 		return nil
 	}
@@ -119,7 +118,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 	}
 
 	originalFailure, hasFailure := delivery.Failure()
-	fields := []any{"queue", queue, "message_id", msg.ID, "build_id", progress.BuildID, "request_id", progress.RequestID, "notification_id", progress.NotificationID}
+	fields := []any{"queue", queue, "message_id", msg.ID, "build_id", progress.BuildID, "request_id", entity.FormatRequestID(progress.RequestID), "notification_id", progress.NotificationID}
 	if hasFailure {
 		fields = append(fields, "failure", originalFailure.Message, "failure_subjects", originalFailure.Subjects, "failure_detail", originalFailure.Detail)
 	}

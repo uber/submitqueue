@@ -19,7 +19,7 @@ type ListFixAttemptsByRequestIDRequest struct {
 	// Queue scopes RequestID.
 	Queue string
 	// RequestID identifies the request within Queue.
-	RequestID string
+	RequestID int64
 	// PageSize is the maximum number of results; zero uses the default.
 	PageSize int32
 	// PageToken is an opaque continuation; empty starts at the first entry.

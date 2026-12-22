@@ -32,13 +32,13 @@ func TestProjectStatusRequestAndResponseMapping(t *testing.T) {
 
 	degree := entity.DegreeGreen
 	response := GetProjectStatusByURIResultToProto(entity.GetProjectStatusResult{
-		RequestSummary:              entity.RequestSummary{RequestID: "1", Queue: "queue", URI: "uri", BaseURI: "base", State: entity.RequestStateSucceeded},
+		RequestSummary:              entity.RequestSummary{RequestID: int64(1), Queue: "queue", URI: "uri", BaseURI: "base", State: entity.RequestStateSucceeded},
 		RepositoryValidationFact:    entity.ValidationFact{Degree: degree},
 		HasRepositoryValidationFact: true,
 		ProjectValidationFacts:      []entity.ValidationFact{{Project: "project-a", ProjectType: "service", Degree: entity.DegreeBroken}},
 		NextPageToken:               "next-token",
 	})
-	assert.Equal(t, "1", response.GetRequestId())
+	assert.Equal(t, int64(1), response.GetRequestId())
 	assert.Equal(t, "succeeded", response.GetRequestState())
 	assert.Equal(t, degree, response.GetRepositoryBreakageDegree())
 	assert.IsType(t, &pb.GetProjectStatusByURIResponse_RepositoryBreakageDegree{}, response.GetRepositoryResult())
@@ -74,14 +74,14 @@ func TestProjectStatusMappingPreservesExplicitGreenResults(t *testing.T) {
 
 func TestProjectStatusByIDRequestAndResponseMapping(t *testing.T) {
 	assert.Equal(t, entity.GetProjectStatusRequest{
-		Queue: "queue", RequestID: "1", Projects: []string{"project-a", "project-b"}, PageSize: 25, PageToken: "token",
+		Queue: "queue", RequestID: int64(1), Projects: []string{"project-a", "project-b"}, PageSize: 25, PageToken: "token",
 	}, ProtoToGetProjectStatusByIDRequest(&pb.GetProjectStatusByIDRequest{
-		Queue: "queue", RequestId: "1", Projects: []string{"project-a", "project-b"}, PageSize: 25, PageToken: "token",
+		Queue: "queue", RequestId: int64(1), Projects: []string{"project-a", "project-b"}, PageSize: 25, PageToken: "token",
 	}))
 	for _, hasFact := range []bool{false, true} {
 		t.Run(map[bool]string{false: "absent repository result", true: "explicit green repository result"}[hasFact], func(t *testing.T) {
 			result := entity.GetProjectStatusResult{
-				RequestSummary:              entity.RequestSummary{RequestID: "1", Queue: "queue", URI: "uri", BaseURI: "base", State: entity.RequestStateSucceeded},
+				RequestSummary:              entity.RequestSummary{RequestID: int64(1), Queue: "queue", URI: "uri", BaseURI: "base", State: entity.RequestStateSucceeded},
 				HasRepositoryValidationFact: hasFact,
 				RepositoryValidationFact:    entity.ValidationFact{Degree: entity.DegreeGreen},
 				ProjectResultsComplete:      true,
@@ -90,7 +90,7 @@ func TestProjectStatusByIDRequestAndResponseMapping(t *testing.T) {
 				UpdatedAtMs:                 123,
 			}
 			response := GetProjectStatusByIDResultToProto(result)
-			assert.Equal(t, "1", response.GetRequestId())
+			assert.Equal(t, int64(1), response.GetRequestId())
 			assert.Equal(t, "queue", response.GetQueue())
 			assert.Equal(t, "uri", response.GetChangeUri())
 			assert.Equal(t, "base", response.GetBaseUri())

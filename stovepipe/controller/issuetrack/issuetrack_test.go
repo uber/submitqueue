@@ -28,7 +28,7 @@ func TestBatchRejectsInvalidClosingPass(t *testing.T) {
 	for _, scenario := range []string{"missing terminal intent", "task-wide failure", "canceled build", "running build", "not terminal build", "incomplete validation"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newFixture(t)
-			f.source("build/100", "100", entity.BuildStatusSucceeded)
+			f.source("build/100", 100, entity.BuildStatusSucceeded)
 			f.seedIssue("task", "unit", entity.IssueStatusOpen)
 			original := f.states[issueKey{"task", "unit"}]
 			progress := currentCursor()
@@ -44,13 +44,13 @@ func TestBatchRejectsInvalidClosingPass(t *testing.T) {
 			case "incomplete validation":
 				validationComplete = false
 			case "canceled build":
-				f.source("build/100", "100", entity.BuildStatusCancelled)
+				f.source("build/100", 100, entity.BuildStatusCancelled)
 			case "running build":
-				f.source("build/100", "100", entity.BuildStatusRunning)
+				f.source("build/100", 100, entity.BuildStatusRunning)
 			case "not terminal build":
-				request := f.requests["100"]
+				request := f.requests[100]
 				request.TerminalBuildID = "another-build"
-				f.requests["100"] = request
+				f.requests[100] = request
 			}
 			f.progress = progress
 			f.hasProgress = true
@@ -72,7 +72,7 @@ func TestProcessIssueOpensAndCloses(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			f.source("build/100", "100", entity.BuildStatusSucceeded)
+			f.source("build/100", 100, entity.BuildStatusSucceeded)
 			progress := currentCursor()
 			progress.Phase = entity.IssueTrackingPhaseFinalizing
 			progress.Finalize = true
@@ -91,7 +91,7 @@ func TestProcessIssueOpensAndCloses(t *testing.T) {
 			summary := f.summaries[issueKey{"task", "unit"}]
 			require.Equal(t, issue.Status, summary.Status)
 			require.Equal(t, issue.FirstSeenBuildID, summary.FirstSeenBuildID)
-			require.Equal(t, "100", summary.RequestID)
+			require.Equal(t, int64(100), summary.RequestID)
 			require.Equal(t, issue.LastChangedBuildID, summary.BuildID)
 			require.Equal(t, issue.ChangedAtMs, summary.ChangedAtMs)
 			require.Equal(t, "build/100", issue.LastProcessedBuildID)
@@ -116,7 +116,7 @@ func TestProcessIssueOpensAndCloses(t *testing.T) {
 
 func TestUnchangedIssueRecordsTheProcessedBuild(t *testing.T) {
 	f := newFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	f.seedIssue("task", "unit", entity.IssueStatusOpen)
 	progress := currentCursor()
 	f.retain(progress)
@@ -136,7 +136,7 @@ func TestUnchangedIssueRecordsTheProcessedBuild(t *testing.T) {
 
 func TestHistoryRetryUsesTheStoredTransition(t *testing.T) {
 	f := newFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	f.reportIssue("build/100", "task", "unit")
 	progress := currentCursor()
 	f.retain(progress)
@@ -169,7 +169,7 @@ func TestCursorFailureDoesNotMutateTheIssue(t *testing.T) {
 
 func TestSummaryRetryRepairsTheRetainedTransition(t *testing.T) {
 	f := newFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	f.reportIssue("build/100", "task", "unit")
 	progress := currentCursor()
 	f.retain(progress)
@@ -195,7 +195,7 @@ func TestSummaryRetryRepairsTheRetainedTransition(t *testing.T) {
 
 func TestOlderSourceCannotChangeTheIssue(t *testing.T) {
 	f := newFixture(t)
-	f.source("newer", "101", entity.BuildStatusSucceeded)
+	f.source("newer", 101, entity.BuildStatusSucceeded)
 	f.seedIssue("task", "unit", entity.IssueStatusClosed)
 	current := f.states[issueKey{"task", "unit"}]
 	current.LastProcessedBuildID = "newer"
@@ -212,7 +212,7 @@ func TestOlderSourceCannotChangeTheIssue(t *testing.T) {
 
 func TestOpenIssueFailureKeepsTheCursorForRetry(t *testing.T) {
 	f := newFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	f.reportIssue("build/100", "task", "unit")
 	progress := currentCursor()
 	f.retain(progress)
@@ -238,7 +238,7 @@ func TestIssueLogByAcceptanceFailureKeepsTheCursorForRetry(t *testing.T) {
 	for _, step := range []string{"acceptance/create-nonempty-task", "acceptance/create-empty-task"} {
 		t.Run(step, func(t *testing.T) {
 			f := newFixture(t)
-			f.source("build/100", "100", entity.BuildStatusRunning)
+			f.source("build/100", 100, entity.BuildStatusRunning)
 			f.reportIssue("build/100", "task", "unit")
 			f.retain(currentCursor())
 			f.failures[step] = 1
@@ -249,21 +249,21 @@ func TestIssueLogByAcceptanceFailureKeepsTheCursorForRetry(t *testing.T) {
 			require.Equal(t, "task", f.progress.CursorTaskID)
 			require.Equal(t, "unit", f.progress.CursorUnitID)
 			applied := f.states[issueKey{"task", "unit"}]
-			require.Contains(t, f.requestIssues["100"], issueKey{"task", "unit"})
+			require.Contains(t, f.requestIssues[100], issueKey{"task", "unit"})
 
 			require.NoError(t, f.deliver(msg, false))
 			require.Equal(t, applied, f.states[issueKey{"task", "unit"}])
 			require.Equal(t, entity.IssueTrackingPhaseRefreshed, f.progress.Phase)
 			require.Contains(t, f.entries, entity.IssueLogByAcceptance{
-				TaskID: "task", UnitID: "unit", AcceptedAtMs: 100, RequestID: "100"})
-			require.Contains(t, f.entries, entity.IssueLogByAcceptance{AcceptedAtMs: 100, RequestID: "100"})
+				TaskID: "task", UnitID: "unit", AcceptedAtMs: 100, RequestID: int64(100)})
+			require.Contains(t, f.entries, entity.IssueLogByAcceptance{AcceptedAtMs: 100, RequestID: int64(100)})
 		})
 	}
 }
 
 func TestRequestWithoutIssueUpdatesDoesNotCreateIssueLogByAcceptanceEntries(t *testing.T) {
 	f := newFixture(t)
-	f.source("build/100", "100", entity.BuildStatusSucceeded)
+	f.source("build/100", 100, entity.BuildStatusSucceeded)
 	msg := f.message("build/100", true)
 	require.NoError(t, f.deliver(msg, true))
 	require.NoError(t, f.deliver(msg, false))

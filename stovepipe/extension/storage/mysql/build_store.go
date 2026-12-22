@@ -45,6 +45,10 @@ func (b *buildStore) Create(ctx context.Context, build entity.Build) (retErr err
 	op := metrics.Begin(b.scope, "create", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
+	if err := entity.ValidateRequestID(build.RequestID); err != nil {
+		return err
+	}
+
 	_, err := b.db.ExecContext(ctx,
 		`INSERT INTO build (queue, id, request_id, status, version)
 		 VALUES (?, ?, ?, ?, ?)`,

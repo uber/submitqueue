@@ -33,8 +33,8 @@ import (
 )
 
 var attributionScopes = []projectIssueScope{
-	{Queue: "queue", RequestID: "7", TaskID: "test", UnitID: "unit"},
-	{Queue: "queue", RequestID: "7", Project: "app"},
+	{Queue: "queue", RequestID: int64(7), TaskID: "test", UnitID: "unit"},
+	{Queue: "queue", RequestID: int64(7), Project: "app"},
 }
 
 type projectIssuesFixture struct {
@@ -186,9 +186,8 @@ func TestProjectIssuesInvalidRequests(t *testing.T) {
 			{name: "empty queue", change: func(s *projectIssueScope) { s.Queue = "" }},
 			{name: "unknown queue", change: func(s *projectIssueScope) { s.Queue = "unknown" }},
 			{name: "long queue", change: func(s *projectIssueScope) { s.Queue = strings.Repeat("q", 256) }},
-			{name: "empty request", change: func(s *projectIssueScope) { s.RequestID = "" }},
-			{name: "noncanonical request", change: func(s *projectIssueScope) { s.RequestID = "07" }},
-			{name: "invalid request", change: func(s *projectIssueScope) { s.RequestID = "request" }},
+			{name: "empty request", change: func(s *projectIssueScope) { s.RequestID = int64(0) }},
+			{name: "negative request", change: func(s *projectIssueScope) { s.RequestID = int64(-1) }},
 			{name: "negative page", size: -1}, {name: "oversize page", size: 201},
 		} {
 			t.Run(fmt.Sprintf("%s/%s/%s", scope.TaskID, scope.Project, tt.name), func(t *testing.T) {
@@ -203,10 +202,10 @@ func TestProjectIssuesInvalidRequests(t *testing.T) {
 		}
 	}
 	for _, req := range []entity.ListRequestProjectsByIssueRequest{
-		{Queue: "queue", RequestID: "7", UnitID: "unit"},
-		{Queue: "queue", RequestID: "7", TaskID: "test"},
-		{Queue: "queue", RequestID: "7", TaskID: strings.Repeat("t", 256), UnitID: "unit"},
-		{Queue: "queue", RequestID: "7", TaskID: "test", UnitID: strings.Repeat("u", 1025)},
+		{Queue: "queue", RequestID: int64(7), UnitID: "unit"},
+		{Queue: "queue", RequestID: int64(7), TaskID: "test"},
+		{Queue: "queue", RequestID: int64(7), TaskID: strings.Repeat("t", 256), UnitID: "unit"},
+		{Queue: "queue", RequestID: int64(7), TaskID: "test", UnitID: strings.Repeat("u", 1025)},
 	} {
 		f := newProjectIssuesFixture(t)
 		_, err := f.controller.ListRequestProjectsByIssue(context.Background(), req)
@@ -214,7 +213,7 @@ func TestProjectIssuesInvalidRequests(t *testing.T) {
 	}
 	for _, project := range []string{"", strings.Repeat("p", 1021)} {
 		f := newProjectIssuesFixture(t)
-		_, err := f.controller.ListRequestIssuesByProject(context.Background(), entity.ListRequestIssuesByProjectRequest{Queue: "queue", RequestID: "7", Project: project})
+		_, err := f.controller.ListRequestIssuesByProject(context.Background(), entity.ListRequestIssuesByProjectRequest{Queue: "queue", RequestID: int64(7), Project: project})
 		require.ErrorIs(t, err, ErrInvalidRequest)
 	}
 }
@@ -231,7 +230,7 @@ func TestProjectIssuesRejectsInvalidTokens(t *testing.T) {
 		}{
 			{"version", func(p *projectIssuesPageToken) { p.Version++ }},
 			{"queue", func(p *projectIssuesPageToken) { p.Scope.Queue = "other" }},
-			{"request", func(p *projectIssuesPageToken) { p.Scope.RequestID = "8" }},
+			{"request", func(p *projectIssuesPageToken) { p.Scope.RequestID = int64(8) }},
 			{"task", func(p *projectIssuesPageToken) { p.Scope.TaskID += "other" }},
 			{"unit", func(p *projectIssuesPageToken) { p.Scope.UnitID += "other" }},
 			{"project", func(p *projectIssuesPageToken) { p.Scope.Project += "other" }},

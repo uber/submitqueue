@@ -57,6 +57,7 @@ func TestMySQLStorage(t *testing.T) {
 
 	schemaDir := testutil.SchemaDir("stovepipe/extension/storage/mysql/schema")
 	testutil.ApplySchema(t, log, db, schemaDir)
+	t.Run("RequestIDMigration", func(t *testing.T) { testRequestIDMigration(t, stack, db, schemaDir) })
 
 	backend, err := mysqlstorage.NewStorage(db, tally.NoopScope)
 	require.NoError(t, err, "failed to create storage")
@@ -70,7 +71,7 @@ func TestMySQLStorage(t *testing.T) {
 		bound, err := backend.For("fix-summary/main")
 		require.NoError(t, err)
 		store := bound.GetFixSummaryStore()
-		summary := entity.FixSummary{RequestID: "request", ExecutorID: "repair", FixID: "Fix",
+		summary := entity.FixSummary{RequestID: int64(1), ExecutorID: "repair", FixID: "Fix",
 			SubmittedAtMs: 1_000, Version: 1}
 		_, err = store.Get(ctx, summary.RequestID, summary.ExecutorID, summary.FixID)
 		require.ErrorIs(t, err, storage.ErrNotFound)
@@ -175,22 +176,22 @@ func TestMySQLStorage(t *testing.T) {
 		other, err := backend.For("active/other")
 		require.NoError(t, err)
 		index := first.GetActiveRequestStore()
-		for _, id := range []string{"10", "2", "42"} {
+		for _, id := range []int64{10, 2, 42} {
 			require.NoError(t, index.Create(ctx, id))
 		}
-		require.ErrorIs(t, index.Create(ctx, "2"), storage.ErrAlreadyExists)
-		require.NoError(t, other.GetActiveRequestStore().Create(ctx, "other"))
-		ids, err := index.List(ctx, "", 2)
+		require.ErrorIs(t, index.Create(ctx, 2), storage.ErrAlreadyExists)
+		require.NoError(t, other.GetActiveRequestStore().Create(ctx, 86))
+		ids, err := index.List(ctx, 0, 2)
 		require.NoError(t, err)
-		require.Equal(t, []string{"10", "2"}, ids)
-		ids, err = index.List(ctx, "2", 2)
+		require.Equal(t, []int64{2, 10}, ids)
+		ids, err = index.List(ctx, 2, 2)
 		require.NoError(t, err)
-		require.Equal(t, []string{"42"}, ids)
-		require.NoError(t, index.Delete(ctx, "2"))
-		require.NoError(t, index.Delete(ctx, "2"))
-		ids, err = index.List(ctx, "", 10)
+		require.Equal(t, []int64{10, 42}, ids)
+		require.NoError(t, index.Delete(ctx, 2))
+		require.NoError(t, index.Delete(ctx, 2))
+		ids, err = index.List(ctx, 0, 10)
 		require.NoError(t, err)
-		require.Equal(t, []string{"10", "42"}, ids)
+		require.Equal(t, []int64{10, 42}, ids)
 	})
 
 	t.Run("ValidationFactBatchRetry", func(t *testing.T) {
@@ -468,7 +469,7 @@ type MySQLRequestSummaryStoreSuite struct {
 
 func (s *MySQLRequestSummaryStoreSuite) TestCreateGetAndUpdate() {
 	summary := entity.RequestSummary{
-		RequestID: "1", Queue: "monorepo/main", URI: "git://repo/head",
+		RequestID: int64(1), Queue: "monorepo/main", URI: "git://repo/head",
 		State: entity.RequestStateAccepted, RequestVersion: 1, StateTimestampMs: 1000, Version: 1,
 		AcceptedAtMs: 1000,
 	}
@@ -500,7 +501,7 @@ func (s *MySQLRequestSummaryStoreSuite) TestProjectAnalysisDecisions() {
 	enabled, disabled := true, false
 	for i, decision := range []*bool{nil, &enabled, &disabled} {
 		summary := entity.RequestSummary{
-			RequestID: fmt.Sprint(100 + i), Queue: "monorepo/main", URI: "git://repo/head",
+			RequestID: int64(100 + i), Queue: "monorepo/main", URI: "git://repo/head",
 			State: entity.RequestStateAccepted, RequestVersion: 1, Version: 1,
 			ProjectAnalysisEnabled: decision,
 		}
@@ -523,7 +524,7 @@ func (s *MySQLRequestSummaryStoreSuite) TestProjectAnalysisDecisions() {
 }
 
 func (s *MySQLRequestSummaryStoreSuite) TestGetNotFound() {
-	_, err := s.store.Get(s.ctx, "999")
+	_, err := s.store.Get(s.ctx, 999)
 	require.True(s.T(), storage.IsNotFound(err))
 }
 
@@ -539,7 +540,7 @@ type MySQLRequestStoreSuite struct {
 
 func (s *MySQLRequestStoreSuite) TestCreateAndGet() {
 	req := entity.Request{
-		ID:      "1",
+		ID:      int64(1),
 		Queue:   "monorepo/main",
 		URI:     "git://remote/monorepo/main/aaaa1111",
 		State:   entity.RequestStateAccepted,
@@ -556,7 +557,7 @@ func (s *MySQLRequestStoreSuite) TestProjectAnalysisDecisionPersistence() {
 	enabled, disabled := true, false
 	for i, decision := range []*bool{nil, &enabled, &disabled} {
 		req := entity.Request{
-			ID:                     fmt.Sprint(100 + i),
+			ID:                     int64(100 + i),
 			Queue:                  "monorepo/main",
 			State:                  entity.RequestStateAccepted,
 			Version:                1,
@@ -569,7 +570,7 @@ func (s *MySQLRequestStoreSuite) TestProjectAnalysisDecisionPersistence() {
 		require.Equal(s.T(), req, got)
 	}
 
-	request := entity.Request{ID: "110", Queue: "monorepo/main", State: entity.RequestStateAccepted, Version: 1}
+	request := entity.Request{ID: int64(110), Queue: "monorepo/main", State: entity.RequestStateAccepted, Version: 1}
 	require.NoError(s.T(), s.store.Create(s.ctx, request))
 	request.ProjectAnalysisEnabled = &disabled
 	require.NoError(s.T(), s.store.Update(s.ctx, request, 1, 2))
@@ -588,7 +589,7 @@ func (s *MySQLRequestStoreSuite) TestProjectAnalysisDecisionPersistence() {
 
 func (s *MySQLRequestStoreSuite) TestCreateAndGetWithProcessFields() {
 	req := entity.Request{
-		ID:            "3",
+		ID:            int64(3),
 		Queue:         "monorepo/main",
 		URI:           "git://remote/monorepo/main/cccc3333",
 		State:         entity.RequestStateProcessing,
@@ -605,13 +606,13 @@ func (s *MySQLRequestStoreSuite) TestCreateAndGetWithProcessFields() {
 }
 
 func (s *MySQLRequestStoreSuite) TestGetNotFound() {
-	_, err := s.store.Get(s.ctx, "999")
+	_, err := s.store.Get(s.ctx, 999)
 	require.True(s.T(), storage.IsNotFound(err))
 }
 
 func (s *MySQLRequestStoreSuite) TestUpdateCAS() {
 	req := entity.Request{
-		ID:      "4",
+		ID:      int64(4),
 		Queue:   "monorepo/main",
 		State:   entity.RequestStateAccepted,
 		Version: 1,
@@ -650,14 +651,14 @@ func (s *MySQLRequestStoreSuite) TestUpdateCAS() {
 }
 
 func (s *MySQLRequestStoreSuite) TestUpdateNotFoundIsVersionMismatch() {
-	missing := entity.Request{ID: "999", Queue: "monorepo/main", State: entity.RequestStateAccepted}
+	missing := entity.Request{ID: int64(999), Queue: "monorepo/main", State: entity.RequestStateAccepted}
 	err := s.store.Update(s.ctx, missing, 1, 2)
 	require.ErrorIs(s.T(), err, storage.ErrVersionMismatch)
 }
 
 func (s *MySQLRequestStoreSuite) TestCreateDuplicateID() {
 	req := entity.Request{
-		ID:      "2",
+		ID:      int64(2),
 		Queue:   "monorepo/main",
 		State:   entity.RequestStateAccepted,
 		Version: 1,
@@ -672,7 +673,7 @@ func (s *MySQLRequestStoreSuite) TestURIMappingCreateAndGet() {
 	const (
 		queue = "monorepo/main"
 		uri   = "git://remote/monorepo/main/bbbb2222"
-		id    = "3"
+		id    = int64(3)
 	)
 	require.NoError(s.T(), s.uriStore.Create(s.ctx, uri, id))
 
@@ -691,10 +692,10 @@ func (s *MySQLRequestStoreSuite) TestURIMappingDuplicate() {
 		queue = "monorepo/main"
 		uri   = "git://remote/monorepo/main/cccc3333"
 	)
-	require.NoError(s.T(), s.uriStore.Create(s.ctx, uri, "4"))
+	require.NoError(s.T(), s.uriStore.Create(s.ctx, uri, 4))
 
 	// A second request claiming the same (queue, uri) is rejected — the dedup signal.
-	err := s.uriStore.Create(s.ctx, uri, "5")
+	err := s.uriStore.Create(s.ctx, uri, 5)
 	require.ErrorIs(s.T(), err, storage.ErrAlreadyExists)
 }
 
@@ -704,16 +705,16 @@ func (s *MySQLRequestStoreSuite) TestURIMappingDistinctAcrossQueues() {
 	require.NoError(s.T(), err)
 	boundB, err := s.backend.For("queue-b")
 	require.NoError(s.T(), err)
-	require.NoError(s.T(), boundA.GetRequestURIStore().Create(s.ctx, uri, "1"))
-	require.NoError(s.T(), boundB.GetRequestURIStore().Create(s.ctx, uri, "1"))
+	require.NoError(s.T(), boundA.GetRequestURIStore().Create(s.ctx, uri, 1))
+	require.NoError(s.T(), boundB.GetRequestURIStore().Create(s.ctx, uri, 1))
 
 	idA, err := boundA.GetRequestURIStore().GetIDByURI(s.ctx, uri)
 	require.NoError(s.T(), err)
-	require.Equal(s.T(), "1", idA)
+	require.Equal(s.T(), int64(1), idA)
 
 	idB, err := boundB.GetRequestURIStore().GetIDByURI(s.ctx, uri)
 	require.NoError(s.T(), err)
-	require.Equal(s.T(), "1", idB)
+	require.Equal(s.T(), int64(1), idB)
 
 	// The other queue's mapping is invisible through this queue's binding.
 	_, err = boundA.GetRequestURIStore().GetIDByURI(s.ctx, "git://remote/monorepo/shared/only-b")
@@ -742,7 +743,7 @@ type MySQLRequestLogStoreSuite struct {
 }
 
 func (s *MySQLRequestStoreSuite) TestMetadataUsesRequestVersion() {
-	req := entity.Request{Queue: "monorepo/main", ID: "metadata", State: entity.RequestStateAccepted, Version: 1,
+	req := entity.Request{Queue: "monorepo/main", ID: 70, State: entity.RequestStateAccepted, Version: 1,
 		Metadata: map[string]json.RawMessage{"other": json.RawMessage(`{ "z": 1, "keep": true }`)}}
 	require.NoError(s.T(), s.store.Create(s.ctx, req))
 	initial, err := s.store.Get(s.ctx, req.ID)
@@ -776,7 +777,7 @@ func (s *MySQLRequestStoreSuite) TestMetadataUsesRequestVersion() {
 }
 
 func (s *MySQLRequestStoreSuite) TestMetadataLegacyNullAndConcurrentClaims() {
-	req := entity.Request{Queue: "monorepo/main", ID: "metadata-legacy", State: entity.RequestStateAccepted, Version: 1}
+	req := entity.Request{Queue: "monorepo/main", ID: 71, State: entity.RequestStateAccepted, Version: 1}
 	require.NoError(s.T(), s.store.Create(s.ctx, req))
 	_, err := s.db.ExecContext(s.ctx, "UPDATE request SET metadata = NULL WHERE queue = ? AND id = ?", req.Queue, req.ID)
 	require.NoError(s.T(), err)
@@ -814,7 +815,7 @@ func testValidationFactBatchRetry(t *testing.T, ctx context.Context, backend *my
 	store := bound.GetValidationFactStore()
 	facts := make([]entity.ValidationFact, 201)
 	for i := range facts {
-		facts[i] = entity.ValidationFact{URI: "commit", Project: fmt.Sprintf("project-%03d", i), RequestID: "1", CreatedAt: 10}
+		facts[i] = entity.ValidationFact{URI: "commit", Project: fmt.Sprintf("project-%03d", i), RequestID: int64(1), CreatedAt: 10}
 	}
 	facts[200].Project = strings.Repeat("x", 256)
 	err = store.CreateBatch(ctx, facts)
@@ -844,12 +845,12 @@ func testValidationFactBatchCollation(t *testing.T, ctx context.Context, backend
 	bound, err := backend.For("fact-batch-collation")
 	require.NoError(t, err)
 	store := bound.GetValidationFactStore()
-	first := entity.ValidationFact{URI: "commit", Project: "Project", Degree: 1, RequestID: "1", CreatedAt: 10}
+	first := entity.ValidationFact{URI: "commit", Project: "Project", Degree: 1, RequestID: int64(1), CreatedAt: 10}
 	require.NoError(t, store.Create(ctx, first))
 	alias := first
 	alias.Project = "project"
 	alias.Degree = 0
-	alias.RequestID = "2"
+	alias.RequestID = int64(2)
 	require.NoError(t, store.CreateBatch(ctx, []entity.ValidationFact{alias, first}))
 	for _, input := range []entity.ValidationFact{alias, first} {
 		retained, err := store.Get(ctx, input.URI, input.Project)

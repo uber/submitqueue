@@ -48,7 +48,7 @@ describe("Stovepipe host instrumentation", () => {
   });
   it("records a failed fix-attempts section independently of the other request reads", async () => {
     const fixture = createHostFixture();
-    const identity = { queue: "demo", requestId: "1" };
+    const identity = { queue: "demo", requestId: 1n };
     fixture.getRequestHistoryByID.mockResolvedValue({ requestSummary: {
       ...identity, changeUri: "git://demo/1", stateUpdatedAtMs: 1n, acceptedAtMs: 1n, requestState: "failed",
     }, events: [] });

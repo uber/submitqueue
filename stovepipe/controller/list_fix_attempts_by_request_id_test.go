@@ -16,6 +16,7 @@ package controller
 
 import (
 	"context"
+	"encoding/base64"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -34,30 +35,33 @@ func TestListFixAttemptsByRequestIDPaging(t *testing.T) {
 	fixStore := storagemock.NewMockFixSummaryStore(ctrl)
 	factory.EXPECT().For(storage.Config{QueueName: "main"}).Return(queueStore, nil).Times(2)
 	queueStore.EXPECT().GetRequestSummaryStore().Return(requestStore).Times(2)
-	requestStore.EXPECT().Get(gomock.Any(), "12").Return(entity.RequestSummary{Queue: "main", RequestID: "12"}, nil).Times(2)
+	requestStore.EXPECT().Get(gomock.Any(), int64(12)).Return(entity.RequestSummary{Queue: "main", RequestID: int64(12)}, nil).Times(2)
 	queueStore.EXPECT().GetFixSummaryStore().Return(fixStore).Times(2)
-	first := entity.FixSummary{RequestID: "12", ExecutorID: "repair/a", FixID: "run/1?x=1", SubmittedAtMs: 3}
-	next := entity.FixSummary{RequestID: "12", ExecutorID: "repair/b", FixID: first.FixID, AvailableAtMs: 5, ChangeURL: "https://example.test/pull/1"}
-	fixStore.EXPECT().List(gomock.Any(), "12", storage.FixSummaryRange{Limit: 2}).Return([]entity.FixSummary{first, next}, nil)
-	fixStore.EXPECT().List(gomock.Any(), "12", storage.FixSummaryRange{
+	first := entity.FixSummary{RequestID: int64(12), ExecutorID: "repair/a", FixID: "run/1?x=1", SubmittedAtMs: 3}
+	next := entity.FixSummary{RequestID: int64(12), ExecutorID: "repair/b", FixID: first.FixID, AvailableAtMs: 5, ChangeURL: "https://example.test/pull/1"}
+	fixStore.EXPECT().List(gomock.Any(), int64(12), storage.FixSummaryRange{Limit: 2}).Return([]entity.FixSummary{first, next}, nil)
+	fixStore.EXPECT().List(gomock.Any(), int64(12), storage.FixSummaryRange{
 		AfterExecutorID: first.ExecutorID, AfterFixID: first.FixID, Limit: 2,
 	}).Return([]entity.FixSummary{next}, nil)
 
 	reader := NewListFixAttemptsByRequestIDController(tally.NoopScope, factory, []string{"main", "other"})
 	ctx := context.Background()
-	req := entity.ListFixAttemptsByRequestIDRequest{Queue: "main", RequestID: "12", PageSize: 1}
+	req := entity.ListFixAttemptsByRequestIDRequest{Queue: "main", RequestID: int64(12), PageSize: 1}
 	page, err := reader.ListFixAttemptsByRequestID(ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, []entity.FixSummary{first}, page.FixAttempts)
 	require.NotEmpty(t, page.NextPageToken)
+	token, err := base64.RawURLEncoding.DecodeString(page.NextPageToken)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"version":1,"queue":"main","request_id":"12","executor_id":"cmVwYWlyL2E=","fix_id":"cnVuLzE/eD0x"}`, string(token))
 	req.PageToken = page.NextPageToken
 	for _, badScope := range []entity.ListFixAttemptsByRequestIDRequest{
-		{Queue: "other", RequestID: "12", PageToken: req.PageToken},
-		{Queue: "main", RequestID: "13", PageToken: req.PageToken},
-		{Queue: "main", RequestID: "12", PageToken: "!"},
-		{Queue: "main", RequestID: "12", PageSize: 201},
-		{Queue: "not-configured", RequestID: "12"},
-		{Queue: "main", RequestID: ""},
+		{Queue: "other", RequestID: int64(12), PageToken: req.PageToken},
+		{Queue: "main", RequestID: int64(13), PageToken: req.PageToken},
+		{Queue: "main", RequestID: int64(12), PageToken: "!"},
+		{Queue: "main", RequestID: int64(12), PageSize: 201},
+		{Queue: "not-configured", RequestID: int64(12)},
+		{Queue: "main", RequestID: 0},
 	} {
 		_, err := reader.ListFixAttemptsByRequestID(ctx, badScope)
 		require.True(t, IsInvalidRequest(err), "got %v", err)
@@ -82,14 +86,14 @@ func TestListFixAttemptsByRequestIDEmptyAndUnknown(t *testing.T) {
 			requestStore := storagemock.NewMockRequestSummaryStore(ctrl)
 			factory.EXPECT().For(storage.Config{QueueName: "main"}).Return(queueStore, nil)
 			queueStore.EXPECT().GetRequestSummaryStore().Return(requestStore)
-			requestStore.EXPECT().Get(gomock.Any(), "12").Return(entity.RequestSummary{Queue: "main", RequestID: "12"}, tc.requestErr)
+			requestStore.EXPECT().Get(gomock.Any(), int64(12)).Return(entity.RequestSummary{Queue: "main", RequestID: int64(12)}, tc.requestErr)
 			if tc.requestErr == nil {
 				fixStore := storagemock.NewMockFixSummaryStore(ctrl)
 				queueStore.EXPECT().GetFixSummaryStore().Return(fixStore)
-				fixStore.EXPECT().List(gomock.Any(), "12", storage.FixSummaryRange{Limit: 51}).Return(nil, nil)
+				fixStore.EXPECT().List(gomock.Any(), int64(12), storage.FixSummaryRange{Limit: 51}).Return(nil, nil)
 			}
 			reader := NewListFixAttemptsByRequestIDController(tally.NoopScope, factory, []string{"main"})
-			result, err := reader.ListFixAttemptsByRequestID(context.Background(), entity.ListFixAttemptsByRequestIDRequest{Queue: "main", RequestID: "12"})
+			result, err := reader.ListFixAttemptsByRequestID(context.Background(), entity.ListFixAttemptsByRequestIDRequest{Queue: "main", RequestID: int64(12)})
 			require.ErrorIs(t, err, tc.requestErr)
 			require.Empty(t, result.FixAttempts)
 			require.Empty(t, result.NextPageToken)
@@ -105,19 +109,19 @@ func TestListFixAttemptsByRequestIDSkipsMalformedIdentity(t *testing.T) {
 	fixStore := storagemock.NewMockFixSummaryStore(ctrl)
 	factory.EXPECT().For(storage.Config{QueueName: "main"}).Return(queueStore, nil).Times(2)
 	queueStore.EXPECT().GetRequestSummaryStore().Return(requestStore).Times(2)
-	requestStore.EXPECT().Get(gomock.Any(), "12").Return(entity.RequestSummary{Queue: "main", RequestID: "12"}, nil).Times(2)
+	requestStore.EXPECT().Get(gomock.Any(), int64(12)).Return(entity.RequestSummary{Queue: "main", RequestID: int64(12)}, nil).Times(2)
 	queueStore.EXPECT().GetFixSummaryStore().Return(fixStore).Times(2)
 
-	malformed := entity.FixSummary{RequestID: "12", ExecutorID: "a/\xff", FixID: "old", SubmittedAtMs: 3}
-	valid := entity.FixSummary{RequestID: "12", ExecutorID: "b", FixID: "retained", SubmittedAtMs: 3}
-	fixStore.EXPECT().List(gomock.Any(), "12", storage.FixSummaryRange{Limit: 2}).Return([]entity.FixSummary{malformed, valid}, nil)
-	fixStore.EXPECT().List(gomock.Any(), "12", storage.FixSummaryRange{
+	malformed := entity.FixSummary{RequestID: int64(12), ExecutorID: "a/\xff", FixID: "old", SubmittedAtMs: 3}
+	valid := entity.FixSummary{RequestID: int64(12), ExecutorID: "b", FixID: "retained", SubmittedAtMs: 3}
+	fixStore.EXPECT().List(gomock.Any(), int64(12), storage.FixSummaryRange{Limit: 2}).Return([]entity.FixSummary{malformed, valid}, nil)
+	fixStore.EXPECT().List(gomock.Any(), int64(12), storage.FixSummaryRange{
 		AfterExecutorID: malformed.ExecutorID, AfterFixID: malformed.FixID, Limit: 2,
 	}).Return([]entity.FixSummary{valid}, nil)
 
 	reader := NewListFixAttemptsByRequestIDController(tally.NoopScope, factory, []string{"main"})
 	ctx := context.Background()
-	req := entity.ListFixAttemptsByRequestIDRequest{Queue: "main", RequestID: "12", PageSize: 1}
+	req := entity.ListFixAttemptsByRequestIDRequest{Queue: "main", RequestID: int64(12), PageSize: 1}
 	first, err := reader.ListFixAttemptsByRequestID(ctx, req)
 	require.NoError(t, err)
 	require.Empty(t, first.FixAttempts)

@@ -22,15 +22,15 @@ import (
 )
 
 func TestProjectLogValidate(t *testing.T) {
-	valid := ProjectLog{Project: "service", RequestID: "10", Degree: DegreeGreen,
-		TimestampMs: 2000, StateSource: ProjectStateSourceFact, FirstBrokenRequestID: "9", BrokenSinceMs: 1000}
+	valid := ProjectLog{Project: "service", RequestID: int64(10), Degree: DegreeGreen,
+		TimestampMs: 2000, StateSource: ProjectStateSourceFact, FirstBrokenRequestID: int64(9), BrokenSinceMs: 1000}
 	for _, test := range []struct {
 		name   string
 		change func(*ProjectLog)
 		valid  bool
 	}{
 		{name: "green with retained opening", valid: true},
-		{name: "green without breakage", valid: true, change: func(l *ProjectLog) { l.FirstBrokenRequestID = ""; l.BrokenSinceMs = 0 }},
+		{name: "green without breakage", valid: true, change: func(l *ProjectLog) { l.FirstBrokenRequestID = int64(0); l.BrokenSinceMs = 0 }},
 		{name: "baseline observation", valid: true, change: func(l *ProjectLog) { l.StateSource = ProjectStateSourceBaselineUnchanged }},
 		{name: "repository observation", valid: true, change: func(l *ProjectLog) { l.StateSource = ProjectStateSourceRepositoryGreen }},
 		{name: "clock skew", valid: true, change: func(l *ProjectLog) { l.TimestampMs = 500 }},
@@ -38,17 +38,16 @@ func TestProjectLogValidate(t *testing.T) {
 		{name: "fractional degree", valid: true, change: func(l *ProjectLog) { l.Degree = 0.25 }},
 		{name: "broken degree", valid: true, change: func(l *ProjectLog) { l.Degree = DegreeBroken }},
 		{name: "empty project", change: func(l *ProjectLog) { l.Project = "" }},
-		{name: "noncanonical request", change: func(l *ProjectLog) { l.RequestID = "010" }},
-		{name: "overflow request", change: func(l *ProjectLog) { l.RequestID = "9223372036854775808" }},
-		{name: "missing request", change: func(l *ProjectLog) { l.RequestID = "" }},
-		{name: "invalid opening", change: func(l *ProjectLog) { l.FirstBrokenRequestID = "x" }},
-		{name: "newer opening", change: func(l *ProjectLog) { l.FirstBrokenRequestID = "11" }},
+		{name: "negative request", change: func(l *ProjectLog) { l.RequestID = int64(-1) }},
+		{name: "missing request", change: func(l *ProjectLog) { l.RequestID = int64(0) }},
+		{name: "invalid opening", change: func(l *ProjectLog) { l.FirstBrokenRequestID = int64(-1) }},
+		{name: "newer opening", change: func(l *ProjectLog) { l.FirstBrokenRequestID = int64(11) }},
 		{name: "zero timestamp", change: func(l *ProjectLog) { l.TimestampMs = 0 }},
 		{name: "negative timestamp", change: func(l *ProjectLog) { l.TimestampMs = -1 }},
 		{name: "zero opening timestamp", change: func(l *ProjectLog) { l.BrokenSinceMs = 0 }},
 		{name: "negative opening timestamp", change: func(l *ProjectLog) { l.BrokenSinceMs = -1 }},
-		{name: "timestamp without opening", change: func(l *ProjectLog) { l.FirstBrokenRequestID = "" }},
-		{name: "broken degree without opening", change: func(l *ProjectLog) { l.Degree = DegreeBroken; l.FirstBrokenRequestID = ""; l.BrokenSinceMs = 0 }},
+		{name: "timestamp without opening", change: func(l *ProjectLog) { l.FirstBrokenRequestID = int64(0) }},
+		{name: "broken degree without opening", change: func(l *ProjectLog) { l.Degree = DegreeBroken; l.FirstBrokenRequestID = int64(0); l.BrokenSinceMs = 0 }},
 		{name: "NaN degree", change: func(l *ProjectLog) { l.Degree = math.NaN() }},
 		{name: "infinite degree", change: func(l *ProjectLog) { l.Degree = math.Inf(1) }},
 		{name: "negative degree", change: func(l *ProjectLog) { l.Degree = -0.1 }},

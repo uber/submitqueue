@@ -48,6 +48,10 @@ func (v *validationFactStore) Create(ctx context.Context, fact entity.Validation
 	op := metrics.Begin(v.scope, "create", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
+	if err := entity.ValidateRequestID(fact.RequestID); err != nil {
+		return err
+	}
+
 	queue := v.queue
 	_, err := v.db.ExecContext(ctx,
 		`INSERT INTO validation_fact (queue, uri, project, project_type, degree, request_id, created_at)
@@ -80,6 +84,9 @@ func (v *validationFactStore) CreateBatch(ctx context.Context, facts []entity.Va
 		values := make([]string, 0, len(batch))
 		args := make([]any, 0, len(batch)*7)
 		for _, fact := range batch {
+			if err := entity.ValidateRequestID(fact.RequestID); err != nil {
+				return err
+			}
 			values = append(values, "(?, ?, ?, ?, ?, ?, ?)")
 			args = append(args, v.queue, fact.URI, fact.Project, fact.ProjectType, fact.Degree, fact.RequestID, fact.CreatedAt)
 		}

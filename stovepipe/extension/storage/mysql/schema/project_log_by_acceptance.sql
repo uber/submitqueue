@@ -3,6 +3,6 @@ CREATE TABLE IF NOT EXISTS project_log_by_acceptance (
     queue           VARBINARY(255) NOT NULL,
     project         VARBINARY(1020) NOT NULL,
     accepted_at_ms  BIGINT NOT NULL,
-    request_id      VARBINARY(255) NOT NULL,
+    request_id      BIGINT NOT NULL,
     PRIMARY KEY (queue, project, accepted_at_ms, request_id)
 ) ENGINE=InnoDB;

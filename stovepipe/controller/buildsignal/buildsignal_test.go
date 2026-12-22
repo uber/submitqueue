@@ -54,7 +54,7 @@ const (
 
 const (
 	testQueue   = "monorepo/main"
-	testID      = "7"
+	testID      = int64(7)
 	testBuildID = "bk-1"
 )
 
@@ -147,7 +147,7 @@ func TestProcessTagsMetricsWithQueue(t *testing.T) {
 func TestProcessRejectsTenantPayloadQueueMismatch(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	c, _ := newController(t, ctrl)
-	msg := entityqueue.NewMessage(testBuildID, buildSignalPayload(t, testID), testQueue, nil)
+	msg := entityqueue.NewMessage(testBuildID, buildSignalPayload(t, "7"), testQueue, nil)
 	msg.Tenant = "other-queue"
 	d := consumermock.NewMockDelivery(ctrl)
 	d.EXPECT().Message().Return(msg).AnyTimes()
@@ -651,8 +651,8 @@ func TestPublishRecordCarriesRequestID(t *testing.T) {
 	var payload stovepipemq.Record
 	require.NoError(t, stovepipemq.Unmarshal(got.Payload, &payload))
 	assert.Equal(t, testID, payload.Id)
-	assert.Equal(t, testID, got.ID)
-	assert.Equal(t, testID, got.PartitionKey)
+	assert.Equal(t, entity.FormatRequestID(testID), got.ID)
+	assert.Equal(t, "7", got.PartitionKey)
 	assert.Equal(t, "monorepo/main", got.Tenant)
 	assert.Equal(t, "monorepo/main", got.Metadata[entityqueue.MetadataKeyQueueName])
 }
@@ -802,7 +802,7 @@ func TestProcessBookmarkPreservesConcurrentQueueUpdates(t *testing.T) {
 	m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(nil).Times(2)
 	stale := queueRow(0, 5)
 	fresh := queueRow(1, 6)
-	fresh.LastGreenRequestID = "9"
+	fresh.LastGreenRequestID = int64(9)
 	fresh.LastGreenURI = "newer-commit"
 	gomock.InOrder(
 		m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(stale, nil),

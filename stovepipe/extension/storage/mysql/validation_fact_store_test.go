@@ -53,7 +53,7 @@ func TestValidationFactStore_Create(t *testing.T) {
 		Project:     "project-a",
 		ProjectType: "service",
 		Degree:      entity.DegreeGreen,
-		RequestID:   "1",
+		RequestID:   int64(1),
 		CreatedAt:   1735689600000,
 	}
 
@@ -119,7 +119,7 @@ func TestValidationFactStore_Get(t *testing.T) {
 		Project:     "project-a",
 		ProjectType: "service",
 		Degree:      entity.DegreeBroken,
-		RequestID:   "2",
+		RequestID:   int64(2),
 		CreatedAt:   1735689600000,
 	}
 
@@ -187,7 +187,7 @@ func TestValidationFactStore_Get(t *testing.T) {
 func TestValidationFactStore_ListProjects(t *testing.T) {
 	readErr := fmt.Errorf("connection reset")
 	columns := []string{"uri", "project", "project_type", "degree", "request_id", "created_at"}
-	want := entity.ValidationFact{URI: testFactURI, Project: "project-b", ProjectType: "future-type", Degree: 0.5, RequestID: "2", CreatedAt: 20}
+	want := entity.ValidationFact{URI: testFactURI, Project: "project-b", ProjectType: "future-type", Degree: 0.5, RequestID: int64(2), CreatedAt: 20}
 	tests := []struct {
 		name     string
 		rows     *sqlmock.Rows
@@ -240,11 +240,11 @@ func TestValidationFactStore_ListProjectsRejectsInvalidLimit(t *testing.T) {
 func TestValidationFactStore_CreateBatch(t *testing.T) {
 	first := entity.ValidationFact{
 		URI: testFactURI, Project: "first", ProjectType: "service",
-		Degree: 1, RequestID: "1", CreatedAt: 10,
+		Degree: 1, RequestID: int64(1), CreatedAt: 10,
 	}
 	second := entity.ValidationFact{
 		URI: testFactURI, Project: "second", ProjectType: "library",
-		Degree: 0, RequestID: "1", CreatedAt: 20,
+		Degree: 0, RequestID: int64(1), CreatedAt: 20,
 	}
 	writeErr := &mysql.MySQLError{Number: 1406, Message: "Data too long"}
 	tests := []struct {
@@ -302,7 +302,7 @@ func TestValidationFactStore_CreateBatchRetryAfterPartialWrite(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	facts := make([]entity.ValidationFact, validationFactBatchSize+1)
 	for i := range facts {
-		facts[i] = entity.ValidationFact{URI: testFactURI, Project: fmt.Sprintf("project-%03d", i), RequestID: "1", CreatedAt: 10}
+		facts[i] = entity.ValidationFact{URI: testFactURI, Project: fmt.Sprintf("project-%03d", i), RequestID: int64(1), CreatedAt: 10}
 	}
 	first, last := facts[:validationFactBatchSize], facts[validationFactBatchSize:]
 	writeErr := errors.New("connection lost")

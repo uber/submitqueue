@@ -35,42 +35,42 @@ func TestActiveRequestStore(t *testing.T) {
 		wantFailure bool
 	}{
 		{name: "create", setup: func(m sqlmock.Sqlmock) {
-			m.ExpectExec("INSERT INTO active_request").WithArgs("q", "42").WillReturnResult(sqlmock.NewResult(0, 1))
-		}, operation: func(s storage.ActiveRequestStore) error { return s.Create(context.Background(), "42") }},
+			m.ExpectExec("INSERT INTO active_request").WithArgs("q", 42).WillReturnResult(sqlmock.NewResult(0, 1))
+		}, operation: func(s storage.ActiveRequestStore) error { return s.Create(context.Background(), 42) }},
 		{name: "duplicate", setup: func(m sqlmock.Sqlmock) {
-			m.ExpectExec("INSERT INTO active_request").WithArgs("q", "42").WillReturnError(&mysql.MySQLError{Number: 1062})
-		}, operation: func(s storage.ActiveRequestStore) error { return s.Create(context.Background(), "42") }, wantErr: storage.ErrAlreadyExists},
-		{name: "create failure", setup: func(m sqlmock.Sqlmock) { m.ExpectExec("INSERT INTO active_request").WillReturnError(failure) }, operation: func(s storage.ActiveRequestStore) error { return s.Create(context.Background(), "42") }, wantErr: failure},
-		{name: "empty identity", operation: func(s storage.ActiveRequestStore) error { return s.Create(context.Background(), "") }, wantFailure: true},
+			m.ExpectExec("INSERT INTO active_request").WithArgs("q", 42).WillReturnError(&mysql.MySQLError{Number: 1062})
+		}, operation: func(s storage.ActiveRequestStore) error { return s.Create(context.Background(), 42) }, wantErr: storage.ErrAlreadyExists},
+		{name: "create failure", setup: func(m sqlmock.Sqlmock) { m.ExpectExec("INSERT INTO active_request").WillReturnError(failure) }, operation: func(s storage.ActiveRequestStore) error { return s.Create(context.Background(), 42) }, wantErr: failure},
+		{name: "empty identity", operation: func(s storage.ActiveRequestStore) error { return s.Create(context.Background(), 0) }, wantFailure: true},
 		{name: "list ordered page", setup: func(m sqlmock.Sqlmock) {
-			m.ExpectQuery("SELECT request_id FROM active_request").WithArgs("q", "10", 2).WillReturnRows(sqlmock.NewRows([]string{"request_id"}).AddRow("2").AddRow("42"))
+			m.ExpectQuery("SELECT request_id FROM active_request").WithArgs("q", 10, 2).WillReturnRows(sqlmock.NewRows([]string{"request_id"}).AddRow(2).AddRow(42))
 		}, operation: func(s storage.ActiveRequestStore) error {
-			ids, err := s.List(context.Background(), "10", 2)
-			require.Equal(t, []string{"2", "42"}, ids)
+			ids, err := s.List(context.Background(), 10, 2)
+			require.Equal(t, []int64{2, 42}, ids)
 			return err
 		}},
 		{name: "list empty", setup: func(m sqlmock.Sqlmock) {
-			m.ExpectQuery("SELECT request_id FROM active_request").WithArgs("q", "", 2).WillReturnRows(sqlmock.NewRows([]string{"request_id"}))
+			m.ExpectQuery("SELECT request_id FROM active_request").WithArgs("q", 0, 2).WillReturnRows(sqlmock.NewRows([]string{"request_id"}))
 		}, operation: func(s storage.ActiveRequestStore) error {
-			ids, err := s.List(context.Background(), "", 2)
+			ids, err := s.List(context.Background(), 0, 2)
 			require.Empty(t, ids)
 			return err
 		}},
 		{name: "list failure", setup: func(m sqlmock.Sqlmock) {
 			m.ExpectQuery("SELECT request_id FROM active_request").WillReturnError(failure)
-		}, operation: func(s storage.ActiveRequestStore) error { _, err := s.List(context.Background(), "", 2); return err }, wantErr: failure},
+		}, operation: func(s storage.ActiveRequestStore) error { _, err := s.List(context.Background(), 0, 2); return err }, wantErr: failure},
 		{name: "list row failure", setup: func(m sqlmock.Sqlmock) {
-			m.ExpectQuery("SELECT request_id FROM active_request").WillReturnRows(sqlmock.NewRows([]string{"request_id"}).AddRow("42").RowError(0, failure))
-		}, operation: func(s storage.ActiveRequestStore) error { _, err := s.List(context.Background(), "", 2); return err }, wantErr: failure},
-		{name: "invalid limit", operation: func(s storage.ActiveRequestStore) error { _, err := s.List(context.Background(), "", 0); return err }, wantFailure: true},
+			m.ExpectQuery("SELECT request_id FROM active_request").WillReturnRows(sqlmock.NewRows([]string{"request_id"}).AddRow(42).RowError(0, failure))
+		}, operation: func(s storage.ActiveRequestStore) error { _, err := s.List(context.Background(), 0, 2); return err }, wantErr: failure},
+		{name: "invalid limit", operation: func(s storage.ActiveRequestStore) error { _, err := s.List(context.Background(), 0, 0); return err }, wantFailure: true},
 		{name: "delete", setup: func(m sqlmock.Sqlmock) {
-			m.ExpectExec("DELETE FROM active_request").WithArgs("q", "42").WillReturnResult(sqlmock.NewResult(0, 1))
-		}, operation: func(s storage.ActiveRequestStore) error { return s.Delete(context.Background(), "42") }},
+			m.ExpectExec("DELETE FROM active_request").WithArgs("q", 42).WillReturnResult(sqlmock.NewResult(0, 1))
+		}, operation: func(s storage.ActiveRequestStore) error { return s.Delete(context.Background(), 42) }},
 		{name: "delete absent", setup: func(m sqlmock.Sqlmock) {
-			m.ExpectExec("DELETE FROM active_request").WithArgs("q", "42").WillReturnResult(sqlmock.NewResult(0, 0))
-		}, operation: func(s storage.ActiveRequestStore) error { return s.Delete(context.Background(), "42") }},
-		{name: "delete failure", setup: func(m sqlmock.Sqlmock) { m.ExpectExec("DELETE FROM active_request").WillReturnError(failure) }, operation: func(s storage.ActiveRequestStore) error { return s.Delete(context.Background(), "42") }, wantErr: failure},
-		{name: "delete empty identity", operation: func(s storage.ActiveRequestStore) error { return s.Delete(context.Background(), "") }, wantFailure: true},
+			m.ExpectExec("DELETE FROM active_request").WithArgs("q", 42).WillReturnResult(sqlmock.NewResult(0, 0))
+		}, operation: func(s storage.ActiveRequestStore) error { return s.Delete(context.Background(), 42) }},
+		{name: "delete failure", setup: func(m sqlmock.Sqlmock) { m.ExpectExec("DELETE FROM active_request").WillReturnError(failure) }, operation: func(s storage.ActiveRequestStore) error { return s.Delete(context.Background(), 42) }, wantErr: failure},
+		{name: "delete empty identity", operation: func(s storage.ActiveRequestStore) error { return s.Delete(context.Background(), 0) }, wantFailure: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()

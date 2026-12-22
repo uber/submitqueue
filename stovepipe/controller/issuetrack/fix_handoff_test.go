@@ -37,7 +37,7 @@ func TestOpeningPassPublishesRepairAfterIssueWrites(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.source("build", "10", tt.status)
+			f.source("build", 10, tt.status)
 			f.seedIssue("reopened", "unit", entity.IssueStatusClosed)
 			for _, task := range []string{"new", "reopened"} {
 				f.reportIssue("build", task, "unit")
@@ -84,7 +84,7 @@ func TestRepairHandoffSkipsEmptyPassAndPublishesLaterPasses(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.source("build", "10", entity.BuildStatusRunning)
+			f.source("build", 10, entity.BuildStatusRunning)
 			f.seedIssue("existing", "unit", entity.IssueStatusOpen)
 			if tt.reportExisting {
 				f.reportIssue("build", "existing", "unit")
@@ -106,7 +106,7 @@ func TestRepairHandoffWaitsForAllOpeningBatches(t *testing.T) {
 	for _, issueCount := range []int{_issueBatchSize, _issueBatchSize + 1} {
 		t.Run(fmt.Sprintf("%d issues", issueCount), func(t *testing.T) {
 			f := newFixture(t)
-			f.source("build", "10", entity.BuildStatusRunning)
+			f.source("build", 10, entity.BuildStatusRunning)
 			f.reportIssue("build", "a-new", "unit")
 			for i := 1; i < issueCount; i++ {
 				unit := fmt.Sprintf("unit/%03d", i)
@@ -142,7 +142,7 @@ func TestRepairHandoffRetriesBeforeCompletingPass(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.source("build", "10", entity.BuildStatusRunning)
+			f.source("build", 10, entity.BuildStatusRunning)
 			f.reportIssue("build", "new", "unit")
 			f.failures[tt.failure] = 1
 			f.failOnPhase = tt.failOnPhase
@@ -165,8 +165,8 @@ func TestRepairHandoffRetriesBeforeCompletingPass(t *testing.T) {
 
 func TestRepairHandoffResumesBeforeTheNextRequest(t *testing.T) {
 	f := newFixture(t)
-	f.source("build", "10", entity.BuildStatusRunning)
-	f.source("next-build", "11", entity.BuildStatusRunning)
+	f.source("build", 10, entity.BuildStatusRunning)
+	f.source("next-build", 11, entity.BuildStatusRunning)
 	f.reportIssue("build", "new", "unit")
 	f.failures["fix/publish"] = 1
 	msg := f.message("build", false)
@@ -181,7 +181,7 @@ func TestRepairHandoffResumesBeforeTheNextRequest(t *testing.T) {
 	require.Equal(t, f.fixMessages[0].ID, f.fixMessages[1].ID)
 	require.Equal(t, "build", f.fixMessages[1].PartitionKey)
 
-	f.source("build", "10", entity.BuildStatusFailed)
+	f.source("build", 10, entity.BuildStatusFailed)
 	f.analysisEvent("build", entity.RequestEventBuildAnalysisCompleted)
 	require.NoError(t, f.deliverRequest(msg, 0))
 	require.NoError(t, f.deliverRequest(msg, -1))
@@ -195,7 +195,7 @@ func TestRepairHandoffResumesBeforeTheNextRequest(t *testing.T) {
 
 func TestTaskWideFailureStillPublishesRepair(t *testing.T) {
 	f := newFixture(t)
-	f.source("build", "10", entity.BuildStatusFailed)
+	f.source("build", 10, entity.BuildStatusFailed)
 	f.seedIssue("existing", "unit", entity.IssueStatusOpen)
 	f.reportIssue("build", "setup", "")
 	require.NoError(t, f.deliver(f.message("build", true), false))
@@ -206,7 +206,7 @@ func TestTaskWideFailureStillPublishesRepair(t *testing.T) {
 
 func TestRequestJobPublishesDistinctRepairPassesAndStableRetries(t *testing.T) {
 	f := newFixture(t)
-	f.source("build/100", "100", entity.BuildStatusRunning)
+	f.source("build/100", 100, entity.BuildStatusRunning)
 	f.seedIssue("old", "unit", entity.IssueStatusOpen)
 	f.reportIssue("build/100", "old", "unit")
 	job := f.requestJob("build/100")

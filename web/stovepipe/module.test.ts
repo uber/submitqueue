@@ -10,7 +10,7 @@ import type {
 } from "./extension/service/index.js";
 
 const summary: RequestSummary = {
-  requestId: "9007199254740993",
+  requestId: 9007199254740993n,
   queue: "repo/main",
   changeUri: "git://repo/main/sha?x=1&file=src%2Fmain#fragment",
   baseUri: "git://repo/main/base",
@@ -72,11 +72,19 @@ function createPageTestContext(options: Pick<StovepipeWebOptions, "resolveBuildU
   return { service, paths, app };
 }
 describe("Stovepipe page loading", () => {
+  it.each(["0", "01", "-1", "9223372036854775808", "1e3"])("rejects and does not request an invalid ID %s", async requestId => {
+    const { app, service, paths } = createPageTestContext();
+    expect(await app.handle({ path: paths.request(summary.queue, requestId), search: new URLSearchParams() })).toMatchObject({
+      kind: "render", model: { requestId, history: { ok: false }, projectStatus: { ok: false } },
+    });
+    expect(service.getRequestHistoryByID).not.toHaveBeenCalled();
+  });
+
   it("loads only broken projects and preserves exact identities, timestamps and continuation URLs", async () => {
     const { app, service, paths } = createPageTestContext();
     const project = "//services/checkout:api?x=1&y=2#unit";
     vi.mocked(service.listBrokenProjects).mockResolvedValue({
-      projects: [{ project, requestId: summary.requestId, firstBrokenRequestId: "7", brokenSinceMs: 9007199254740993n }],
+      projects: [{ project, requestId: summary.requestId, firstBrokenRequestId: 7n, brokenSinceMs: 9007199254740993n }],
       nextPageToken: "next+/=",
     });
     const controller = new AbortController();
@@ -98,7 +106,7 @@ describe("Stovepipe page loading", () => {
           projects: [{
             project, historyHref: paths.projectHistory("repo/main", project), brokenSinceMs: "9007199254740993",
             firstBrokenRequestId: "7", firstBrokenRequestHref: paths.request("repo/main", "7"),
-            requestId: summary.requestId, requestHref: paths.request("repo/main", summary.requestId),
+            requestId: summary.requestId.toString(), requestHref: paths.request("repo/main", summary.requestId),
           }],
           firstHref: paths.brokenProjects("repo/main"), nextHref: paths.brokenProjects("repo/main", "next+/="),
         } },
@@ -156,7 +164,7 @@ describe("Stovepipe page loading", () => {
         issues: { ok: true, data: {
           issues: [{
             taskId: "build/test", unitId: "", firstSeenAtMs: "9007199254740993",
-            requestId: summary.requestId, requestHref: paths.request("repo/main", summary.requestId),
+            requestId: summary.requestId.toString(), requestHref: paths.request("repo/main", summary.requestId),
             historyHref: paths.issueHistory("repo/main", "build/test", ""),
           }],
           nextHref: paths.openIssues("repo/main", "next+/="),
@@ -254,7 +262,7 @@ describe("Stovepipe page loading", () => {
   it("uses backend queue cursors and links each request by its ID", async () => {
     const { service, app, paths } = createPageTestContext();
     vi.mocked(service.list).mockResolvedValue({
-      requests: [summary, { ...summary, requestId: "7" }],
+      requests: [summary, { ...summary, requestId: 7n }],
       nextPageToken: "older+/page",
     });
     const result = await app.handle({
@@ -307,12 +315,12 @@ describe("Stovepipe page loading", () => {
       kind: "render",
       model: {
         kind: "request",
-        requestId: summary.requestId,
+        requestId: summary.requestId.toString(),
         history: {
           ok: true,
           data: {
             request: {
-              id: summary.requestId,
+              id: summary.requestId.toString(),
               changeUri: summary.changeUri,
               baseUri: summary.baseUri,
               state: "future_state",
@@ -512,7 +520,7 @@ describe("Stovepipe page loading", () => {
   });
   it.each([
     { name: "missing summary", requestSummary: undefined },
-    { name: "another request", requestSummary: { ...summary, requestId: "7" } },
+    { name: "another request", requestSummary: { ...summary, requestId: 7n } },
     { name: "another queue", requestSummary: { ...summary, queue: "other" } },
   ])("rejects history with $name", async ({ requestSummary }) => {
     const { app, service, paths } = createPageTestContext();
@@ -540,7 +548,7 @@ describe("Stovepipe page loading", () => {
     });
     expect(result).toMatchObject({
       kind: "render",
-      model: { requestId: summary.requestId, history: { ok: false } },
+      model: { requestId: summary.requestId.toString(), history: { ok: false } },
     });
   });
   it("blocks unauthorized loads before calling the service", async () => {
@@ -639,11 +647,11 @@ describe("Stovepipe page loading", () => {
   });
 
   it.each([
-    { queue: "other" },
-    { requestId: "other" },
-    { projects: [{ project: "invalid", projectType: "", result: { case: "breakageDegree", value: NaN } }] },
-    { repositoryResult: { case: "repositoryBreakageDegree", value: 1.1 } },
-  ] satisfies Partial<ProjectStatus>[])("rejects mismatched or malformed project status %j", async (overrides) => {
+    { name: "queue", overrides: { queue: "other" } },
+    { name: "request ID", overrides: { requestId: 8n } },
+    { name: "project degree", overrides: { projects: [{ project: "invalid", projectType: "", result: { case: "breakageDegree", value: NaN } }] } },
+    { name: "repository degree", overrides: { repositoryResult: { case: "repositoryBreakageDegree", value: 1.1 } } },
+  ] satisfies { name: string; overrides: Partial<ProjectStatus> }[])("rejects mismatched or malformed project status: $name", async ({ overrides }) => {
     const { app, service, paths } = createPageTestContext();
     const original = await service.getProjectStatusByID({
       queue: summary.queue, requestId: summary.requestId, projects: [], pageSize: 50, pageToken: "",
@@ -728,7 +736,7 @@ it("loads fix attempts only on their tab, preserving milestones, opaque IDs and 
   const search = new URLSearchParams({ view: "fix-attempts", fixes: "opaque+/=" });
   const result = await app.handle({ path, search, signal });
   expect(service.listFixAttemptsByRequestID).toHaveBeenCalledExactlyOnceWith(
-    { queue: summary.queue, requestId: summary.requestId, pageSize: 50, pageToken: "opaque+/=" }, { signal },
+    { queue: summary.queue, requestId: BigInt(summary.requestId), pageSize: 50, pageToken: "opaque+/=" }, { signal },
   );
   expect(result).toMatchObject({ kind: "render", model: { fixAttempts: { ok: true, data: {
     attempts: [
@@ -826,8 +834,8 @@ it.each(["", "//pkg:a/b?x=1#hash+%"])("loads retained history for the exact issu
   const { app, service, paths } = createPageTestContext();
   const taskId = "build/test?variant=1";
   vi.mocked(service.listIssueHistory).mockResolvedValue({ events: [
-    { taskId, unitId, event: "reported", buildId: "runner/7", timestampMs: 9007199254740993n, firstSeenBuildId: "runner/1", requestId: "7" },
-    { taskId, unitId, event: "future", buildId: "expired", timestampMs: 1000n, firstSeenBuildId: "", requestId: "" },
+    { taskId, unitId, event: "reported", buildId: "runner/7", timestampMs: 9007199254740993n, firstSeenBuildId: "runner/1", requestId: 7n },
+    { taskId, unitId, event: "future", buildId: "expired", timestampMs: 1000n, firstSeenBuildId: "", requestId: 0n },
   ], nextPageToken: "next+/=" });
   const url = new URL(paths.issueHistory("repo/main", taskId, unitId, "opaque+/="), "https://example.test");
   const signal = new AbortController().signal;
@@ -917,8 +925,8 @@ it("loads project observations in backend order with exact identities and opaque
   const { app, service, paths } = createPageTestContext();
   const project = "//services/checkout:api?x=1&y=2#unit+%";
   vi.mocked(service.listProjectHistory).mockResolvedValue({ entries: [
-    { project, requestId: "8", degree: 0, timestampMs: 1000n, stateSource: "baseline_unchanged" },
-    { project, requestId: "7", degree: 1, timestampMs: 9007199254740993n, stateSource: "project_fact" },
+    { project, requestId: 8n, degree: 0, timestampMs: 1000n, stateSource: "baseline_unchanged" },
+    { project, requestId: 7n, degree: 1, timestampMs: 9007199254740993n, stateSource: "project_fact" },
   ], nextPageToken: "next+/=" });
   const url = new URL(paths.projectHistory("repo/main", project, "opaque+/="), "https://example.test");
   const signal = new AbortController().signal;
@@ -971,8 +979,8 @@ it("loads queue-wide project history without a filter and preserves projects wit
   const { app, service, paths } = createPageTestContext();
   const project = "//services/checkout:api?x=1&y=2#unit";
   vi.mocked(service.listProjectHistory).mockResolvedValue({ entries: [
-    { project, requestId: "7", degree: 1, timestampMs: 9007199254740993n, stateSource: "project_fact" },
-    { project: "other", requestId: "7", degree: 0, timestampMs: 2000n, stateSource: "project_fact" },
+    { project, requestId: 7n, degree: 1, timestampMs: 9007199254740993n, stateSource: "project_fact" },
+    { project: "other", requestId: 7n, degree: 0, timestampMs: 2000n, stateSource: "project_fact" },
   ], nextPageToken: "next+/=" });
   const url = new URL(paths.projectHistory("repo/main", "", "opaque+/="), "https://example.test");
   expect(url.searchParams.has("project")).toBe(false);
@@ -999,7 +1007,7 @@ it("lists tracked green and broken projects once each with history and request l
   const { app, service, paths } = createPageTestContext();
   const project = "//services/analytics:api?foo=1&bar=2#unit";
   vi.mocked(service.listProjects).mockResolvedValue({ projects: [
-    { project, degree: 0, requestId: "7" }, { project: "broken", degree: 1, requestId: "8" },
+    { project, degree: 0, requestId: 7n }, { project: "broken", degree: 1, requestId: 8n },
   ], nextPageToken: "next+/=" });
   const signal = new AbortController().signal;
   const url = new URL(paths.projects("repo/main", "opaque+/="), "https://example.test");
@@ -1033,8 +1041,8 @@ it("loads queue-wide issue history without filters and preserves issue identitie
   const taskId = "build/test?variant=1";
   const unitId = "//pkg:unit?x=1&y=2#hash+%";
   vi.mocked(service.listIssueHistory).mockResolvedValue({ events: [
-    { taskId, unitId, event: "reported", buildId: "build/7", firstSeenBuildId: "build/1", requestId: "7", timestampMs: 1000n },
-    { taskId: "test", unitId: "", event: "closed", buildId: "build/7", firstSeenBuildId: "build/2", requestId: "7", timestampMs: 9007199254740993n },
+    { taskId, unitId, event: "reported", buildId: "build/7", firstSeenBuildId: "build/1", requestId: 7n, timestampMs: 1000n },
+    { taskId: "test", unitId: "", event: "closed", buildId: "build/7", firstSeenBuildId: "build/2", requestId: 7n, timestampMs: 9007199254740993n },
   ], nextPageToken: "next+/=" });
   const url = new URL(paths.issueHistory("repo/main", "", "", "opaque+/="), "https://example.test");
   expect(url.searchParams.has("task")).toBe(false);

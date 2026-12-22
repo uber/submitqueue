@@ -51,8 +51,12 @@ func (r *requestStore) Create(ctx context.Context, request entity.Request) (retE
 	op := metrics.Begin(r.scope, "create", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
+	if err := entity.ValidateRequestID(request.ID); err != nil {
+		return err
+	}
+
 	if request.Queue != r.queue {
-		return fmt.Errorf("request %s queue %q does not match the store's bound queue %q", request.ID, request.Queue, r.queue)
+		return fmt.Errorf("request %d queue %q does not match the store's bound queue %q", request.ID, request.Queue, r.queue)
 	}
 
 	metadata, err := encodeRequestMetadata(request.Metadata)
@@ -76,18 +80,22 @@ func (r *requestStore) Create(ctx context.Context, request entity.Request) (retE
 	)
 	if err != nil {
 		if isDuplicateEntry(err) {
-			return fmt.Errorf("request entity id=%s: %w", request.ID, storage.ErrAlreadyExists)
+			return fmt.Errorf("request entity id=%d: %w", request.ID, storage.ErrAlreadyExists)
 		}
-		return fmt.Errorf("failed to insert request entity id=%s: %w", request.ID, err)
+		return fmt.Errorf("failed to insert request entity id=%d: %w", request.ID, err)
 	}
 
 	return nil
 }
 
 // Get retrieves a request by ID. Returns ErrNotFound if the request is not found.
-func (r *requestStore) Get(ctx context.Context, id string) (ret entity.Request, retErr error) {
+func (r *requestStore) Get(ctx context.Context, id int64) (ret entity.Request, retErr error) {
 	op := metrics.Begin(r.scope, "get", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
+
+	if err := entity.ValidateRequestID(id); err != nil {
+		return ret, err
+	}
 
 	var req entity.Request
 	var metadata []byte
@@ -114,7 +122,7 @@ func (r *requestStore) Get(ctx context.Context, id string) (ret entity.Request, 
 		return entity.Request{}, storage.WrapNotFound(err)
 	}
 	if err != nil {
-		return entity.Request{}, fmt.Errorf("failed to get request entity id=%s from the database: %w", id, err)
+		return entity.Request{}, fmt.Errorf("failed to get request entity id=%d from the database: %w", id, err)
 	}
 
 	req.Metadata, err = decodeRequestMetadata(metadata)
@@ -134,8 +142,12 @@ func (r *requestStore) Update(ctx context.Context, request entity.Request, oldVe
 	op := metrics.Begin(r.scope, "update", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
+	if err := entity.ValidateRequestID(request.ID); err != nil {
+		return err
+	}
+
 	if request.Queue != r.queue {
-		return fmt.Errorf("request %s queue %q does not match the store's bound queue %q", request.ID, request.Queue, r.queue)
+		return fmt.Errorf("request %d queue %q does not match the store's bound queue %q", request.ID, request.Queue, r.queue)
 	}
 
 	metadata, err := encodeRequestMetadata(request.Metadata)
@@ -162,7 +174,7 @@ func (r *requestStore) Update(ctx context.Context, request entity.Request, oldVe
 	)
 	if err != nil {
 		return fmt.Errorf(
-			"failed to update request id=%q oldVersion=%d newVersion=%d: %w",
+			"failed to update request id=%d oldVersion=%d newVersion=%d: %w",
 			request.ID, oldVersion, newVersion, err,
 		)
 	}
@@ -170,14 +182,14 @@ func (r *requestStore) Update(ctx context.Context, request entity.Request, oldVe
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf(
-			"failed to get rows affected from update for id=%q oldVersion=%d newVersion=%d: %w",
+			"failed to get rows affected from update for id=%d oldVersion=%d newVersion=%d: %w",
 			request.ID, oldVersion, newVersion, err,
 		)
 	}
 
 	if rowsAffected != 1 {
 		return fmt.Errorf(
-			"version mismatch for request update: id=%q expected_version=%d: %w",
+			"version mismatch for request update: id=%d expected_version=%d: %w",
 			request.ID, oldVersion, storage.ErrVersionMismatch,
 		)
 	}

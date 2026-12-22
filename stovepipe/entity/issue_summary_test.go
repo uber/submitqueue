@@ -22,7 +22,7 @@ import (
 
 func TestIssueSummaryValidate(t *testing.T) {
 	valid := IssueSummary{TaskID: "validation", UnitID: "unit", Status: IssueStatusOpen,
-		FirstSeenBuildID: "build/1", RequestID: "1", BuildID: "build/1", ChangedAtMs: 1000, Version: 1}
+		FirstSeenBuildID: "build/1", RequestID: int64(1), BuildID: "build/1", ChangedAtMs: 1000, Version: 1}
 	tests := []struct {
 		name    string
 		change  func(*IssueSummary)
@@ -34,9 +34,9 @@ func TestIssueSummaryValidate(t *testing.T) {
 		{"missing task", func(s *IssueSummary) { s.TaskID = "" }, true},
 		{"missing opening", func(s *IssueSummary) { s.FirstSeenBuildID = "" }, true},
 		{"missing source build", func(s *IssueSummary) { s.BuildID = "" }, true},
-		{"missing source request", func(s *IssueSummary) { s.RequestID = "" }, true},
-		{"noncanonical source request", func(s *IssueSummary) { s.RequestID = "01" }, true},
-		{"invalid source request", func(s *IssueSummary) { s.RequestID = "build/1" }, true},
+		{"missing source request", func(s *IssueSummary) { s.RequestID = int64(0) }, true},
+		{"negative source request", func(s *IssueSummary) { s.RequestID = int64(-1) }, true},
+		{"invalid source request", func(s *IssueSummary) { s.RequestID = int64(-1) }, true},
 		{"unknown status", func(s *IssueSummary) { s.Status = IssueStatusUnknown }, true},
 		{"invalid status", func(s *IssueSummary) { s.Status = "other" }, true},
 		{"missing timestamp", func(s *IssueSummary) { s.ChangedAtMs = 0 }, true},

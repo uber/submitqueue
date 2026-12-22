@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -45,7 +44,7 @@ type listIssueHistoryController struct {
 }
 
 const (
-	issueHistoryPageTokenVersion = 1
+	issueHistoryPageTokenVersion = 2
 	maxIssueHistoryRequests      = 200
 	maxIssueHistorySummaries     = 200
 )
@@ -235,8 +234,11 @@ type requestIssueHistoryScan struct {
 	resumeAfter storage.RequestIssueSummaryCursor
 }
 
-func scanRequestIssueHistory(ctx context.Context, store storage.Storage, requestID, taskID, unitID string, afterIssue storage.RequestIssueSummaryCursor, pageSize, budget int) (requestIssueHistoryScan, error) {
+func scanRequestIssueHistory(ctx context.Context, store storage.Storage, requestID int64, taskID, unitID string, afterIssue storage.RequestIssueSummaryCursor, pageSize, budget int) (requestIssueHistoryScan, error) {
 	var scan requestIssueHistoryScan
+	if err := entity.ValidateRequestID(requestID); err != nil {
+		return scan, fmt.Errorf("invalid issue history acceptance mapping: %w", err)
+	}
 	summaries := store.GetRequestIssueSummaryStore()
 	logs := store.GetIssueLogStore()
 	position := afterIssue
@@ -369,7 +371,7 @@ func resolveIssueHistoryPageToken(req entity.ListIssueHistoryRequest, nowMs int6
 		token.Before.AcceptedAtMs <= 0 ||
 		token.Before.AcceptedAtMs < token.AcceptedAtOrAfterMs ||
 		token.Before.AcceptedAtMs >= token.AcceptedBeforeMs ||
-		id.Validate(token.Before.RequestID) != nil {
+		entity.ValidateRequestID(token.Before.RequestID) != nil {
 		return token, fmt.Errorf("invalid issue history request position: %w", ErrInvalidRequest)
 	}
 

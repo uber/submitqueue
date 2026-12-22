@@ -91,6 +91,9 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		// Non-retryable: a malformed message will never succeed regardless of retries.
 		return fmt.Errorf("failed to deserialize build request: %w", err)
 	}
+	if err := entity.ValidateRequestID(br.GetId()); err != nil {
+		return fmt.Errorf("invalid message identity: %w", err)
+	}
 	if err := entityqueue.ValidatePayloadQueue(msg, br.GetQueueName()); err != nil {
 		return fmt.Errorf("invalid message identity: %w", err)
 	}
@@ -111,7 +114,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	// mismatch is a malformed message. Non-retryable — reject to the DLQ.
 	if br.GetQueueName() != "" && br.GetQueueName() != request.Queue {
 		metrics.NamedCounter(c.metricsScope, _opName, "queue_mismatch", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("payload queue %q does not match queue %q of request %s", br.GetQueueName(), request.Queue, request.ID)
+		return fmt.Errorf("payload queue %q does not match queue %q of request %d", br.GetQueueName(), request.Queue, request.ID)
 	}
 
 	// A redelivery after the build outcome was already recorded, or after process
@@ -129,7 +132,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	// process decided the scope; build never re-derives incremental-vs-full.
 	if request.BuildStrategy == entity.BuildStrategyUnknown {
 		metrics.NamedCounter(c.metricsScope, _opName, "strategy_not_visible", 1, metrics.TagsFromContext(ctx)...)
-		return errs.NewRetryableError(fmt.Errorf("request %s has no build strategy yet", request.ID))
+		return errs.NewRetryableError(fmt.Errorf("request %d has no build strategy yet", request.ID))
 	}
 	baseURI := ""
 	if request.BuildStrategy == entity.BuildStrategyIncrementalSinceGreen {
@@ -139,7 +142,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	if request.BuildID == "" {
 		buildID, err := buildRunner.Trigger(ctx, baseURI, request.URI, nil)
 		if err != nil {
-			return fmt.Errorf("failed to trigger build for request %s: %w", request.ID, err)
+			return fmt.Errorf("failed to trigger build for request %d: %w", request.ID, err)
 		}
 		build := entity.Build{ID: buildID.ID, RequestID: request.ID, Status: entity.BuildStatusAccepted, Version: 1}
 		if err := store.GetBuildStore().Create(ctx, build); errors.Is(err, storage.ErrAlreadyExists) {
@@ -173,7 +176,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 	}
 
 	c.logger.Debugw("triggered build",
-		"request_id", request.ID,
+		"request_id", entity.FormatRequestID(request.ID),
 		"build_id", request.BuildID,
 		"queue", request.Queue,
 		"base_uri", baseURI,
@@ -201,7 +204,7 @@ func (c *Controller) associateBuild(ctx context.Context, store storage.Storage, 
 			continue
 		}
 		if err != nil {
-			return entity.Request{}, fmt.Errorf("associate build with request %s: %w", request.ID, err)
+			return entity.Request{}, fmt.Errorf("associate build with request %d: %w", request.ID, err)
 		}
 		next.Version = newVersion
 		return next, nil
@@ -217,13 +220,13 @@ func (c *Controller) persistBuildTriggeredLog(ctx context.Context, store storage
 		map[string]string{requestlog.MetadataKeyBuildID: buildID},
 	)
 	if err := c.materializer.PersistLog(ctx, store, log); err != nil {
-		return fmt.Errorf("failed to record build %s trigger for request %s: %w", buildID, request.ID, err)
+		return fmt.Errorf("failed to record build %s trigger for request %d: %w", buildID, request.ID, err)
 	}
 	return nil
 }
 
 // loadRequest returns the request for id.
-func (c *Controller) loadRequest(ctx context.Context, store storage.Storage, id string) (entity.Request, error) {
+func (c *Controller) loadRequest(ctx context.Context, store storage.Storage, id int64) (entity.Request, error) {
 	return loader.ByID(ctx, id, store.GetRequestStore().Get, "request")
 }
 

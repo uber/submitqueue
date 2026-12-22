@@ -31,7 +31,7 @@ func testIssueSummaryStore(t *testing.T, ctx context.Context, factory storage.Fa
 	require.NoError(t, err)
 	store := bound.GetIssueSummaryStore()
 	summary := entity.IssueSummary{TaskID: "validation", UnitID: "unit", Status: entity.IssueStatusOpen,
-		FirstSeenBuildID: "build/1", RequestID: "1", BuildID: "build/1", ChangedAtMs: 1000, Version: 1}
+		FirstSeenBuildID: "build/1", RequestID: int64(1), BuildID: "build/1", ChangedAtMs: 1000, Version: 1}
 
 	_, err = store.Get(ctx, summary.TaskID, summary.UnitID)
 	require.ErrorIs(t, err, storage.ErrNotFound)
@@ -43,7 +43,7 @@ func testIssueSummaryStore(t *testing.T, ctx context.Context, factory storage.Fa
 	require.Equal(t, summary, got)
 
 	closed := summary
-	closed.Status, closed.RequestID, closed.BuildID = entity.IssueStatusClosed, "2", "build/2"
+	closed.Status, closed.RequestID, closed.BuildID = entity.IssueStatusClosed, 2, "build/2"
 	closed.ChangedAtMs = 2000
 	require.NoError(t, store.Update(ctx, closed, 1, 2))
 	closed.Version = 2
@@ -54,7 +54,7 @@ func testIssueSummaryStore(t *testing.T, ctx context.Context, factory storage.Fa
 	require.ErrorIs(t, store.Update(ctx, summary, 1, 2), storage.ErrVersionMismatch)
 
 	reopened := closed
-	reopened.Status, reopened.RequestID, reopened.BuildID = entity.IssueStatusOpen, "3", "build/3"
+	reopened.Status, reopened.RequestID, reopened.BuildID = entity.IssueStatusOpen, 3, "build/3"
 	reopened.FirstSeenBuildID, reopened.ChangedAtMs = "build/3", 3000
 	require.NoError(t, store.Update(ctx, reopened, 2, 3))
 	reopened.Version = 3
@@ -120,7 +120,7 @@ func testIssueSummaryStore(t *testing.T, ctx context.Context, factory storage.Fa
 		value := summary
 		value.TaskID, value.UnitID = strings.Repeat("t", 255), strings.Repeat("😀", 256)
 		value.FirstSeenBuildID, value.BuildID = strings.Repeat("😀", 255), strings.Repeat("😀", 255)
-		value.RequestID = "9223372036854775807"
+		value.RequestID = int64(9223372036854775807)
 		store := bound.GetIssueSummaryStore()
 		require.NoError(t, store.Create(ctx, value))
 		got, err := store.Get(ctx, value.TaskID, value.UnitID)

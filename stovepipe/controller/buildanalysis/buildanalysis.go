@@ -145,7 +145,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 
 		if !build.Status.IsTerminal() {
 			c.logger.Warnw("stopping analysis for a terminal request with nonterminal build",
-				"queue", request.Queue, "build_id", build.ID, "request_id", request.ID, "request_state", string(request.State))
+				"queue", request.Queue, "build_id", build.ID, "request_id", entity.FormatRequestID(request.ID), "request_state", string(request.State))
 			buildAnalysisAbandonedLog := requestlog.NewRequestEventLog(request, entity.RequestEventBuildAnalysisAbandoned, build.ID,
 				map[string]string{requestlog.MetadataKeyBuildID: build.ID})
 			return c.materializer.PersistLog(ctx, store, buildAnalysisAbandonedLog)
@@ -213,12 +213,12 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 				return fmt.Errorf("serialize %s request: %w", topic, err)
 			}
 			if err := publish.Message(ctx, c.registry, topic, publish.MessageParams{
-				Tenant: request.Queue, ID: publish.IntentID(request.ID), Payload: payload, PartitionKey: request.ID,
+				Tenant: request.Queue, ID: publish.IntentID(entity.FormatRequestID(request.ID)), Payload: payload, PartitionKey: entity.FormatRequestID(request.ID),
 			}); err != nil {
 				return err
 			}
 		}
-		c.logger.Debugw("terminal issue analysis ready", "queue", request.Queue, "request_id", request.ID, "build_id", build.ID, "issue_count", len(detection.Issues))
+		c.logger.Debugw("terminal issue analysis ready", "queue", request.Queue, "request_id", entity.FormatRequestID(request.ID), "build_id", build.ID, "issue_count", len(detection.Issues))
 	}
 
 	if !complete && request.State.IsTerminal() {
@@ -272,7 +272,7 @@ func (c *Controller) retainCompletedAnalysis(ctx context.Context, store storage.
 	if retainedCount, ok := retained.Metadata[requestlog.MetadataKeyIssueCount]; ok {
 		if retainedCount != log.Metadata[requestlog.MetadataKeyIssueCount] {
 			c.logger.Warnw("terminal analysis issue count differs from retained completion",
-				"queue", request.Queue, "request_id", request.ID, "build_id", buildID,
+				"queue", request.Queue, "request_id", entity.FormatRequestID(request.ID), "build_id", buildID,
 				"retained_issue_count", retainedCount, "observed_issue_count", len(detection.Issues))
 		}
 	}

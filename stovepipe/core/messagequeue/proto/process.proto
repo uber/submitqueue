@@ -28,10 +28,12 @@ option java_package = "com.uber.submitqueue.stovepipe.messagequeue";
 // reloads the full Request from storage by this id (producer and consumer share
 // the store, so the id is enough and redelivery stays idempotent).
 message ProcessRequest {
+    reserved 1;
+
     option (uber.base.messagequeue.topic_keys) = "process";
 
-    // id is the minted request id to process. Canonical positive decimal string; queue is carried separately.
-    string id = 1;
+    // id is the minted request id to process. Positive ingest ordinal; queue is carried separately.
+    int64 id = 3;
     // queue_name is the name of the queue processing the request, carried so
     // the consumer can route by queue without loading state first. Empty on
     // payloads written before the field existed.

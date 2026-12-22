@@ -118,14 +118,14 @@ func FixLifecycleEvent(log entity.RequestLog) *basehook.HookEvent {
 func newFixLifecycleEvent(kind Type, log entity.RequestLog, occurrence string) *basehook.HookEvent {
 	executorID := log.Metadata[requestlog.MetadataKeyExecutorID]
 	fixID := log.Metadata[requestlog.MetadataKeyFixID]
-	identity := fmt.Sprintf("%q/%q/%q/%q/%q", log.Queue, log.RequestID, executorID, fixID, occurrence)
+	identity := fmt.Sprintf("%q/%q/%q/%q/%q", log.Queue, entity.FormatRequestID(log.RequestID), executorID, fixID, occurrence)
 	subject := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
 	return &basehook.HookEvent{
 		Id:     basehook.NewEventID(Source, string(kind), subject, unversioned),
 		Source: Source, Type: string(kind), TimestampMs: log.TimestampMs,
 		Payload: &structpb.Struct{Fields: map[string]*structpb.Value{
 			"queue":          structpb.NewStringValue(log.Queue),
-			"request_id":     structpb.NewStringValue(log.RequestID),
+			"request_id":     structpb.NewStringValue(entity.FormatRequestID(log.RequestID)),
 			"request_log_id": structpb.NewStringValue(log.ID),
 		}},
 	}
@@ -152,7 +152,8 @@ func newIssueEvent(eventType Type, buildField, queue string, log entity.IssueLog
 // NewProjectAnalysisCompleted retains the completion log's identity and timestamp on replay.
 func NewProjectAnalysisCompleted(log entity.RequestLog) *basehook.HookEvent {
 	// Request IDs are queue-local; hash both keys to bound the event ID.
-	identity := fmt.Sprintf("%d:%s%d:%s", len(log.Queue), log.Queue, len(log.RequestID), log.RequestID)
+	requestID := entity.FormatRequestID(log.RequestID)
+	identity := fmt.Sprintf("%d:%s%d:%s", len(log.Queue), log.Queue, len(requestID), requestID)
 	subject := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
 	event := newRequestEvent(TypeProjectAnalysisCompleted, log.Queue, log.RequestID, log.TimestampMs)
 	event.Id = basehook.NewEventID(Source, string(TypeProjectAnalysisCompleted), subject, unversioned)
@@ -181,16 +182,16 @@ func newEvent(eventType Type, request entity.Request) *basehook.HookEvent {
 	return newRequestEvent(eventType, request.Queue, request.ID, time.Now().UnixMilli())
 }
 
-func newRequestEvent(eventType Type, queue, requestID string, timestampMs int64) *basehook.HookEvent {
+func newRequestEvent(eventType Type, queue string, requestID int64, timestampMs int64) *basehook.HookEvent {
 	return &basehook.HookEvent{
-		Id:          basehook.NewEventID(Source, string(eventType), requestID, unversioned),
+		Id:          basehook.NewEventID(Source, string(eventType), entity.FormatRequestID(requestID), unversioned),
 		Source:      Source,
 		Type:        string(eventType),
 		TimestampMs: timestampMs,
 		Version:     unversioned,
 		Payload: &structpb.Struct{Fields: map[string]*structpb.Value{
 			"queue":      structpb.NewStringValue(queue),
-			"request_id": structpb.NewStringValue(requestID),
+			"request_id": structpb.NewStringValue(entity.FormatRequestID(requestID)),
 		}},
 	}
 }

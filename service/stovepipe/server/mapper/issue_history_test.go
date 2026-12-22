@@ -92,7 +92,7 @@ func TestListIssueHistoryResultToProto(t *testing.T) {
 				Events: []entity.IssueHistoryEntry{
 					{
 						Log:       entity.IssueLog{TaskID: "test", UnitID: "unit", Event: entity.IssueEventReported, BuildID: "build/2", TimestampMs: 9007199254740993, FirstSeenBuildID: "build/1"},
-						RequestID: "12",
+						RequestID: int64(12),
 					},
 					{Log: entity.IssueLog{Event: entity.IssueEventClosed, BuildID: "build/1", TimestampMs: 100}},
 				},
@@ -102,7 +102,7 @@ func TestListIssueHistoryResultToProto(t *testing.T) {
 			},
 			want: &pb.ListIssueHistoryResponse{
 				Events: []*pb.IssueHistoryEvent{
-					{TaskId: "test", UnitId: "unit", Event: "reported", BuildId: "build/2", TimestampMs: 9007199254740993, FirstSeenBuildId: "build/1", RequestId: "12"},
+					{TaskId: "test", UnitId: "unit", Event: "reported", BuildId: "build/2", TimestampMs: 9007199254740993, FirstSeenBuildId: "build/1", RequestId: int64(12)},
 					{Event: "closed", BuildId: "build/1", TimestampMs: 100},
 				},
 				NextPageToken:       "next",

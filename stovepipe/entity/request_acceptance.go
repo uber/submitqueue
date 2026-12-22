@@ -20,6 +20,6 @@ type RequestAcceptance struct {
 	Queue string
 	// AcceptedAtMs is the original retained acceptance timestamp in Unix milliseconds and is positive.
 	AcceptedAtMs int64
-	// RequestID identifies the request within Queue and breaks timestamp ties bytewise.
-	RequestID string
+	// RequestID identifies the request within Queue and breaks timestamp ties numerically.
+	RequestID int64
 }

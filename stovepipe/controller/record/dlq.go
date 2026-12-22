@@ -87,12 +87,12 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		metrics.NamedCounter(c.metricsScope, _dlqOpName, "queue_identity_errors", 1, metrics.TagsFromContext(ctx)...)
 		c.logger.Errorw("discarding record dlq message with invalid queue identity",
 			"message_id", msg.ID,
-			"request_id", rec.GetId(),
+			"request_id", entity.FormatRequestID(rec.GetId()),
 			"error", err,
 		)
 		return nil
 	}
-	if rec.GetId() == "" {
+	if rec.GetId() <= 0 {
 		metrics.NamedCounter(c.metricsScope, _dlqOpName, "empty_id_errors", 1, metrics.TagsFromContext(ctx)...)
 		c.logger.Errorw("discarding record dlq message with empty request id",
 			"message_id", msg.ID,
@@ -106,7 +106,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 		metrics.NamedCounter(c.metricsScope, _dlqOpName, "storage_resolve_errors", 1, metrics.TagsFromContext(ctx)...)
 		c.logger.Errorw("discarding record dlq message for unresolvable queue",
 			"message_id", msg.ID,
-			"request_id", rec.GetId(),
+			"request_id", entity.FormatRequestID(rec.GetId()),
 			"queue", rec.GetQueueName(),
 			"error", err,
 		)
@@ -119,18 +119,18 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 			metrics.NamedCounter(c.metricsScope, _dlqOpName, "request_not_found", 1, metrics.TagsFromContext(ctx)...)
 			c.logger.Errorw("discarding record dlq message for missing request",
 				"message_id", msg.ID,
-				"request_id", rec.GetId(),
+				"request_id", entity.FormatRequestID(rec.GetId()),
 				"queue", rec.GetQueueName(),
 			)
 			return nil
 		}
 		metrics.NamedCounter(c.metricsScope, _dlqOpName, "request_store_errors", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("failed to load request %s for record dlq: %w", rec.GetId(), err)
+		return fmt.Errorf("failed to load request %d for record dlq: %w", rec.GetId(), err)
 	}
 	if rec.GetQueueName() != "" && rec.GetQueueName() != request.Queue {
 		metrics.NamedCounter(c.metricsScope, _dlqOpName, "queue_mismatch", 1, metrics.TagsFromContext(ctx)...)
 		c.logger.Errorw("discarding record dlq message with mismatched request queue",
-			"message_id", msg.ID, "request_id", request.ID,
+			"message_id", msg.ID, "request_id", entity.FormatRequestID(request.ID),
 			"payload_queue", rec.GetQueueName(), "request_queue", request.Queue)
 		return nil
 	}
@@ -138,7 +138,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 	log := requestlog.NewRequestEventLog(request, entity.RequestEventRecordAbandoned, "repository", nil)
 	if err := c.materializer.PersistLog(ctx, store, log); err != nil {
 		metrics.NamedCounter(c.metricsScope, _dlqOpName, "history_errors", 1, metrics.TagsFromContext(ctx)...)
-		return fmt.Errorf("failed to retain abandoned record work for request %s: %w", request.ID, err)
+		return fmt.Errorf("failed to retain abandoned record work for request %d: %w", request.ID, err)
 	}
 
 	if request.State == entity.RequestStateFailed {
@@ -157,7 +157,7 @@ func (c *DLQController) Process(ctx context.Context, delivery consumer.Delivery)
 	metrics.NamedCounter(c.metricsScope, _dlqOpName, "requests_abandoned", 1, metrics.TagsFromContext(ctx)...)
 	fields := []any{
 		"message_id", msg.ID,
-		"request_id", request.ID,
+		"request_id", entity.FormatRequestID(request.ID),
 		"queue", request.Queue,
 		"request_state", request.State,
 		"history_event", entity.RequestEventRecordAbandoned,

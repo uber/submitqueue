@@ -21,7 +21,6 @@ import (
 	"fmt"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/stovepipe/entity"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -62,7 +61,7 @@ func (s *projectLogStore) Create(ctx context.Context, log entity.ProjectLog) (re
 	return nil
 }
 
-func (s *projectLogStore) Get(ctx context.Context, project, requestID string) (log entity.ProjectLog, retErr error) {
+func (s *projectLogStore) Get(ctx context.Context, project string, requestID int64) (log entity.ProjectLog, retErr error) {
 	op := metrics.Begin(s.scope, "get", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
@@ -84,11 +83,11 @@ func (s *projectLogStore) Get(ctx context.Context, project, requestID string) (l
 	return log, nil
 }
 
-func (s *projectLogStore) List(ctx context.Context, requestID string, bounds storage.ProjectLogRange) (logs []entity.ProjectLog, retErr error) {
+func (s *projectLogStore) List(ctx context.Context, requestID int64, bounds storage.ProjectLogRange) (logs []entity.ProjectLog, retErr error) {
 	op := metrics.Begin(s.scope, "list", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
-	if err := id.Validate(requestID); err != nil {
+	if err := entity.ValidateRequestID(requestID); err != nil {
 		return nil, fmt.Errorf("invalid project log request ID: %w", err)
 	}
 	if err := validateProjectKey(s.queue, bounds.AfterProject); err != nil {
@@ -126,14 +125,14 @@ func (s *projectLogStore) List(ctx context.Context, requestID string, bounds sto
 	return logs, nil
 }
 
-func (s *projectLogStore) validateKey(project, requestID string) error {
+func (s *projectLogStore) validateKey(project string, requestID int64) error {
 	if project == "" {
 		return fmt.Errorf("project log requires a project")
 	}
 	if err := validateProjectKey(s.queue, project); err != nil {
 		return err
 	}
-	if err := id.Validate(requestID); err != nil {
+	if err := entity.ValidateRequestID(requestID); err != nil {
 		return fmt.Errorf("invalid project log request ID: %w", err)
 	}
 	return nil

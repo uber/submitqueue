@@ -50,7 +50,7 @@ func (s *StovepipeE2ESuite) TestIngest_Idempotent() {
 
 func (s *StovepipeE2ESuite) TestIngest_IndependentQueuesReuseIDs() {
 	queues := []string{"monorepo/main", "monorepo/release"}
-	ids := []string{s.ingest(queues[0]), s.ingest(queues[1])}
+	ids := []int64{s.ingest(queues[0]), s.ingest(queues[1])}
 	require.Equal(s.T(), ids[0], ids[1], "independent queues may share a resource ID")
 
 	for i, queue := range queues {

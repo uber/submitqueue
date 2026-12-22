@@ -3,7 +3,7 @@
 -- writers. queue leads the primary key so the table remains shardable by queue.
 CREATE TABLE IF NOT EXISTS request_summary (
     queue                           VARCHAR(255) NOT NULL,
-    request_id                      VARCHAR(255) NOT NULL,
+    request_id                      BIGINT NOT NULL,
     uri                             VARCHAR(255) NOT NULL,
     base_uri                        VARCHAR(255) NOT NULL,
     state                           VARCHAR(64)  NOT NULL,

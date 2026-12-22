@@ -106,7 +106,12 @@ func (s *fixReportStore) UpdateTrackingState(ctx context.Context, executorID, fi
 	return nil
 }
 
-func (s *fixReportStore) AssociateRequest(ctx context.Context, executorID, fixID, requestID string) error {
+func (s *fixReportStore) AssociateRequest(ctx context.Context, executorID, fixID string, requestID int64) error {
+
+	if err := entity.ValidateRequestID(requestID); err != nil {
+		return err
+	}
+
 	_, err := s.db.ExecContext(ctx, `INSERT INTO fix_request (queue,executor_id,fix_id,request_id) VALUES (?,?,?,?)`, s.queue, executorID, fixID, requestID)
 	if err != nil && !isDuplicateEntry(err) {
 		return fmt.Errorf("associate request with fix: %w", err)
@@ -114,7 +119,10 @@ func (s *fixReportStore) AssociateRequest(ctx context.Context, executorID, fixID
 	return nil
 }
 
-func (s *fixReportStore) ListRequests(ctx context.Context, executorID, fixID, afterID string, limit int) ([]string, error) {
+func (s *fixReportStore) ListRequests(ctx context.Context, executorID, fixID string, afterID int64, limit int) ([]int64, error) {
+	if afterID < 0 {
+		return nil, fmt.Errorf("fix request cursor cannot be negative")
+	}
 	if limit <= 0 {
 		return nil, fmt.Errorf("fix request page size must be positive")
 	}
@@ -123,9 +131,9 @@ func (s *fixReportStore) ListRequests(ctx context.Context, executorID, fixID, af
 		return nil, fmt.Errorf("list requests for fix: %w", err)
 	}
 	defer rows.Close()
-	var ids []string
+	var ids []int64
 	for rows.Next() {
-		var id string
+		var id int64
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}

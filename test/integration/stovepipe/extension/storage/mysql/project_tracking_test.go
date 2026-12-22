@@ -32,7 +32,7 @@ func testProjectTrackingStore(t *testing.T, ctx context.Context, backend *mysqls
 		bound, err := backend.For("project-tracking/main")
 		require.NoError(t, err)
 		checkpoints := bound.GetProjectTrackingStore()
-		state := entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+		state := entity.ProjectTrackingState{RequestID: int64(10), Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 		_, err = checkpoints.Get(ctx)
 		require.ErrorIs(t, err, storage.ErrNotFound)
 		require.ErrorIs(t, checkpoints.Update(ctx, state, 1, 2), storage.ErrVersionMismatch)
@@ -60,7 +60,7 @@ func testProjectTrackingStore(t *testing.T, ctx context.Context, backend *mysqls
 		}
 
 		previous := state
-		state.RequestID = "11"
+		state.RequestID = int64(11)
 		state.CursorProject = ""
 		state.Phase = entity.ProjectTrackingPhaseRefreshing
 		newVersion := state.Version + 1
@@ -75,7 +75,7 @@ func testProjectTrackingStore(t *testing.T, ctx context.Context, backend *mysqls
 		require.NoError(t, err)
 		_, err = other.GetProjectTrackingStore().Get(ctx)
 		require.ErrorIs(t, err, storage.ErrNotFound)
-		isolated := entity.ProjectTrackingState{RequestID: "11", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+		isolated := entity.ProjectTrackingState{RequestID: int64(11), Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 		require.NoError(t, other.GetProjectTrackingStore().Create(ctx, isolated))
 		isolated.Phase = entity.ProjectTrackingPhaseFinalized
 		require.NoError(t, other.GetProjectTrackingStore().Update(ctx, isolated, 1, 2))
@@ -88,7 +88,7 @@ func testProjectTrackingStore(t *testing.T, ctx context.Context, backend *mysqls
 		bound, err := backend.For("project-tracking/race")
 		require.NoError(t, err)
 		checkpoints := bound.GetProjectTrackingStore()
-		initial := entity.ProjectTrackingState{RequestID: "10", Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
+		initial := entity.ProjectTrackingState{RequestID: int64(10), Phase: entity.ProjectTrackingPhaseRefreshing, Version: 1}
 		require.NoError(t, checkpoints.Create(ctx, initial))
 		type result struct {
 			state entity.ProjectTrackingState

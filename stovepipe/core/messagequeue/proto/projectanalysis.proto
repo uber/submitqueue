@@ -26,10 +26,12 @@ option java_package = "com.uber.submitqueue.stovepipe.messagequeue";
 // ProjectAnalysis requests project-status resolution and issue attribution.
 // Partitioned by request ID.
 message ProjectAnalysis {
+    reserved 1;
+
     option (uber.base.messagequeue.topic_keys) = "projectanalysis";
 
-    // id is the canonical positive decimal request ID within the queue.
-    string id = 1;
+    // id is the positive request ID within the queue.
+    int64 id = 3;
     // queue_name identifies the configured validation queue.
     string queue_name = 2;
 }

@@ -30,20 +30,20 @@ func testProjectLogByAcceptanceStore(t *testing.T, ctx context.Context, factory 
 	stores, err := factory.For(storage.Config{QueueName: "queue"})
 	require.NoError(t, err)
 	store := stores.GetProjectLogByAcceptanceStore()
-	mapping := func(project string, at int64, request string) entity.ProjectLogByAcceptance {
+	mapping := func(project string, at, request int64) entity.ProjectLogByAcceptance {
 		return entity.ProjectLogByAcceptance{Project: project, AcceptedAtMs: at, RequestID: request}
 	}
 	wantProject := []entity.ProjectLogByAcceptance{
-		mapping("test", 150, "99"), mapping("test", 150, "9"),
-		mapping("test", 150, "42"), mapping("test", 150, "2"),
-		mapping("test", 150, "10"), mapping("test", 100, "999"),
+		mapping("test", 150, 99), mapping("test", 150, 42),
+		mapping("test", 150, 10), mapping("test", 150, 9),
+		mapping("test", 150, 2), mapping("test", 100, 999),
 	}
-	otherProject := mapping("other", 150, "42")
-	caseProject := mapping("Test", 160, "500")
-	spaceProject := mapping("test ", 150, "1")
+	otherProject := mapping("other", 150, 42)
+	caseProject := mapping("Test", 160, 500)
+	spaceProject := mapping("test ", 150, 1)
 	fixtures := append([]entity.ProjectLogByAcceptance{}, wantProject...)
 	fixtures = append(fixtures, otherProject, caseProject, spaceProject,
-		mapping("test", 200, "200"), mapping("test", 99, "9999"))
+		mapping("test", 200, 200), mapping("test", 99, 9999))
 	for i := len(fixtures) - 1; i >= 0; i-- {
 		require.NoError(t, store.Create(ctx, fixtures[i]))
 	}
@@ -63,9 +63,9 @@ func testProjectLogByAcceptanceStore(t *testing.T, ctx context.Context, factory 
 	}
 	require.Equal(t, 1, duplicates)
 	wantQueue := []entity.ProjectLogByAcceptance{
-		mapping("", 160, "500"), mapping("", 150, "99"), mapping("", 150, "9"),
-		mapping("", 150, "42"), mapping("", 150, "2"), mapping("", 150, "10"),
-		mapping("", 150, "1"), mapping("", 100, "999"),
+		mapping("", 160, 500), mapping("", 150, 99), mapping("", 150, 42),
+		mapping("", 150, 10), mapping("", 150, 9), mapping("", 150, 2),
+		mapping("", 150, 1), mapping("", 100, 999),
 	}
 	foreign, err := factory.For(storage.Config{QueueName: "other"})
 	require.NoError(t, err)
@@ -120,7 +120,7 @@ func testProjectLogByAcceptanceStore(t *testing.T, ctx context.Context, factory 
 	}
 
 	maxProject := strings.Repeat("é", 510)
-	maxKey := mapping(maxProject, 150, "9223372036854775807")
+	maxKey := mapping(maxProject, 150, 9223372036854775807)
 	require.NoError(t, store.Create(ctx, maxKey))
 	got, err := store.ListByProject(ctx, maxProject, bounds)
 	require.NoError(t, err)

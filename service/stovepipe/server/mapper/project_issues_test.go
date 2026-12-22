@@ -26,10 +26,10 @@ import (
 func TestProjectIssuesRequests(t *testing.T) {
 	require.Empty(t, ProtoToListRequestProjectsByIssueRequest(nil))
 	require.Empty(t, ProtoToListRequestIssuesByProjectRequest(nil))
-	require.Equal(t, entity.ListRequestProjectsByIssueRequest{Queue: "queue", RequestID: "7", TaskID: "test", UnitID: "unit", PageSize: 2, PageToken: "token"},
-		ProtoToListRequestProjectsByIssueRequest(&pb.ListRequestProjectsByIssueRequest{Queue: "queue", RequestId: "7", TaskId: "test", UnitId: "unit", PageSize: 2, PageToken: "token"}))
-	require.Equal(t, entity.ListRequestIssuesByProjectRequest{Queue: "queue", RequestID: "7", Project: "app", PageSize: 2, PageToken: "token"},
-		ProtoToListRequestIssuesByProjectRequest(&pb.ListRequestIssuesByProjectRequest{Queue: "queue", RequestId: "7", Project: "app", PageSize: 2, PageToken: "token"}))
+	require.Equal(t, entity.ListRequestProjectsByIssueRequest{Queue: "queue", RequestID: int64(7), TaskID: "test", UnitID: "unit", PageSize: 2, PageToken: "token"},
+		ProtoToListRequestProjectsByIssueRequest(&pb.ListRequestProjectsByIssueRequest{Queue: "queue", RequestId: int64(7), TaskId: "test", UnitId: "unit", PageSize: 2, PageToken: "token"}))
+	require.Equal(t, entity.ListRequestIssuesByProjectRequest{Queue: "queue", RequestID: int64(7), Project: "app", PageSize: 2, PageToken: "token"},
+		ProtoToListRequestIssuesByProjectRequest(&pb.ListRequestIssuesByProjectRequest{Queue: "queue", RequestId: int64(7), Project: "app", PageSize: 2, PageToken: "token"}))
 }
 
 func TestProjectIssuesResult(t *testing.T) {

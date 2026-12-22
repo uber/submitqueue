@@ -3,7 +3,7 @@
 -- No timestamps: created/updated times are not part of the Request entity.
 CREATE TABLE IF NOT EXISTS request (
     queue                    VARCHAR(255) NOT NULL,
-    id                       VARCHAR(255) NOT NULL,
+    id                       BIGINT NOT NULL,
     uri                      VARCHAR(255) NOT NULL,
     state                    VARCHAR(64)  NOT NULL,
     build_strategy           VARCHAR(64)  NOT NULL DEFAULT '',

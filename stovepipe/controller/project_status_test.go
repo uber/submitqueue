@@ -35,7 +35,7 @@ import (
 const (
 	projectStatusQueue = "monorepo/main"
 	projectStatusURI   = "git://monorepo/main/abc"
-	projectStatusID    = "7"
+	projectStatusID    = int64(7)
 )
 
 func TestGetProjectStatus(t *testing.T) {
@@ -190,9 +190,9 @@ func TestGetProjectStatusByID(t *testing.T) {
 		{name: "unknown ID", summaryErr: storage.ErrNotFound, wantNotFound: true},
 		{name: "summary read failure", summaryErr: readErr, wantErr: readErr},
 		{name: "wrong queue", summary: entity.RequestSummary{RequestID: projectStatusID, Queue: "other/main", URI: projectStatusURI}, wantConsistency: true},
-		{name: "wrong ID", summary: entity.RequestSummary{RequestID: "8", Queue: projectStatusQueue, URI: projectStatusURI}, wantConsistency: true},
+		{name: "wrong ID", summary: entity.RequestSummary{RequestID: int64(8), Queue: projectStatusQueue, URI: projectStatusURI}, wantConsistency: true},
 		{name: "missing URI", summary: entity.RequestSummary{RequestID: projectStatusID, Queue: projectStatusQueue}, wantConsistency: true},
-		{name: "fact belongs to another request", summary: summary, fact: entity.ValidationFact{URI: projectStatusURI, RequestID: "8"}, wantConsistency: true},
+		{name: "fact belongs to another request", summary: summary, fact: entity.ValidationFact{URI: projectStatusURI, RequestID: int64(8)}, wantConsistency: true},
 		{name: "fact read failure", summary: summary, factErr: readErr, wantErr: readErr},
 	}
 	for _, tt := range tests {
@@ -245,15 +245,11 @@ func TestGetProjectStatusRejectsInvalidIDSelectors(t *testing.T) {
 		name   string
 		modify func(*entity.GetProjectStatusRequest)
 	}{
-		{name: "missing selector", modify: func(req *entity.GetProjectStatusRequest) { req.RequestID = "" }},
+		{name: "missing selector", modify: func(req *entity.GetProjectStatusRequest) { req.RequestID = int64(0) }},
 		{name: "both selectors", modify: func(req *entity.GetProjectStatusRequest) { req.ChangeURI = projectStatusURI }},
 		{name: "empty queue", modify: func(req *entity.GetProjectStatusRequest) { req.Queue = "" }},
 		{name: "long queue", modify: func(req *entity.GetProjectStatusRequest) { req.Queue = strings.Repeat("q", 256) }},
-		{name: "noncanonical ID", modify: func(req *entity.GetProjectStatusRequest) { req.RequestID = "07" }},
-		{name: "nonnumeric ID", modify: func(req *entity.GetProjectStatusRequest) { req.RequestID = "request/7" }},
-		{name: "zero ID", modify: func(req *entity.GetProjectStatusRequest) { req.RequestID = "0" }},
-		{name: "negative ID", modify: func(req *entity.GetProjectStatusRequest) { req.RequestID = "-7" }},
-		{name: "overflow ID", modify: func(req *entity.GetProjectStatusRequest) { req.RequestID = "9223372036854775808" }},
+		{name: "negative ID", modify: func(req *entity.GetProjectStatusRequest) { req.RequestID = int64(-7) }},
 		{name: "empty project", modify: func(req *entity.GetProjectStatusRequest) { req.Projects = []string{""} }},
 		{name: "duplicate project", modify: func(req *entity.GetProjectStatusRequest) { req.Projects = []string{"p", "p"} }},
 		{name: "negative page size", modify: func(req *entity.GetProjectStatusRequest) { req.PageSize = -1 }},
@@ -387,7 +383,7 @@ func TestParseProjectStatusPageTokenRejectsMismatches(t *testing.T) {
 	}{
 		{
 			name:   "other request",
-			modify: func(token *projectStatusPageToken) { token.RequestID = "8" },
+			modify: func(token *projectStatusPageToken) { token.RequestID = int64(8) },
 		},
 		{
 			name:   "other queue",
@@ -543,7 +539,7 @@ func TestListProjectStatusPageRejectsInconsistentIndex(t *testing.T) {
 		{name: "read failure", factErr: errors.New("database unavailable"), modify: func(*entity.ProjectFactByDegree, *entity.ValidationFact) {}},
 		{name: "wrong degree", modify: func(e *entity.ProjectFactByDegree, _ *entity.ValidationFact) { e.Degree = 0.75 }},
 		{name: "wrong URI", modify: func(e *entity.ProjectFactByDegree, _ *entity.ValidationFact) { e.URI = "other" }},
-		{name: "wrong request", modify: func(_ *entity.ProjectFactByDegree, f *entity.ValidationFact) { f.RequestID = "other" }},
+		{name: "wrong request", modify: func(_ *entity.ProjectFactByDegree, f *entity.ValidationFact) { f.RequestID = int64(73) }},
 		{name: "repository fact", modify: func(e *entity.ProjectFactByDegree, f *entity.ValidationFact) { e.Project = ""; f.Project = "" }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -624,7 +620,7 @@ func TestGetProjectStatusCompletion(t *testing.T) {
 				factory.EXPECT().For(storage.Config{QueueName: projectStatusQueue}).Return(store, nil)
 				req := entity.GetProjectStatusRequest{Queue: projectStatusQueue, RequestID: projectStatusID, Projects: []string{"p", "missing"}, PageSize: 1}
 				if byURI {
-					req.RequestID = ""
+					req.RequestID = int64(0)
 					req.ChangeURI = projectStatusURI
 					uris := storagemock.NewMockRequestURIStore(ctrl)
 					store.EXPECT().GetRequestURIStore().Return(uris)

@@ -29,7 +29,7 @@ const requestIssuesQueue = "e2e-stovepipe/request-issues"
 
 func (s *StovepipeE2ESuite) TestGetIssuesByRequestID() {
 	t := s.T()
-	const queue, requestID = requestIssuesQueue, "900"
+	const queue, requestID = requestIssuesQueue, int64(900)
 	stores, err := s.appStorage.For(queue)
 	require.NoError(t, err)
 	request := entity.Request{ID: requestID, Queue: queue, URI: "uri/900", State: entity.RequestStateAccepted, Version: 1}
@@ -61,6 +61,6 @@ func (s *StovepipeE2ESuite) TestGetIssuesByRequestID() {
 	require.Equal(t, "closed", last.GetIssues()[0].GetKind())
 	require.Equal(t, "b/899", last.GetIssues()[0].GetFirstSeenBuildId())
 	require.Empty(t, last.GetNextPageToken())
-	_, err = s.client.GetIssuesByRequestID(s.ctx, &pb.GetIssuesByRequestIDRequest{Queue: queue, RequestId: "901", PageToken: first.GetNextPageToken()})
+	_, err = s.client.GetIssuesByRequestID(s.ctx, &pb.GetIssuesByRequestIDRequest{Queue: queue, RequestId: int64(901), PageToken: first.GetNextPageToken()})
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 }

@@ -64,7 +64,7 @@ type Build struct {
 	ID string `json:"id"`
 	// RequestID is the Request this build validates (Build->Request
 	// navigation; no reverse index from Request to its builds is needed).
-	RequestID string `json:"request_id"`
+	RequestID int64 `json:"request_id,string"`
 	// Status is the build's lifecycle state.
 	Status BuildStatus `json:"status"`
 	// Version is used for optimistic locking. Versioning starts at 1 and

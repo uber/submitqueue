@@ -55,11 +55,11 @@ func TestProjectIssues(t *testing.T) {
 				var got *pb.ListRequestProjectIssuesResponse
 				var err error
 				if byProject {
-					c.EXPECT().ListRequestIssuesByProject(gomock.Any(), entity.ListRequestIssuesByProjectRequest{Queue: "queue", RequestID: "7", Project: "app", PageSize: 2, PageToken: "token"}).Return(result, tt.err)
-					got, err = server.ListRequestIssuesByProject(context.Background(), &pb.ListRequestIssuesByProjectRequest{Queue: "queue", RequestId: "7", Project: "app", PageSize: 2, PageToken: "token"})
+					c.EXPECT().ListRequestIssuesByProject(gomock.Any(), entity.ListRequestIssuesByProjectRequest{Queue: "queue", RequestID: int64(7), Project: "app", PageSize: 2, PageToken: "token"}).Return(result, tt.err)
+					got, err = server.ListRequestIssuesByProject(context.Background(), &pb.ListRequestIssuesByProjectRequest{Queue: "queue", RequestId: int64(7), Project: "app", PageSize: 2, PageToken: "token"})
 				} else {
-					c.EXPECT().ListRequestProjectsByIssue(gomock.Any(), entity.ListRequestProjectsByIssueRequest{Queue: "queue", RequestID: "7", TaskID: "test", UnitID: "unit", PageSize: 2, PageToken: "token"}).Return(result, tt.err)
-					got, err = server.ListRequestProjectsByIssue(context.Background(), &pb.ListRequestProjectsByIssueRequest{Queue: "queue", RequestId: "7", TaskId: "test", UnitId: "unit", PageSize: 2, PageToken: "token"})
+					c.EXPECT().ListRequestProjectsByIssue(gomock.Any(), entity.ListRequestProjectsByIssueRequest{Queue: "queue", RequestID: int64(7), TaskID: "test", UnitID: "unit", PageSize: 2, PageToken: "token"}).Return(result, tt.err)
+					got, err = server.ListRequestProjectsByIssue(context.Background(), &pb.ListRequestProjectsByIssueRequest{Queue: "queue", RequestId: int64(7), TaskId: "test", UnitId: "unit", PageSize: 2, PageToken: "token"})
 				}
 				if tt.err != nil {
 					require.Equal(t, tt.code, status.Code(err))

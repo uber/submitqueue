@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/uber-go/tally"
-	"github.com/uber/submitqueue/platform/base/id"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/hook"
@@ -97,10 +96,10 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 	if err := entityqueue.ValidatePayloadQueue(msg, analysis.GetQueueName()); err != nil {
 		return fmt.Errorf("invalid project analysis identity: %w", err)
 	}
-	if err := id.Validate(analysis.GetId()); err != nil {
+	if err := entity.ValidateRequestID(analysis.GetId()); err != nil {
 		return fmt.Errorf("invalid project analysis request ID: %w", err)
 	}
-	if msg.PartitionKey != analysis.GetId() {
+	if msg.PartitionKey != entity.FormatRequestID(analysis.GetId()) {
 		return fmt.Errorf("project analysis must be partitioned by request ID")
 	}
 	store, err := c.stores.For(storage.Config{QueueName: analysis.GetQueueName()})
@@ -181,7 +180,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 
 func (c *Controller) publishCompletion(ctx context.Context, request entity.Request, log entity.RequestLog) error {
 	event := hookevent.NewProjectAnalysisCompleted(log)
-	if err := hook.Publish(ctx, c.registry, request.Queue, event, request.ID); err != nil {
+	if err := hook.Publish(ctx, c.registry, request.Queue, event, entity.FormatRequestID(request.ID)); err != nil {
 		return fmt.Errorf("publish project analysis completion: %w", err)
 	}
 	return publishRecord(ctx, c.registry, request)
@@ -197,7 +196,7 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 	}
 	projectStatuses, err := resolver.Resolve(ctx, request)
 	if err != nil {
-		return fmt.Errorf("resolve project statuses for request %q: %w", request.ID, err)
+		return fmt.Errorf("resolve project statuses for request %d: %w", request.ID, err)
 	}
 
 	if err := validateProjectStatuses(request, projectStatuses); err != nil {
@@ -226,7 +225,7 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 	if len(facts) > 0 {
 		factStore := store.GetValidationFactStore()
 		if err := factStore.CreateBatch(ctx, facts); err != nil {
-			return fmt.Errorf("create project facts for request %q: %w", request.ID, err)
+			return fmt.Errorf("create project facts for request %d: %w", request.ID, err)
 		}
 
 		retained := make(map[string]entity.ValidationFact, len(facts))
@@ -234,7 +233,7 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 		for len(retained) < len(facts) {
 			page, err := factStore.ListProjects(ctx, request.URI, cursor, projectFactReadPageSize)
 			if err != nil {
-				return fmt.Errorf("read project facts for request %q: %w", request.ID, err)
+				return fmt.Errorf("read project facts for request %d: %w", request.ID, err)
 			}
 			if len(page) == 0 {
 				break
@@ -256,12 +255,12 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 				var err error
 				fact, err = factStore.Get(ctx, candidate.URI, candidate.Project)
 				if err != nil {
-					return fmt.Errorf("read project fact %q for request %q: %w", candidate.Project, request.ID, err)
+					return fmt.Errorf("read project fact %q for request %d: %w", candidate.Project, request.ID, err)
 				}
 			}
 
 			if fact.RequestID != request.ID {
-				return fmt.Errorf("project fact %q is owned by request %q, not %q", fact.Project, fact.RequestID, request.ID)
+				return fmt.Errorf("project fact %q is owned by request %d, not %d", fact.Project, fact.RequestID, request.ID)
 			}
 
 			if !fact.IsGreen() {
@@ -276,7 +275,7 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 		}
 
 		if err := store.GetProjectFactByDegreeStore().CreateBatch(ctx, entries); err != nil {
-			return fmt.Errorf("index project facts for request %q: %w", request.ID, err)
+			return fmt.Errorf("index project facts for request %d: %w", request.ID, err)
 		}
 	}
 
@@ -290,11 +289,11 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 		},
 	)
 	if err := c.requestLogMaterializer.PersistLog(ctx, store, projectFactsRecordedLog); err != nil {
-		return fmt.Errorf("failed to record project facts for request %s: %w", request.ID, err)
+		return fmt.Errorf("failed to record project facts for request %d: %w", request.ID, err)
 	}
 
 	c.logger.Debugw("recorded project validation facts",
-		"request_id", request.ID, "uri", request.URI,
+		"request_id", entity.FormatRequestID(request.ID), "uri", request.URI,
 		"project_count", len(facts), "broken_project_count", brokenCount)
 	return nil
 }
@@ -306,7 +305,7 @@ func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.S
 	}
 	attributions, err := attributer.Attribute(ctx, request, reporter)
 	if err != nil {
-		return fmt.Errorf("attribute issues for request %q: %w", request.ID, err)
+		return fmt.Errorf("attribute issues for request %d: %w", request.ID, err)
 	}
 	for _, attribution := range attributions {
 		if attribution.TaskID == "" {
@@ -333,14 +332,14 @@ func validateProjectStatuses(request entity.Request, projectStatuses []projectst
 	seen := make(map[string]struct{}, len(projectStatuses))
 	for _, status := range projectStatuses {
 		if status.ProjectInfo.Name == "" {
-			return fmt.Errorf("project status for request %q has an empty project", request.ID)
+			return fmt.Errorf("project status for request %d has an empty project", request.ID)
 		}
 		if _, ok := seen[status.ProjectInfo.Name]; ok {
-			return fmt.Errorf("project status for request %q contains duplicate project %q", request.ID, status.ProjectInfo.Name)
+			return fmt.Errorf("project status for request %d contains duplicate project %q", request.ID, status.ProjectInfo.Name)
 		}
 		seen[status.ProjectInfo.Name] = struct{}{}
 		if math.IsNaN(status.Degree) || status.Degree < entity.DegreeGreen || status.Degree > entity.DegreeBroken {
-			return fmt.Errorf("project status for request %q and project %q has invalid degree %v", request.ID, status.ProjectInfo.Name, status.Degree)
+			return fmt.Errorf("project status for request %d and project %q has invalid degree %v", request.ID, status.ProjectInfo.Name, status.Degree)
 		}
 	}
 	return nil
@@ -353,9 +352,9 @@ func publishRecord(ctx context.Context, registry consumer.TopicRegistry, request
 	}
 	return publish.Message(ctx, registry, stovepipemq.TopicKeyRecord, publish.MessageParams{
 		Tenant:       request.Queue,
-		ID:           publish.IntentID(request.ID),
+		ID:           publish.IntentID(entity.FormatRequestID(request.ID)),
 		Payload:      payload,
-		PartitionKey: request.ID,
+		PartitionKey: entity.FormatRequestID(request.ID),
 	})
 }
 

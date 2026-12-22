@@ -75,7 +75,7 @@ func (c *buildController) Process(ctx context.Context, delivery consumer.Deliver
 		metrics.NamedCounter(c.metricsScope, _buildOpName, "queue_identity_errors", 1, metrics.TagsFromContext(ctx)...)
 		return nil
 	}
-	if buildRequest.Id == "" {
+	if buildRequest.Id <= 0 {
 		metrics.NamedCounter(c.metricsScope, _buildOpName, "empty_id_errors", 1, metrics.TagsFromContext(ctx)...)
 		return fmt.Errorf("build dlq payload decoded to empty request id")
 	}
@@ -88,7 +88,7 @@ func (c *buildController) Process(ctx context.Context, delivery consumer.Deliver
 
 	metadata := delivery.Metadata()
 	c.logger.Debugw("dlq message received",
-		"request_id", buildRequest.Id,
+		"request_id", entity.FormatRequestID(buildRequest.Id),
 		"attempt", delivery.Attempt(),
 		"dlq_original_topic", metadata["dlq.original_topic"],
 		"dlq_failure_count", metadata["dlq.failure_count"],

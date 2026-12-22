@@ -108,7 +108,7 @@ func testFixTrackingDeadLetter(t *testing.T, db *sql.DB, stores storage.Factory)
 
 // A postponed delivery blocks a whole partition; the next report must reach history before the held one redelivers.
 func testReadySiblingWhileReportHeld(t *testing.T, db *sql.DB, stores storage.Factory) {
-	const tenant, executorID, fixID, requestID = "report-hold", "repair", "run-7", "1"
+	const tenant, executorID, fixID, requestID = "report-hold", "repair", "run-7", int64(1)
 	const link = "https://example.org/pull/17"
 	ctx := t.Context()
 	q, err := sqlqueue.NewQueue(sqlqueue.Params{DB: db, Logger: zaptest.NewLogger(t), MetricsScope: tally.NoopScope, Tenants: []string{tenant}})
@@ -238,7 +238,7 @@ func testConfiguredFixPolling(t *testing.T, db *sql.DB, stores storage.Factory) 
 }
 
 func testManualFixReportPhases(t *testing.T, db *sql.DB, stores storage.Factory) {
-	const tenant, executorID, fixID, requestID = "manual-reports", "repair", "run-1", "1"
+	const tenant, executorID, fixID, requestID = "manual-reports", "repair", "run-1", int64(1)
 	const url = "https://example.org/pull/18"
 	ctx := t.Context()
 	q, err := sqlqueue.NewQueue(sqlqueue.Params{DB: db, Logger: zaptest.NewLogger(t), MetricsScope: tally.NoopScope, Tenants: []string{tenant}})

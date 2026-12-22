@@ -31,9 +31,9 @@ import (
 
 func TestListProjectsPages(t *testing.T) {
 	values := []entity.ProjectSummary{
-		{Project: "A", RequestID: "2", ChangedAtMs: 1000, Version: 1},
-		{Project: "a", RequestID: "2", Degree: 1, FirstBrokenRequestID: "1", BrokenSinceMs: 500, ChangedAtMs: 1000, Version: 1},
-		{Project: "b", RequestID: "2", ChangedAtMs: 1000, Version: 1},
+		{Project: "A", RequestID: int64(2), ChangedAtMs: 1000, Version: 1},
+		{Project: "a", RequestID: int64(2), Degree: 1, FirstBrokenRequestID: int64(1), BrokenSinceMs: 500, ChangedAtMs: 1000, Version: 1},
+		{Project: "b", RequestID: int64(2), ChangedAtMs: 1000, Version: 1},
 	}
 	for count := 0; count <= len(values); count++ {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {

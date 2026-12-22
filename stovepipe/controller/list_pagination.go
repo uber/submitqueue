@@ -23,7 +23,7 @@ import (
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
 )
 
-const listPageTokenVersion = 1
+const listPageTokenVersion = 2
 
 type listPageToken struct {
 	Version             int    `json:"version"`
@@ -31,7 +31,7 @@ type listPageToken struct {
 	AcceptedAtOrAfterMs int64  `json:"accepted_at_or_after_ms"`
 	AcceptedBeforeMs    int64  `json:"accepted_before_ms"`
 	LastAcceptedAtMs    int64  `json:"last_accepted_at_ms"`
-	LastRequestID       string `json:"last_request_id"`
+	LastRequestID       int64  `json:"last_request_id,string"`
 }
 
 func (c *listController) resolveListRange(req entity.ListRequest) (storage.RequestAcceptanceRange, error) {
@@ -89,7 +89,7 @@ func decodeListPageToken(encoded string) (listPageToken, error) {
 	if err := json.Unmarshal(contents, &token); err != nil {
 		return listPageToken{}, fmt.Errorf("List invalid page_token contents: %w", ErrInvalidRequest)
 	}
-	if token.Version != listPageTokenVersion || token.Queue == "" || token.LastRequestID == "" ||
+	if token.Version != listPageTokenVersion || token.Queue == "" || token.LastRequestID <= 0 ||
 		token.AcceptedAtOrAfterMs < 0 || token.AcceptedBeforeMs <= token.AcceptedAtOrAfterMs ||
 		token.LastAcceptedAtMs <= 0 || token.LastAcceptedAtMs < token.AcceptedAtOrAfterMs || token.LastAcceptedAtMs >= token.AcceptedBeforeMs {
 		return listPageToken{}, fmt.Errorf("List invalid page_token fields: %w", ErrInvalidRequest)

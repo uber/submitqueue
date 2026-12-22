@@ -17,8 +17,6 @@ package entity
 import (
 	"fmt"
 	"math"
-
-	"github.com/uber/submitqueue/platform/base/id"
 )
 
 // ProjectSummary retains a project's latest applied state and any active breakage within a queue.
@@ -29,11 +27,11 @@ type ProjectSummary struct {
 	// Degree is the observed breakage degree in [0, 1]; zero is green.
 	Degree float64
 	// RequestID identifies the latest applied request in queue ingest order.
-	RequestID string
+	RequestID int64
 	// ChangedAtMs is when this state was first recorded or last changed, in Unix milliseconds.
 	ChangedAtMs int64
-	// FirstBrokenRequestID identifies the current broken period; empty when green.
-	FirstBrokenRequestID string
+	// FirstBrokenRequestID identifies the current broken period; zero when green.
+	FirstBrokenRequestID int64
 	// BrokenSinceMs is when the current broken period was recorded, in Unix milliseconds; zero when green.
 	BrokenSinceMs int64
 	// Version is the positive optimistic-lock version of this projection.
@@ -49,7 +47,7 @@ func (s ProjectSummary) Validate() error {
 		return fmt.Errorf("project summary degree must be in [0, 1]")
 	}
 
-	if err := id.Validate(s.RequestID); err != nil {
+	if err := ValidateRequestID(s.RequestID); err != nil {
 		return fmt.Errorf("invalid project summary request ID: %w", err)
 	}
 
@@ -58,13 +56,13 @@ func (s ProjectSummary) Validate() error {
 	}
 
 	if s.Degree == DegreeGreen {
-		if s.FirstBrokenRequestID != "" || s.BrokenSinceMs != 0 {
+		if s.FirstBrokenRequestID != 0 || s.BrokenSinceMs != 0 {
 			return fmt.Errorf("green project summary must not retain an active broken period")
 		}
 		return nil
 	}
 
-	order, err := id.Compare(s.FirstBrokenRequestID, s.RequestID)
+	order, err := CompareRequestID(s.FirstBrokenRequestID, s.RequestID)
 	if err != nil {
 		return fmt.Errorf("invalid project summary broken-period request ID: %w", err)
 	}

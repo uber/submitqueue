@@ -44,7 +44,7 @@ type IssueTrack struct {
 	// queue_name identifies the validation queue.
 	QueueName string `protobuf:"bytes,2,opt,name=queue_name,json=queueName,proto3" json:"queue_name,omitempty"`
 	// request_id identifies a validation tracked until finalization or abandonment.
-	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RequestId     int64 `protobuf:"varint,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -86,25 +86,25 @@ func (x *IssueTrack) GetQueueName() string {
 	return ""
 }
 
-func (x *IssueTrack) GetRequestId() string {
+func (x *IssueTrack) GetRequestId() int64 {
 	if x != nil {
 		return x.RequestId
 	}
-	return ""
+	return 0
 }
 
 var File_issuetrack_proto protoreflect.FileDescriptor
 
 const file_issuetrack_proto_rawDesc = "" +
 	"\n" +
-	"\x10issuetrack.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"z\n" +
+	"\x10issuetrack.proto\x12\x1buber.stovepipe.messagequeue\x1a.api/base/messagequeue/proto/messagequeue.proto\"\x80\x01\n" +
 	"\n" +
 	"IssueTrack\x12\x1d\n" +
 	"\n" +
 	"queue_name\x18\x02 \x01(\tR\tqueueName\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x04 \x01(\tR\trequestId:\x0e\x8a\xb5\x18\n" +
-	"issuetrackJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04R\bbuild_idR\bfinalizeB\x81\x01\n" +
+	"request_id\x18\x05 \x01(\x03R\trequestId:\x0e\x8a\xb5\x18\n" +
+	"issuetrackJ\x04\b\x04\x10\x05J\x04\b\x01\x10\x02J\x04\b\x03\x10\x04R\bbuild_idR\bfinalizeB\x81\x01\n" +
 	"+com.uber.submitqueue.stovepipe.messagequeueB\x0fIssueTrackProtoP\x01Z?github.com/uber/submitqueue/stovepipe/core/messagequeue/protopbb\x06proto3"
 
 var (

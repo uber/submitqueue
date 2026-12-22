@@ -16,8 +16,6 @@ package entity
 
 import (
 	"fmt"
-
-	"github.com/uber/submitqueue/platform/base/id"
 )
 
 // IssueSummary is the latest read model of an issue within a queue.
@@ -31,8 +29,8 @@ type IssueSummary struct {
 	Status IssueStatus
 	// FirstSeenBuildID identifies the current or most recent opening.
 	FirstSeenBuildID string
-	// RequestID is the canonical decimal source request ID of the latest transition.
-	RequestID string
+	// RequestID is the positive source request ID of the latest transition.
+	RequestID int64
 	// BuildID identifies the source build of the latest transition.
 	BuildID string
 	// ChangedAtMs is when the latest transition was first recorded, in Unix milliseconds.
@@ -46,7 +44,7 @@ func (s IssueSummary) Validate() error {
 	if s.TaskID == "" || s.FirstSeenBuildID == "" || s.BuildID == "" {
 		return fmt.Errorf("issue summary requires task, first-seen build, and source build IDs")
 	}
-	if err := id.Validate(s.RequestID); err != nil {
+	if err := ValidateRequestID(s.RequestID); err != nil {
 		return fmt.Errorf("invalid issue summary request ID: %w", err)
 	}
 	if s.Status != IssueStatusOpen && s.Status != IssueStatusClosed {

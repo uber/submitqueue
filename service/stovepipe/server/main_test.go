@@ -258,16 +258,16 @@ func TestRegisteredSchedulingMetricsCollectsSnapshot(t *testing.T) {
 			store.EXPECT().GetQueueStore().Return(queues)
 			queues.EXPECT().Get(gomock.Any(), queueName).Return(entity.Queue{
 				Name:            queueName,
-				LatestRequestID: "2",
+				LatestRequestID: int64(2),
 				InFlightCount:   1,
 				Version:         1,
 			}, nil)
 
 			store.EXPECT().GetActiveRequestStore().Return(activeRequests)
-			activeRequests.EXPECT().List(gomock.Any(), "", gomock.Any()).Return([]string{"1", "2"}, nil)
+			activeRequests.EXPECT().List(gomock.Any(), int64(0), gomock.Any()).Return([]int64{1, 2}, nil)
 			store.EXPECT().GetRequestStore().Return(requests).Times(2)
 			request := entity.Request{
-				ID:    "1",
+				ID:    int64(1),
 				Queue: queueName,
 				URI:   "head",
 				State: entity.RequestStateProcessing,
@@ -275,9 +275,9 @@ func TestRegisteredSchedulingMetricsCollectsSnapshot(t *testing.T) {
 			if !paused {
 				request.BuildID = "build-1"
 			}
-			requests.EXPECT().Get(gomock.Any(), "1").Return(request, nil)
-			requests.EXPECT().Get(gomock.Any(), "2").Return(entity.Request{
-				ID:    "2",
+			requests.EXPECT().Get(gomock.Any(), int64(1)).Return(request, nil)
+			requests.EXPECT().Get(gomock.Any(), int64(2)).Return(entity.Request{
+				ID:    int64(2),
 				Queue: queueName,
 				URI:   "head",
 				State: entity.RequestStateAccepted,
@@ -293,7 +293,7 @@ func TestRegisteredSchedulingMetricsCollectsSnapshot(t *testing.T) {
 			sourceControl.EXPECT().Latest(gomock.Any()).Return("head", nil)
 
 			observedAtMs := time.Now().Add(-time.Minute).UnixMilli()
-			admission := requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, request.ID, nil)
+			admission := requestlog.NewRequestEventLog(request, entity.RequestEventAdmitted, entity.FormatRequestID(request.ID), nil)
 			admission.TimestampMs = observedAtMs
 			history.EXPECT().Get(gomock.Any(), request.ID, admission.ID).Return(admission, nil)
 
@@ -308,7 +308,7 @@ func TestRegisteredSchedulingMetricsCollectsSnapshot(t *testing.T) {
 				store.EXPECT().GetBuildStore().Return(builds)
 				builds.EXPECT().Get(gomock.Any(), "build-1").Return(entity.Build{
 					ID:        "build-1",
-					RequestID: "1",
+					RequestID: int64(1),
 					Status:    entity.BuildStatusRunning,
 				}, nil)
 				buildRunners.EXPECT().For(buildrunner.Config{QueueName: queueName}).Return(runner, nil)
@@ -460,17 +460,17 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 	store.EXPECT().GetFixSummaryStore().Return(fixes).Times(2)
 	var summary entity.FixSummary
 	gomock.InOrder(
-		fixes.EXPECT().Get(gomock.Any(), "1", "noop", "noop/"+buildID).Return(entity.FixSummary{}, storage.ErrNotFound),
+		fixes.EXPECT().Get(gomock.Any(), int64(1), "noop", "noop/"+buildID).Return(entity.FixSummary{}, storage.ErrNotFound),
 		fixes.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, value entity.FixSummary) error {
 			summary = value
 			return nil
 		}),
-		fixes.EXPECT().Get(gomock.Any(), "1", "noop", "noop/"+buildID).DoAndReturn(func(context.Context, string, string, string) (entity.FixSummary, error) {
+		fixes.EXPECT().Get(gomock.Any(), int64(1), "noop", "noop/"+buildID).DoAndReturn(func(context.Context, int64, string, string) (entity.FixSummary, error) {
 			return summary, nil
 		}),
 	)
-	builds.EXPECT().Get(gomock.Any(), buildID).Return(entity.Build{ID: buildID, RequestID: "1"}, nil).AnyTimes()
-	requests.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{ID: "1", Queue: queueName}, nil).AnyTimes()
+	builds.EXPECT().Get(gomock.Any(), buildID).Return(entity.Build{ID: buildID, RequestID: int64(1)}, nil).AnyTimes()
+	requests.EXPECT().Get(gomock.Any(), int64(1)).Return(entity.Request{ID: int64(1), Queue: queueName}, nil).AnyTimes()
 	retained := make(map[string]entity.RequestLog)
 	history.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, log entity.RequestLog) error {
 		if _, exists := retained[log.ID]; exists {
@@ -479,7 +479,7 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 		retained[log.ID] = log
 		return nil
 	}).Times(2)
-	history.EXPECT().Get(gomock.Any(), "1", gomock.Any()).DoAndReturn(func(_ context.Context, _, id string) (entity.RequestLog, error) {
+	history.EXPECT().Get(gomock.Any(), int64(1), gomock.Any()).DoAndReturn(func(_ context.Context, _ int64, id string) (entity.RequestLog, error) {
 		require.Contains(t, retained, id)
 		return retained[id], nil
 	}).Times(3)
@@ -571,7 +571,7 @@ func TestRegisteredFixControllerRetainsPerExecutorDisposition(t *testing.T) {
 }
 
 func TestRegisteredFixTrackingDLQRepairsHistoryWithoutHooks(t *testing.T) {
-	const queueName, executorID, fixID, requestID = "validation/main", "repair", "1", "2"
+	const queueName, executorID, fixID, requestID = "validation/main", "repair", "1", int64(2)
 	const link = "https://example.org/pull/3"
 	ctrl := gomock.NewController(t)
 	stores := storagemock.NewMockFactory(ctrl)
@@ -585,7 +585,7 @@ func TestRegisteredFixTrackingDLQRepairsHistoryWithoutHooks(t *testing.T) {
 		Reports:      map[string]entity.FixReportProgress{"": {FixObservation: entity.FixObservation{State: entity.FixStateSucceeded}}},
 		Availability: map[string]entity.FixAvailability{link: {}},
 	}, nil)
-	reports.EXPECT().ListRequests(gomock.Any(), executorID, fixID, "", gomock.Any()).Return([]string{requestID}, nil)
+	reports.EXPECT().ListRequests(gomock.Any(), executorID, fixID, int64(0), gomock.Any()).Return([]int64{requestID}, nil)
 	var retained []entity.RequestLog
 	history.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, log entity.RequestLog) error {
 		retained = append(retained, log)
@@ -600,7 +600,7 @@ func TestRegisteredFixTrackingDLQRepairsHistoryWithoutHooks(t *testing.T) {
 			summary = value
 			return nil
 		}),
-		fixes.EXPECT().Get(gomock.Any(), requestID, executorID, fixID).DoAndReturn(func(context.Context, string, string, string) (entity.FixSummary, error) {
+		fixes.EXPECT().Get(gomock.Any(), requestID, executorID, fixID).DoAndReturn(func(context.Context, int64, string, string) (entity.FixSummary, error) {
 			return summary, nil
 		}),
 		fixes.EXPECT().Update(gomock.Any(), gomock.Any(), int32(1), int32(2)).Return(nil),
@@ -780,7 +780,7 @@ func TestStageControllersUseHostConfiguration(t *testing.T) {
 		{
 			"issue tracking",
 			stovepipemq.TopicKeyIssueTrack,
-			&stovepipemq.IssueTrack{RequestId: "1", QueueName: queue},
+			&stovepipemq.IssueTrack{RequestId: int64(1), QueueName: queue},
 			queue,
 		},
 	} {

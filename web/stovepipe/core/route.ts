@@ -30,3 +30,17 @@ export function parseStovepipeRoute(
     return null;
   return { queue, requestId: segments[2] };
 }
+
+export function parseRequestID(segment: string): bigint {
+  if (!/^[1-9][0-9]{0,18}$/u.test(segment)) throw new RangeError("Invalid request ID");
+  return positiveRequestID(BigInt(segment));
+}
+
+export function formatRequestID(id: bigint): string {
+  return positiveRequestID(id).toString();
+}
+
+function positiveRequestID(id: bigint): bigint {
+  if (id <= 0n || id > 9223372036854775807n) throw new RangeError("Request ID is outside the positive int64 range");
+  return id;
+}

@@ -42,7 +42,7 @@ func (m *MockRequestIssuesByProjectStore) EXPECT() *MockRequestIssuesByProjectSt
 }
 
 // Create mocks base method.
-func (m *MockRequestIssuesByProjectStore) Create(ctx context.Context, requestID string, entry entity.ProjectIssueAttribution) error {
+func (m *MockRequestIssuesByProjectStore) Create(ctx context.Context, requestID int64, entry entity.ProjectIssueAttribution) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Create", ctx, requestID, entry)
 	ret0, _ := ret[0].(error)
@@ -56,7 +56,7 @@ func (mr *MockRequestIssuesByProjectStoreMockRecorder) Create(ctx, requestID, en
 }
 
 // List mocks base method.
-func (m *MockRequestIssuesByProjectStore) List(ctx context.Context, requestID, project string, after entity.ProjectIssueAttribution, limit int) ([]entity.ProjectIssueAttribution, error) {
+func (m *MockRequestIssuesByProjectStore) List(ctx context.Context, requestID int64, project string, after entity.ProjectIssueAttribution, limit int) ([]entity.ProjectIssueAttribution, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "List", ctx, requestID, project, after, limit)
 	ret0, _ := ret[0].([]entity.ProjectIssueAttribution)

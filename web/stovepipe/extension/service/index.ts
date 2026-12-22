@@ -1,5 +1,5 @@
 export interface RequestSummary {
-  requestId: string;
+  requestId: bigint;
   queue: string;
   changeUri: string;
   baseUri: string;
@@ -37,7 +37,7 @@ export interface HistoryEvent {
 
 export interface ProjectStatus {
   queue: string;
-  requestId: string;
+  requestId: bigint;
   requestState: string;
   updatedAtMs: bigint;
   repositoryResult:
@@ -57,14 +57,14 @@ export interface ProjectStatus {
 export interface OpenIssueSummary {
   taskId: string;
   unitId: string;
-  requestId: string;
+  requestId: bigint;
   changedAtMs: bigint;
 }
 
 export interface BrokenProjectSummary {
   project: string;
-  requestId: string;
-  firstBrokenRequestId: string;
+  requestId: bigint;
+  firstBrokenRequestId: bigint;
   brokenSinceMs: bigint;
 }
 
@@ -93,7 +93,7 @@ export interface StovepipeService {
   listProjects(
     request: { queue: string; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },
-  ): Promise<{ projects: { project: string; degree: number; requestId: string }[]; nextPageToken: string }>;
+  ): Promise<{ projects: { project: string; degree: number; requestId: bigint }[]; nextPageToken: string }>;
   listBrokenProjects(
     request: { queue: string; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },
@@ -104,7 +104,7 @@ export interface StovepipeService {
   ): Promise<{
     entries: {
       project: string;
-      requestId: string;
+      requestId: bigint;
       degree: number;
       timestampMs: bigint;
       stateSource: string;
@@ -122,24 +122,24 @@ export interface StovepipeService {
       buildId: string;
       timestampMs: bigint;
       firstSeenBuildId: string;
-      requestId: string;
+      requestId: bigint;
     }[];
     nextPageToken: string;
   }>;
   listRequestIssuesByProject(
-    request: { queue: string; requestId: string; project: string; pageSize: number; pageToken: string },
+    request: { queue: string; requestId: bigint; project: string; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },
   ): Promise<ProjectIssuePage>;
   listRequestProjectsByIssue(
-    request: { queue: string; requestId: string; taskId: string; unitId: string; pageSize: number; pageToken: string },
+    request: { queue: string; requestId: bigint; taskId: string; unitId: string; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },
   ): Promise<ProjectIssuePage>;
   getIssuesByRequestID(
-    request: { queue: string; requestId: string; pageSize: number; pageToken: string },
+    request: { queue: string; requestId: bigint; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },
   ): Promise<{ issues: RequestIssueSummary[]; status: string; nextPageToken: string }>;
   listFixAttemptsByRequestID(
-    request: { queue: string; requestId: string; pageSize: number; pageToken: string },
+    request: { queue: string; requestId: bigint; pageSize: number; pageToken: string },
     options?: { signal?: AbortSignal },
   ): Promise<{
     fixAttempts: {
@@ -161,7 +161,7 @@ export interface StovepipeService {
     options?: { signal?: AbortSignal },
   ): Promise<{ requests: RequestSummary[]; nextPageToken: string }>;
   getRequestHistoryByID(
-    request: { queue: string; requestId: string },
+    request: { queue: string; requestId: bigint },
     options?: { signal?: AbortSignal },
   ): Promise<{
     requestSummary?: RequestSummary | undefined;
@@ -170,7 +170,7 @@ export interface StovepipeService {
   getProjectStatusByID(
     request: {
       queue: string;
-      requestId: string;
+      requestId: bigint;
       projects: string[];
       pageSize: number;
       pageToken: string;

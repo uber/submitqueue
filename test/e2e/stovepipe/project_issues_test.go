@@ -31,7 +31,7 @@ func (s *StovepipeE2ESuite) TestProjectIssues() {
 	t := s.T()
 	stores, err := s.appStorage.For(projectIssuesQueue)
 	require.NoError(t, err)
-	request := entity.Request{ID: "900", Queue: projectIssuesQueue, URI: "git://repository/main/project-issues", State: entity.RequestStateFailed, Version: 1, TerminalBuildID: "build/900"}
+	request := entity.Request{ID: int64(900), Queue: projectIssuesQueue, URI: "git://repository/main/project-issues", State: entity.RequestStateFailed, Version: 1, TerminalBuildID: "build/900"}
 	require.NoError(t, stores.GetRequestStore().Create(s.ctx, request))
 	history := requestlog.NewMaterializer(tally.NoopScope)
 	require.NoError(t, history.PersistLog(s.ctx, stores, requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonBuildFailed)))
@@ -90,7 +90,7 @@ func (s *StovepipeE2ESuite) TestProjectIssues() {
 	require.NoError(t, err)
 	require.True(t, empty.GetAttributionComplete())
 	require.Empty(t, empty.GetAttributions())
-	issueQuery.RequestId = "901"
+	issueQuery.RequestId = int64(901)
 	_, err = s.client.ListRequestProjectsByIssue(s.ctx, issueQuery)
 	require.Equal(t, codes.NotFound, status.Code(err))
 }

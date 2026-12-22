@@ -49,9 +49,9 @@ func TestProjectLogByAcceptanceCreate(t *testing.T) {
 		} {
 			t.Run(project+"/"+test.name, func(t *testing.T) {
 				mock, store := newProjectLogByAcceptanceStoreTest(t)
-				entry := entity.ProjectLogByAcceptance{Project: project, AcceptedAtMs: 100, RequestID: "42"}
+				entry := entity.ProjectLogByAcceptance{Project: project, AcceptedAtMs: 100, RequestID: int64(42)}
 				write := mock.ExpectExec(`INSERT INTO project_log_by_acceptance (queue, project, accepted_at_ms, request_id) VALUES (?, ?, ?, ?)`).
-					WithArgs("queue", project, int64(100), "42")
+					WithArgs("queue", project, int64(100), int64(42))
 				if test.dbErr != nil {
 					write.WillReturnError(test.dbErr)
 				} else {
@@ -75,15 +75,14 @@ func TestProjectLogByAcceptanceRejectsInvalidEntries(t *testing.T) {
 		change func(*entity.ProjectLogByAcceptance)
 	}{
 		{"long project", func(e *entity.ProjectLogByAcceptance) { e.Project = strings.Repeat("p", 1021) }},
-		{"missing request", func(e *entity.ProjectLogByAcceptance) { e.RequestID = "" }},
-		{"noncanonical request", func(e *entity.ProjectLogByAcceptance) { e.RequestID = "042" }},
-		{"out of range request", func(e *entity.ProjectLogByAcceptance) { e.RequestID = "9223372036854775808" }},
+		{"missing request", func(e *entity.ProjectLogByAcceptance) { e.RequestID = 0 }},
+		{"negative request", func(e *entity.ProjectLogByAcceptance) { e.RequestID = -42 }},
 		{"unknown acceptance", func(e *entity.ProjectLogByAcceptance) { e.AcceptedAtMs = 0 }},
 		{"negative acceptance", func(e *entity.ProjectLogByAcceptance) { e.AcceptedAtMs = -1 }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			mock, store := newProjectLogByAcceptanceStoreTest(t)
-			entry := entity.ProjectLogByAcceptance{Project: "service", AcceptedAtMs: 100, RequestID: "42"}
+			entry := entity.ProjectLogByAcceptance{Project: "service", AcceptedAtMs: 100, RequestID: int64(42)}
 			test.change(&entry)
 			require.Error(t, store.Create(t.Context(), entry))
 			require.NoError(t, mock.ExpectationsWereMet())
@@ -97,7 +96,7 @@ func TestProjectLogByAcceptanceList(t *testing.T) {
 	const order = ` ORDER BY accepted_at_ms DESC, request_id DESC LIMIT ?`
 	for _, project := range []string{"", "service"} {
 		rows := func() *sqlmock.Rows { return sqlmock.NewRows([]string{"accepted_at_ms", "request_id"}) }
-		entry := entity.ProjectLogByAcceptance{Project: project, AcceptedAtMs: 100, RequestID: "41"}
+		entry := entity.ProjectLogByAcceptance{Project: project, AcceptedAtMs: 100, RequestID: int64(41)}
 		for _, test := range []struct {
 			name   string
 			cursor storage.RequestAcceptanceCursor
@@ -106,21 +105,21 @@ func TestProjectLogByAcceptanceList(t *testing.T) {
 			want   []entity.ProjectLogByAcceptance
 			fails  bool
 		}{
-			{name: "first page", rows: rows().AddRow(100, "41"), want: []entity.ProjectLogByAcceptance{entry}},
-			{name: "continuation", cursor: storage.RequestAcceptanceCursor{AcceptedAtMs: 150, RequestID: "42"}, rows: rows().AddRow(100, "41"), want: []entity.ProjectLogByAcceptance{entry}},
+			{name: "first page", rows: rows().AddRow(100, int64(41)), want: []entity.ProjectLogByAcceptance{entry}},
+			{name: "continuation", cursor: storage.RequestAcceptanceCursor{AcceptedAtMs: 150, RequestID: int64(42)}, rows: rows().AddRow(100, int64(41)), want: []entity.ProjectLogByAcceptance{entry}},
 			{name: "empty", rows: rows(), want: []entity.ProjectLogByAcceptance{}},
 			{name: "query failure", dbErr: assert.AnError, fails: true},
 			{name: "canceled", dbErr: context.Canceled, fails: true},
-			{name: "scan failure", rows: rows().AddRow("invalid", "41"), fails: true},
-			{name: "iteration failure", rows: rows().AddRow(100, "41").RowError(0, assert.AnError), fails: true},
+			{name: "scan failure", rows: rows().AddRow("invalid", int64(41)), fails: true},
+			{name: "iteration failure", rows: rows().AddRow(100, int64(41)).RowError(0, assert.AnError), fails: true},
 		} {
 			t.Run(project+"/"+test.name, func(t *testing.T) {
 				mock, store := newProjectLogByAcceptanceStoreTest(t)
 				q := query
 				args := []driver.Value{"queue", project, int64(50), int64(200)}
-				if test.cursor.RequestID != "" {
+				if test.cursor.RequestID != 0 {
 					q += cursorQuery
-					args = append(args, int64(150), int64(150), "42")
+					args = append(args, int64(150), int64(150), int64(42))
 				}
 				read := mock.ExpectQuery(q + order).WithArgs(append(args, 2)...)
 				if test.dbErr != nil {
@@ -155,9 +154,9 @@ func TestProjectLogByAcceptanceRejectsInvalidReads(t *testing.T) {
 		{AcceptedAtOrAfterMs: 200, AcceptedBeforeMs: 200, Limit: 1},
 		{AcceptedBeforeMs: 200},
 		{AcceptedBeforeMs: 200, Limit: -1},
-		{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{RequestID: "42"}},
+		{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{RequestID: int64(42)}},
 		{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 100}},
-		{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 100, RequestID: "042"}},
+		{AcceptedBeforeMs: 200, Limit: 1, Before: storage.RequestAcceptanceCursor{AcceptedAtMs: 100, RequestID: -42}},
 	} {
 		t.Run("range", func(t *testing.T) {
 			mock, store := newProjectLogByAcceptanceStoreTest(t)

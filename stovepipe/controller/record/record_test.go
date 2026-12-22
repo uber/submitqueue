@@ -45,7 +45,7 @@ import (
 
 const (
 	testQueue   = "monorepo/main"
-	testID      = "7"
+	testID      = int64(7)
 	testURI     = "git://remote/monorepo/main/head-sha"
 	testBaseURI = "git://remote/monorepo/main/base-sha"
 )
@@ -141,7 +141,7 @@ func newControllerForTopic(t *testing.T, ctrl *gomock.Controller, topicKey consu
 	m.store.EXPECT().GetQueueStore().Return(m.queueStore).AnyTimes()
 	m.store.EXPECT().GetValidationFactStore().Return(m.factStore).AnyTimes()
 	m.store.EXPECT().GetRequestSummaryStore().Return(m.summaries).AnyTimes()
-	m.summaries.EXPECT().Get(gomock.Any(), testID).DoAndReturn(func(context.Context, string) (entity.RequestSummary, error) { return *m.summary, *m.summaryErr }).AnyTimes()
+	m.summaries.EXPECT().Get(gomock.Any(), testID).DoAndReturn(func(context.Context, int64) (entity.RequestSummary, error) { return *m.summary, *m.summaryErr }).AnyTimes()
 	m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).DoAndReturn(
 		func(_ context.Context, _ storage.Storage, log entity.RequestLog) error {
 			assert.Equal(t, entity.RequestEventValidationFactRecorded, log.Event)
@@ -207,14 +207,14 @@ func TestControllerIdentity(t *testing.T) {
 func delivery(t *testing.T, ctrl *gomock.Controller, payload []byte) *consumermock.MockDelivery {
 	t.Helper()
 	d := consumermock.NewMockDelivery(ctrl)
-	msg := entityqueue.NewMessage(testID, payload, testID, nil)
+	msg := entityqueue.NewMessage(entity.FormatRequestID(testID), payload, entity.FormatRequestID(testID), nil)
 	msg.Tenant = testQueue
 	d.EXPECT().Message().Return(msg).AnyTimes()
 	d.EXPECT().Attempt().Return(1).AnyTimes()
 	return d
 }
 
-func recordPayload(t *testing.T, id string) []byte {
+func recordPayload(t *testing.T, id int64) []byte {
 	t.Helper()
 	b, err := stovepipemq.Marshal(&stovepipemq.Record{Id: id, QueueName: testQueue})
 	require.NoError(t, err)
@@ -255,7 +255,7 @@ func totalSamples(buckets map[time.Duration]int64) int64 {
 }
 
 // queueRow returns the testQueue's row holding the given bookmark.
-func queueRow(lastGreenURI, lastGreenRequestID string, version int32) entity.Queue {
+func queueRow(lastGreenURI string, lastGreenRequestID int64, version int32) entity.Queue {
 	return entity.Queue{
 		Name:               testQueue,
 		LastGreenURI:       lastGreenURI,
@@ -289,7 +289,7 @@ func TestProcess_RejectsLegacyBookmark(t *testing.T) {
 	m.expectFactCreated(&fact)
 	m.sourceControl.EXPECT().PromotionRef(gomock.Any()).Return(testBaseURI, nil)
 	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).
-		Return(queueRow("git://remote/monorepo/main/old", "request/"+testQueue+"/42", 4), nil)
+		Return(queueRow("git://remote/monorepo/main/old", -1, 4), nil)
 
 	err := c.Process(queueContext(), delivery(t, ctrl, recordPayload(t, testID)))
 	require.Error(t, err)
@@ -600,7 +600,7 @@ func TestProcess_ExistingFactFromDifferentRequestFails(t *testing.T) {
 		Return(requestWithState(entity.RequestStateSucceeded), nil)
 	m.factStore.EXPECT().Create(gomock.Any(), gomock.Any()).Return(storage.ErrAlreadyExists)
 	m.factStore.EXPECT().Get(gomock.Any(), testURI, wholeRepositoryProject).
-		Return(entity.ValidationFact{URI: testURI, Degree: entity.DegreeGreen, RequestID: "1"}, nil)
+		Return(entity.ValidationFact{URI: testURI, Degree: entity.DegreeGreen, RequestID: int64(1)}, nil)
 	// The bookmark must not move on an identity this request does not own.
 
 	require.Error(t, c.Process(queueContext(), delivery(t, ctrl, recordPayload(t, testID))))
@@ -612,7 +612,7 @@ func TestProcess_NewerPromotionInvalidatesOlderWriter(t *testing.T) {
 	ctx := queueContext()
 	older := requestWithState(entity.RequestStateSucceeded)
 	newer := older
-	newer.ID = "9"
+	newer.ID = 9
 	newer.URI = "git://remote/monorepo/main/newer"
 	sc := sourcecontrolfake.New(sourcecontrol.Config{QueueName: testQueue}, []string{newer.URI, older.URI, testBaseURI})
 	applied, err := sc.Promote(ctx, testBaseURI, "")
@@ -622,7 +622,7 @@ func TestProcess_NewerPromotionInvalidatesOlderWriter(t *testing.T) {
 	m.reqStore.EXPECT().Get(gomock.Any(), older.ID).Return(older, nil)
 	m.reqStore.EXPECT().Get(gomock.Any(), newer.ID).Return(newer, nil)
 	m.summaries.EXPECT().Get(gomock.Any(), newer.ID).Return(entity.RequestSummary{RequestID: newer.ID}, nil)
-	facts := make(map[string]entity.ValidationFact)
+	facts := make(map[int64]entity.ValidationFact)
 	m.factStore.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, fact entity.ValidationFact) error {
 		facts[fact.RequestID] = fact
 		return nil
@@ -663,7 +663,7 @@ func TestPromote_ReadsRefBeforeCheckingOwnership(t *testing.T) {
 	newerURI := "git://remote/monorepo/main/newer"
 	bookmark := queueRow(testURI, testID, 1)
 	m.sourceControl.EXPECT().PromotionRef(gomock.Any()).DoAndReturn(func(context.Context) (string, error) {
-		bookmark = queueRow(newerURI, "9", 2)
+		bookmark = queueRow(newerURI, 9, 2)
 		return newerURI, nil
 	})
 	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).DoAndReturn(func(context.Context, string) (entity.Queue, error) {
@@ -713,7 +713,7 @@ func TestProcess_PromotionRefFailureChecksBookmarkOwnership(t *testing.T) {
 	}{
 		{
 			name:     "obsolete request still announces its result",
-			bookmark: queueRow("git://remote/monorepo/main/newer", "9", 3),
+			bookmark: queueRow("git://remote/monorepo/main/newer", 9, 3),
 		},
 		{
 			name:     "current owner returns ref read failure",
@@ -749,7 +749,7 @@ func TestProcess_PromotionRefFailureChecksBookmarkOwnership(t *testing.T) {
 			require.NoError(t, err)
 			event := m.hooks.only(t)
 			assert.Equal(t, string(hookevent.TypeValidationRepositoryRecorded), event.GetType())
-			assert.Equal(t, map[string]any{"queue": testQueue, "request_id": testID}, payload(t, event))
+			assert.Equal(t, map[string]any{"queue": testQueue, "request_id": "7"}, payload(t, event))
 		})
 	}
 }
@@ -806,7 +806,7 @@ func TestProcessPromotesOnlyCurrentBaselineOwner(t *testing.T) {
 		},
 		{
 			name:   "stored bookmark is newer",
-			stored: queueRow("git://remote/monorepo/main/newer", "9", 5),
+			stored: queueRow("git://remote/monorepo/main/newer", 9, 5),
 		},
 	}
 
@@ -973,7 +973,7 @@ func TestProcess_AnnouncesRecordedValidation(t *testing.T) {
 			assert.Equal(t, string(hookevent.TypeValidationRepositoryRecorded), event.GetType())
 			assert.Positive(t, event.GetTimestampMs())
 
-			assert.Equal(t, map[string]any{"queue": testQueue, "request_id": testID}, payload(t, event))
+			assert.Equal(t, map[string]any{"queue": testQueue, "request_id": "7"}, payload(t, event))
 			// The degree the event does not carry is on the fact a hook reads instead.
 			assert.Equal(t, tt.wantDegree, fact.Degree)
 		})
@@ -991,7 +991,7 @@ func TestProcess_AnnouncesCancelledValidation(t *testing.T) {
 
 	event := m.hooks.only(t)
 	assert.Equal(t, string(hookevent.TypeValidationRepositoryCancelled), event.GetType())
-	assert.Equal(t, map[string]any{"queue": testQueue, "request_id": testID}, payload(t, event))
+	assert.Equal(t, map[string]any{"queue": testQueue, "request_id": "7"}, payload(t, event))
 }
 
 // The announcement is the last thing the stage does, so a hook reacting to a green
@@ -1091,7 +1091,7 @@ func TestProcess_MalformedRequestIDFails(t *testing.T) {
 	m.expectFactCreated(&fact)
 	m.sourceControl.EXPECT().PromotionRef(gomock.Any()).Return(testBaseURI, nil)
 	m.queueStore.EXPECT().Get(gomock.Any(), testQueue).
-		Return(queueRow("git://remote/monorepo/main/old", "not-a-request-id", 1), nil)
+		Return(queueRow("git://remote/monorepo/main/old", -1, 1), nil)
 
 	require.Error(t, c.Process(queueContext(), delivery(t, ctrl, recordPayload(t, testID))))
 }
@@ -1161,7 +1161,7 @@ func TestProcess_MalformedPayloadFails(t *testing.T) {
 func TestProcess_RejectsTenantPayloadQueueMismatch(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	c, _ := newController(t, ctrl)
-	msg := entityqueue.NewMessage(testID, recordPayload(t, testID), testID, nil)
+	msg := entityqueue.NewMessage(entity.FormatRequestID(testID), recordPayload(t, testID), entity.FormatRequestID(testID), nil)
 	msg.Tenant = "other-queue"
 	d := consumermock.NewMockDelivery(ctrl)
 	d.EXPECT().Message().Return(msg).AnyTimes()
@@ -1180,7 +1180,7 @@ func TestProcess_QueueMismatchFails(t *testing.T) {
 
 	payload, err := stovepipemq.Marshal(&stovepipemq.Record{Id: testID, QueueName: "monorepo/other"})
 	require.NoError(t, err)
-	msg := entityqueue.NewMessage(testID, payload, testID, nil)
+	msg := entityqueue.NewMessage(entity.FormatRequestID(testID), payload, entity.FormatRequestID(testID), nil)
 	msg.Tenant = "monorepo/other"
 	d := consumermock.NewMockDelivery(ctrl)
 	d.EXPECT().Message().Return(msg).AnyTimes()
@@ -1209,7 +1209,7 @@ func TestProcessRecordsPersistedProjectCount(t *testing.T) {
 			m.expectFactCreated(&fact)
 			if tt.degree == entity.DegreeGreen {
 				m.sourceControl.EXPECT().PromotionRef(gomock.Any()).Return(testBaseURI, nil)
-				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(queueRow("other", "8", 1), nil)
+				m.queueStore.EXPECT().Get(gomock.Any(), testQueue).Return(queueRow("other", 8, 1), nil)
 			}
 			require.NoError(t, c.Process(queueContext(), delivery(t, ctrl, recordPayload(t, testID))))
 			require.Equal(t, tt.degree, fact.Degree)

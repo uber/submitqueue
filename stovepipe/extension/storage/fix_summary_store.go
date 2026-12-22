@@ -34,9 +34,9 @@ type FixSummaryRange struct {
 // FixSummaryStore persists request-scoped fix milestones in its bound queue.
 type FixSummaryStore interface {
 	// Get returns one projection by its request and fix identity.
-	Get(ctx context.Context, requestID, executorID, fixID string) (entity.FixSummary, error)
+	Get(ctx context.Context, requestID int64, executorID, fixID string) (entity.FixSummary, error)
 	// List returns at most Limit projections in ascending bytewise executor/fix order.
-	List(ctx context.Context, requestID string, bounds FixSummaryRange) ([]entity.FixSummary, error)
+	List(ctx context.Context, requestID int64, bounds FixSummaryRange) ([]entity.FixSummary, error)
 	// Create inserts a new projection or returns ErrAlreadyExists.
 	Create(ctx context.Context, summary entity.FixSummary) error
 	// Update replaces a projection if its stored version equals oldVersion.
