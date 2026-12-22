@@ -36,6 +36,7 @@ import (
 	projectissuescore "github.com/uber/submitqueue/stovepipe/core/projectissues"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/projectanalysis"
 	"github.com/uber/submitqueue/stovepipe/extension/projectissues"
 	"github.com/uber/submitqueue/stovepipe/extension/projectstatus"
 	"github.com/uber/submitqueue/stovepipe/extension/storage"
@@ -45,17 +46,17 @@ import (
 const projectFactReadPageSize = 200
 
 type Controller struct {
-	logger                     *zap.SugaredLogger
-	scope                      tally.Scope
-	stores                     storage.Factory
-	requestLogMaterializer     requestlog.Materializer
-	projectIssueMaterializer   projectissuescore.Materializer
-	resolvers                  projectstatus.ResolverFactory
-	attributers                projectissues.AttributerFactory
-	attributionProgressFactory projectissues.AttributionProgressFactory
-	registry                   consumer.TopicRegistry
-	topicKey                   consumer.TopicKey
-	consumerGroup              string
+	logger                   *zap.SugaredLogger
+	scope                    tally.Scope
+	stores                   storage.Factory
+	requestLogMaterializer   requestlog.Materializer
+	projectIssueMaterializer projectissuescore.Materializer
+	resolvers                projectstatus.ResolverFactory
+	attributers              projectissues.AttributerFactory
+	analysisProgressFactory  projectanalysis.AnalysisProgressFactory
+	registry                 consumer.TopicRegistry
+	topicKey                 consumer.TopicKey
+	consumerGroup            string
 }
 
 func NewController(
@@ -65,23 +66,23 @@ func NewController(
 	requestLogMaterializer requestlog.Materializer,
 	resolvers projectstatus.ResolverFactory,
 	attributers projectissues.AttributerFactory,
-	attributionProgressFactory projectissues.AttributionProgressFactory,
+	analysisProgressFactory projectanalysis.AnalysisProgressFactory,
 	registry consumer.TopicRegistry,
 	topicKey consumer.TopicKey,
 	consumerGroup string,
 ) *Controller {
 	return &Controller{
-		logger:                     logger.Named("projectanalysis_controller"),
-		scope:                      scope.SubScope("projectanalysis_controller"),
-		stores:                     stores,
-		requestLogMaterializer:     requestLogMaterializer,
-		projectIssueMaterializer:   projectissuescore.NewMaterializer(scope),
-		resolvers:                  resolvers,
-		attributers:                attributers,
-		attributionProgressFactory: attributionProgressFactory,
-		registry:                   registry,
-		topicKey:                   topicKey,
-		consumerGroup:              consumerGroup,
+		logger:                   logger.Named("projectanalysis_controller"),
+		scope:                    scope.SubScope("projectanalysis_controller"),
+		stores:                   stores,
+		requestLogMaterializer:   requestLogMaterializer,
+		projectIssueMaterializer: projectissuescore.NewMaterializer(scope),
+		resolvers:                resolvers,
+		attributers:              attributers,
+		analysisProgressFactory:  analysisProgressFactory,
+		registry:                 registry,
+		topicKey:                 topicKey,
+		consumerGroup:            consumerGroup,
 	}
 }
 
@@ -154,17 +155,17 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 	}
 
 	if buildAnalysis.Metadata[requestlog.MetadataKeyValidationComplete] == "true" {
-		progress, err := c.attributionProgressFactory.For(delivery)
+		progress, err := c.analysisProgressFactory.For(delivery)
 		if err != nil {
-			return fmt.Errorf("create attribution progress: %w", err)
+			return fmt.Errorf("create analysis progress: %w", err)
 		}
 		if progress == nil {
-			return fmt.Errorf("attribution progress is required")
+			return fmt.Errorf("analysis progress is required")
 		}
 		if err := c.recordIssueAttribution(ctx, store, request, progress); err != nil {
 			return err
 		}
-		if err := c.recordProjectStatuses(ctx, store, request); err != nil {
+		if err := c.recordProjectStatuses(ctx, store, request, progress); err != nil {
 			return err
 		}
 	}
@@ -187,7 +188,7 @@ func (c *Controller) publishCompletion(ctx context.Context, request entity.Reque
 	return publishRecord(ctx, c.registry, request)
 }
 
-func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.Storage, request entity.Request) (retErr error) {
+func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.Storage, request entity.Request, progress projectanalysis.AnalysisProgress) (retErr error) {
 	op := metrics.Begin(c.scope, "record_project_statuses", metrics.LongLatencyBuckets, metrics.TagsFromContext(ctx)...)
 	defer func() { op.Complete(retErr) }()
 
@@ -195,7 +196,7 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 	if err != nil {
 		return fmt.Errorf("resolve project status resolver for queue %q: %w", request.Queue, err)
 	}
-	projectStatuses, err := resolver.Resolve(ctx, request)
+	projectStatuses, err := resolver.Resolve(ctx, request, progress)
 	if err != nil {
 		return fmt.Errorf("resolve project statuses for request %q: %w", request.ID, err)
 	}
@@ -299,7 +300,7 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 	return nil
 }
 
-func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.Storage, request entity.Request, progress projectissues.AttributionProgress) error {
+func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.Storage, request entity.Request, progress projectanalysis.AnalysisProgress) error {
 	attributer, err := c.attributers.For(projectissues.AttributerConfig{QueueName: request.Queue})
 	if err != nil {
 		return fmt.Errorf("resolve project issue attributer: %w", err)

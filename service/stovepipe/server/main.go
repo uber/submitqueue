@@ -76,7 +76,7 @@ import (
 	buildrunnerfake "github.com/uber/submitqueue/stovepipe/extension/buildrunner/fake"
 	"github.com/uber/submitqueue/stovepipe/extension/fixer"
 	fixernoop "github.com/uber/submitqueue/stovepipe/extension/fixer/noop"
-	"github.com/uber/submitqueue/stovepipe/extension/projectissues"
+	projectanalysisext "github.com/uber/submitqueue/stovepipe/extension/projectanalysis"
 	projectissuesnoop "github.com/uber/submitqueue/stovepipe/extension/projectissues/noop"
 	projectstatusnoop "github.com/uber/submitqueue/stovepipe/extension/projectstatus/noop"
 	queueconfigprovider "github.com/uber/submitqueue/stovepipe/extension/queueconfig"
@@ -119,17 +119,17 @@ func (fakeBuildRunnerFactory) For(cfg buildrunner.Config) (buildrunner.BuildRunn
 	return buildrunnerfake.New(cfg), nil
 }
 
-type noopAttributionProgressFactory struct{}
+type noopAnalysisProgressFactory struct{}
 
-func (noopAttributionProgressFactory) For(consumer.Delivery) (projectissues.AttributionProgress, error) {
-	return noopAttributionProgress{}, nil
+func (noopAnalysisProgressFactory) For(consumer.Delivery) (projectanalysisext.AnalysisProgress, error) {
+	return noopAnalysisProgress{}, nil
 }
 
-type noopAttributionProgress struct{}
+type noopAnalysisProgress struct{}
 
-func (noopAttributionProgress) Checkpoint(context.Context) error { return nil }
+func (noopAnalysisProgress) Checkpoint(context.Context) error { return nil }
 
-func (noopAttributionProgress) WaitFor(ctx context.Context, work func(context.Context) error) error {
+func (noopAnalysisProgress) WaitFor(ctx context.Context, work func(context.Context) error) error {
 	return work(ctx)
 }
 
@@ -607,7 +607,7 @@ func registerPrimaryControllers(
 	}
 	count++
 
-	projectController := projectanalysis.NewController(logger, scope, store, materializer, projectstatusnoop.New(), projectissuesnoop.New(), noopAttributionProgressFactory{}, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
+	projectController := projectanalysis.NewController(logger, scope, store, materializer, projectstatusnoop.New(), projectissuesnoop.New(), noopAnalysisProgressFactory{}, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	if err := c.Register(projectController); err != nil {
 		return count, fmt.Errorf("failed to register projectanalysis controller: %w", err)
 	}

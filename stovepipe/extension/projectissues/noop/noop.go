@@ -19,6 +19,7 @@ import (
 	"context"
 
 	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/projectanalysis"
 	"github.com/uber/submitqueue/stovepipe/extension/projectissues"
 )
 
@@ -39,6 +40,6 @@ func (AttributerFactory) For(projectissues.AttributerConfig) (projectissues.Attr
 
 type attributer struct{}
 
-func (attributer) Attribute(context.Context, entity.Request, projectissues.AttributionProgress) ([]projectissues.Attribution, error) {
+func (attributer) Attribute(context.Context, entity.Request, projectanalysis.AnalysisProgress) ([]projectissues.Attribution, error) {
 	return nil, nil
 }

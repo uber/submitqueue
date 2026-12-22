@@ -34,8 +34,8 @@ import (
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	"github.com/uber/submitqueue/stovepipe/entity"
-	"github.com/uber/submitqueue/stovepipe/extension/projectissues"
-	projectissuesmock "github.com/uber/submitqueue/stovepipe/extension/projectissues/mock"
+	projectanalysisext "github.com/uber/submitqueue/stovepipe/extension/projectanalysis"
+	analysismock "github.com/uber/submitqueue/stovepipe/extension/projectanalysis/mock"
 	projectissuesnoop "github.com/uber/submitqueue/stovepipe/extension/projectissues/noop"
 	"github.com/uber/submitqueue/stovepipe/extension/projectstatus"
 	projectstatusmock "github.com/uber/submitqueue/stovepipe/extension/projectstatus/mock"
@@ -125,7 +125,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	resolver := projectstatusmock.NewMockResolver(ctrl)
 	resolvers.EXPECT().For(projectstatus.ResolverConfig{QueueName: request.Queue}).Return(resolver, nil).AnyTimes()
 	resolverCalls := 0
-	resolver.EXPECT().Resolve(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, entity.Request) ([]projectstatus.Result, error) {
+	resolver.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, entity.Request, projectanalysisext.AnalysisProgress) ([]projectstatus.Result, error) {
 		resolverCalls++
 		return statuses, nil
 	}).AnyTimes()
@@ -143,11 +143,11 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
-	attributionProgressFactory := projectissuesmock.NewMockAttributionProgressFactory(ctrl)
-	attributionProgressFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectissues.AttributionProgress, error) {
-		return projectissuesmock.NewMockAttributionProgress(ctrl), nil
+	analysisProgressFactory := analysismock.NewMockAnalysisProgressFactory(ctrl)
+	analysisProgressFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectanalysisext.AnalysisProgress, error) {
+		return analysismock.NewMockAnalysisProgress(ctrl), nil
 	}).AnyTimes()
-	controller := projectanalysis.NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, history, resolvers, projectissuesnoop.New(), attributionProgressFactory, registry, stovepipemq.TopicKeyProjectAnalysis, "batch-test")
+	controller := projectanalysis.NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, history, resolvers, projectissuesnoop.New(), analysisProgressFactory, registry, stovepipemq.TopicKeyProjectAnalysis, "batch-test")
 	payload, err := stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: request.ID, QueueName: request.Queue})
 	require.NoError(t, err)
 	delivery := consumermock.NewMockDelivery(ctrl)
