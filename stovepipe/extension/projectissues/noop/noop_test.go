@@ -35,9 +35,9 @@ func TestAttributerSkipsAttribution(t *testing.T) {
 		State: entity.RequestStateFailed, BuildID: "build-1", TerminalBuildID: "build-1",
 	}
 
-	reporter := projectissuesmock.NewMockAttributionProgress(gomock.NewController(t))
+	progress := projectissuesmock.NewMockAttributionProgress(gomock.NewController(t))
 
-	attributions, err := attributer.Attribute(context.Background(), request, reporter)
+	attributions, err := attributer.Attribute(context.Background(), request, progress)
 
 	require.NoError(t, err)
 	require.Empty(t, attributions)

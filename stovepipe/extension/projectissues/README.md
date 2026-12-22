@@ -12,7 +12,7 @@ A completed assessment returns all results in one call, with one entry per disti
 
 ## Progress
 
-The controller accepts a separate reporter factory and passes a delivery-specific reporter to attribution. Implementations checkpoint completed work and propagate checkpoint errors. The reporter defines the response to progress.
+The controller gets an `AttributionProgress` for each delivery from the `AttributionProgressFactory` and passes it to the attributer. The attributer reports completed work with checkpoints and scopes blocking work with `WaitFor`. The attributer propagates errors from both operations.
 
 ## Errors and concurrency
 

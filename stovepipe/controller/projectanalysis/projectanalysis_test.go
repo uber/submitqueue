@@ -236,24 +236,24 @@ func newFixture(t *testing.T) *fixture {
 	}).AnyTimes()
 	attributers := projectissuesmock.NewMockAttributerFactory(ctrl)
 	attributer := projectissuesmock.NewMockAttributer(ctrl)
-	reporters := projectissuesmock.NewMockAttributionReporterFactory(ctrl)
-	reporters.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectissues.AttributionProgress, error) {
-		if err := f.fail("reporter/new"); err != nil {
+	attributionProgressFactory := projectissuesmock.NewMockAttributionProgressFactory(ctrl)
+	attributionProgressFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectissues.AttributionProgress, error) {
+		if err := f.fail("progress/for"); err != nil {
 			return nil, err
 		}
-		reporter := projectissuesmock.NewMockAttributionProgress(ctrl)
-		reporter.EXPECT().Checkpoint(gomock.Any()).DoAndReturn(func(context.Context) error {
+		progress := projectissuesmock.NewMockAttributionProgress(ctrl)
+		progress.EXPECT().Checkpoint(gomock.Any()).DoAndReturn(func(context.Context) error {
 			return f.fail("checkpoint")
 		}).AnyTimes()
-		return reporter, nil
+		return progress, nil
 	}).AnyTimes()
 	attributers.EXPECT().For(projectissues.AttributerConfig{QueueName: testQueue}).DoAndReturn(func(projectissues.AttributerConfig) (projectissues.Attributer, error) {
 		return attributer, f.fail("attributer/for")
 	}).AnyTimes()
-	attributer.EXPECT().Attribute(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, request entity.Request, reporter projectissues.AttributionProgress) ([]projectissues.Attribution, error) {
+	attributer.EXPECT().Attribute(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, request entity.Request, progress projectissues.AttributionProgress) ([]projectissues.Attribution, error) {
 		require.Equal(t, f.request, request)
 		f.attributerCalls++
-		if err := reporter.Checkpoint(ctx); err != nil {
+		if err := progress.Checkpoint(ctx); err != nil {
 			return nil, err
 		}
 		return f.attributions, f.fail("attribute")
@@ -288,7 +288,7 @@ func newFixture(t *testing.T) *fixture {
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
-	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, reporters, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
+	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, attributionProgressFactory, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
 	return f
 }
@@ -331,24 +331,24 @@ func (f *fixture) deliver(ctx context.Context, msg entityqueue.Message) error {
 	return f.controller.Process(ctx, delivery)
 }
 
-func TestProcessPassesDeliveryReporterToSharedAttributer(t *testing.T) {
+func TestProcessPassesDeliveryProgressToSharedAttributer(t *testing.T) {
 	f := newFixture(t)
 	factory := projectissuesmock.NewMockAttributerFactory(f.ctrl)
 	attributer := projectissuesmock.NewMockAttributer(f.ctrl)
-	reporters := projectissuesmock.NewMockAttributionReporterFactory(f.ctrl)
+	attributionProgressFactory := projectissuesmock.NewMockAttributionProgressFactory(f.ctrl)
 	f.controller.attributers = factory
-	f.controller.reporters = reporters
+	f.controller.attributionProgressFactory = attributionProgressFactory
 	factory.EXPECT().For(projectissues.AttributerConfig{QueueName: testQueue}).Return(attributer, nil).Times(2)
 
 	ctx := context.Background()
 	for _, checkpointErr := range []error{assert.AnError, context.Canceled} {
 		delivery := consumermock.NewMockDelivery(f.ctrl)
 		delivery.EXPECT().Message().Return(f.message(t))
-		reporter := projectissuesmock.NewMockAttributionProgress(f.ctrl)
-		reporters.EXPECT().For(delivery).Return(reporter, nil)
-		reporter.EXPECT().Checkpoint(ctx).Return(checkpointErr)
-		attributer.EXPECT().Attribute(ctx, f.request, reporter).DoAndReturn(func(ctx context.Context, _ entity.Request, reporter projectissues.AttributionProgress) ([]projectissues.Attribution, error) {
-			return nil, reporter.Checkpoint(ctx)
+		progress := projectissuesmock.NewMockAttributionProgress(f.ctrl)
+		attributionProgressFactory.EXPECT().For(delivery).Return(progress, nil)
+		progress.EXPECT().Checkpoint(ctx).Return(checkpointErr)
+		attributer.EXPECT().Attribute(ctx, f.request, progress).DoAndReturn(func(ctx context.Context, _ entity.Request, progress projectissues.AttributionProgress) ([]projectissues.Attribution, error) {
+			return nil, progress.Checkpoint(ctx)
 		})
 
 		err := f.controller.Process(ctx, delivery)
@@ -360,11 +360,11 @@ func TestProcessPassesDeliveryReporterToSharedAttributer(t *testing.T) {
 	}
 }
 
-func TestProcessRejectsMissingReporter(t *testing.T) {
+func TestProcessRejectsMissingAttributionProgress(t *testing.T) {
 	f := newFixture(t)
-	reporters := projectissuesmock.NewMockAttributionReporterFactory(f.ctrl)
-	f.controller.reporters = reporters
-	reporters.EXPECT().For(gomock.Any()).Return(nil, nil)
+	attributionProgressFactory := projectissuesmock.NewMockAttributionProgressFactory(f.ctrl)
+	f.controller.attributionProgressFactory = attributionProgressFactory
+	attributionProgressFactory.EXPECT().For(gomock.Any()).Return(nil, nil)
 
 	err := f.deliver(context.Background(), f.message(t))
 
@@ -443,7 +443,7 @@ func TestProcessRecordsProjectStatuses(t *testing.T) {
 
 func TestProcessRetriesPartialWork(t *testing.T) {
 	for _, operation := range []string{
-		"storage/for", "request/get", "abandonment/get", "completion/get", "analysis/get", "resolver/for", "resolve", "reporter/new", "attributer/for", "attribute", "checkpoint",
+		"storage/for", "request/get", "abandonment/get", "completion/get", "analysis/get", "resolver/for", "resolve", "progress/for", "attributer/for", "attribute", "checkpoint",
 		"source/create", "reverse/create", "fact/create", "fact/create/b", "fact/list", "index/create", "index/create/b", "log/project_facts_recorded", "log/project_issues_recorded", "log/project_analysis_completed", "retained-completion/get", "hook/publish", "record/publish",
 	} {
 		t.Run(operation, func(t *testing.T) {
@@ -462,7 +462,7 @@ func TestProcessRetriesPartialWork(t *testing.T) {
 				require.Equal(t, f.source, f.reverse)
 				projectIssuesRecordedLog := requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectIssuesRecorded, f.request.TerminalBuildID, nil)
 				require.Contains(t, f.logs, projectIssuesRecordedLog.ID)
-			case "reporter/new", "attributer/for", "attribute", "checkpoint", "source/create", "reverse/create", "log/project_issues_recorded":
+			case "progress/for", "attributer/for", "attribute", "checkpoint", "source/create", "reverse/create", "log/project_issues_recorded":
 				require.Zero(t, f.resolverCalls)
 				require.Empty(t, f.facts)
 				require.Empty(t, f.indexes)
@@ -484,7 +484,7 @@ func TestProcessRetriesPartialWork(t *testing.T) {
 				require.Equal(t, fact, f.facts[project])
 			}
 			resolverCalls, attributerCalls := f.resolverCalls, f.attributerCalls
-			f.failures["reporter/new"] = assert.AnError
+			f.failures["progress/for"] = assert.AnError
 			require.NoError(t, f.deliver(context.Background(), msg))
 			require.Equal(t, resolverCalls, f.resolverCalls)
 			require.Equal(t, attributerCalls, f.attributerCalls)
@@ -612,7 +612,7 @@ func TestProcessSkipsProjectResultsForIncompleteValidation(t *testing.T) {
 				f.request.State = state
 				analysis := requestlog.NewRequestEventLog(f.request, entity.RequestEventBuildAnalysisCompleted, f.request.TerminalBuildID, test.metadata)
 				f.logs[analysis.ID] = analysis
-				f.failures["reporter/new"] = assert.AnError
+				f.failures["progress/for"] = assert.AnError
 				f.failures["attributer/for"] = assert.AnError
 				f.failures["resolver/for"] = assert.AnError
 

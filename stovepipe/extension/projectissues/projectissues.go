@@ -48,7 +48,7 @@ type AttributionProgress interface {
 // Calls must be concurrency-safe and leave inputs unchanged.
 // Results returned with an error must not be used.
 type Attributer interface {
-	Attribute(ctx context.Context, request entity.Request, reporter AttributionProgress) ([]Attribution, error)
+	Attribute(ctx context.Context, request entity.Request, progress AttributionProgress) ([]Attribution, error)
 }
 
 // AttributerConfig identifies the queue whose attributer is requested.
@@ -62,8 +62,8 @@ type AttributerFactory interface {
 	For(cfg AttributerConfig) (Attributer, error)
 }
 
-// AttributionReporterFactory must support concurrent calls without sharing
+// AttributionProgressFactory must support concurrent calls without sharing
 // delivery-specific state.
-type AttributionReporterFactory interface {
+type AttributionProgressFactory interface {
 	For(delivery consumer.Delivery) (AttributionProgress, error)
 }
