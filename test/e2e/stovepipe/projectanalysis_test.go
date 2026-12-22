@@ -143,11 +143,11 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
-	reporters := projectissuesmock.NewMockAttributionReporterFactory(ctrl)
-	reporters.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectissues.AttributionProgress, error) {
+	attributionProgressFactory := projectissuesmock.NewMockAttributionProgressFactory(ctrl)
+	attributionProgressFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectissues.AttributionProgress, error) {
 		return projectissuesmock.NewMockAttributionProgress(ctrl), nil
 	}).AnyTimes()
-	controller := projectanalysis.NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, history, resolvers, projectissuesnoop.New(), reporters, registry, stovepipemq.TopicKeyProjectAnalysis, "batch-test")
+	controller := projectanalysis.NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, history, resolvers, projectissuesnoop.New(), attributionProgressFactory, registry, stovepipemq.TopicKeyProjectAnalysis, "batch-test")
 	payload, err := stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: request.ID, QueueName: request.Queue})
 	require.NoError(t, err)
 	delivery := consumermock.NewMockDelivery(ctrl)

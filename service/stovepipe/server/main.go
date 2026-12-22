@@ -119,17 +119,17 @@ func (fakeBuildRunnerFactory) For(cfg buildrunner.Config) (buildrunner.BuildRunn
 	return buildrunnerfake.New(cfg), nil
 }
 
-type noopReporterFactory struct{}
+type noopAttributionProgressFactory struct{}
 
-func (noopReporterFactory) For(consumer.Delivery) (projectissues.AttributionProgress, error) {
-	return noopReporter{}, nil
+func (noopAttributionProgressFactory) For(consumer.Delivery) (projectissues.AttributionProgress, error) {
+	return noopAttributionProgress{}, nil
 }
 
-type noopReporter struct{}
+type noopAttributionProgress struct{}
 
-func (noopReporter) Checkpoint(context.Context) error { return nil }
+func (noopAttributionProgress) Checkpoint(context.Context) error { return nil }
 
-func (noopReporter) WaitFor(ctx context.Context, work func(context.Context) error) error {
+func (noopAttributionProgress) WaitFor(ctx context.Context, work func(context.Context) error) error {
 	return work(ctx)
 }
 
@@ -607,7 +607,7 @@ func registerPrimaryControllers(
 	}
 	count++
 
-	projectController := projectanalysis.NewController(logger, scope, store, materializer, projectstatusnoop.New(), projectissuesnoop.New(), noopReporterFactory{}, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
+	projectController := projectanalysis.NewController(logger, scope, store, materializer, projectstatusnoop.New(), projectissuesnoop.New(), noopAttributionProgressFactory{}, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	if err := c.Register(projectController); err != nil {
 		return count, fmt.Errorf("failed to register projectanalysis controller: %w", err)
 	}
