@@ -5,7 +5,7 @@
 -- no secondary indexes). version carries the optimistic-locking version for record consistency
 -- with the other stores; the mapping is currently insert-once, so it is written as 1.
 CREATE TABLE IF NOT EXISTS request_uri (
-    queue      VARCHAR(255) NOT NULL,
+    queue      VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     uri        VARCHAR(255) NOT NULL,
     request_id VARCHAR(255) NOT NULL,
     version    INT          NOT NULL,

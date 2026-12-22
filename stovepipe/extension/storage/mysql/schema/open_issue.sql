@@ -1,6 +1,6 @@
 -- Derived opening references for open-only lookups; issue_summary retains authoritative read state.
 CREATE TABLE IF NOT EXISTS open_issue (
-    queue                    VARBINARY(255) NOT NULL,
+    queue                    VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     task_id                  VARBINARY(255) NOT NULL,
     unit_id                  VARBINARY(1024) NOT NULL,
 

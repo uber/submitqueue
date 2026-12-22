@@ -146,7 +146,7 @@ func testIssueTrackingStore(t *testing.T, ctx context.Context, factory storage.F
 	})
 
 	t.Run("identifier limits", func(t *testing.T) {
-		bound, err := factory.For(storage.Config{QueueName: strings.Repeat("q", 255)})
+		bound, err := factory.For(storage.Config{QueueName: strings.Repeat("q", 64)})
 		require.NoError(t, err)
 		store := bound.GetIssueTrackingStore()
 		value := entity.IssueTrackingState{RequestID: "9223372036854775807", BuildID: strings.Repeat("😀", 255), NotificationID: strings.Repeat("😀", 255), CursorTaskID: strings.Repeat("t", 255), CursorUnitID: strings.Repeat("u", 1024), Phase: entity.IssueTrackingPhaseRefreshing, Version: 1}

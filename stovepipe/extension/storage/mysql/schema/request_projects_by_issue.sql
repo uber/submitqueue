@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS request_projects_by_issue (
-    queue           VARBINARY(255)  NOT NULL,
+    queue           VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin  NOT NULL,
     request_id      VARBINARY(255)  NOT NULL,
     task_id         VARBINARY(255)  NOT NULL,
     unit_id         VARBINARY(1024) NOT NULL,
