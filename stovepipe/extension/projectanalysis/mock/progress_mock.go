@@ -18,32 +18,32 @@ import (
 	gomock "go.uber.org/mock/gomock"
 )
 
-// MockAnalysisProgress is a mock of AnalysisProgress interface.
-type MockAnalysisProgress struct {
+// MockProgress is a mock of Progress interface.
+type MockProgress struct {
 	ctrl     *gomock.Controller
-	recorder *MockAnalysisProgressMockRecorder
+	recorder *MockProgressMockRecorder
 	isgomock struct{}
 }
 
-// MockAnalysisProgressMockRecorder is the mock recorder for MockAnalysisProgress.
-type MockAnalysisProgressMockRecorder struct {
-	mock *MockAnalysisProgress
+// MockProgressMockRecorder is the mock recorder for MockProgress.
+type MockProgressMockRecorder struct {
+	mock *MockProgress
 }
 
-// NewMockAnalysisProgress creates a new mock instance.
-func NewMockAnalysisProgress(ctrl *gomock.Controller) *MockAnalysisProgress {
-	mock := &MockAnalysisProgress{ctrl: ctrl}
-	mock.recorder = &MockAnalysisProgressMockRecorder{mock}
+// NewMockProgress creates a new mock instance.
+func NewMockProgress(ctrl *gomock.Controller) *MockProgress {
+	mock := &MockProgress{ctrl: ctrl}
+	mock.recorder = &MockProgressMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockAnalysisProgress) EXPECT() *MockAnalysisProgressMockRecorder {
+func (m *MockProgress) EXPECT() *MockProgressMockRecorder {
 	return m.recorder
 }
 
 // Checkpoint mocks base method.
-func (m *MockAnalysisProgress) Checkpoint(ctx context.Context) error {
+func (m *MockProgress) Checkpoint(ctx context.Context) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Checkpoint", ctx)
 	ret0, _ := ret[0].(error)
@@ -51,13 +51,13 @@ func (m *MockAnalysisProgress) Checkpoint(ctx context.Context) error {
 }
 
 // Checkpoint indicates an expected call of Checkpoint.
-func (mr *MockAnalysisProgressMockRecorder) Checkpoint(ctx any) *gomock.Call {
+func (mr *MockProgressMockRecorder) Checkpoint(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Checkpoint", reflect.TypeOf((*MockAnalysisProgress)(nil).Checkpoint), ctx)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Checkpoint", reflect.TypeOf((*MockProgress)(nil).Checkpoint), ctx)
 }
 
 // WaitFor mocks base method.
-func (m *MockAnalysisProgress) WaitFor(ctx context.Context, work func(context.Context) error) error {
+func (m *MockProgress) WaitFor(ctx context.Context, work func(context.Context) error) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "WaitFor", ctx, work)
 	ret0, _ := ret[0].(error)
@@ -65,46 +65,46 @@ func (m *MockAnalysisProgress) WaitFor(ctx context.Context, work func(context.Co
 }
 
 // WaitFor indicates an expected call of WaitFor.
-func (mr *MockAnalysisProgressMockRecorder) WaitFor(ctx, work any) *gomock.Call {
+func (mr *MockProgressMockRecorder) WaitFor(ctx, work any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WaitFor", reflect.TypeOf((*MockAnalysisProgress)(nil).WaitFor), ctx, work)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WaitFor", reflect.TypeOf((*MockProgress)(nil).WaitFor), ctx, work)
 }
 
-// MockAnalysisProgressFactory is a mock of AnalysisProgressFactory interface.
-type MockAnalysisProgressFactory struct {
+// MockProgressFactory is a mock of ProgressFactory interface.
+type MockProgressFactory struct {
 	ctrl     *gomock.Controller
-	recorder *MockAnalysisProgressFactoryMockRecorder
+	recorder *MockProgressFactoryMockRecorder
 	isgomock struct{}
 }
 
-// MockAnalysisProgressFactoryMockRecorder is the mock recorder for MockAnalysisProgressFactory.
-type MockAnalysisProgressFactoryMockRecorder struct {
-	mock *MockAnalysisProgressFactory
+// MockProgressFactoryMockRecorder is the mock recorder for MockProgressFactory.
+type MockProgressFactoryMockRecorder struct {
+	mock *MockProgressFactory
 }
 
-// NewMockAnalysisProgressFactory creates a new mock instance.
-func NewMockAnalysisProgressFactory(ctrl *gomock.Controller) *MockAnalysisProgressFactory {
-	mock := &MockAnalysisProgressFactory{ctrl: ctrl}
-	mock.recorder = &MockAnalysisProgressFactoryMockRecorder{mock}
+// NewMockProgressFactory creates a new mock instance.
+func NewMockProgressFactory(ctrl *gomock.Controller) *MockProgressFactory {
+	mock := &MockProgressFactory{ctrl: ctrl}
+	mock.recorder = &MockProgressFactoryMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockAnalysisProgressFactory) EXPECT() *MockAnalysisProgressFactoryMockRecorder {
+func (m *MockProgressFactory) EXPECT() *MockProgressFactoryMockRecorder {
 	return m.recorder
 }
 
 // For mocks base method.
-func (m *MockAnalysisProgressFactory) For(delivery consumer.Delivery) (projectanalysis.AnalysisProgress, error) {
+func (m *MockProgressFactory) For(delivery consumer.Delivery) (projectanalysis.Progress, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "For", delivery)
-	ret0, _ := ret[0].(projectanalysis.AnalysisProgress)
+	ret0, _ := ret[0].(projectanalysis.Progress)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // For indicates an expected call of For.
-func (mr *MockAnalysisProgressFactoryMockRecorder) For(delivery any) *gomock.Call {
+func (mr *MockProgressFactoryMockRecorder) For(delivery any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "For", reflect.TypeOf((*MockAnalysisProgressFactory)(nil).For), delivery)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "For", reflect.TypeOf((*MockProgressFactory)(nil).For), delivery)
 }

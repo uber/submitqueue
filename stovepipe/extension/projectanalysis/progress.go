@@ -22,13 +22,13 @@ import (
 	"github.com/uber/submitqueue/platform/progress"
 )
 
-// AnalysisProgress supports checkpoints and blocking work for one delivery.
-type AnalysisProgress interface {
+// Progress supports checkpoints and blocking work for one delivery.
+type Progress interface {
 	progress.Reporter
 	progress.Waiter
 }
 
-// AnalysisProgressFactory creates independent progress for each delivery and supports concurrent calls.
-type AnalysisProgressFactory interface {
-	For(delivery consumer.Delivery) (AnalysisProgress, error)
+// ProgressFactory creates independent progress for each delivery and supports concurrent calls.
+type ProgressFactory interface {
+	For(delivery consumer.Delivery) (Progress, error)
 }

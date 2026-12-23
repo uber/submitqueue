@@ -121,7 +121,7 @@ func (fakeBuildRunnerFactory) For(cfg buildrunner.Config) (buildrunner.BuildRunn
 
 type noopAnalysisProgressFactory struct{}
 
-func (noopAnalysisProgressFactory) For(consumer.Delivery) (projectanalysisext.AnalysisProgress, error) {
+func (noopAnalysisProgressFactory) For(consumer.Delivery) (projectanalysisext.Progress, error) {
 	return noopAnalysisProgress{}, nil
 }
 

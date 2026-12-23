@@ -41,7 +41,7 @@ type Attribution struct {
 // Calls must be concurrency-safe and leave inputs unchanged.
 // Results returned with an error must not be used.
 type Attributer interface {
-	Attribute(ctx context.Context, request entity.Request, progress projectanalysis.AnalysisProgress) ([]Attribution, error)
+	Attribute(ctx context.Context, request entity.Request, progress projectanalysis.Progress) ([]Attribution, error)
 }
 
 // AttributerConfig identifies the queue whose attributer is requested.

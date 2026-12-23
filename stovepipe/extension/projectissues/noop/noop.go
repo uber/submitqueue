@@ -40,6 +40,6 @@ func (AttributerFactory) For(projectissues.AttributerConfig) (projectissues.Attr
 
 type attributer struct{}
 
-func (attributer) Attribute(context.Context, entity.Request, projectanalysis.AnalysisProgress) ([]projectissues.Attribution, error) {
+func (attributer) Attribute(context.Context, entity.Request, projectanalysis.Progress) ([]projectissues.Attribution, error) {
 	return nil, nil
 }

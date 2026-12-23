@@ -224,13 +224,13 @@ func newFixture(t *testing.T) *fixture {
 		}
 		return nil
 	}).AnyTimes()
-	var deliveryProgress projectanalysis.AnalysisProgress
+	var deliveryProgress projectanalysis.Progress
 	resolvers := projectstatusmock.NewMockResolverFactory(ctrl)
 	resolver := projectstatusmock.NewMockResolver(ctrl)
 	resolvers.EXPECT().For(projectstatus.ResolverConfig{QueueName: testQueue}).DoAndReturn(func(projectstatus.ResolverConfig) (projectstatus.Resolver, error) {
 		return resolver, f.fail("resolver/for")
 	}).AnyTimes()
-	resolver.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, request entity.Request, progress projectanalysis.AnalysisProgress) ([]projectstatus.Result, error) {
+	resolver.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, request entity.Request, progress projectanalysis.Progress) ([]projectstatus.Result, error) {
 		require.Equal(t, f.request, request)
 		require.Same(t, deliveryProgress, progress)
 		projectIssuesRecordedLog := requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectIssuesRecorded, f.request.TerminalBuildID, nil)
@@ -240,12 +240,12 @@ func newFixture(t *testing.T) *fixture {
 	}).AnyTimes()
 	attributers := projectissuesmock.NewMockAttributerFactory(ctrl)
 	attributer := projectissuesmock.NewMockAttributer(ctrl)
-	analysisProgressFactory := analysismock.NewMockAnalysisProgressFactory(ctrl)
-	analysisProgressFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectanalysis.AnalysisProgress, error) {
+	progressFactory := analysismock.NewMockProgressFactory(ctrl)
+	progressFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectanalysis.Progress, error) {
 		if err := f.fail("progress/for"); err != nil {
 			return nil, err
 		}
-		progress := analysismock.NewMockAnalysisProgress(ctrl)
+		progress := analysismock.NewMockProgress(ctrl)
 		progress.EXPECT().Checkpoint(gomock.Any()).DoAndReturn(func(context.Context) error {
 			return f.fail("checkpoint")
 		}).AnyTimes()
@@ -255,7 +255,7 @@ func newFixture(t *testing.T) *fixture {
 	attributers.EXPECT().For(projectissues.AttributerConfig{QueueName: testQueue}).DoAndReturn(func(projectissues.AttributerConfig) (projectissues.Attributer, error) {
 		return attributer, f.fail("attributer/for")
 	}).AnyTimes()
-	attributer.EXPECT().Attribute(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, request entity.Request, progress projectanalysis.AnalysisProgress) ([]projectissues.Attribution, error) {
+	attributer.EXPECT().Attribute(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, request entity.Request, progress projectanalysis.Progress) ([]projectissues.Attribution, error) {
 		require.Equal(t, f.request, request)
 		require.Same(t, deliveryProgress, progress)
 		f.attributerCalls++
@@ -294,7 +294,7 @@ func newFixture(t *testing.T) *fixture {
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
-	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, analysisProgressFactory, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
+	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, progressFactory, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
 	return f
 }
@@ -341,19 +341,19 @@ func TestProcessPassesDeliveryProgressToSharedAttributer(t *testing.T) {
 	f := newFixture(t)
 	factory := projectissuesmock.NewMockAttributerFactory(f.ctrl)
 	attributer := projectissuesmock.NewMockAttributer(f.ctrl)
-	analysisProgressFactory := analysismock.NewMockAnalysisProgressFactory(f.ctrl)
+	progressFactory := analysismock.NewMockProgressFactory(f.ctrl)
 	f.controller.attributers = factory
-	f.controller.analysisProgressFactory = analysisProgressFactory
+	f.controller.progressFactory = progressFactory
 	factory.EXPECT().For(projectissues.AttributerConfig{QueueName: testQueue}).Return(attributer, nil).Times(2)
 
 	ctx := context.Background()
 	for _, checkpointErr := range []error{assert.AnError, context.Canceled} {
 		delivery := consumermock.NewMockDelivery(f.ctrl)
 		delivery.EXPECT().Message().Return(f.message(t))
-		progress := analysismock.NewMockAnalysisProgress(f.ctrl)
-		analysisProgressFactory.EXPECT().For(delivery).Return(progress, nil)
+		progress := analysismock.NewMockProgress(f.ctrl)
+		progressFactory.EXPECT().For(delivery).Return(progress, nil)
 		progress.EXPECT().Checkpoint(ctx).Return(checkpointErr)
-		attributer.EXPECT().Attribute(ctx, f.request, progress).DoAndReturn(func(ctx context.Context, _ entity.Request, progress projectanalysis.AnalysisProgress) ([]projectissues.Attribution, error) {
+		attributer.EXPECT().Attribute(ctx, f.request, progress).DoAndReturn(func(ctx context.Context, _ entity.Request, progress projectanalysis.Progress) ([]projectissues.Attribution, error) {
 			return nil, progress.Checkpoint(ctx)
 		})
 
@@ -366,11 +366,11 @@ func TestProcessPassesDeliveryProgressToSharedAttributer(t *testing.T) {
 	}
 }
 
-func TestProcessRejectsMissingAnalysisProgress(t *testing.T) {
+func TestProcessRejectsMissingProgress(t *testing.T) {
 	f := newFixture(t)
-	analysisProgressFactory := analysismock.NewMockAnalysisProgressFactory(f.ctrl)
-	f.controller.analysisProgressFactory = analysisProgressFactory
-	analysisProgressFactory.EXPECT().For(gomock.Any()).Return(nil, nil)
+	progressFactory := analysismock.NewMockProgressFactory(f.ctrl)
+	f.controller.progressFactory = progressFactory
+	progressFactory.EXPECT().For(gomock.Any()).Return(nil, nil)
 
 	err := f.deliver(context.Background(), f.message(t))
 
@@ -809,7 +809,7 @@ const projectStatusTestQueue = "monorepo/main"
 var projectStatusTestChangeTime = time.Unix(1_700_000_000, 0).UTC()
 
 type projectStatusFixture struct {
-	progress     *analysismock.MockAnalysisProgress
+	progress     *analysismock.MockProgress
 	store        *storagemock.MockStorage
 	factStore    *storagemock.MockValidationFactStore
 	indexStore   *storagemock.MockProjectFactByDegreeStore
@@ -818,7 +818,7 @@ type projectStatusFixture struct {
 
 func newProjectStatusFixture(ctrl *gomock.Controller) projectStatusFixture {
 	f := projectStatusFixture{
-		progress:     analysismock.NewMockAnalysisProgress(ctrl),
+		progress:     analysismock.NewMockProgress(ctrl),
 		store:        storagemock.NewMockStorage(ctrl),
 		factStore:    storagemock.NewMockValidationFactStore(ctrl),
 		indexStore:   storagemock.NewMockProjectFactByDegreeStore(ctrl),

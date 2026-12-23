@@ -43,6 +43,6 @@ func (ResolverFactory) For(projectstatus.ResolverConfig) (projectstatus.Resolver
 
 type resolver struct{}
 
-func (resolver) Resolve(context.Context, entity.Request, projectanalysis.AnalysisProgress) ([]projectstatus.Result, error) {
+func (resolver) Resolve(context.Context, entity.Request, projectanalysis.Progress) ([]projectstatus.Result, error) {
 	return nil, nil
 }

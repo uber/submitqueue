@@ -125,7 +125,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	resolver := projectstatusmock.NewMockResolver(ctrl)
 	resolvers.EXPECT().For(projectstatus.ResolverConfig{QueueName: request.Queue}).Return(resolver, nil).AnyTimes()
 	resolverCalls := 0
-	resolver.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, entity.Request, projectanalysisext.AnalysisProgress) ([]projectstatus.Result, error) {
+	resolver.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, entity.Request, projectanalysisext.Progress) ([]projectstatus.Result, error) {
 		resolverCalls++
 		return statuses, nil
 	}).AnyTimes()
@@ -143,11 +143,11 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
-	analysisProgressFactory := analysismock.NewMockAnalysisProgressFactory(ctrl)
-	analysisProgressFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectanalysisext.AnalysisProgress, error) {
-		return analysismock.NewMockAnalysisProgress(ctrl), nil
+	progressFactory := analysismock.NewMockProgressFactory(ctrl)
+	progressFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectanalysisext.Progress, error) {
+		return analysismock.NewMockProgress(ctrl), nil
 	}).AnyTimes()
-	controller := projectanalysis.NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, history, resolvers, projectissuesnoop.New(), analysisProgressFactory, registry, stovepipemq.TopicKeyProjectAnalysis, "batch-test")
+	controller := projectanalysis.NewController(zap.NewNop().Sugar(), tally.NoopScope, factory, history, resolvers, projectissuesnoop.New(), progressFactory, registry, stovepipemq.TopicKeyProjectAnalysis, "batch-test")
 	payload, err := stovepipemq.Marshal(&stovepipemq.ProjectAnalysis{Id: request.ID, QueueName: request.Queue})
 	require.NoError(t, err)
 	delivery := consumermock.NewMockDelivery(ctrl)
