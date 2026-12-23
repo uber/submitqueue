@@ -20,9 +20,8 @@ package projectissues
 import (
 	"context"
 
-	"github.com/uber/submitqueue/platform/consumer"
-	"github.com/uber/submitqueue/platform/progress"
 	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/projectanalysis"
 )
 
 // Attribution identifies the projects affected by one issue within a validation's scope.
@@ -36,19 +35,13 @@ type Attribution struct {
 	Projects []string
 }
 
-// AttributionProgress supports checkpoints and blocking work for one delivery.
-type AttributionProgress interface {
-	progress.Reporter
-	progress.Waiter
-}
-
 // Attributer attributes confirmed build issues within the request's validation scope.
 // Return an error for incomplete attribution, including any task-wide failure.
 // Returning no results is valid.
 // Calls must be concurrency-safe and leave inputs unchanged.
 // Results returned with an error must not be used.
 type Attributer interface {
-	Attribute(ctx context.Context, request entity.Request, progress AttributionProgress) ([]Attribution, error)
+	Attribute(ctx context.Context, request entity.Request, progress projectanalysis.AnalysisProgress) ([]Attribution, error)
 }
 
 // AttributerConfig identifies the queue whose attributer is requested.
@@ -60,10 +53,4 @@ type AttributerConfig struct {
 // AttributerFactory provides an attributer for one queue.
 type AttributerFactory interface {
 	For(cfg AttributerConfig) (Attributer, error)
-}
-
-// AttributionProgressFactory must support concurrent calls without sharing
-// delivery-specific state.
-type AttributionProgressFactory interface {
-	For(delivery consumer.Delivery) (AttributionProgress, error)
 }

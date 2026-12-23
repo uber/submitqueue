@@ -655,6 +655,7 @@ GO_GENERATE_PACKAGES := \
 	./stovepipe/extension/buildissue/... \
 	./stovepipe/extension/buildrunner/... \
 	./stovepipe/extension/fixer/... \
+	./stovepipe/extension/projectanalysis/... \
 	./stovepipe/extension/projectissues/... \
 	./stovepipe/extension/projectstatus/... \
 	./stovepipe/extension/queueconfig/... \

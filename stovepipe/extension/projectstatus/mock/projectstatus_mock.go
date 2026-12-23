@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	entity "github.com/uber/submitqueue/stovepipe/entity"
+	projectanalysis "github.com/uber/submitqueue/stovepipe/extension/projectanalysis"
 	projectstatus "github.com/uber/submitqueue/stovepipe/extension/projectstatus"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -43,18 +44,18 @@ func (m *MockResolver) EXPECT() *MockResolverMockRecorder {
 }
 
 // Resolve mocks base method.
-func (m *MockResolver) Resolve(ctx context.Context, request entity.Request) ([]projectstatus.Result, error) {
+func (m *MockResolver) Resolve(ctx context.Context, request entity.Request, progress projectanalysis.AnalysisProgress) ([]projectstatus.Result, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Resolve", ctx, request)
+	ret := m.ctrl.Call(m, "Resolve", ctx, request, progress)
 	ret0, _ := ret[0].([]projectstatus.Result)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Resolve indicates an expected call of Resolve.
-func (mr *MockResolverMockRecorder) Resolve(ctx, request any) *gomock.Call {
+func (mr *MockResolverMockRecorder) Resolve(ctx, request, progress any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Resolve", reflect.TypeOf((*MockResolver)(nil).Resolve), ctx, request)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Resolve", reflect.TypeOf((*MockResolver)(nil).Resolve), ctx, request, progress)
 }
 
 // MockResolverFactory is a mock of ResolverFactory interface.

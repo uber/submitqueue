@@ -55,11 +55,11 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestNoopAttributionProgressWaitForRunsWork(t *testing.T) {
+func TestNoopAnalysisProgressWaitForRunsWork(t *testing.T) {
 	for _, workErr := range []error{nil, assert.AnError} {
 		ctx, cancel := context.WithCancel(context.Background())
 		calls := 0
-		err := (noopAttributionProgress{}).WaitFor(ctx, func(got context.Context) error {
+		err := (noopAnalysisProgress{}).WaitFor(ctx, func(got context.Context) error {
 			calls++
 			assert.Same(t, ctx, got)
 			return workErr
