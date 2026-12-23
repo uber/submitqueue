@@ -53,6 +53,9 @@ type snapshot struct {
 	// Always touch it through markDirty / markClean / isDirty so every step
 	// of the handshake is greppable; see those methods for the contract.
 	dirty map[string]bool
+	// changed records that the run wrote stored state, or tried to and failed
+	// or lost the race. Set it before every write a run makes.
+	changed bool
 }
 
 // markDirty records that the head's in-memory path set has diverged from the

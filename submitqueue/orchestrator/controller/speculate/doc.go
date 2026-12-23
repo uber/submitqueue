@@ -112,6 +112,17 @@
 // reordered signals are harmless, and a later run repairs whatever an
 // earlier one left half-done.
 //
+// Repairs can take more than one run: a cancelled path that never had a build
+// is marked cancelling by one and cancelled by the next, and a lost write is
+// left to whichever run comes after. So a run lets queued signals go
+// unanswered only if it changed nothing. State it left as it found it is state
+// the next run would leave alone too, and a signal received before that run
+// began reading announces nothing newer: publishers persist a change before
+// announcing it. The one that does not, recoverable, announces a batch that
+// Process repairs before it considers skipping the run. The memory of such
+// runs is per process (coalesce.go), so a restart or a moved lease just runs
+// once more.
+//
 //	signal ──► read ──► admit ──► finalize ──► ask ──► check ──► dispatch
 //	           one      every     enact the    the     filter     save changes,
 //	           read of  batch     outcomes     Specu-  its        hand builds to

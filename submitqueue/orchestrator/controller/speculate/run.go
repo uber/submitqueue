@@ -35,29 +35,33 @@ import (
 // The batch on the triggering message only says which queue woke up; nothing
 // about the plan depends on which batch it was, or on any earlier run. Its
 // identity is carried through only for crash recovery — see snapshot.trigger.
-func (c *Controller) run(ctx context.Context, store orchstorage.Storage, trigger entity.Batch) error {
+//
+// It reports whether it changed, or tried to change, any stored state. Work can
+// take several runs to settle, so only a run reporting false had nothing to add.
+func (c *Controller) run(ctx context.Context, store orchstorage.Storage, trigger entity.Batch) (bool, error) {
 	snap, err := c.read(ctx, store, trigger.Queue)
 	if err != nil {
-		return err
+		return false, err
 	}
 	snap.trigger = trigger.ID
 
 	c.admitCreated(ctx, &snap)
 
 	if err := c.finalize(ctx, &snap); err != nil {
-		return err
+		return snap.changed, err
 	}
 	if len(snap.speculating) == 0 {
 		// No head is open to new work, so there is nothing to ask the
 		// Speculator. The dispatch step still runs: what the build stages saw about a
 		// landing or cancelling head's paths has to be persisted so those
 		// paths stop counting against the budget.
-		return c.dispatch(ctx, trigger.Queue, snap, nil)
+		err := c.dispatch(ctx, trigger.Queue, &snap, nil)
+		return snap.changed, err
 	}
 
 	proposals, err := c.ask(ctx, trigger.Queue, snap)
 	if err != nil {
-		return err
+		return snap.changed, err
 	}
 
 	kept, rejected := filterProposals(proposals, snap)
@@ -70,7 +74,8 @@ func (c *Controller) run(ctx context.Context, store orchstorage.Storage, trigger
 		)
 	}
 
-	return c.dispatch(ctx, trigger.Queue, snap, kept)
+	err = c.dispatch(ctx, trigger.Queue, &snap, kept)
+	return snap.changed, err
 }
 
 // admitCreated admits every batch the run found still in Created, folding each
@@ -94,6 +99,7 @@ func (c *Controller) admitCreated(ctx context.Context, snap *snapshot) {
 			continue
 		}
 
+		snap.changed = true
 		updated, err := c.admit(ctx, snap.store, batch)
 		if err != nil {
 			metrics.NamedCounter(c.metricsScope, opName, "unadmitted_repair_errors", 1, metrics.TagsFromContext(ctx)...)

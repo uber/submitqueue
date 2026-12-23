@@ -16,7 +16,9 @@ package speculate
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/uber-go/tally"
 	"github.com/uber/submitqueue/platform/base/failure"
@@ -29,6 +31,7 @@ import (
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/speculation/speculator"
+	storage "github.com/uber/submitqueue/submitqueue/extension/storage"
 	corebatch "github.com/uber/submitqueue/submitqueue/orchestrator/core/batch"
 	corerequest "github.com/uber/submitqueue/submitqueue/orchestrator/core/request"
 	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
@@ -46,6 +49,9 @@ type Controller struct {
 	registry      consumer.TopicRegistry
 	topicKey      consumer.TopicKey
 	consumerGroup string
+
+	coverage       runCoverage
+	landDispatched landDispatches
 }
 
 // Verify Controller implements consumer.Controller interface at compile time.
@@ -83,15 +89,16 @@ func NewController(
 //     Speculator (proposals may only target Speculating heads). Reaching an
 //     outcome on it in the same run is safe: a land needs a passed path, and
 //     a head admitted this instant has no paths at all.
-//   - Already terminal: its conclude publish is repeated in case a previous
-//     one was lost — idempotent on the batch ID — and the run that follows is
-//     how dependents learn of an outcome no run has seen yet (a batch
-//     finalized by another stage, e.g. the land signal recording a landed
-//     push, was never seen breaking the paths that bet against it).
+//   - Already terminal: its conclude publish is repeated while a member
+//     request is still unreconciled, in case a previous one was lost, and the
+//     run that follows is how dependents learn of an outcome no run has seen
+//     yet (a batch finalized by another stage, e.g. the land signal recording
+//     a landed push, was never seen breaking the paths that bet against it).
 //
 // Everything else — funding paths, cancelling broken ones, driving a
 // cancellation to terminal, reaching outcomes — happens inside the run, which
-// covers this batch along with the rest of its queue.
+// covers this batch along with the rest of its queue. A signal received before
+// a run that changed nothing began reading is acked without another.
 // Returns nil to ack (success), or error to nack (retry).
 func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) error {
 	msg := delivery.Message()
@@ -128,30 +135,51 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 			entity.BatchSubject(batch.ID))
 	}
 
-	if batch.State.IsTerminal() {
-		metrics.NamedCounter(c.metricsScope, opName, "self_heal_terminal", 1, metrics.TagsFromContext(ctx)...)
-		if err := c.fanout(ctx, batch.ID, batch.Queue); err != nil {
-			return err
-		}
-		return c.run(ctx, store, batch)
-	}
-
-	if batch.State == entity.BatchStateCreated {
+	admitted := false
+	switch batch.State {
+	case entity.BatchStateCreated:
 		if _, err := c.admit(ctx, store, batch); err != nil {
 			return err
 		}
-	}
+		admitted = true
 
-	// A Landing batch has left the set finalize walks, so a message naming it
-	// is the only thing that will look at it again.
-	if batch.State == entity.BatchStateLanding {
+	case entity.BatchStateLanding:
+		// A Landing batch has left the set finalize walks, so a message naming
+		// it is the only thing that will look at it again.
+		if c.landDispatched.contains(batch.ID) {
+			break
+		}
 		metrics.NamedCounter(c.metricsScope, opName, "self_heal_landing", 1, metrics.TagsFromContext(ctx)...)
 		if err := c.dispatchLand(ctx, batch); err != nil {
 			return c.attributed(ctx, err, entity.BatchSubject(batch.ID))
 		}
+
+	default:
+		if batch.State.IsTerminal() {
+			c.landDispatched.remove(batch.ID)
+			if err := c.fanoutUnreconciled(ctx, store, batch); err != nil {
+				return err
+			}
+		}
 	}
 
-	return c.run(ctx, store, batch)
+	// Below the repairs above on purpose: they are what a signal published
+	// ahead of its own write is for (see recoverable). An admission is a write
+	// no run has read, so it always runs.
+	if !admitted && c.coverage.covers(batch.Queue, delivery.ReceivedAt()) {
+		metrics.NamedCounter(c.metricsScope, opName, "run_coalesced", 1, metrics.TagsFromContext(ctx)...)
+		return nil
+	}
+
+	readStartMs := time.Now().UnixMilli()
+	changed, err := c.run(ctx, store, batch)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		c.coverage.recordUnchangedRun(batch.Queue, readStartMs)
+	}
+	return nil
 }
 
 // admit moves a batch from Created to Speculating, which is what makes it
@@ -193,9 +221,26 @@ func (c *Controller) admit(ctx context.Context, store orchstorage.Storage, batch
 	return updated, nil
 }
 
-// fanout re-publishes downstream events for a batch that has already reached
-// a terminal state. Used for self-healing when a previous publish was lost:
-// re-sending to conclude guarantees request-state reconciliation.
+// fanoutUnreconciled re-sends a terminal batch to conclude, which only
+// terminates members, while one is not terminal or is missing.
+func (c *Controller) fanoutUnreconciled(ctx context.Context, store orchstorage.Storage, batch entity.Batch) error {
+	for _, requestID := range batch.Contains {
+		request, err := store.GetRequestStore().Get(ctx, requestID)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			metrics.NamedCounter(c.metricsScope, opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
+			return c.attributed(ctx, fmt.Errorf("failed to get request %s of batch %s: %w", requestID, batch.ID, err),
+				entity.BatchSubject(batch.ID))
+		}
+		if err != nil || !entity.IsRequestStateTerminal(request.State) {
+			metrics.NamedCounter(c.metricsScope, opName, "self_heal_terminal", 1, metrics.TagsFromContext(ctx)...)
+			return c.fanout(ctx, batch.ID, batch.Queue)
+		}
+	}
+	return nil
+}
+
+// fanout re-publishes a terminal batch to conclude, for self-healing when a
+// previous publish was lost.
 //
 // Distinct per publish: this exists precisely because an earlier conclude may
 // have gone missing, and the conclude the batch sent when it turned terminal

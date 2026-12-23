@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,6 +48,7 @@ import (
 func (h *procHarness) listsInFlight(batches ...entity.Batch) {
 	h.queueStates.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, state entity.BatchState) ([]entity.QueueBatchState, error) {
+			h.queueReads++
 			var records []entity.QueueBatchState
 			for _, b := range batches {
 				if b.State == state {
@@ -87,8 +89,11 @@ type procHarness struct {
 	pathSets    *storagemock.MockSpeculationPathSetStore
 	pathBuilds  *storagemock.MockPathBuildStore
 	builds      *storagemock.MockBuildStore
-	saw         []entity.Batch
-	published   []string
+	requests    *storagemock.MockRequestStore
+	// queueReads counts membership listings, i.e. how much the runs read.
+	queueReads int
+	saw        []entity.Batch
+	published  []string
 	// logs holds the request-log entries this run reported to batch members,
 	// kept apart from published so pipeline assertions stay about the pipeline.
 	logs []entity.RequestLog
@@ -110,6 +115,7 @@ func newProcHarness(t *testing.T, ctrl *gomock.Controller, publishErr error) *pr
 	h.pathSets = storagemock.NewMockSpeculationPathSetStore(ctrl)
 	h.pathBuilds = storagemock.NewMockPathBuildStore(ctrl)
 	h.builds = storagemock.NewMockBuildStore(ctrl)
+	h.requests = storagemock.NewMockRequestStore(ctrl)
 
 	store := orchstoragemock.NewMockStorage(ctrl)
 	store.EXPECT().GetBatchStore().Return(h.batches).AnyTimes()
@@ -117,6 +123,7 @@ func newProcHarness(t *testing.T, ctrl *gomock.Controller, publishErr error) *pr
 	store.EXPECT().GetSpeculationPathSetStore().Return(h.pathSets).AnyTimes()
 	store.EXPECT().GetPathBuildStore().Return(h.pathBuilds).AnyTimes()
 	store.EXPECT().GetBuildStore().Return(h.builds).AnyTimes()
+	store.EXPECT().GetRequestStore().Return(h.requests).AnyTimes()
 
 	pub := queuemock.NewMockPublisher(ctrl)
 	pub.EXPECT().Publish(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
@@ -162,10 +169,18 @@ func newProcHarness(t *testing.T, ctrl *gomock.Controller, publishErr error) *pr
 
 func (h *procHarness) process(t *testing.T, ctrl *gomock.Controller, batchID string) error {
 	t.Helper()
+	return h.processReceivedAt(t, ctrl, batchID, time.Now().UnixMilli())
+}
+
+func (h *procHarness) processReceivedAt(t *testing.T, ctrl *gomock.Controller, batchID string, receivedAtMs int64) error {
+	t.Helper()
 	msg := entityqueue.NewMessage(batchID, batchIDPayload(t, batchID), "test-queue", nil)
 	msg.Tenant = "test-queue"
+	// Only the receipt time may decide coverage; a publisher's clock can lag.
+	msg.PublishedAt = 0
 	d := consumermock.NewMockDelivery(ctrl)
 	d.EXPECT().Message().Return(msg).AnyTimes()
+	d.EXPECT().ReceivedAt().Return(receivedAtMs).AnyTimes()
 	d.EXPECT().Attempt().Return(1).AnyTimes()
 	return h.controller.Process(context.Background(), d)
 }
@@ -230,25 +245,44 @@ func TestProcess_AdmitReportsBeforeTransition(t *testing.T) {
 	require.Error(t, h.process(t, ctrl, batch.ID))
 }
 
-// A terminal batch re-publishes to conclude so a lost publish is repaired, and
-// re-plans its queue so dependents see an outcome that was recorded after the
-// run which produced it had already taken its snapshot.
+// A terminal batch re-publishes to conclude while a member is unreconciled, so
+// a lost publish is repaired, and re-plans its queue so dependents see an
+// outcome that was recorded after the run which produced it had already taken
+// its snapshot. Once every member is terminal, conclude has nothing left to do.
 func TestProcess_TerminalSelfHeals(t *testing.T) {
-	for _, state := range []entity.BatchState{
-		entity.BatchStateSucceeded,
-		entity.BatchStateFailed,
-		entity.BatchStateCancelled,
-	} {
-		t.Run(string(state), func(t *testing.T) {
+	tests := []struct {
+		name          string
+		batchState    entity.BatchState
+		member        entity.Request
+		memberErr     error
+		wantPublished []string
+		wantErr       bool
+	}{
+		{name: "succeeded with a member still batched", batchState: entity.BatchStateSucceeded, member: entity.Request{ID: "1", State: entity.RequestStateBatched}, wantPublished: []string{"conclude"}},
+		{name: "failed with a member still batched", batchState: entity.BatchStateFailed, member: entity.Request{ID: "1", State: entity.RequestStateBatched}, wantPublished: []string{"conclude"}},
+		{name: "cancelled with a member still cancelling", batchState: entity.BatchStateCancelled, member: entity.Request{ID: "1", State: entity.RequestStateCancelling}, wantPublished: []string{"conclude"}},
+		{name: "missing member is left for conclude to surface", batchState: entity.BatchStateSucceeded, memberErr: storage.ErrNotFound, wantPublished: []string{"conclude"}},
+		{name: "member already concluded", batchState: entity.BatchStateSucceeded, member: entity.Request{ID: "1", State: entity.RequestStateLanded}},
+		{name: "member in another terminal state", batchState: entity.BatchStateSucceeded, member: entity.Request{ID: "1", State: entity.RequestStateCancelled}},
+		{name: "member read failure", batchState: entity.BatchStateSucceeded, memberErr: assert.AnError, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			h := newProcHarness(t, ctrl, nil)
-			batch := testBatch(state)
+			batch := testBatch(tt.batchState)
 
 			h.batches.EXPECT().Get(gomock.Any(), batch.ID).Return(batch, nil)
+			h.requests.EXPECT().Get(gomock.Any(), "1").Return(tt.member, tt.memberErr)
 			h.listsInFlight()
 
-			require.NoError(t, h.process(t, ctrl, batch.ID))
-			assert.Equal(t, []string{"conclude"}, h.published)
+			err := h.process(t, ctrl, batch.ID)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantPublished, h.published)
 		})
 	}
 }
@@ -268,6 +302,7 @@ func TestProcess_TerminalReplansQueue(t *testing.T) {
 	}
 
 	h.batches.EXPECT().Get(gomock.Any(), batch.ID).Return(batch, nil)
+	h.requests.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{ID: "1", State: entity.RequestStateLanded}, nil)
 	h.listsInFlight(dependent)
 	h.batches.EXPECT().Get(gomock.Any(), batch.ID).Return(batch, nil)
 	h.pathSets.EXPECT().Get(gomock.Any(), dependent.ID).
@@ -280,17 +315,189 @@ func TestProcess_TerminalReplansQueue(t *testing.T) {
 
 // A Landing batch has left the speculating set, so a message naming it is the
 // only thing that will look at it again: it re-sends the dispatch to repair
-// one lost after the state write.
-func TestProcess_LandingSelfHeals(t *testing.T) {
+// one lost after the state write. Once sent it is not repeated, which would
+// re-report the members as speculated after they were told they are landing.
+func TestProcess_LandingDispatchedOnce(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	h := newProcHarness(t, ctrl, nil)
 	batch := testBatch(entity.BatchStateLanding)
-
-	h.batches.EXPECT().Get(gomock.Any(), batch.ID).Return(batch, nil)
+	h.batches.EXPECT().Get(gomock.Any(), batch.ID).Return(batch, nil).Times(2)
 	h.listsInFlight()
 
 	require.NoError(t, h.process(t, ctrl, batch.ID))
+	require.NoError(t, h.process(t, ctrl, batch.ID))
 	assert.Equal(t, []string{"submitqueue-land"}, h.published)
+	assert.Len(t, h.logs, 1)
+}
+
+// cancellingBatch puts a batch in flight whose user cancelled it while its only
+// path was still pending, with no build ever dispatched. Writes are kept, so
+// each message sees what the previous one left.
+func (h *procHarness) cancellingBatch(pathSetUpdateErr error) (*entity.Batch, *entity.SpeculationPathSet) {
+	batch := testBatch(entity.BatchStateCancelling)
+	path := entity.SpeculationPath{Head: batch.ID}
+	set := entity.SpeculationPathSet{
+		Queue: batch.Queue, Head: batch.ID, Version: 1,
+		Paths: []entity.SpeculationPathEntry{{ID: path.ID(), Path: path, Status: entity.SpeculationPathStatusPending, Attempt: 1}},
+	}
+
+	h.batches.EXPECT().Get(gomock.Any(), batch.ID).DoAndReturn(
+		func(context.Context, string) (entity.Batch, error) { return batch, nil }).AnyTimes()
+	h.batches.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, b entity.Batch, _, newVersion int32) error {
+			batch = b
+			batch.Version = newVersion
+			return nil
+		}).AnyTimes()
+	h.queueStates.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, state entity.BatchState) ([]entity.QueueBatchState, error) {
+			h.queueReads++
+			if state != batch.State {
+				return nil, nil
+			}
+			return []entity.QueueBatchState{{Queue: batch.Queue, State: state, BatchID: batch.ID}}, nil
+		}).AnyTimes()
+	h.pathSets.EXPECT().Get(gomock.Any(), batch.ID).DoAndReturn(
+		func(context.Context, string) (entity.SpeculationPathSet, error) {
+			stored := set
+			stored.Paths = append([]entity.SpeculationPathEntry(nil), set.Paths...)
+			return stored, nil
+		}).AnyTimes()
+	h.pathSets.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, updated entity.SpeculationPathSet, _, newVersion int32) error {
+			if pathSetUpdateErr != nil {
+				return pathSetUpdateErr
+			}
+			set = updated
+			set.Version = newVersion
+			return nil
+		}).AnyTimes()
+	h.pathBuilds.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).Return(entity.PathBuild{}, storage.ErrNotFound).AnyTimes()
+	h.requests.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{ID: "1", State: entity.RequestStateCancelled}, nil).AnyTimes()
+	return &batch, &set
+}
+
+// Cancelling a path that never had a build takes one run to mark it and a
+// second to see it stopped, and no build exists to send a wake-up in between.
+// The signals already queued are all that will finish it.
+func TestProcess_QueuedSignalFinishesUndispatchedCancel(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	h := newProcHarness(t, ctrl, nil)
+	batch, set := h.cancellingBatch(nil)
+	receivedAtMs := time.Now().Add(-time.Hour).UnixMilli()
+
+	require.NoError(t, h.processReceivedAt(t, ctrl, batch.ID, receivedAtMs))
+	require.Equal(t, entity.BatchStateCancelling, batch.State)
+
+	require.NoError(t, h.processReceivedAt(t, ctrl, batch.ID, receivedAtMs))
+	assert.Equal(t, entity.BatchStateCancelled, batch.State)
+	assert.Equal(t, entity.SpeculationPathStatusCancelled, set.Paths[0].Status)
+}
+
+// A signal received before a run that changed nothing began reading is acked
+// without another run. A run that failed, or left anything to repair, answers
+// for no signal but its own.
+func TestProcess_CoalescesOnlyAfterUnchangedRun(t *testing.T) {
+	before := time.Now().Add(-time.Hour).UnixMilli()
+	after := time.Now().Add(time.Hour).UnixMilli()
+	named := testBatch(entity.BatchStateSpeculating)
+	named.ID = "named"
+	created := testBatch(entity.BatchStateCreated)
+	created.ID = "created"
+
+	tests := []struct {
+		name             string
+		arrange          func(h *procHarness)
+		second           entity.Batch
+		secondReceivedAt int64
+		wantFirstErr     bool
+		wantSecondRun    bool
+	}{
+		{
+			name:             "received before the unchanged run read",
+			arrange:          func(h *procHarness) { h.listsInFlight() },
+			second:           named,
+			secondReceivedAt: before,
+		},
+		{
+			name:             "received after the unchanged run read",
+			arrange:          func(h *procHarness) { h.listsInFlight() },
+			second:           named,
+			secondReceivedAt: after,
+			wantSecondRun:    true,
+		},
+		{
+			name: "earlier run failed",
+			arrange: func(h *procHarness) {
+				h.queueStates.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, assert.AnError)
+				h.listsInFlight()
+			},
+			second:           named,
+			secondReceivedAt: before,
+			wantFirstErr:     true,
+			wantSecondRun:    true,
+		},
+		{
+			name: "earlier run lost a path set write",
+			arrange: func(h *procHarness) {
+				h.cancellingBatch(storage.ErrVersionMismatch)
+			},
+			second:           named,
+			secondReceivedAt: before,
+			wantSecondRun:    true,
+		},
+		{
+			name: "earlier run lost an outcome write",
+			arrange: func(h *procHarness) {
+				unfunded := testBatch(entity.BatchStateCancelling)
+				h.listsInFlight(unfunded)
+				h.pathSets.EXPECT().Get(gomock.Any(), unfunded.ID).Return(entity.SpeculationPathSet{}, storage.ErrNotFound).AnyTimes()
+				h.batches.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(storage.ErrVersionMismatch).AnyTimes()
+			},
+			second:           named,
+			secondReceivedAt: before,
+			wantSecondRun:    true,
+		},
+		{
+			name: "earlier run failed to admit a batch",
+			arrange: func(h *procHarness) {
+				h.listsInFlight(created)
+				h.pathSets.EXPECT().Get(gomock.Any(), created.ID).Return(entity.SpeculationPathSet{}, storage.ErrNotFound).AnyTimes()
+				h.batches.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(assert.AnError).AnyTimes()
+			},
+			second:           named,
+			secondReceivedAt: before,
+			wantSecondRun:    true,
+		},
+		{
+			name: "second batch still needs admitting",
+			arrange: func(h *procHarness) {
+				h.listsInFlight()
+				h.batches.EXPECT().Get(gomock.Any(), created.ID).Return(created, nil)
+				h.batches.EXPECT().
+					Update(gomock.Any(), updateTo{id: created.ID, state: entity.BatchStateSpeculating}, int32(1), int32(2)).
+					Return(nil)
+			},
+			second:           created,
+			secondReceivedAt: before,
+			wantSecondRun:    true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			h := newProcHarness(t, ctrl, nil)
+			h.batches.EXPECT().Get(gomock.Any(), named.ID).Return(named, nil).AnyTimes()
+			tt.arrange(h)
+
+			err := h.processReceivedAt(t, ctrl, named.ID, before)
+			require.Equal(t, tt.wantFirstErr, err != nil)
+			readsBefore := h.queueReads
+
+			require.NoError(t, h.processReceivedAt(t, ctrl, tt.second.ID, tt.secondReceivedAt))
+			assert.Equal(t, tt.wantSecondRun, h.queueReads > readsBefore)
+		})
+	}
 }
 
 func TestProcess_Errors(t *testing.T) {
@@ -320,6 +527,7 @@ func TestProcess_Errors(t *testing.T) {
 		h := newProcHarness(t, ctrl, assert.AnError)
 		batch := testBatch(entity.BatchStateSucceeded)
 		h.batches.EXPECT().Get(gomock.Any(), batch.ID).Return(batch, nil)
+		h.requests.EXPECT().Get(gomock.Any(), "1").Return(entity.Request{ID: "1", State: entity.RequestStateBatched}, nil)
 
 		require.Error(t, h.process(t, ctrl, batch.ID))
 	})

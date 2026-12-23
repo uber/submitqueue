@@ -248,6 +248,7 @@ func (c *Controller) finalizeCancellations(ctx context.Context, snap *snapshot, 
 // outcome decided from our copy may no longer be right, so the state write is
 // not attempted.
 func (c *Controller) commitOutcome(ctx context.Context, snap *snapshot, batch entity.Batch, decision outcome) (bool, error) {
+	snap.changed = true
 	if snap.isDirty(batch.ID) {
 		set, exists := snap.pathSets[batch.ID]
 		stored, err := c.persist(ctx, snap.store, set, exists)
@@ -373,8 +374,8 @@ func (c *Controller) applyOutcome(ctx context.Context, store orchstorage.Storage
 		// Named for the run that decided it, so a redelivery re-deriving the
 		// same outcome does not conclude the batch twice, and so it stays
 		// distinct from the conclude landsignal sends for a landed batch.
-		// A conclude that goes missing is recovered by fanout, which is
-		// deliberately un-deduplicated.
+		// A conclude that goes missing is recovered by fanoutUnreconciled,
+		// which is deliberately un-deduplicated.
 		if err := c.publishBatchIDWithMetadata(ctx, topickey.TopicKeyConclude, publish.IntentID(batch.ID, "conclude", "speculate"), batch.ID, batch.Queue, batch.Queue, concludeMeta); err != nil {
 			metrics.NamedCounter(c.metricsScope, opName, "publish_errors", 1, metrics.TagsFromContext(ctx)...)
 			return true, fmt.Errorf("failed to publish batch %s to conclude: %w", batch.ID, err)
@@ -419,6 +420,7 @@ func failureMetadata(reason string, category entity.FailureCategory) map[string]
 // stage. The stable ID means a redelivery or the Landing self-heal dedupes
 // against the request already sent instead of landing twice; the status goes
 // first so it cannot be timestamped after the landing the dispatch triggers.
+// A successful dispatch is remembered so the self-heal skips the batch.
 func (c *Controller) dispatchLand(ctx context.Context, batch entity.Batch) error {
 	if err := corerequest.PublishBatchLogs(ctx, c.registry, batch.Queue, batch.Contains,
 		entity.RequestStatusSpeculated, batch.ID, map[string]string{"batch_id": batch.ID},
@@ -431,6 +433,7 @@ func (c *Controller) dispatchLand(ctx context.Context, batch entity.Batch) error
 		metrics.NamedCounter(c.metricsScope, opName, "publish_errors", 1, metrics.TagsFromContext(ctx)...)
 		return fmt.Errorf("failed to publish batch %s to land: %w", batch.ID, err)
 	}
+	c.landDispatched.add(batch.ID)
 	return nil
 }
 

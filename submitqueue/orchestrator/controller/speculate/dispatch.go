@@ -40,7 +40,7 @@ import (
 // that they have. Batches already finalized arrive here clean —
 // commitOutcome persisted their set with their outcome — so only their
 // dispatch is left to do.
-func (c *Controller) dispatch(ctx context.Context, queue string, snap snapshot, kept []entity.Speculation) error {
+func (c *Controller) dispatch(ctx context.Context, queue string, snap *snapshot, kept []entity.Speculation) error {
 	nowMs := time.Now().UnixMilli()
 
 	// Group the accepted proposals by head so each head is written once.
@@ -67,6 +67,7 @@ func (c *Controller) dispatch(ctx context.Context, queue string, snap snapshot, 
 		}
 
 		if changed {
+			snap.changed = true
 			if _, err := c.persist(ctx, snap.store, set, exists); err != nil {
 				if errors.Is(err, storage.ErrVersionMismatch) {
 					// Skipped rather than failed, and nothing is lost by that.

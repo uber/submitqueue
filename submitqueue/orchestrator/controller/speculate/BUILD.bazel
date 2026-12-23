@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "bypass.go",
         "check.go",
+        "coalesce.go",
         "dispatch.go",
         "doc.go",
         "finalize.go",
