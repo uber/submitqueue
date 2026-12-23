@@ -29,7 +29,7 @@ Step 4 is today's per-delivery handling (classification, ack, requeue, reject, p
 
 ### How a batch forms
 
-The worker takes the first delivery, asks the stage's limiter for that delivery's tenant (a partition has one tenant), and takes up to `limit − 1` more deliveries already buffered on the partition's channel. It never waits for more. A message whose visibility lapsed while buffered can be fetched twice, so the worker skips a delivery whose ID is already in the batch, and the copy it kept settles the message. IDs are therefore unique within a batch. A gated delivery drops out of the batch. If none remain, `ProcessBatch` is not called. A limiter failure falls back to 1 and is counted.
+The worker takes the first delivery, asks the stage's limiter for that delivery's tenant (a partition has one tenant), and takes up to `limit − 1` more from the same poll and anything already buffered behind it. The subscriber prepares all of a poll's deliveries before it sends the first, and marks the last one, so the worker knows whether more are on the way. Without the mark, an idle worker would take the first delivery before the second was sent, and nearly every batch would hold one. The worker never waits for a later poll. A backend that does not poll marks every delivery as last. A message whose visibility lapsed while buffered can be fetched twice, so the worker skips a delivery whose ID is already in the batch, and the copy it kept settles the message. IDs are therefore unique within a batch. A gated delivery drops out of the batch. If none remain, `ProcessBatch` is not called. A limiter failure falls back to 1 and is counted.
 
 The subscription's `BatchSize` bounds the batch, because only fetched deliveries are buffered. `pipeline.Stage` gains an optional subscription override so a batching stage can raise it. A larger tenant limit is clamped and counted. Deliveries in a batch can come from different polls, so the controller must finish before the earliest visibility timeout or extend it.
 
@@ -58,7 +58,7 @@ For a batch of messages 1 to 5 where 3 fails:
 
 Batching does not change how a failure affects order; the subscription's `BatchSize` does. Each poll fetches at most `BatchSize` messages above the acknowledged watermark, and the watermark never passes an unacknowledged message. Within that window, later messages flow past a requeued one ([sql-queue-rfc.md](sql-queue-rfc.md#non-blocking-nack)), so up to `BatchSize − 1` of them can be processed before it returns. With a `BatchSize` of 1, a failed message blocks its partition until it is acknowledged or dead-lettered. A stage that raises `BatchSize` to batch must tolerate the wider window.
 
-A hold stops the window instead: later messages stay unfetched until it expires ([consumer-hold.md](consumer-hold.md)). It is a best-effort barrier, because deliveries already buffered beyond the held batch still arrive. Holding every delivery in a batch is how a batch controller lets a backlog build up while it waits.
+A hold stops the window instead: later messages stay unfetched until it expires ([consumer-hold.md](consumer-hold.md)). It is a best-effort barrier, because deliveries already buffered beyond the held batch still arrive. Holding every delivery in a batch is how a batch controller lets a backlog build up while it waits. The worker postpones a held batch from last to first, so with equal delays the first message, which is the barrier, expires last. The next poll then finds the whole held batch ready, along with later messages that fit in the window.
 
 ## Rejected
 

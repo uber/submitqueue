@@ -12,7 +12,9 @@ Runway already supports better. A `MergeRequest` is an ordered list of steps, an
 
 ### Only batches that are already landing are grouped
 
-Grouping changes how batches merge, not which may merge. Speculation lands a batch only when its winning path's assumptions have settled ([`outcome.go`](../../../submitqueue/orchestrator/controller/speculate/outcome.go)), or when passed builds cover every outcome of its unsettled dependencies ([`bypass.go`](../../../submitqueue/orchestrator/controller/speculate/bypass.go)). So batches landing at the same time are either independent, which today land back to back with no combined build because dependency analysis found no overlap, or bypass-covered, built both with and without each other. Grouping adds no new assumption. A group orders its batches by ascending batch ID, which puts any dependency first.
+Grouping changes how batches merge, not which may merge. Speculation lands a batch only when its winning path's assumptions have settled ([`outcome.go`](../../../submitqueue/orchestrator/controller/speculate/outcome.go)), or when passed builds cover every outcome of its unsettled dependencies ([`bypass.go`](../../../submitqueue/orchestrator/controller/speculate/bypass.go)). So batches landing at the same time are either independent, which today land back to back with no combined build because dependency analysis found no overlap, or bypass-covered, built both with and without each other. Grouping adds no new assumption. A group puts every batch after the batches it depends on, using each batch's `Dependencies`, and breaks ties by ascending batch ID. The ID alone is not enough: dependencies are resolved in a later stage than IDs are minted, so a batch can depend on one with a higher ID.
+
+A group also holds only batches that Runway can merge in one request. A batch with a `PROMOTE` request goes alone, because a promote must be the whole request, and all batches in a group use the same change provider. Land takes as many batches from the front of its order as fit together and holds the rest. A queue whose Runway default strategy is `PROMOTE` keeps a size of 1, because land sees only `DEFAULT`.
 
 The batch stage, the speculation rules and Runway's wire contract do not change.
 
@@ -20,13 +22,15 @@ The batch stage, the speculation rules and Runway's wire contract do not change.
 
 `land` becomes a batch controller and its stage sets a batch limiter, so it receives several of one queue's ready batches per call ([consumer-batch.md](../consumer-batch.md)). A per-queue lane records the group in flight, if any:
 
-1. Load the lane. If a group is in flight and contains a delivered batch, publish that group again and acknowledge those deliveries. Hold the rest for the queue's land wait, so batches that become ready during the merge wait in the queue and arrive together.
-2. Otherwise, acknowledge without merging any batch that is halted or no longer `Landing`, and report any malformed delivery as a failure keyed to its delivery ID.
-3. Mint a group ID and create a `LandGroup` with the remaining batch IDs in order.
+1. Load the lane. If a group is in flight and contains a delivered batch, publish that group again and acknowledge those deliveries. Hold the rest for the queue's land wait, so batches that become ready during the merge wait in the queue and are fetched by one poll, up to the subscription's `BatchSize`.
+2. Otherwise, acknowledge without merging any batch that is halted or no longer `Landing`, and report any malformed delivery as a failure keyed to its delivery ID. Cancel any batch whose request was cancelled while it waited.
+3. Pick the batches that can share a group and hold the rest. Mint a group ID and create a `LandGroup` with the picked batch IDs in order.
 4. Compare-and-swap the lane from idle to the group. If it is no longer idle, hold the deliveries; the losing group is never published.
 5. Publish one `MergeRequest`: the group ID as its ID, every member request of every batch as its steps, each step ID the request ID. Acknowledge.
 
 The group is persisted before it is published. Step 1's republish covers a crash between the swap and the publish: the unacknowledged deliveries come back, find themselves in the in-flight group and send it, instead of holding behind it forever. A republish of a group already sent is dropped by the queue's publish dedupe.
+
+The cancel controller leaves a `Landing` batch alone, because today it has already been sent to Runway. A batch waiting for the lane has not, so land finishes the cancellation: it moves the batch to `Cancelling` and publishes it to `speculate`, as the cancel controller does for earlier states. A redelivery that finds the batch already `Cancelling` publishes it again. Once a batch is in a published group, its merge outcome stands, as today.
 
 ### The lane trades latency for fewer merge cycles
 
@@ -47,20 +51,23 @@ Two store contracts join the others in `submitqueue/extension/storage`, implemen
 
 Group IDs come from the queue's existing `batch` counter, so a group ID never equals a batch ID. Runway keeps no store, and both the request on `runway-merge` and the result on `merge-signal` dedupe on the correlation ID alone ([`merge.go`](../../../runway/controller/merge/merge.go)). A group sharing an ID with an earlier batch, which a separate counter or the first batch's ID would allow, would be dropped as that batch's duplicate.
 
-### Runway names the step that failed
+### What changes in Runway
 
-Landsignal can fail the right batch only if the result names the failing step. The `Merger` contract already allows a failed result listing the applied steps and the failed one ([`merger.go`](../../../runway/extension/merger/merger.go)), and the GitHub merger provides it. The git merger returns only an error on a conflict, so Runway publishes FAILED with no steps. The git merger changes to return the step list ending with the failing step and its reason.
+Landsignal can fail the right batch only if the result names the failing step. The `Merger` contract already allows a failed result listing the steps that landed and the one that failed ([`merger.go`](../../../runway/extension/merger/merger.go)), and the GitHub merger provides it. The git merger returns only an error on a conflict, so Runway publishes FAILED with no steps. The git merger changes to return a result listing only the failing step and its reason. Steps it applied locally are left out, because nothing was pushed and a listed step with outputs means a landed one. Both mergers also name the step at fault when they reject a request before applying anything.
+
+A request that Runway dead-letters may also have landed some steps, because the GitHub merger merges one at a time and retries can run out partway. Runway's dead-letter handler ([`dlq.go`](../../../runway/controller/dlq/dlq.go)) publishes FAILED with no steps today. It changes to ask the merger which steps are already on the target, and lists those with their outputs. The lookup is a new read-only `Merger` operation, so nothing is merged again. If it fails, the handler retries like any other dead letter instead of publishing a result that hides landed work. The git merger pushes once or not at all, so it never lands part of a group, and it reports none. If a push succeeds but its result is never published, the group still ends as `Failed`, as a single batch does today.
+
+One merge message now carries several batches' work, so a merge can outlast the message's visibility timeout. Each lapse counts as an attempt, and enough of them would dead-letter a merge that is still running. Runway therefore extends the message's visibility for as long as the merge runs.
 
 ### Landsignal maps the result back to batches
 
-Landsignal loads the group named by `MergeResult.id` and matches step results to batches by request ID:
+Landsignal loads the group named by `MergeResult.id` and matches step results to batches by request ID. It applies one rule whichever merger produced the result:
 
 - **All steps succeeded:** every batch becomes `Succeeded`.
-- **git merger failure (nothing pushed):** the batch with the failing step becomes `Failed`; the others go back to land.
-- **GitHub merger failure (merges step by step):** batches whose steps all have outputs become `Succeeded`, the failing one `Failed`, and the rest go back to land. GitHub queues get fewer Runway round trips, but still one merge per pull request.
-- **FAILED with no step to blame,** as Runway's own dead letters produce: every batch becomes `Failed`, since requeueing them all could loop.
+- **FAILED with a failing step:** the batch with that step becomes `Failed`, batches whose steps all have outputs become `Succeeded`, and the rest go back to land. After a git failure no step has outputs, so every other batch goes back. The GitHub merger lands step by step, so the batches before the failure have outputs and succeed.
+- **FAILED with no step to blame,** as Runway's own dead letters produce: batches whose steps all have outputs become `Succeeded`, and every other batch becomes `Failed`, since requeueing them could loop.
 
-Landsignal writes the batch transitions, marks the group `done`, and releases the lane before it publishes. It fans out to `conclude` and `speculate` for terminal batches as today, and publishes the rest to `submitqueue-land` under an intent cause naming the group, so they are not dropped as duplicates of speculation's dispatch. A redelivery that finds the group `done` repeats the publishes. Batches sent back were never applied to trunk, and Runway skips any change already there, so a retried GitHub prefix is harmless.
+Landsignal writes the batch transitions, marks the group `done`, and releases the lane before it publishes. It fans out to `conclude` and `speculate` for terminal batches as today, and publishes the rest to `submitqueue-land` under an intent cause naming the group, so they are not dropped as duplicates of speculation's dispatch. A redelivery that finds the group `done` repeats the lane release and the publishes, so a crash after marking the group cannot leave the lane held. Repeating the release is safe because it applies only while the lane still names that group. Batches sent back were never applied to trunk, and Runway skips any change already there, so a retried GitHub prefix is harmless. GitHub queues get fewer Runway round trips from grouping, but still one merge per pull request.
 
 ### Dead letters end the group and release the lane
 
