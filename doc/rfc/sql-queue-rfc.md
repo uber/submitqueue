@@ -292,7 +292,7 @@ For use cases requiring strict in-order processing (e.g., ordered state machine 
 
 ### Watermark Advancement
 
-The `offset_acked` watermark represents the highest contiguous acked offset — all messages at or below this offset are fully processed. On each poll tick, the subscriber:
+The `offset_acked` watermark represents the highest contiguous acked offset — all messages at or below this offset are fully processed. Before each fetch, the subscriber:
 
 1. Fetches message offsets above the current watermark from `queue_messages` (bounded to prevent unbounded memory usage)
 2. Batch-fetches delivery state for those offsets from `queue_delivery_state`
@@ -302,7 +302,7 @@ The `offset_acked` watermark represents the highest contiguous acked offset — 
 
 The two-query approach avoids cross-table JOINs. Each store queries only its own table; the subscriber orchestrates both.
 
-Watermark advancement is deferred from Ack to the poll loop for reduced per-ack latency. The poll loop advances the watermark on every tick — idempotent and incremental, converging over multiple calls even with large backlogs.
+Watermark advancement is deferred from Ack to the poll loop for reduced per-ack latency. The poll loop advances the watermark before it fetches, so rows acked since the last poll never occupy the new batch, and skips the advance when the previous fetch found nothing above the watermark. It is idempotent and incremental, converging over multiple calls even with large backlogs.
 
 ## Message Durability
 
@@ -332,7 +332,7 @@ Messages are never silently lost. Every deletion path has explicit guards:
 **What happens:**
 1. Message is marked acked in delivery state (`acked = TRUE`)
 2. Watermark was not advanced (crash interrupted the flow)
-3. On the next poll tick, watermark scans forward and catches up
+3. On the next poll, watermark scans forward and catches up
 4. No message loss — the acked message is simply not re-delivered
 
 **Key properties:** Automatic failover, no data loss, configurable retry delay, eventual watermark convergence.
@@ -414,8 +414,8 @@ The current design separates the immutable message log from per-consumer-group d
 
 **Polling vs Push**
 - Simpler (no connection management), natural backpressure
-- Higher latency (configurable via PollInterval)
-- Mitigation: Tune PollInterval (default 100ms, tests 20ms)
+- Higher latency, and every owned partition costs queries even when it is empty
+- Mitigation: a partition polls every `PollIntervalMs` (default 100ms) while it delivers and backs off to `MaxPollIntervalMs` (default 1s) while it does not, so idle partitions stay cheap at the cost of up to `MaxPollIntervalMs` before a message to a quiet partition is picked up. A partition also polls as soon as its last outstanding delivery settles, so backoff does not slow a backlog
 
 **Immutable Log + Delivery State vs Mutable Messages**
 - Multiple consumer groups consume independently

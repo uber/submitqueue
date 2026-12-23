@@ -50,6 +50,7 @@ import extqueue "github.com/uber/submitqueue/platform/extension/messagequeue"
 subConfig := extqueue.DefaultSubscriptionConfig("worker-1", "consumer-group")
 
 subConfig.PollIntervalMs = 50                         // Poll frequency (milliseconds)
+subConfig.MaxPollIntervalMs = 1000                    // Idle backoff ceiling (milliseconds)
 subConfig.BatchSize = 20                              // Messages per poll
 subConfig.VisibilityTimeoutMs = 60000                 // Retry delay (milliseconds)
 subConfig.LeaseRenewalIntervalMs = 10000              // Lease renewal frequency (milliseconds)
@@ -68,7 +69,8 @@ subConfig.DLQ.TopicSuffix = "_dlq"                    // DLQ topic suffix
 |-------|-------------|
 | `SubscriberName` | Unique worker identifier for partition leasing (e.g., hostname, pod name) |
 | `ConsumerGroup` | Consumer group for independent offset tracking |
-| `PollIntervalMs` | How often to poll for new messages |
+| `PollIntervalMs` | How often to poll for new messages while polls keep delivering |
+| `MaxPollIntervalMs` | Ceiling for backing off polls that find nothing to deliver; the most extra delay a message to a quiet partition, or a retry, postpone or visibility expiry, can see. At or below `PollIntervalMs` disables backoff |
 | `PartitionDiscoveryIntervalMs` | How often to discover partitions, attempt lease acquisition, and reconcile workers |
 | `BatchSize` | Maximum messages to fetch per poll. Set to `1` for strict serialization |
 | `VisibilityTimeoutMs` | How long messages are invisible after fetch. Must exceed max processing time for `BatchSize=1` |
@@ -138,7 +140,13 @@ Subscribe()
         └── partitionWorker("part-3")
 ```
 
-Each partition worker runs independently — polls the DB on a ticker, checks deliverability via `GetDeliveryState` per message, and sends deliveries to the shared channel. A slow or blocked partition does not affect other partitions.
+Each partition worker runs independently — polls the DB, checks deliverability via `GetDeliveryState` per message, and sends deliveries to the shared channel. A slow or blocked partition does not affect other partitions.
+
+Polling adapts to the partition. A poll that delivers keeps the interval at `PollIntervalMs`; each consecutive poll that delivers nothing doubles it, up to `MaxPollIntervalMs`. With the defaults an idle partition waits 200, 400, 800 and then 1000 ms between polls, so a drained partition waiting out its idle-lease grace costs a fraction of a busy one. Delivering nothing is not the same as being empty: a poll that finds only in-flight rows backs off too, and so does a poll that fails.
+
+When the worker's last outstanding delivery settles (ack, nack, postpone or dead-letter), it polls at once instead of waiting for the timer, so a busy partition fetches its next batch as soon as the previous one is done.
+
+Acks only mark delivery state. Each poll first advances the `queue_offsets` watermark over the contiguous acked prefix and then fetches from it, so rows acked since the last poll never occupy the new batch. A poll whose fetch found nothing above the watermark skips the advance on the next poll: every row is fetched before it can be acked, so there is nothing to advance over until a fetch returns rows again.
 
 ### Shutdown Sequence
 

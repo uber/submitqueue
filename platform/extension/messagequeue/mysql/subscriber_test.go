@@ -42,11 +42,27 @@ import (
 func newDeliveryForTest(sub *subscriber, attempt int, dlq extqueue.DLQConfig, retry extqueue.RetryConfig) *sqlDelivery {
 	msg := entityqueue.NewMessage("msg-1", []byte("payload"), "part-1", nil)
 	msg.Tenant = testTenant
+	settles := newSettleNotifier()
+	settles.delivered()
 	return newSQLDelivery(
 		msg, "1", attempt, nil,
 		sub, testTenant, "test_topic", "part-1", 100, "msg-1", "test-group",
-		dlq, retry, failure.Failure{}, false,
+		dlq, retry, failure.Failure{}, false, settles,
 	)
+}
+
+// wokeWorker reports whether the notifier has a wake-up pending, consuming it.
+func wokeWorker(n *settleNotifier) bool {
+	select {
+	case <-n.wake:
+		return true
+	default:
+		return false
+	}
+}
+
+func newTestPartitionWorker(s *subscriber, sub *subscription) *partitionWorker {
+	return newPartitionWorker(s, sub, entityqueue.PartitionIdentity{Tenant: testTenant, PartitionKey: "part-1"}, func() {})
 }
 
 func testSubscriptionConfig() extqueue.SubscriptionConfig {
@@ -352,6 +368,7 @@ func TestSQLDelivery_Ack(t *testing.T) {
 			}
 
 			err := d.Ack(context.Background())
+			assert.Equal(t, !tt.alreadyAcked, wokeWorker(d.settles), "ending a delivery wakes its worker even when the write fails")
 
 			if tt.expectErr {
 				require.Error(t, err)
@@ -419,6 +436,7 @@ func TestSQLDelivery_Postpone(t *testing.T) {
 			}
 
 			err := d.Postpone(context.Background(), 5000)
+			assert.Equal(t, !tt.alreadyAcked, wokeWorker(d.settles), "ending a delivery wakes its worker even when the write fails")
 
 			if tt.expectErr {
 				require.Error(t, err)
@@ -515,6 +533,7 @@ func TestSQLDelivery_Reject(t *testing.T) {
 			}
 
 			err := d.Reject(context.Background(), failure.New("bad payload"))
+			assert.Equal(t, !tt.alreadyAcked, wokeWorker(d.settles), "ending a delivery wakes its worker even when the write fails")
 
 			if tt.expectErr {
 				require.Error(t, err)
@@ -636,6 +655,7 @@ func TestSQLDelivery_NackDeadLettersWhenBudgetSpent(t *testing.T) {
 
 			require.NoError(t, d.Nack(context.Background(), f))
 			assert.True(t, d.acknowledged)
+			assert.True(t, wokeWorker(d.settles))
 		})
 	}
 }
@@ -692,13 +712,7 @@ func TestPartitionWorker_PollRetryLimit(t *testing.T) {
 				deliveryCh: deliveryCh,
 				workers:    make(map[entityqueue.PartitionIdentity]*partitionWorker),
 			}
-			worker := &partitionWorker{
-				tenant:       testTenant,
-				partitionKey: "part-1",
-				sub:          sub,
-				subscriber:   s,
-				done:         make(chan struct{}),
-			}
+			worker := newTestPartitionWorker(s, sub)
 			row := messageRow{
 				ID:           "msg-1",
 				Offset:       1,
@@ -709,7 +723,7 @@ func TestPartitionWorker_PollRetryLimit(t *testing.T) {
 			}
 
 			mockOffsetStore.EXPECT().Initialize(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(nil)
-			mockOffsetStore.EXPECT().GetAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(int64(0), nil).Times(2)
+			mockOffsetStore.EXPECT().GetAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(int64(0), nil)
 			mockMessageStore.EXPECT().FetchByOffset(gomock.Any(), testTenant, "test_topic", "part-1", int64(0), cfg.BatchSize).Return([]messageRow{row}, nil)
 			mockDeliveryState.EXPECT().GetDeliveryState(gomock.Any(), cfg.ConsumerGroup, testTenant, "test_topic", "part-1", int64(1)).
 				Return(DeliveryState{InvisibleUntil: time.Now().Add(-time.Second).UnixMilli(), RetryCount: tt.retryCount}, true, nil)
@@ -721,7 +735,8 @@ func TestPartitionWorker_PollRetryLimit(t *testing.T) {
 			mockMessageStore.EXPECT().GetOffsetsAbove(gomock.Any(), testTenant, "test_topic", "part-1", int64(0), watermarkAdvancementLimit).Return([]int64{1}, nil)
 			mockDeliveryState.EXPECT().AdvanceWatermark(gomock.Any(), cfg.ConsumerGroup, testTenant, "test_topic", "part-1", int64(0), []int64{1}).Return(int64(0), nil)
 
-			require.NoError(t, worker.pollAndDeliver(context.Background()))
+			_, err := worker.pollAndDeliver(context.Background())
+			require.NoError(t, err)
 
 			select {
 			case delivery := <-deliveryCh:
@@ -1683,8 +1698,7 @@ func TestSubscriber_PartitionWorkerPollAndDeliver(t *testing.T) {
 	ctx := context.Background()
 
 	mockOffsetStore.EXPECT().Initialize(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(nil)
-	// GetAckedOffset is called twice: once by pollAndDeliver, once by advanceWatermark
-	mockOffsetStore.EXPECT().GetAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(int64(0), nil).Times(2)
+	mockOffsetStore.EXPECT().GetAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(int64(0), nil)
 
 	row := messageRow{
 		ID:           "msg-1",
@@ -1701,19 +1715,13 @@ func TestSubscriber_PartitionWorkerPollAndDeliver(t *testing.T) {
 	// MarkDelivered returns retry count 0 (first delivery)
 	mockDeliveryState.EXPECT().MarkDelivered(gomock.Any(), cfg.ConsumerGroup, testTenant, "test_topic", "part-1", int64(1), cfg.VisibilityTimeoutMs).Return(0, nil)
 
-	// advanceWatermark called at end of pollAndDeliver
 	mockMessageStore.EXPECT().GetOffsetsAbove(gomock.Any(), testTenant, "test_topic", "part-1", int64(0), watermarkAdvancementLimit).Return([]int64{1}, nil)
 	mockDeliveryState.EXPECT().AdvanceWatermark(gomock.Any(), cfg.ConsumerGroup, testTenant, "test_topic", "part-1", int64(0), []int64{1}).Return(int64(0), nil)
 
-	w := &partitionWorker{
-		tenant:       testTenant,
-		partitionKey: "part-1",
-		sub:          sub,
-		subscriber:   s,
-		done:         make(chan struct{}),
-	}
+	w := newTestPartitionWorker(s, sub)
 
-	require.NoError(t, w.pollAndDeliver(ctx))
+	_, err := w.pollAndDeliver(ctx)
+	require.NoError(t, err)
 
 	// Verify message was delivered
 	select {
@@ -1755,14 +1763,10 @@ func TestSubscriber_PartitionWorkerPollAndDeliver(t *testing.T) {
 	assert.True(t, foundFinish, "expected poll.finish histogram")
 }
 
-// TestSubscriber_PollAndDeliver_GCOnBusyTicks verifies that garbage collection
-// runs on a partition that delivers a message on every poll tick. GC was gated
-// on idle ticks, so a continuously busy partition never reclaimed acked rows.
-func TestSubscriber_PollAndDeliver_GCOnBusyTicks(t *testing.T) {
-	old := gcTickInterval
-	gcTickInterval = 2
-	t.Cleanup(func() { gcTickInterval = old })
-
+// Garbage collection is due by elapsed time, however many polls that took: a
+// partition that delivers on every poll is still collected, and one that polls
+// often is not collected more often.
+func TestSubscriber_PollAndDeliver_GCOnBusyPartition(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	mockMessageStore := NewMockmessageStore(ctrl)
@@ -1779,13 +1783,7 @@ func TestSubscriber_PollAndDeliver_GCOnBusyTicks(t *testing.T) {
 		deliveryCh: deliveryCh,
 		workers:    make(map[entityqueue.PartitionIdentity]*partitionWorker),
 	}
-	w := &partitionWorker{
-		tenant:       testTenant,
-		partitionKey: "part-1",
-		sub:          sub,
-		subscriber:   s,
-		done:         make(chan struct{}),
-	}
+	w := newTestPartitionWorker(s, sub)
 
 	row := messageRow{
 		ID:           "msg-1",
@@ -1799,17 +1797,20 @@ func TestSubscriber_PollAndDeliver_GCOnBusyTicks(t *testing.T) {
 		Return([]messageRow{row}, nil).Times(3)
 	mockOffsetStore.EXPECT().Initialize(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(nil)
 
-	// The counter reaches gcTickInterval on the second busy tick.
 	mockOffsetStore.EXPECT().GetMinAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1").Return(int64(1), true, nil)
 	mockMessageStore.EXPECT().GarbageCollect(gomock.Any(), testTenant, "test_topic", "part-1", int64(1)).Return(int64(1), nil)
 
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
-		require.NoError(t, w.pollAndDeliver(ctx))
+		if i == 1 {
+			w.lastGC = time.Now().Add(-time.Hour)
+		}
+		_, err := w.pollAndDeliver(ctx)
+		require.NoError(t, err)
 		select {
 		case <-deliveryCh:
 		default:
-			t.Fatal("expected a delivery on every busy tick")
+			t.Fatal("expected a delivery on every busy poll")
 		}
 	}
 }
@@ -1878,7 +1879,7 @@ func TestSubscriber_PollAndDeliver_PostponedBarrier(t *testing.T) {
 			ctx := context.Background()
 
 			mockOffsetStore.EXPECT().Initialize(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(nil)
-			mockOffsetStore.EXPECT().GetAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(int64(0), nil).Times(2)
+			mockOffsetStore.EXPECT().GetAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(int64(0), nil)
 
 			rows := []messageRow{
 				{ID: "msg-1", Offset: 1, PartitionKey: "part-1", Payload: []byte("p1"), PublishedAt: time.Now().UnixMilli()},
@@ -1902,15 +1903,10 @@ func TestSubscriber_PollAndDeliver_PostponedBarrier(t *testing.T) {
 			mockMessageStore.EXPECT().GetOffsetsAbove(gomock.Any(), testTenant, "test_topic", "part-1", int64(0), watermarkAdvancementLimit).Return(nil, nil)
 			mockDeliveryState.EXPECT().AdvanceWatermark(gomock.Any(), cfg.ConsumerGroup, testTenant, "test_topic", "part-1", int64(0), gomock.Nil()).Return(int64(0), nil)
 
-			w := &partitionWorker{
-				tenant:       testTenant,
-				partitionKey: "part-1",
-				sub:          sub,
-				subscriber:   s,
-				done:         make(chan struct{}),
-			}
+			w := newTestPartitionWorker(s, sub)
 
-			require.NoError(t, w.pollAndDeliver(ctx))
+			_, err := w.pollAndDeliver(ctx)
+			require.NoError(t, err)
 
 			delivered := 0
 			for {
@@ -2059,13 +2055,7 @@ func TestPartitionWorker_RunPollErrorLogging(t *testing.T) {
 				config:     cfg,
 				deliveryCh: make(chan extqueue.Delivery, 1),
 			}
-			worker := &partitionWorker{
-				tenant:       testTenant,
-				partitionKey: "part-1",
-				sub:          sub,
-				subscriber:   s,
-				done:         make(chan struct{}),
-			}
+			worker := newTestPartitionWorker(s, sub)
 
 			ctx, cancel := context.WithCancel(context.Background())
 			sub.workerWg.Add(1)
@@ -3003,4 +2993,173 @@ func tagsMatch(got, want map[string]string) bool {
 		}
 	}
 	return true
+}
+
+func TestNextPollInterval(t *testing.T) {
+	const base, ceiling = 100 * time.Millisecond, time.Second
+	tests := []struct {
+		name      string
+		current   time.Duration
+		ceiling   time.Duration
+		delivered int
+		want      time.Duration
+	}{
+		{name: "delivery resets to base", current: 800 * time.Millisecond, ceiling: ceiling, delivered: 1, want: base},
+		{name: "empty poll doubles", current: base, ceiling: ceiling, want: 200 * time.Millisecond},
+		{name: "empty poll stops at ceiling", current: 800 * time.Millisecond, ceiling: ceiling, want: ceiling},
+		{name: "ceiling at base disables backoff", current: base, ceiling: base, want: base},
+		{name: "unset ceiling disables backoff", current: base, want: base},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, nextPollInterval(tt.current, base, tt.ceiling, tt.delivered))
+		})
+	}
+}
+
+// The consumer abandons a delivery whose ack failed, and its redelivery is a
+// new one, so a failed write must not leave the worker waiting for it forever.
+func TestSQLDelivery_FailedAckStillReleasesWorker(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockDeliveryState := NewMockdeliveryStateStore(ctrl)
+	gomock.InOrder(
+		mockDeliveryState.EXPECT().MarkAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(assert.AnError).Times(2),
+		mockDeliveryState.EXPECT().MarkAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil),
+	)
+	s := NewSubscriber(
+		zaptest.NewLogger(t).Sugar(), tally.NoopScope,
+		NewMockmessageStore(ctrl), NewMockoffsetStore(ctrl), NewMockpartitionLeaseStore(ctrl),
+		newTestHeartbeatStore(ctrl), mockDeliveryState, []string{testTenant},
+	)
+	abandoned := newDeliveryForTest(s, 1, extqueue.DLQConfig{}, extqueue.RetryConfig{})
+	redelivered := newDeliveryForTest(s, 2, extqueue.DLQConfig{}, extqueue.RetryConfig{})
+	redelivered.settles = abandoned.settles
+	redelivered.settles.delivered()
+
+	require.Error(t, abandoned.Ack(context.Background()))
+	require.Error(t, abandoned.Ack(context.Background()))
+	assert.False(t, wokeWorker(abandoned.settles), "a repeated attempt must not count as the other delivery ending")
+
+	require.NoError(t, redelivered.Ack(context.Background()))
+	assert.True(t, wokeWorker(abandoned.settles))
+}
+
+// Acking a delivery only marks delivery state, so the watermark must move
+// before the fetch: otherwise rows acked since the last poll fill the batch and
+// nothing new is delivered until a later poll.
+func TestPartitionWorker_PollAdvancesWatermarkBeforeFetch(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockMessageStore := NewMockmessageStore(ctrl)
+	mockOffsetStore := NewMockoffsetStore(ctrl)
+	mockDeliveryState := NewMockdeliveryStateStore(ctrl)
+	s := NewSubscriber(
+		zaptest.NewLogger(t).Sugar(), tally.NoopScope,
+		mockMessageStore, mockOffsetStore, NewMockpartitionLeaseStore(ctrl),
+		newTestHeartbeatStore(ctrl), mockDeliveryState, []string{testTenant},
+	)
+	cfg := testSubscriptionConfig()
+	cfg.BatchSize = 2
+	deliveryCh := make(chan extqueue.Delivery, 4)
+	w := newTestPartitionWorker(s, &subscription{topic: "test_topic", config: cfg, deliveryCh: deliveryCh})
+	row := func(offset int64) messageRow {
+		return messageRow{ID: fmt.Sprintf("msg-%d", offset), Offset: offset, PartitionKey: "part-1", PublishedAt: time.Now().UnixMilli()}
+	}
+
+	mockOffsetStore.EXPECT().Initialize(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(nil)
+	mockDeliveryState.EXPECT().GetDeliveryState(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(DeliveryState{}, false, nil).AnyTimes()
+	mockDeliveryState.EXPECT().MarkDelivered(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(0, nil).AnyTimes()
+	gomock.InOrder(
+		mockOffsetStore.EXPECT().GetAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(int64(0), nil),
+		mockMessageStore.EXPECT().GetOffsetsAbove(gomock.Any(), testTenant, "test_topic", "part-1", int64(0), watermarkAdvancementLimit).Return([]int64{1, 2, 3, 4}, nil),
+		mockDeliveryState.EXPECT().AdvanceWatermark(gomock.Any(), cfg.ConsumerGroup, testTenant, "test_topic", "part-1", int64(0), []int64{1, 2, 3, 4}).Return(int64(0), nil),
+		mockMessageStore.EXPECT().FetchByOffset(gomock.Any(), testTenant, "test_topic", "part-1", int64(0), 2).Return([]messageRow{row(1), row(2)}, nil),
+
+		mockOffsetStore.EXPECT().GetAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(int64(0), nil),
+		mockMessageStore.EXPECT().GetOffsetsAbove(gomock.Any(), testTenant, "test_topic", "part-1", int64(0), watermarkAdvancementLimit).Return([]int64{1, 2, 3, 4}, nil),
+		mockDeliveryState.EXPECT().AdvanceWatermark(gomock.Any(), cfg.ConsumerGroup, testTenant, "test_topic", "part-1", int64(0), []int64{1, 2, 3, 4}).Return(int64(2), nil),
+		mockOffsetStore.EXPECT().UpdateAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1", int64(2), cfg.ConsumerGroup).Return(nil),
+		mockMessageStore.EXPECT().FetchByOffset(gomock.Any(), testTenant, "test_topic", "part-1", int64(2), 2).Return([]messageRow{row(3), row(4)}, nil),
+	)
+
+	mockDeliveryState.EXPECT().MarkAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+	ctx := context.Background()
+	for _, want := range [][]string{{"msg-1", "msg-2"}, {"msg-3", "msg-4"}} {
+		delivered, err := w.pollAndDeliver(ctx)
+		require.NoError(t, err)
+		require.Equal(t, len(want), delivered)
+		for _, id := range want {
+			d := <-deliveryCh
+			assert.Equal(t, id, d.Message().ID)
+			require.NoError(t, d.Ack(ctx))
+		}
+	}
+}
+
+// Every row is fetched before it can be acked, so after a fetch that found
+// nothing the next poll skips the watermark queries until rows appear again.
+func TestPartitionWorker_PollSkipsWatermarkAdvanceAfterEmptyFetch(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockMessageStore := NewMockmessageStore(ctrl)
+	mockOffsetStore := NewMockoffsetStore(ctrl)
+	mockDeliveryState := NewMockdeliveryStateStore(ctrl)
+	s := NewSubscriber(
+		zaptest.NewLogger(t).Sugar(), tally.NoopScope,
+		mockMessageStore, mockOffsetStore, NewMockpartitionLeaseStore(ctrl),
+		newTestHeartbeatStore(ctrl), mockDeliveryState, []string{testTenant},
+	)
+	cfg := testSubscriptionConfig()
+	w := newTestPartitionWorker(s, &subscription{topic: "test_topic", config: cfg, deliveryCh: make(chan extqueue.Delivery, 1)})
+
+	mockOffsetStore.EXPECT().Initialize(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(nil)
+	mockOffsetStore.EXPECT().GetAckedOffset(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(int64(5), nil).Times(3)
+	mockMessageStore.EXPECT().GetOffsetsAbove(gomock.Any(), testTenant, "test_topic", "part-1", int64(5), watermarkAdvancementLimit).Return(nil, nil).Times(1)
+	mockDeliveryState.EXPECT().AdvanceWatermark(gomock.Any(), cfg.ConsumerGroup, testTenant, "test_topic", "part-1", int64(5), nil).Return(int64(5), nil).Times(1)
+	mockMessageStore.EXPECT().FetchByOffset(gomock.Any(), testTenant, "test_topic", "part-1", int64(5), cfg.BatchSize).Return(nil, nil).Times(3)
+
+	for range 3 {
+		delivered, err := w.pollAndDeliver(context.Background())
+		require.NoError(t, err)
+		assert.Zero(t, delivered)
+	}
+}
+
+// With a poll interval no test would wait out, only a wake-up can make the
+// worker poll: the test sends the first, and acking the delivery it produced
+// must send the second.
+func TestPartitionWorker_PollsWhenLastDeliveryIsAcked(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockMessageStore := NewMockmessageStore(ctrl)
+	mockOffsetStore := NewMockoffsetStore(ctrl)
+	s := setupSubscriberTest(t, mockMessageStore, mockOffsetStore, NewMockpartitionLeaseStore(ctrl)).(*subscriber)
+	cfg := testSubscriptionConfig()
+	cfg.PollIntervalMs = time.Hour.Milliseconds()
+	cfg.MaxPollIntervalMs = cfg.PollIntervalMs
+	sub := &subscription{
+		topic:      "test_topic",
+		config:     cfg,
+		deliveryCh: make(chan extqueue.Delivery, 1),
+		workers:    make(map[entityqueue.PartitionIdentity]*partitionWorker),
+	}
+	partition := entityqueue.PartitionIdentity{Tenant: testTenant, PartitionKey: "part-1"}
+
+	polledAgain := make(chan struct{})
+	mockOffsetStore.EXPECT().Initialize(gomock.Any(), testTenant, "test_topic", "part-1", cfg.ConsumerGroup).Return(nil)
+	gomock.InOrder(
+		mockMessageStore.EXPECT().FetchByOffset(gomock.Any(), testTenant, "test_topic", "part-1", int64(0), cfg.BatchSize).
+			Return([]messageRow{{ID: "msg-1", Offset: 1, PartitionKey: "part-1", PublishedAt: time.Now().UnixMilli()}}, nil),
+		mockMessageStore.EXPECT().FetchByOffset(gomock.Any(), testTenant, "test_topic", "part-1", int64(0), cfg.BatchSize).
+			DoAndReturn(func(context.Context, string, string, string, int64, int) ([]messageRow, error) {
+				close(polledAgain)
+				return nil, nil
+			}),
+	)
+
+	s.startPartitionWorker(context.Background(), sub, partition)
+	sub.workers[partition].settles.wake <- struct{}{}
+	require.NoError(t, (<-sub.deliveryCh).Ack(context.Background()))
+	<-polledAgain
+
+	s.stopAllWorkers(sub)
+	sub.workerWg.Wait()
 }

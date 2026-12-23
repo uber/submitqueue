@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/uber-go/tally"
@@ -82,12 +83,11 @@ const (
 	maxRetryBackoffMs = int64(time.Minute / time.Millisecond)
 )
 
-// gcTickInterval is the number of poll ticks between garbage collection runs.
-// GC runs every Nth tick regardless of delivery activity; without throttling,
-// many partitions polling in lockstep would flood the store with queries
-// (e.g., 50 partitions at 100ms poll interval = 500 GC queries/sec). A var so
-// tests can shorten it; production always uses the default.
-var gcTickInterval = 100
+// gcPollIntervals spaces a worker's garbage collection runs, as a multiple of
+// PollIntervalMs (100x = 10s at defaults); GC on every poll would flood the
+// store. It is elapsed time, not a count of polls: an idle partition polls
+// rarely, and its lease is only released once GC has emptied it.
+const gcPollIntervals = 100
 
 // HookSignal identifies the type of subscriber lifecycle event.
 // Named after behavioral concerns (what happened) rather than implementation
@@ -180,7 +180,7 @@ func sortPartitionIdentities(partitions []entityqueue.PartitionIdentity) {
 }
 
 // partitionWorker handles polling and delivering messages for a single partition.
-// Each worker runs in its own goroutine, polling the DB on a ticker and sending
+// Each worker runs in its own goroutine, polling the DB (see run) and sending
 // deliveries to the shared deliveryCh.
 type partitionWorker struct {
 	tenant       string
@@ -195,8 +195,49 @@ type partitionWorker struct {
 	// partition. Set once on the first successful poll, avoiding repeated
 	// initialization calls on every tick.
 	offsetInitialized bool
-	// gcCounter counts poll ticks since the last garbage collection run.
-	gcCounter int
+	// lastGC is when this worker last collected garbage, or when it first
+	// polled if it never has.
+	lastGC time.Time
+	// nothingAboveWatermark records that the last fetch found no rows above
+	// the watermark. Every row is fetched before it can be acked, so until a
+	// fetch returns rows again there is nothing to advance the watermark over.
+	nothingAboveWatermark bool
+	// settles wakes run when the last outstanding delivery settles.
+	settles *settleNotifier
+}
+
+// settleNotifier signals wake when a worker's last outstanding delivery ends.
+// Waking on every one would re-poll per message, not per batch.
+type settleNotifier struct {
+	outstanding atomic.Int64
+	wake        chan struct{}
+}
+
+func newSettleNotifier() *settleNotifier {
+	return &settleNotifier{wake: make(chan struct{}, 1)}
+}
+
+func (n *settleNotifier) delivered() {
+	n.outstanding.Add(1)
+}
+
+func (n *settleNotifier) settled() {
+	if n.outstanding.Add(-1) != 0 {
+		return
+	}
+	select {
+	case n.wake <- struct{}{}:
+	default:
+	}
+}
+
+// nextPollInterval resets to base after a poll that delivered and otherwise
+// doubles current up to ceiling. A ceiling at or below base disables backoff.
+func nextPollInterval(current, base, ceiling time.Duration, delivered int) time.Duration {
+	if delivered > 0 || ceiling <= base {
+		return base
+	}
+	return min(max(current, base)*2, ceiling)
 }
 
 // sqlDelivery implements extqueue.Delivery for SQL queue
@@ -231,6 +272,11 @@ type sqlDelivery struct {
 	// failed records whether this message arrived from a DLQ topic.
 	failed bool
 
+	// settles is the worker's notifier, told once when this delivery ends.
+	settles *settleNotifier
+	// settleReported records that settles has been told.
+	settleReported bool
+
 	// Track acknowledgment state
 	mu           sync.Mutex
 	acknowledged bool
@@ -252,6 +298,7 @@ func newSQLDelivery(
 	retry extqueue.RetryConfig,
 	f failure.Failure,
 	failed bool,
+	settles *settleNotifier,
 ) *sqlDelivery {
 	return &sqlDelivery{
 		msg:           msg,
@@ -270,8 +317,19 @@ func newSQLDelivery(
 		retry:         retry,
 		failure:       f,
 		failed:        failed,
+		settles:       settles,
 		acknowledged:  false,
 	}
+}
+
+// reportSettled tells the worker once that the consumer is done, even if the
+// store write failed: it abandons such a delivery. Callers hold d.mu.
+func (d *sqlDelivery) reportSettled() {
+	if d.settleReported {
+		return
+	}
+	d.settleReported = true
+	d.settles.settled()
 }
 
 // Message implements extqueue.Delivery.Message
@@ -307,6 +365,7 @@ func (d *sqlDelivery) Ack(ctx context.Context) error {
 	if d.acknowledged {
 		return &ErrAlreadyAcknowledged{DeliveryID: d.deliveryID}
 	}
+	defer d.reportSettled()
 
 	// Mark as acked in delivery state (per consumer group).
 	// Watermark advancement is deferred to the poll loop to reduce per-ack
@@ -339,6 +398,7 @@ func (d *sqlDelivery) Nack(ctx context.Context, f failure.Failure) error {
 	if d.acknowledged {
 		return &ErrAlreadyAcknowledged{DeliveryID: d.deliveryID}
 	}
+	defer d.reportSettled()
 
 	if retryBudgetExhausted(d.retry.MaxAttempts, d.attempt) {
 		d.subscriber.logger.Warnw("message exhausted retry budget, dead-lettering",
@@ -369,6 +429,7 @@ func (d *sqlDelivery) Postpone(ctx context.Context, delayMs int64) error {
 	if d.acknowledged {
 		return &ErrAlreadyAcknowledged{DeliveryID: d.deliveryID}
 	}
+	defer d.reportSettled()
 
 	// Mark as postponed in delivery state (per consumer group): invisible for
 	// the delay, retry_count reset, partition barrier until redelivery.
@@ -388,6 +449,7 @@ func (d *sqlDelivery) Reject(ctx context.Context, f failure.Failure) error {
 	if d.acknowledged {
 		return &ErrAlreadyAcknowledged{DeliveryID: d.deliveryID}
 	}
+	defer d.reportSettled()
 
 	return d.deadLetter(ctx, f)
 }
@@ -465,31 +527,32 @@ func (s *subscriber) emitSignal(sig HookSignal) {
 	}
 }
 
-// advanceWatermark advances offset_acked to the highest contiguous acked offset.
-// All operations are idempotent — safe to call from multiple paths (Reject, retry-limit,
-// poll loop) and safe to retry on failure.
-func (s *subscriber) advanceWatermark(ctx context.Context, tenant, consumerGroup, topic, partitionKey string) error {
+// advanceWatermark advances offset_acked to the highest contiguous acked offset
+// and returns the resulting watermark. All operations are idempotent, so it is
+// safe to retry on failure.
+func (s *subscriber) advanceWatermark(ctx context.Context, tenant, consumerGroup, topic, partitionKey string) (int64, error) {
 	currentOffset, err := s.offsetStore.GetAckedOffset(ctx, tenant, topic, partitionKey, consumerGroup)
 	if err != nil {
-		return fmt.Errorf("get acked offset for watermark advance: %w", err)
+		return 0, fmt.Errorf("get acked offset for watermark advance: %w", err)
 	}
 
 	offsets, err := s.messageStore.GetOffsetsAbove(ctx, tenant, topic, partitionKey, currentOffset, watermarkAdvancementLimit)
 	if err != nil {
-		return fmt.Errorf("get message offsets for watermark advance: %w", err)
+		return 0, fmt.Errorf("get message offsets for watermark advance: %w", err)
 	}
 
 	newWatermark, err := s.deliveryStateStore.AdvanceWatermark(ctx, consumerGroup, tenant, topic, partitionKey, currentOffset, offsets)
 	if err != nil {
-		return fmt.Errorf("advance watermark: %w", err)
+		return 0, fmt.Errorf("advance watermark: %w", err)
 	}
 
-	if newWatermark > currentOffset {
-		if err := s.offsetStore.UpdateAckedOffset(ctx, tenant, topic, partitionKey, newWatermark, consumerGroup); err != nil {
-			return fmt.Errorf("update acked offset after watermark advance: %w", err)
-		}
+	if newWatermark <= currentOffset {
+		return currentOffset, nil
 	}
-	return nil
+	if err := s.offsetStore.UpdateAckedOffset(ctx, tenant, topic, partitionKey, newWatermark, consumerGroup); err != nil {
+		return 0, fmt.Errorf("update acked offset after watermark advance: %w", err)
+	}
+	return newWatermark, nil
 }
 
 // Subscribe starts consuming messages from the specified topic. The returned
@@ -1061,20 +1124,25 @@ func (s *subscriber) reconcilePartitionWorkers(ctx context.Context, sub *subscri
 	}
 }
 
-// startPartitionWorker creates and starts a worker goroutine for a partition.
-// The worker is tracked in sub.workers (for reconciliation) and sub.workerWg
-// (for shutdown synchronization).
-func (s *subscriber) startPartitionWorker(ctx context.Context, sub *subscription, partition entityqueue.PartitionIdentity) {
-	workerCtx, cancel := context.WithCancel(ctx)
-
-	w := &partitionWorker{
+func newPartitionWorker(s *subscriber, sub *subscription, partition entityqueue.PartitionIdentity, cancel context.CancelFunc) *partitionWorker {
+	return &partitionWorker{
 		tenant:       partition.Tenant,
 		partitionKey: partition.PartitionKey,
 		sub:          sub,
 		subscriber:   s,
 		cancelFunc:   cancel,
 		done:         make(chan struct{}),
+		settles:      newSettleNotifier(),
 	}
+}
+
+// startPartitionWorker creates and starts a worker goroutine for a partition.
+// The worker is tracked in sub.workers (for reconciliation) and sub.workerWg
+// (for shutdown synchronization).
+func (s *subscriber) startPartitionWorker(ctx context.Context, sub *subscription, partition entityqueue.PartitionIdentity) {
+	workerCtx, cancel := context.WithCancel(ctx)
+
+	w := newPartitionWorker(s, sub, partition, cancel)
 
 	sub.workersMu.Lock()
 	sub.workers[partition] = w
@@ -1129,9 +1197,13 @@ func (s *subscriber) stopAllWorkers(sub *subscription) {
 	}
 }
 
-// run is the per-partition goroutine loop. It polls the DB on a ticker and
-// sends fetched messages to the shared deliveryCh. Each partition worker runs
-// independently -- a slow or blocked partition does not affect other partitions.
+// run is the per-partition goroutine loop. It polls the DB and sends fetched
+// messages to the shared deliveryCh. Each partition worker runs independently
+// -- a slow or blocked partition does not affect other partitions.
+//
+// Polls run every PollIntervalMs while they deliver, back off towards
+// MaxPollIntervalMs while they find nothing, and run at once when the
+// worker's last outstanding delivery settles.
 //
 // Lifecycle:
 //   - Started by startPartitionWorker, tracked by sub.workerWg
@@ -1141,56 +1213,65 @@ func (w *partitionWorker) run(ctx context.Context) {
 	defer close(w.done)
 	defer w.sub.workerWg.Done()
 
-	pollTicker := time.NewTicker(time.Duration(w.sub.config.PollIntervalMs) * time.Millisecond)
-	defer pollTicker.Stop()
+	base := time.Duration(w.sub.config.PollIntervalMs) * time.Millisecond
+	ceiling := time.Duration(w.sub.config.MaxPollIntervalMs) * time.Millisecond
+	interval := base
+	pollTimer := time.NewTimer(interval)
+	defer pollTimer.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-pollTicker.C:
-			// Errors are logged here rather than propagated because run() is a
-			// long-lived goroutine on a ticker. There is no upstream caller to
-			// return to — the only recovery is to retry on the next tick, which
-			// happens automatically. All pollAndDeliver operations are idempotent.
-			if err := w.pollAndDeliver(ctx); err != nil {
-				// A stopped worker has no next tick to recover on. Its context is
-				// deliberately cancelled to interrupt any in-flight store call, so
-				// the resulting error is part of normal teardown.
-				if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
-					w.subscriber.logger.Debugw("poll canceled while stopping partition worker",
-						"tenant", w.tenant,
-						"topic", w.sub.topic,
-						"partition_key", w.partitionKey,
-						"consumer_group", w.sub.config.ConsumerGroup,
-						"subscriber_name", w.sub.config.SubscriberName,
-					)
-					return
-				}
-				w.subscriber.logger.Errorw("poll failed",
+		case <-w.settles.wake:
+			interval = base
+		case <-pollTimer.C:
+		}
+		// Errors are logged here rather than propagated because run() is a
+		// long-lived goroutine. There is no upstream caller to return to — the
+		// only recovery is to retry on the next poll, which happens
+		// automatically. All pollAndDeliver operations are idempotent.
+		delivered, err := w.pollAndDeliver(ctx)
+		if err != nil {
+			// A stopped worker has no next poll to recover on. Its context is
+			// deliberately cancelled to interrupt any in-flight store call, so
+			// the resulting error is part of normal teardown.
+			if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
+				w.subscriber.logger.Debugw("poll canceled while stopping partition worker",
 					"tenant", w.tenant,
 					"topic", w.sub.topic,
 					"partition_key", w.partitionKey,
 					"consumer_group", w.sub.config.ConsumerGroup,
 					"subscriber_name", w.sub.config.SubscriberName,
-					"error", err,
 				)
+				return
 			}
-			w.subscriber.emitSignal(SignalDeliveryCheck)
+			w.subscriber.logger.Errorw("poll failed",
+				"tenant", w.tenant,
+				"topic", w.sub.topic,
+				"partition_key", w.partitionKey,
+				"consumer_group", w.sub.config.ConsumerGroup,
+				"subscriber_name", w.sub.config.SubscriberName,
+				"error", err,
+			)
 		}
+		interval = nextPollInterval(interval, base, ceiling, delivered)
+		pollTimer.Reset(interval)
+		w.subscriber.emitSignal(SignalDeliveryCheck)
 	}
 }
 
-// pollAndDeliver fetches messages from this worker's partition and delivers them.
-// Returns an error if any DB operation fails — the caller logs once and the ticker
-// retries on the next tick. All operations are idempotent, so retries are safe.
+// pollAndDeliver fetches messages from this worker's partition, delivers them,
+// and returns how many it delivered. Returns an error if any DB operation fails
+// — the caller logs once and retries on the next poll. All operations are
+// idempotent, so retries are safe.
 //
 // Design note: GetDeliveryState and MarkDelivered are called per-message rather than
 // batched. This keeps the store interfaces simple and the delivery logic straightforward.
 // Partition leasing guarantees a single writer, so the TOCTOU gap between
 // GetDeliveryState and MarkDelivered cannot cause incorrect behavior — no other
 // worker can mutate the same (consumer_group, topic, partition_key, offset).
-func (w *partitionWorker) pollAndDeliver(ctx context.Context) (retErr error) {
+func (w *partitionWorker) pollAndDeliver(ctx context.Context) (_ int, retErr error) {
 	s := w.subscriber
 	sub := w.sub
 	cfg := sub.config
@@ -1205,22 +1286,43 @@ func (w *partitionWorker) pollAndDeliver(ctx context.Context) (retErr error) {
 	// Initialize offset for this partition once per worker lifetime
 	if !w.offsetInitialized {
 		if err := s.offsetStore.Initialize(ctx, tenant, sub.topic, partitionKey, cfg.ConsumerGroup); err != nil {
-			return fmt.Errorf("initialize offset: %w", err)
+			return 0, fmt.Errorf("initialize offset: %w", err)
 		}
 		w.offsetInitialized = true
 	}
 
-	// Get current offset for this partition
-	currentOffset, err := s.offsetStore.GetAckedOffset(ctx, tenant, sub.topic, partitionKey, cfg.ConsumerGroup)
-	if err != nil {
-		return fmt.Errorf("get acked offset: %w", err)
+	// Acks only mark delivery state; the watermark moves here, before the
+	// fetch, so rows acked since the last poll stop occupying this fetch's batch.
+	currentOffset, advanced := int64(0), false
+	if !w.nothingAboveWatermark {
+		watermark, err := s.advanceWatermark(ctx, tenant, cfg.ConsumerGroup, sub.topic, partitionKey)
+		switch {
+		case err == nil:
+			currentOffset, advanced = watermark, true
+		case errors.Is(err, context.Canceled) && ctx.Err() != nil:
+			return 0, err
+		default:
+			s.logger.Warnw("watermark advancement failed",
+				"topic", sub.topic,
+				"partition_key", partitionKey,
+				"consumer_group", cfg.ConsumerGroup,
+				"error", err,
+			)
+		}
+	}
+	if !advanced {
+		offset, err := s.offsetStore.GetAckedOffset(ctx, tenant, sub.topic, partitionKey, cfg.ConsumerGroup)
+		if err != nil {
+			return 0, fmt.Errorf("get acked offset: %w", err)
+		}
+		currentOffset = offset
 	}
 
-	// Fetch messages from the immutable log.
 	rows, err := s.messageStore.FetchByOffset(ctx, tenant, sub.topic, partitionKey, currentOffset, cfg.BatchSize)
 	if err != nil {
-		return fmt.Errorf("fetch messages: %w", err)
+		return 0, fmt.Errorf("fetch messages: %w", err)
 	}
+	w.nothingAboveWatermark = len(rows) == 0
 
 	messageCount := 0
 	for _, row := range rows {
@@ -1228,7 +1330,7 @@ func (w *partitionWorker) pollAndDeliver(ctx context.Context) (retErr error) {
 		// Single query replaces separate IsDeliverable + GetRetryCount calls.
 		state, found, err := s.deliveryStateStore.GetDeliveryState(ctx, cfg.ConsumerGroup, tenant, sub.topic, partitionKey, row.Offset)
 		if err != nil {
-			return fmt.Errorf("get delivery state offset=%d: %w", row.Offset, err)
+			return messageCount, fmt.Errorf("get delivery state offset=%d: %w", row.Offset, err)
 		}
 
 		// Determine deliverability in-memory:
@@ -1250,7 +1352,7 @@ func (w *partitionWorker) pollAndDeliver(ctx context.Context) (retErr error) {
 		// Returns the resulting retry_count, avoiding a separate GetRetryCount call.
 		retryCount, err := s.deliveryStateStore.MarkDelivered(ctx, cfg.ConsumerGroup, tenant, sub.topic, partitionKey, row.Offset, cfg.VisibilityTimeoutMs)
 		if err != nil {
-			return fmt.Errorf("mark delivered offset=%d: %w", row.Offset, err)
+			return messageCount, fmt.Errorf("mark delivered offset=%d: %w", row.Offset, err)
 		}
 
 		if retryBudgetExhausted(cfg.Retry.MaxAttempts, retryCount) {
@@ -1273,14 +1375,13 @@ func (w *partitionWorker) pollAndDeliver(ctx context.Context) (retErr error) {
 			if cfg.DLQ.Enabled {
 				retryLimitFailure := failure.New("exceeded retry limit")
 				if err := s.messageStore.MoveToDLQ(ctx, tenant, sub.topic, partitionKey, row.ID, retryCount, retryLimitFailure, cfg.DLQ.TopicSuffix); err != nil {
-					return fmt.Errorf("move to DLQ message=%s: %w", row.ID, err)
+					return messageCount, fmt.Errorf("move to DLQ message=%s: %w", row.ID, err)
 				}
 			}
 
-			// Mark as acked so watermark can advance past it.
-			// Watermark advancement is deferred to the poll loop.
+			// Mark as acked so the next poll's watermark advance passes it.
 			if err := s.deliveryStateStore.MarkAcked(ctx, cfg.ConsumerGroup, tenant, sub.topic, partitionKey, row.Offset); err != nil {
-				return fmt.Errorf("mark acked after retry limit message=%s: %w", row.ID, err)
+				return messageCount, fmt.Errorf("mark acked after retry limit message=%s: %w", row.ID, err)
 			}
 			continue
 		}
@@ -1366,27 +1467,19 @@ func (w *partitionWorker) pollAndDeliver(ctx context.Context) (retErr error) {
 			cfg.Retry,
 			rowFailure,
 			failed,
+			w.settles,
 		)
 
-		// Deliver message
+		// Counted before the send: the consumer may settle it before the
+		// send returns.
+		w.settles.delivered()
 		select {
 		case sub.deliveryCh <- delivery:
 			messageCount++
 		case <-ctx.Done():
-			return nil
+			w.settles.settled()
+			return messageCount, nil
 		}
-	}
-
-	// Advance watermark periodically (on every poll tick).
-	// This is deferred from Ack() to reduce per-ack latency to 1 DB call.
-	// advanceWatermark is idempotent and incremental — safe to call every tick.
-	if err := s.advanceWatermark(ctx, tenant, cfg.ConsumerGroup, sub.topic, partitionKey); err != nil {
-		s.logger.Warnw("watermark advancement failed",
-			"topic", sub.topic,
-			"partition_key", partitionKey,
-			"consumer_group", cfg.ConsumerGroup,
-			"error", err,
-		)
 	}
 
 	// Record poll metrics
@@ -1396,18 +1489,20 @@ func (w *partitionWorker) pollAndDeliver(ctx context.Context) (retErr error) {
 		)
 	}
 
-	// GC runs every Nth tick regardless of delivery activity; an idle-only
-	// gate starved continuously busy partitions of garbage collection.
-	// Metrics are reported above so a GC failure cannot drop the delivery count.
-	w.gcCounter++
-	if w.gcCounter >= gcTickInterval {
-		w.gcCounter = 0
+	// GC runs regardless of delivery activity; an idle-only gate starved
+	// continuously busy partitions of garbage collection. Metrics are reported
+	// above so a GC failure cannot drop the delivery count.
+	if w.lastGC.IsZero() {
+		w.lastGC = time.Now()
+	}
+	if time.Since(w.lastGC) >= gcPollIntervals*time.Duration(cfg.PollIntervalMs)*time.Millisecond {
+		w.lastGC = time.Now()
 		if err := w.garbageCollect(ctx); err != nil {
-			return fmt.Errorf("garbage collect: %w", err)
+			return messageCount, fmt.Errorf("garbage collect: %w", err)
 		}
 	}
 
-	return nil
+	return messageCount, nil
 }
 
 // garbageCollect orchestrates GC by querying the offsetStore for the minimum

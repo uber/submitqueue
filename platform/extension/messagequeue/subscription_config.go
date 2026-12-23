@@ -30,6 +30,13 @@ type SubscriptionConfig struct {
 	// PollIntervalMs is how often to poll for new messages (in milliseconds).
 	PollIntervalMs int64
 
+	// MaxPollIntervalMs caps how far polling of a partition that keeps
+	// finding nothing to deliver backs off from PollIntervalMs (in
+	// milliseconds). It is also the most a message published to a quiet
+	// partition may wait before being picked up. A value at or below
+	// PollIntervalMs disables backoff.
+	MaxPollIntervalMs int64
+
 	// PartitionDiscoveryIntervalMs is how often to discover partitions,
 	// attempt lease acquisition, and reconcile partition workers (in
 	// milliseconds). Separate from PollIntervalMs: message polling needs low
@@ -127,6 +134,7 @@ func DefaultSubscriptionConfig(subscriberName, consumerGroup string) Subscriptio
 		SubscriberName:               subscriberName,
 		ConsumerGroup:                consumerGroup,
 		PollIntervalMs:               100,  // 100ms
+		MaxPollIntervalMs:            1000, // 1s
 		PartitionDiscoveryIntervalMs: 1000, // 1s
 		BatchSize:                    10,
 		VisibilityTimeoutMs:          60000, // 60s
