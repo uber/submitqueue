@@ -44,7 +44,7 @@ func (m *MockAttributer) EXPECT() *MockAttributerMockRecorder {
 }
 
 // Attribute mocks base method.
-func (m *MockAttributer) Attribute(ctx context.Context, request entity.Request, progress projectanalysis.AnalysisProgress) ([]projectissues.Attribution, error) {
+func (m *MockAttributer) Attribute(ctx context.Context, request entity.Request, progress projectanalysis.Progress) ([]projectissues.Attribution, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Attribute", ctx, request, progress)
 	ret0, _ := ret[0].([]projectissues.Attribution)

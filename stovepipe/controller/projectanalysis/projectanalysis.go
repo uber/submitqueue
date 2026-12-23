@@ -53,7 +53,7 @@ type Controller struct {
 	projectIssueMaterializer projectissuescore.Materializer
 	resolvers                projectstatus.ResolverFactory
 	attributers              projectissues.AttributerFactory
-	analysisProgressFactory  projectanalysis.AnalysisProgressFactory
+	progressFactory          projectanalysis.ProgressFactory
 	registry                 consumer.TopicRegistry
 	topicKey                 consumer.TopicKey
 	consumerGroup            string
@@ -66,7 +66,7 @@ func NewController(
 	requestLogMaterializer requestlog.Materializer,
 	resolvers projectstatus.ResolverFactory,
 	attributers projectissues.AttributerFactory,
-	analysisProgressFactory projectanalysis.AnalysisProgressFactory,
+	progressFactory projectanalysis.ProgressFactory,
 	registry consumer.TopicRegistry,
 	topicKey consumer.TopicKey,
 	consumerGroup string,
@@ -79,7 +79,7 @@ func NewController(
 		projectIssueMaterializer: projectissuescore.NewMaterializer(scope),
 		resolvers:                resolvers,
 		attributers:              attributers,
-		analysisProgressFactory:  analysisProgressFactory,
+		progressFactory:          progressFactory,
 		registry:                 registry,
 		topicKey:                 topicKey,
 		consumerGroup:            consumerGroup,
@@ -155,7 +155,7 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) (r
 	}
 
 	if buildAnalysis.Metadata[requestlog.MetadataKeyValidationComplete] == "true" {
-		progress, err := c.analysisProgressFactory.For(delivery)
+		progress, err := c.progressFactory.For(delivery)
 		if err != nil {
 			return fmt.Errorf("create analysis progress: %w", err)
 		}
@@ -188,7 +188,7 @@ func (c *Controller) publishCompletion(ctx context.Context, request entity.Reque
 	return publishRecord(ctx, c.registry, request)
 }
 
-func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.Storage, request entity.Request, progress projectanalysis.AnalysisProgress) (retErr error) {
+func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.Storage, request entity.Request, progress projectanalysis.Progress) (retErr error) {
 	op := metrics.Begin(c.scope, "record_project_statuses", metrics.LongLatencyBuckets, metrics.TagsFromContext(ctx)...)
 	defer func() { op.Complete(retErr) }()
 
@@ -300,7 +300,7 @@ func (c *Controller) recordProjectStatuses(ctx context.Context, store storage.St
 	return nil
 }
 
-func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.Storage, request entity.Request, progress projectanalysis.AnalysisProgress) error {
+func (c *Controller) recordIssueAttribution(ctx context.Context, store storage.Storage, request entity.Request, progress projectanalysis.Progress) error {
 	attributer, err := c.attributers.For(projectissues.AttributerConfig{QueueName: request.Queue})
 	if err != nil {
 		return fmt.Errorf("resolve project issue attributer: %w", err)

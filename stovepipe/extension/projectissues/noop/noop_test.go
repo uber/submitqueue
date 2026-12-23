@@ -35,7 +35,7 @@ func TestAttributerSkipsAttribution(t *testing.T) {
 		State: entity.RequestStateFailed, BuildID: "build-1", TerminalBuildID: "build-1",
 	}
 
-	progress := analysismock.NewMockAnalysisProgress(gomock.NewController(t))
+	progress := analysismock.NewMockProgress(gomock.NewController(t))
 
 	attributions, err := attributer.Attribute(context.Background(), request, progress)
 

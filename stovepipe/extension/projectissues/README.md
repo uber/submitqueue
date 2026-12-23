@@ -12,7 +12,7 @@ A completed assessment returns all results in one call, with one entry per disti
 
 ## Progress
 
-The controller creates one `AnalysisProgress` per delivery and passes it to both attribution and status resolution. The attributer reports completed work with checkpoints and scopes blocking work with `WaitFor`. The attributer propagates errors from both operations.
+The controller creates one `Progress` per delivery and passes it to both attribution and status resolution. The attributer reports completed work with checkpoints and scopes blocking work with `WaitFor`. The attributer propagates errors from both operations.
 
 ## Errors and concurrency
 

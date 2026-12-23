@@ -46,7 +46,7 @@ type Result struct {
 // from the request's green baseline. Omitted projects are baseline-green;
 // an empty result set is valid.
 type Resolver interface {
-	Resolve(ctx context.Context, request entity.Request, progress projectanalysis.AnalysisProgress) ([]Result, error)
+	Resolve(ctx context.Context, request entity.Request, progress projectanalysis.Progress) ([]Result, error)
 }
 
 // ResolverConfig carries the queue identity handed to a ResolverFactory.
