@@ -9,6 +9,7 @@ go_library(
         "build_store.go",
         "fix_report_store.go",
         "fix_summary_store.go",
+        "green_project_store.go",
         "issue_log_by_acceptance_store.go",
         "issue_log_store.go",
         "issue_repair_store.go",

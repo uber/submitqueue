@@ -101,6 +101,8 @@ func TestMySQLStorage(t *testing.T) {
 		require.ErrorIs(t, store.Update(cancelled, replacement, 2, 3), context.Canceled)
 	})
 
+	t.Run("GreenProjectProjection", func(t *testing.T) { testGreenProjectProjection(t, factory) })
+
 	t.Run("FixAvailableHistory", func(t *testing.T) { testFixAvailableHistory(t, factory) })
 	t.Run("MultiPhaseFixReports", func(t *testing.T) { testMultiPhaseFixReports(t, factory) })
 	t.Run("EarlierStageOutcomeRecovery", func(t *testing.T) { testEarlierStageOutcomeRecovery(t, factory) })
@@ -451,6 +453,7 @@ func resetStorage(t *testing.T, db *sql.DB) {
 		"TRUNCATE TABLE queue",
 		"TRUNCATE TABLE validation_fact",
 		"TRUNCATE TABLE project_fact_by_degree",
+		"TRUNCATE TABLE green_project_by_position",
 		"TRUNCATE TABLE request_projects_by_issue",
 		"TRUNCATE TABLE request_issues_by_project",
 	} {

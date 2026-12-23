@@ -132,6 +132,21 @@ func (mr *MockSourceControlMockRecorder) PromotionRef(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PromotionRef", reflect.TypeOf((*MockSourceControl)(nil).PromotionRef), ctx)
 }
 
+// TrunkPosition mocks base method.
+func (m *MockSourceControl) TrunkPosition(ctx context.Context, uri string) (sourcecontrol.TrunkPosition, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "TrunkPosition", ctx, uri)
+	ret0, _ := ret[0].(sourcecontrol.TrunkPosition)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// TrunkPosition indicates an expected call of TrunkPosition.
+func (mr *MockSourceControlMockRecorder) TrunkPosition(ctx, uri any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TrunkPosition", reflect.TypeOf((*MockSourceControl)(nil).TrunkPosition), ctx, uri)
+}
+
 // MockFactory is a mock of Factory interface.
 type MockFactory struct {
 	ctrl     *gomock.Controller
