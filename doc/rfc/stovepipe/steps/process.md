@@ -268,4 +268,4 @@ Nothing is admitted to `build` until the gate opens.
 
 Coalescing uses the latest-request pointer one delivery at a time. Intermediates are each delivered once and superseded. The waiting head adds no extra rows — a hold postpones the existing message in place.
 
-If that churn matters at scale, an optional `BatchController` (receiving `[]Delivery` per poll) would let `process` supersede all intermediates in a single tick — an optimization over the single-delivery path that can land later without changing the state machine or storage contract.
+If that churn matters at scale, `process` could become a batch controller ([consumer-batch.md](../../consumer-batch.md)) and supersede every buffered intermediate in a single call. That optimization can come later without changing the state machine or storage contract.
