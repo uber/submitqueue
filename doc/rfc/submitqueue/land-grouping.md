@@ -12,9 +12,9 @@ Runway already supports better. A `MergeRequest` is an ordered list of steps, an
 
 ### Only batches that are already landing are grouped
 
-Grouping changes how batches merge, not which may merge. Speculation lands a batch only when its winning path's assumptions have settled ([`outcome.go`](../../../submitqueue/orchestrator/controller/speculate/outcome.go)), or when passed builds cover every outcome of its unsettled dependencies ([`bypass.go`](../../../submitqueue/orchestrator/controller/speculate/bypass.go)). So batches landing at the same time are either independent, which today land back to back with no combined build because dependency analysis found no overlap, or bypass-covered, built both with and without each other. Grouping adds no new assumption. A group puts every batch after the batches it depends on, using each batch's `Dependencies`, and breaks ties by ascending batch ID. The ID alone is not enough: dependencies are resolved in a later stage than IDs are minted, so a batch can depend on one with a higher ID.
+Grouping changes how batches merge, not which may merge. Speculation lands a batch only when its winning path's assumptions have settled ([`outcome.go`](../../../submitqueue/orchestrator/controller/speculate/outcome.go)), or when passed builds cover every outcome of its unsettled dependencies ([`bypass.go`](../../../submitqueue/orchestrator/controller/speculate/bypass.go)). So batches landing at the same time are either independent, which today land back to back with no combined build because dependency analysis found no overlap, or bypass-covered, built both with and without each other. Grouping adds no new assumption. A group keeps the order its batches arrived in.
 
-A group also holds only batches that Runway can merge in one request. A batch with a `PROMOTE` request goes alone, because a promote must be the whole request, and all batches in a group use the same change provider. Land takes as many batches from the front of its order as fit together and holds the rest. A queue whose Runway default strategy is `PROMOTE` keeps a size of 1, because land sees only `DEFAULT`.
+A group also holds only batches that Runway can merge in one request. A batch with a `PROMOTE` request goes alone, because a promote must be the whole request, and all batches in a group use the same change provider. Land takes as many batches from the front as fit together and holds the rest. A queue whose Runway default strategy is `PROMOTE` keeps a size of 1, because land sees only `DEFAULT`.
 
 The batch stage, the speculation rules and Runway's wire contract do not change.
 
@@ -49,7 +49,7 @@ Two store contracts join the others in `submitqueue/extension/storage`, implemen
 
 `done` groups are retained like batches, and a group that lost the lane swap is never referenced. Both are addressed by key, so a retention job can delete them without changing this design.
 
-Group IDs come from the queue's existing `batch` counter, so a group ID never equals a batch ID. Runway keeps no store, and both the request on `runway-merge` and the result on `merge-signal` dedupe on the correlation ID alone ([`merge.go`](../../../runway/controller/merge/merge.go)). A group sharing an ID with an earlier batch, which a separate counter or the first batch's ID would allow, would be dropped as that batch's duplicate.
+Group IDs come from a new per-queue `landgroup` counter domain. The group ID is the `id` on the `MergeRequest`, and Runway echoes it in the `MergeResult`, so it identifies one merge attempt. Resending a group keeps its ID, so the queue drops the duplicate. Batches sent back to land join a new group with a new ID, so their next attempt is not mistaken for the old one. Only group IDs are used on `runway-merge` and `merge-signal`, so they cannot be confused with batch IDs there.
 
 ### What changes in Runway
 
