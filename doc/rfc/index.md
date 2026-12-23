@@ -14,6 +14,15 @@ Design documents and technical proposals, grouped by scope. Shared/cross-cutting
 - [Service-Scoped Extensions](service-scoped-extensions.md) - Implemented for SubmitQueue storage: gateway and orchestrator aggregates, schemas, and the core packages that serve one service have moved, while store contracts stay at `submitqueue/extension/storage`. Domain-level `buildrunner`, `conflict`, and `speculation` have not moved, and `changeset` still declares its own store slice
 - [Web UI as a Mountable Module](web-ui.md) - Shipping the read-only SubmitQueue UI as a module any React server host mounts, while the host owns identity, gateway transport, telemetry, and its framework
 
+## Deployment
+
+- [Zero-Downtime Deployment and Schema/API Evolution](deployment/index.md) - Proposal for component versioning, per-shard schema tracking, vendor-extensible migration tooling, and the three-stage (Expand → Migrate → Contract) upgrade procedure across mixed-version replicas
+- [Case Study 1: Full-Snapshot Optimistic Locking and Field Clobbering](deployment/case-study-storage-snapshot-clobber.md) - JSON and whole-item KV field loss under concurrent `v1`/`v2` snapshot updates
+- [Case Study 2: Sharded DDL Skew, Missing Defaults, and State-Bucket Splitting](deployment/case-study-sharded-ddl-and-enum-skew.md) - Non-atomic shard DDL, `NOT NULL` defaults, and `queue_batch_state` bucket visibility
+- [Case Study 3: Queue Payload Skew, Protojson Enum Collapse, and Lease Handoffs](deployment/case-study-queue-contract-skew.md) - `protojson` unknown-enum zeroing across Runway/Orchestrator and `delivery.Hold` version crossing
+- [Case Study 4: RPC Endpoint Skew, Continuation Token Ping-Pong, and Tightened Validation](deployment/case-study-rpc-and-cursor-skew.md) - Load-balanced `List` pagination token version mismatches, `Unimplemented` handling, and request validation tightening
+- [Case Study 5: Pipeline Stage Addition, Splitting, and Retirement](deployment/case-study-pipeline-stage-evolution.md) - Safe rollout and drain rules when adding, splitting, or removing `Stages` and paired DLQ consumers
+
 ## SubmitQueue
 
 - [Orchestrator Workflow](submitqueue/workflow.md) - Queue-driven orchestrator pipeline: start, cancel, validate, Runway conflict check, batch, dependency analysis, speculate, build, Runway land, conclude, and a hook stage with no orchestrator publisher yet; also defines queue-scoped decimal request and batch IDs
