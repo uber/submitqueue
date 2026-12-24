@@ -6,8 +6,11 @@ import { useCallback, useEffect, useMemo, useRef, useTransition, type ReactNode 
 import { WebNavigationProvider, type WebLinkProps, type WebNavigation } from "@submitqueue/web-platform";
 
 // Prefetching dynamic pages would turn every visible link into a backend read.
-function NextWebLink(props: WebLinkProps) {
-  return <Link prefetch={false} {...props} />;
+function NextWebLink({ onClick, onMouseEnter, onTouchStart, ...props }: WebLinkProps) {
+  return <Link prefetch={false} {...props}
+    {...(onClick === undefined ? {} : { onClick })}
+    {...(onMouseEnter === undefined ? {} : { onMouseEnter })}
+    {...(onTouchStart === undefined ? {} : { onTouchStart })} />;
 }
 
 /**
