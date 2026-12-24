@@ -1,0 +1,26 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = ["githubapp.go"],
+    importpath = "github.com/uber/submitqueue/platform/githubapp",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//platform/githubapi:go_default_library",
+        "//platform/http:go_default_library",
+        "@org_golang_x_oauth2//:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["githubapp_test.go"],
+    embed = [":go_default_library"],
+    deps = [
+        "//platform/githubapi:go_default_library",
+        "//platform/http:go_default_library",
+        "@com_github_stretchr_testify//assert:go_default_library",
+        "@com_github_stretchr_testify//require:go_default_library",
+        "@org_golang_x_oauth2//:go_default_library",
+    ],
+)

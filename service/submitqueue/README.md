@@ -44,6 +44,27 @@ go run ./service/submitqueue/gateway/server
 go run ./service/submitqueue/orchestrator/server
 ```
 
+### GitHub credentials
+
+A profile block that talks to GitHub — the `github` change provider, the `git` change provider on an HTTPS remote, the `github` validator and the `githubactions` build runner — authenticates in one of two ways:
+
+- `tokenEnv` names an environment variable holding a token. GitHub blocks default it to `GITHUB_TOKEN`.
+- `githubApp` authenticates as an installation of a GitHub App, for organizations that do not allow long-lived personal tokens:
+
+```yaml
+defaults:
+  changeProvider:
+    type: github
+    github:
+      githubApp:
+        appId: Iv23liExampleClientID      # the app's client ID or numeric app ID
+        installationId: 12345678          # the app's installation on the repository's owner
+        privateKeyEnv: GITHUB_APP_PRIVATE_KEY
+        # apiBaseUrl: https://api.github.com   (default; set it for GitHub Enterprise Server)
+```
+
+The two are mutually exclusive, and a block with `githubApp` gets no `GITHUB_TOKEN` default. As with `tokenEnv`, the file holds no secret: `privateKeyEnv` names the variable carrying the app's PEM-encoded private key. Installation tokens last an hour; they are minted when first needed and replaced ten minutes before they expire. Blocks naming the same installation share one token.
+
 ## Stopping
 
 Both services handle `SIGINT` (Ctrl+C) and `SIGTERM` gracefully:
