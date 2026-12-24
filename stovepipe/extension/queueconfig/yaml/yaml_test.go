@@ -307,6 +307,8 @@ func TestRejectsInvalidRegisteredQueues(t *testing.T) {
 		queues []string
 	}{
 		{"empty name", []string{""}},
+		{"first invalid symbol", []string{"known", "repo/main"}},
+		{"overlong name", []string{strings.Repeat("q", 65)}},
 		{"duplicate name", []string{"known", "known"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

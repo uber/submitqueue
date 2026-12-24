@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/uber/submitqueue/platform/base/identifier"
+
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/queueconfig"
 	yamlv3 "gopkg.in/yaml.v3"
@@ -44,7 +46,7 @@ type Store struct {
 // returns a Store. If the file omits the top-level "queues" key, it is
 // treated as an empty queue list.
 // Returns an error if the file is unreadable, malformed, contains a queue
-// with an empty name, or contains duplicate queue names.
+// with an invalid name, or contains duplicate queue names.
 func NewStore(path string) (Store, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -58,8 +60,8 @@ func NewStore(path string) (Store, error) {
 
 	byName := make(map[string]entity.QueueConfig, len(contents.Queues))
 	for _, q := range contents.Queues {
-		if q.Name == "" {
-			return Store{}, fmt.Errorf("queue config in %q has empty name", path)
+		if err := identifier.ValidateQueueName(q.Name); err != nil {
+			return Store{}, fmt.Errorf("queue config in %q has invalid name: %w", path, err)
 		}
 		if _, dup := byName[q.Name]; dup {
 			return Store{}, fmt.Errorf("queue config in %q has duplicate name %q", path, q.Name)

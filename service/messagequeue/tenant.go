@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/uber/submitqueue/platform/base/identifier"
 )
 
 const maxTenantLength = 255
@@ -26,6 +28,10 @@ const maxTenantLength = 255
 // ParseRequiredTenants parses a comma-separated tenant list.
 // Tenants are unique, non-empty ASCII identifiers of at most 255 bytes.
 func ParseRequiredTenants(value string) ([]string, error) {
+	return parseRequiredTenants(value, validateTenant)
+}
+
+func parseRequiredTenants(value string, validate func(string) error) ([]string, error) {
 	seen := make(map[string]struct{})
 	var tenants []string
 	for _, part := range strings.Split(value, ",") {
@@ -33,16 +39,8 @@ func ParseRequiredTenants(value string) ([]string, error) {
 		if tenant == "" {
 			continue
 		}
-		if len(tenant) > maxTenantLength {
-			return nil, fmt.Errorf("tenant %q exceeds %d bytes", tenant, maxTenantLength)
-		}
-		for i := range len(tenant) {
-			if tenant[i] > 0x7f {
-				return nil, fmt.Errorf("tenant %q must contain only ASCII characters", tenant)
-			}
-			if tenant[i] == 0 {
-				return nil, fmt.Errorf("tenant %q must not contain NUL", tenant)
-			}
+		if err := validate(tenant); err != nil {
+			return nil, err
 		}
 		if _, exists := seen[tenant]; exists {
 			continue
@@ -54,6 +52,31 @@ func ParseRequiredTenants(value string) ([]string, error) {
 		return nil, fmt.Errorf("tenant list must contain at least one tenant")
 	}
 	return tenants, nil
+}
+
+func validateTenant(tenant string) error {
+	if len(tenant) > maxTenantLength {
+		return fmt.Errorf("tenant %q exceeds %d bytes", tenant, maxTenantLength)
+	}
+	for i := range len(tenant) {
+		if tenant[i] > 0x7f {
+			return fmt.Errorf("tenant %q must contain only ASCII characters", tenant)
+		}
+		if tenant[i] == 0 {
+			return fmt.Errorf("tenant %q must not contain NUL", tenant)
+		}
+	}
+	return nil
+}
+
+// ParseRequiredQueueTenants parses tenants used as domain queue names by a service.
+func ParseRequiredQueueTenants(value string) ([]string, error) {
+	return parseRequiredTenants(value, func(tenant string) error {
+		if err := identifier.ValidateQueueName(tenant); err != nil {
+			return fmt.Errorf("invalid queue tenant: %w", err)
+		}
+		return nil
+	})
 }
 
 // ValidateTenantSetsEqual requires both named configurations to contain the

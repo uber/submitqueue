@@ -32,8 +32,8 @@ import (
 )
 
 const (
-	issueTrackingQueue    = "e2e-stovepipe/issue-tracking"
-	issueTrackingDLQQueue = "e2e-stovepipe/issue-tracking-dlq"
+	issueTrackingQueue    = "e2e-stovepipe-issue-tracking"
+	issueTrackingDLQQueue = "e2e-stovepipe-issue-tracking-dlq"
 )
 
 func (s *StovepipeE2ESuite) awaitIssueTracking(queue string, phase entity.IssueTrackingPhase) entity.IssueTrackingState {

@@ -89,13 +89,13 @@ Attach with `.vscode/launch.json` (**Debug: attach (dlv in docker)**), then send
 
 ```bash
 # Ingest example
-grpcurl -plaintext -d '{"queue":"monorepo/main"}' localhost:PORT uber.submitqueue.stovepipe.Stovepipe/Ingest
+grpcurl -plaintext -d '{"queue":"monorepo-main"}' localhost:PORT uber.submitqueue.stovepipe.Stovepipe/Ingest
 
 # Retained history by request ID
-grpcurl -plaintext -d '{"queue":"monorepo/main","request_id":"1"}' localhost:PORT uber.submitqueue.stovepipe.Stovepipe/GetRequestHistoryByID
+grpcurl -plaintext -d '{"queue":"monorepo-main","request_id":"1"}' localhost:PORT uber.submitqueue.stovepipe.Stovepipe/GetRequestHistoryByID
 
 # Retained history by exact commit URI
-grpcurl -plaintext -d '{"queue":"monorepo/main","uri":"git://monorepo/main/HEAD"}' localhost:PORT uber.submitqueue.stovepipe.Stovepipe/GetRequestHistoryByURI
+grpcurl -plaintext -d '{"queue":"monorepo-main","uri":"git://monorepo-main/HEAD"}' localhost:PORT uber.submitqueue.stovepipe.Stovepipe/GetRequestHistoryByURI
 ```
 
 History lookup is defined by retained `request_log` rows. A request with no retained rows is not discoverable through these RPCs, even if operational request data still exists.

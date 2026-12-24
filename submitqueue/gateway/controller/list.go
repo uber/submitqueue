@@ -69,7 +69,7 @@ func (c *listController) List(ctx context.Context, req entity.ListRequest) (resu
 	op := metrics.Begin(c.metricsScope, "list", metrics.StorageLatencyBuckets)
 	defer func() { op.Complete(retErr) }()
 
-	if err := validateStoredIdentifier("queue", req.Queue); err != nil {
+	if err := validateQueueIdentifier(req.Queue); err != nil {
 		return entity.ListResult{}, fmt.Errorf("invalid queue: %w", err)
 	}
 	if _, err := c.queueConfigs.Get(ctx, req.Queue); err != nil {

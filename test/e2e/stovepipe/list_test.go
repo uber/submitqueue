@@ -127,7 +127,7 @@ func (s *StovepipeE2ESuite) TestList_InvalidRequests() {
 		name string
 		req  *pb.ListRequest
 	}{
-		{"unconfigured queue", &pb.ListRequest{Queue: "monorepo/unconfigured"}},
+		{"unconfigured queue", &pb.ListRequest{Queue: "monorepo-unconfigured"}},
 		{"missing queue", &pb.ListRequest{}},
 		{"negative page size", &pb.ListRequest{Queue: listValidationQueue, PageSize: -1}},
 		{"oversized page", &pb.ListRequest{Queue: listValidationQueue, PageSize: 201}},

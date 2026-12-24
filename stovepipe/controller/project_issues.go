@@ -87,7 +87,7 @@ func (c *projectIssuesController) list(ctx context.Context, scope projectIssueSc
 	defer func() { op.Complete(retErr) }()
 
 	if scope.Queue == "" || len(scope.Queue) > 255 {
-		return result, fmt.Errorf("queue must be nonempty and at most 255 bytes: %w", ErrInvalidRequest)
+		return result, fmt.Errorf("invalid queue name: %w", ErrInvalidRequest)
 	}
 	if _, ok := c.configuredQueues[scope.Queue]; !ok {
 		return result, fmt.Errorf("queue %q is not configured: %w", scope.Queue, ErrInvalidRequest)

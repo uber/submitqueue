@@ -35,6 +35,8 @@ import (
 	"io"
 	"os"
 
+	"github.com/uber/submitqueue/platform/base/identifier"
+
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/queuepause"
 	yamlv3 "gopkg.in/yaml.v3"
@@ -96,8 +98,8 @@ func load(path string) (map[string]entity.QueuePause, error) {
 
 	states := make(map[string]entity.QueuePause, len(contents.Queues))
 	for _, q := range contents.Queues {
-		if q.Name == "" {
-			return nil, fmt.Errorf("queue pause entry in %q has empty name", path)
+		if err := identifier.ValidateQueueName(q.Name); err != nil {
+			return nil, fmt.Errorf("queue pause entry in %q has invalid name: %w", path, err)
 		}
 		if _, dup := states[q.Name]; dup {
 			return nil, fmt.Errorf("queue pause file %q has duplicate name %q", path, q.Name)

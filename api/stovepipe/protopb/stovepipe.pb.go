@@ -3707,7 +3707,7 @@ func (x *ListRequestProjectIssuesResponse) GetNextPageToken() string {
 // RecordFixReportRequest carries an executor’s asynchronous report for a submitted fix.
 type RecordFixReportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Configured queue for the fix submission (at most 255 bytes).
+	// Configured queue for the fix submission.
 	Queue string `protobuf:"bytes,1,opt,name=queue,proto3" json:"queue,omitempty"`
 	// Executor identifier from the fix submission (at most 128 bytes).
 	ExecutorId string `protobuf:"bytes,2,opt,name=executor_id,json=executorId,proto3" json:"executor_id,omitempty"`

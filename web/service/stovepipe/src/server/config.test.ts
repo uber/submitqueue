@@ -7,8 +7,8 @@ const environment = {
 describe("Stovepipe host configuration", () => {
   it("preserves queue identities", () => {
     const queues = [
-      { name: "repo/main" },
-      { name: "repo/empty" },
+      { name: "repo-main" },
+      { name: "repo_empty" },
     ];
     expect(
       loadConfiguration({
@@ -22,6 +22,10 @@ describe("Stovepipe host configuration", () => {
       [],
       [{}],
       [{ name: "" }],
+      [{ name: "repo/main" }],
+      [{ name: "UPPER" }],
+      [{ name: "invalid\n" }],
+      [{ name: "q".repeat(65) }],
       [{ name: 7 }],
       [{ name: "q" }, { name: "q" }],
       [null],

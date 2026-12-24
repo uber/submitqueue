@@ -82,7 +82,7 @@ func (c *listIssueHistoryController) ListIssueHistory(ctx context.Context, req e
 	defer func() { op.Complete(retErr) }()
 
 	if req.Queue == "" || len(req.Queue) > maxHistoryIdentifierBytes {
-		return result, fmt.Errorf("queue must be nonempty and at most %d bytes: %w", maxHistoryIdentifierBytes, ErrInvalidRequest)
+		return result, fmt.Errorf("invalid queue name: %w", ErrInvalidRequest)
 	}
 	if _, ok := c.configuredQueues[req.Queue]; !ok {
 		return result, fmt.Errorf("queue %q is not configured: %w", req.Queue, ErrInvalidRequest)

@@ -73,7 +73,7 @@ func TestNoopAnalysisProgressWaitForRunsWork(t *testing.T) {
 func testQueueConfigs(t *testing.T) queueconfigprovider.Store {
 	t.Helper()
 
-	configs, err := queueconfigyaml.NewStore("", []string{"monorepo/main"})
+	configs, err := queueconfigyaml.NewStore("", []string{"monorepo-main"})
 	require.NoError(t, err)
 
 	return configs
@@ -231,7 +231,7 @@ func TestMetricsWorkersShareRecurringTask(t *testing.T) {
 }
 
 func TestRegisteredSchedulingMetricsCollectsSnapshot(t *testing.T) {
-	const queueName = "monorepo/main"
+	const queueName = "monorepo-main"
 
 	for _, paused := range []bool{false, true} {
 		name := "running build"
@@ -423,7 +423,7 @@ func TestSeedPeriodicMetricsReturnsWhenQueuePublishStalls(t *testing.T) {
 					})
 				registry, err := newTopicRegistry(queue, "subscriber")
 				require.NoError(t, err)
-				require.ErrorIs(t, seedPeriodicMetrics(context.Background(), registry, []string{"monorepo/main"}), context.DeadlineExceeded)
+				require.ErrorIs(t, seedPeriodicMetrics(context.Background(), registry, []string{"monorepo-main"}), context.DeadlineExceeded)
 			})
 		})
 	}

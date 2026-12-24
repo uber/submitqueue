@@ -21,7 +21,7 @@ import (
 )
 
 func (s *StovepipeE2ESuite) TestIngest_HappyPath_Processes() {
-	const queue = "monorepo/main"
+	const queue = "monorepo-main"
 	id := s.ingest(queue)
 	s.assertIngestPersisted(queue, id)
 	s.awaitProcessed(queue)
@@ -37,7 +37,7 @@ func (s *StovepipeE2ESuite) TestIngest_HappyPath_Processes() {
 }
 
 func (s *StovepipeE2ESuite) TestIngest_Idempotent() {
-	const queue = "monorepo/release"
+	const queue = "monorepo-release"
 	id := s.ingest(queue)
 	first := s.awaitListedRequest(queue, id, "")
 	require.Positive(s.T(), first.AcceptedAtMs)
@@ -49,7 +49,7 @@ func (s *StovepipeE2ESuite) TestIngest_Idempotent() {
 }
 
 func (s *StovepipeE2ESuite) TestIngest_IndependentQueuesReuseIDs() {
-	queues := []string{"monorepo/main", "monorepo/release"}
+	queues := []string{"monorepo-main", "monorepo-release"}
 	ids := []string{s.ingest(queues[0]), s.ingest(queues[1])}
 	require.Equal(s.T(), ids[0], ids[1], "independent queues may share a resource ID")
 
@@ -65,13 +65,13 @@ func (s *StovepipeE2ESuite) TestIngest_IndependentQueuesReuseIDs() {
 }
 
 func (s *StovepipeE2ESuite) TestIngest_RejectsUnconfiguredTenant() {
-	resp, err := s.client.Ingest(s.ctx, &pb.IngestRequest{Queue: "monorepo/unconfigured"})
+	resp, err := s.client.Ingest(s.ctx, &pb.IngestRequest{Queue: "monorepo-unconfigured"})
 	require.Error(s.T(), err)
 	assert.Nil(s.T(), resp)
 }
 
 func (s *StovepipeE2ESuite) TestIngest_SlowBuild_PollsToCompletion() {
-	const queue = "monorepo/slow?buildrunner-fake=build-slow"
+	const queue = "monorepo-slow"
 	id := s.ingest(queue)
 	s.assertIngestPersisted(queue, id)
 	first := s.awaitListedRequest(queue, id, "")

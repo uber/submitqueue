@@ -1969,7 +1969,7 @@ export const ListRequestProjectIssuesResponseSchema: GenMessage<ListRequestProje
  */
 export type RecordFixReportRequest = Message<"uber.submitqueue.stovepipe.RecordFixReportRequest"> & {
   /**
-   * Configured queue for the fix submission (at most 255 bytes).
+   * Configured queue for the fix submission.
    *
    * @generated from field: string queue = 1;
    */

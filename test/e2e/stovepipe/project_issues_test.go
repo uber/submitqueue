@@ -25,7 +25,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const projectIssuesQueue = "e2e-stovepipe/project-issues"
+const projectIssuesQueue = "e2e-stovepipe-project-issues"
 
 func (s *StovepipeE2ESuite) TestProjectIssues() {
 	t := s.T()

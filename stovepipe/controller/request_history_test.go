@@ -36,7 +36,7 @@ import (
 
 func TestGetRequestHistoryByID(t *testing.T) {
 	const (
-		queue     = "monorepo/main"
+		queue     = "monorepo-main"
 		requestID = "42"
 	)
 	backendErr := errors.New("backend unavailable")
@@ -149,7 +149,7 @@ func TestGetRequestHistoryByID(t *testing.T) {
 
 func TestGetRequestHistoryByURI(t *testing.T) {
 	const (
-		queue     = "monorepo/main"
+		queue     = "monorepo-main"
 		uri       = "git://example.com/repo.git/commit/deadbeef"
 		requestID = "42"
 	)
@@ -295,7 +295,7 @@ func TestRequestHistoryNotFoundErrors(t *testing.T) {
 }
 
 func TestRequestHistoryCurrentSummary(t *testing.T) {
-	const queue, requestID, uri = "monorepo/main", "42", "git://monorepo/main/commit"
+	const queue, requestID, uri = "monorepo-main", "42", "git://monorepo/main/commit"
 	summary := entity.RequestSummary{
 		RequestID: requestID, Queue: queue, URI: uri, BaseURI: "git://monorepo/main/base", State: entity.RequestStateSucceeded,
 		StateTimestampMs: 200, AcceptedAtMs: 100, OutcomeReason: entity.RequestOutcomeReasonBuildSucceeded,
@@ -313,7 +313,7 @@ func TestRequestHistoryCurrentSummary(t *testing.T) {
 		{name: "missing summary is retryable infrastructure failure", readErr: fmt.Errorf("summary: %w", storage.ErrNotFound), retryable: true},
 		{name: "summary read failure", readErr: readErr},
 		{name: "wrong request ID", modify: func(s *entity.RequestSummary) { s.RequestID = "43" }, consistency: true},
-		{name: "wrong queue", modify: func(s *entity.RequestSummary) { s.Queue = "other/main" }, consistency: true},
+		{name: "wrong queue", modify: func(s *entity.RequestSummary) { s.Queue = "other-main" }, consistency: true},
 	}
 	for _, selector := range []string{"ID", "URI"} {
 		for _, tt := range tests {

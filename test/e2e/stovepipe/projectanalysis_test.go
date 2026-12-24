@@ -46,9 +46,9 @@ import (
 )
 
 const (
-	projectAnalysisQueue         = "e2e-stovepipe/project-analysis"
-	projectAnalysisDLQQueue      = "e2e-stovepipe/project-analysis-dlq"
-	projectAnalysisDisabledQueue = "e2e-stovepipe/project-analysis-disabled"
+	projectAnalysisQueue         = "e2e-stovepipe-project-analysis"
+	projectAnalysisDLQQueue      = "e2e-stovepipe-project-analysis-dlq"
+	projectAnalysisDisabledQueue = "e2e-stovepipe-project-analysis-disabled"
 )
 
 func (s *StovepipeE2ESuite) TestDisabledProjectAnalysisStillRecordsRepositoryOutcome() {
@@ -78,7 +78,7 @@ func (s *StovepipeE2ESuite) TestProjectAnalysisBatchRetryRetainsStoredResults() 
 	t := s.T()
 	ctrl := gomock.NewController(t)
 	request := entity.Request{
-		ID: "902", Queue: "e2e-stovepipe/project-analysis-batches", URI: "git://repository/batch/commit",
+		ID: "902", Queue: "e2e-stovepipe-project-analysis-batches", URI: "git://repository/batch/commit",
 		State: entity.RequestStateFailed, TerminalBuildID: "build/902", Version: 1,
 	}
 	stores, err := s.appStorage.For(request.Queue)

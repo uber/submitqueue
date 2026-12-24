@@ -17,9 +17,11 @@ export function loadConfiguration(
       typeof queue !== "object" ||
       queue === null ||
       typeof queue.name !== "string" ||
-      !queue.name
+      queue.name.length > 64 ||
+      queue.name.length === 0 ||
+      /[^a-z0-9_-]/.test(queue.name)
     )
-      throw new Error("Each queue needs a name");
+      throw new Error("Each queue name must be 1–64 ASCII characters from [a-z0-9_-]");
     if (queues.some((item) => item.name === queue.name))
       throw new Error("Queue names must be unique");
     queues.push({ name: queue.name });
