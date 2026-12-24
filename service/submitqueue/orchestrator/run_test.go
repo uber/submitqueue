@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package orchestrator
 
-//go:generate mockgen -destination=http_mock_test.go -package=main net/http RoundTripper
+//go:generate mockgen -destination=http_mock_test.go -package=orchestrator net/http RoundTripper
 
 import (
 	"context"

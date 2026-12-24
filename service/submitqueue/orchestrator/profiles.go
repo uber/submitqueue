@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package orchestrator
 
 import (
 	"database/sql"
@@ -73,11 +73,11 @@ import (
 	githubvalidator "github.com/uber/submitqueue/submitqueue/extension/validator/github"
 )
 
-// Profile holds the per-queue extension implementations. Grouping them per
+// queueProfile holds the per-queue extension implementations. Grouping them per
 // queue (rather than per extension) lets the wiring read as "for this queue,
 // here are its analyzer, change provider, …", and lets a queue profile start
 // from a baseline and override only what differs.
-type Profile struct {
+type queueProfile struct {
 	// ChangeProvider resolves change metadata for requests in this queue.
 	ChangeProvider changeprovider.Factory
 
@@ -106,17 +106,17 @@ type Profile struct {
 	Speculator speculator.Factory
 }
 
-// Profiles maps a queue name to its extension Profile, falling back to a
+// profiles maps a queue name to its extension profile, falling back to a
 // default profile for queues without an explicit entry. This is the single
 // place that knows the queue topology; the extension packages remain
 // queue-agnostic.
-type Profiles struct {
-	byQueue        map[string]Profile
-	defaultProfile Profile
+type profiles struct {
+	byQueue        map[string]queueProfile
+	defaultProfile queueProfile
 }
 
 // For returns the profile for the named queue, or the default.
-func (p Profiles) For(queue string) Profile {
+func (p profiles) For(queue string) queueProfile {
 	if prof, ok := p.byQueue[queue]; ok {
 		return prof
 	}
@@ -125,7 +125,7 @@ func (p Profiles) For(queue string) Profile {
 
 // ChangeProviderFactory returns a changeprovider.Factory that resolves the
 // ChangeProvider for each queue from the profile registry.
-func (p Profiles) ChangeProviderFactory() changeprovider.Factory {
+func (p profiles) ChangeProviderFactory() changeprovider.Factory {
 	return changeProviderFunc(func(c changeprovider.Config) (changeprovider.ChangeProvider, error) {
 		return p.For(c.QueueName).ChangeProvider.For(c)
 	})
@@ -133,7 +133,7 @@ func (p Profiles) ChangeProviderFactory() changeprovider.Factory {
 
 // ValidatorFactory returns a validator.Factory that resolves the Validator for
 // each queue from the profile registry.
-func (p Profiles) ValidatorFactory() validator.Factory {
+func (p profiles) ValidatorFactory() validator.Factory {
 	return validatorFunc(func(c validator.Config) (validator.Validator, error) {
 		return p.For(c.QueueName).Validator.For(c)
 	})
@@ -141,7 +141,7 @@ func (p Profiles) ValidatorFactory() validator.Factory {
 
 // BuildRunnerFactory returns a buildrunner.Factory that resolves the
 // BuildRunner for each queue from the profile registry.
-func (p Profiles) BuildRunnerFactory() buildrunner.Factory {
+func (p profiles) BuildRunnerFactory() buildrunner.Factory {
 	return buildRunnerFunc(func(c buildrunner.Config) (buildrunner.BuildRunner, error) {
 		return p.For(c.QueueName).BuildRunner.For(c)
 	})
@@ -149,7 +149,7 @@ func (p Profiles) BuildRunnerFactory() buildrunner.Factory {
 
 // AnalyzerFactory returns a conflict.Factory that resolves the Analyzer for
 // each queue from the profile registry.
-func (p Profiles) AnalyzerFactory() conflict.Factory {
+func (p profiles) AnalyzerFactory() conflict.Factory {
 	return analyzerFunc(func(c conflict.Config) (conflict.Analyzer, error) {
 		return p.For(c.QueueName).Analyzer.For(c)
 	})
@@ -157,7 +157,7 @@ func (p Profiles) AnalyzerFactory() conflict.Factory {
 
 // SpeculatorFactory returns a speculator.Factory that resolves the Speculator
 // for each queue from the profile registry.
-func (p Profiles) SpeculatorFactory() speculator.Factory {
+func (p profiles) SpeculatorFactory() speculator.Factory {
 	return speculatorFunc(func(c speculator.Config) (speculator.Speculator, error) {
 		return p.For(c.QueueName).Speculator.For(c)
 	})
@@ -165,7 +165,7 @@ func (p Profiles) SpeculatorFactory() speculator.Factory {
 
 // ScorerFactory returns a scorer.Factory that resolves the Scorer for each
 // queue from the profile registry.
-func (p Profiles) ScorerFactory() scorer.Factory {
+func (p profiles) ScorerFactory() scorer.Factory {
 	return scorerFunc(func(c scorer.Config) (scorer.Scorer, error) {
 		return p.For(c.QueueName).Scorer.For(c)
 	})
@@ -173,7 +173,7 @@ func (p Profiles) ScorerFactory() scorer.Factory {
 
 // StorageFactory returns a orchstorage.Factory that routes each queue to its
 // profile's storage backend before binding the queue-scoped store aggregate.
-func (p Profiles) StorageFactory() orchstorage.Factory {
+func (p profiles) StorageFactory() orchstorage.Factory {
 	return storageFunc(func(c orchstorage.Config) (orchstorage.Storage, error) {
 		return p.For(c.QueueName).Storage.For(c)
 	})
@@ -181,7 +181,7 @@ func (p Profiles) StorageFactory() orchstorage.Factory {
 
 // Thin func-type adapters — the http.HandlerFunc trick applied to each
 // extension Factory interface. Each func type satisfies the Factory contract,
-// letting Profiles cross the host/library boundary without dedicated structs.
+// letting profiles cross the host/library boundary without dedicated structs.
 
 type changeProviderFunc func(changeprovider.Config) (changeprovider.ChangeProvider, error)
 
@@ -227,42 +227,50 @@ func newProfiles(
 	stores orchstorage.Factory,
 	tangoDeps tangoDeps,
 	cfg profilesConfig,
-) (Profiles, error) {
+	newDefaultBuildRunner BuildRunnerConstructor,
+) (profiles, error) {
 	b := &profileBuilder{
-		ctx:      ctx,
-		logger:   logger,
-		scope:    scope,
-		resolver: resolver,
-		stores:   stores,
-		tango:    tangoDeps,
-		built:    make(map[string]any),
-		repos:    make(map[string]*gitrepo.Repo),
+		ctx:                   ctx,
+		newDefaultBuildRunner: newDefaultBuildRunner,
+		logger:                logger,
+		scope:                 scope,
+		resolver:              resolver,
+		stores:                stores,
+		tango:                 tangoDeps,
+		built:                 make(map[string]any),
+		repos:                 make(map[string]*gitrepo.Repo),
 	}
 
 	defaultProfile, err := b.build(cfg.Defaults, "defaults")
 	if err != nil {
-		return Profiles{}, err
+		return profiles{}, err
 	}
 
-	byQueue := make(map[string]Profile, len(cfg.Queues))
+	byQueue := make(map[string]queueProfile, len(cfg.Queues))
 	for _, q := range cfg.Queues {
 		profile, err := b.build(cfg.resolve(q), fmt.Sprintf("queue %q", q.Name))
 		if err != nil {
-			return Profiles{}, err
+			return profiles{}, err
 		}
 		byQueue[q.Name] = profile
 	}
 
+	defaultBuildRunnerType := buildRunnerTypeFake
+	if cfg.Defaults.BuildRunner != nil {
+		defaultBuildRunnerType = cfg.Defaults.BuildRunner.Type
+	} else if newDefaultBuildRunner != nil {
+		defaultBuildRunnerType = "custom"
+	}
 	logger.Info("extension profiles built",
+		zap.String("default_build_runner", defaultBuildRunnerType),
 		zap.String("default_change_provider", cfg.Defaults.ChangeProvider.Type),
 		zap.String("default_validator", cfg.Defaults.Validator.Type),
-		zap.String("default_build_runner", cfg.Defaults.BuildRunner.Type),
 		zap.String("default_analyzer", cfg.Defaults.Analyzer.Type),
 		zap.String("default_scorer", cfg.Defaults.Scorer.Type),
 		zap.Int("default_build_budget", cfg.Defaults.Speculator.BuildBudget),
 		zap.Int("queue_overrides", len(byQueue)),
 	)
-	return Profiles{defaultProfile: defaultProfile, byQueue: byQueue}, nil
+	return profiles{defaultProfile: defaultProfile, byQueue: byQueue}, nil
 }
 
 // profileBuilder constructs extension factories, reusing one factory per
@@ -277,13 +285,14 @@ type profileBuilder struct {
 	// ctx bounds work done while building a profile — provisioning a change
 	// provider's repository reaches the network, and a shutdown during startup
 	// should stop it rather than wait it out.
-	ctx      context.Context
-	logger   *zap.Logger
-	scope    tally.Scope
-	resolver changeset.Resolver
-	stores   orchstorage.Factory
-	tango    tangoDeps
-	built    map[string]any
+	newDefaultBuildRunner BuildRunnerConstructor
+	ctx                   context.Context
+	logger                *zap.Logger
+	scope                 tally.Scope
+	resolver              changeset.Resolver
+	stores                orchstorage.Factory
+	tango                 tangoDeps
+	built                 map[string]any
 	// repos are the provisioned clones by directory, so the tango analyzer
 	// locks the same Repo as the git change provider that owns the clone.
 	repos map[string]*gitrepo.Repo
@@ -297,18 +306,18 @@ type tangoDeps struct {
 	Cache      *tango.SignatureCache
 }
 
-func (b *profileBuilder) build(cfg queueProfileConfig, where string) (Profile, error) {
+func (b *profileBuilder) build(cfg queueProfileConfig, where string) (queueProfile, error) {
 	provider, err := reuse(b, cfg.ChangeProvider, where, b.newChangeProviderFactory)
 	if err != nil {
-		return Profile{}, err
+		return queueProfile{}, err
 	}
 	val, err := reuse(b, cfg.Validator, where, b.newValidatorFactory)
 	if err != nil {
-		return Profile{}, err
+		return queueProfile{}, err
 	}
 	runner, err := reuse(b, cfg.BuildRunner, where, b.newBuildRunnerFactory)
 	if err != nil {
-		return Profile{}, err
+		return queueProfile{}, err
 	}
 	var analyzer conflict.Factory
 	if cfg.Analyzer.Type == analyzerTypeTango {
@@ -317,20 +326,20 @@ func (b *profileBuilder) build(cfg queueProfileConfig, where string) (Profile, e
 			key.GitHub = cfg.ChangeProvider.GitHub
 		}
 		if key.Git == nil && key.GitHub == nil {
-			return Profile{}, fmt.Errorf("%s: the tango analyzer needs the git or github change provider, got %q", where, cfg.ChangeProvider.Type)
+			return queueProfile{}, fmt.Errorf("%s: the tango analyzer needs the git or github change provider, got %q", where, cfg.ChangeProvider.Type)
 		}
 		analyzer, err = reuse(b, key, where, b.newTangoAnalyzerFactory)
 	} else {
 		analyzer, err = reuse(b, cfg.Analyzer, where, b.newAnalyzerFactory)
 	}
 	if err != nil {
-		return Profile{}, err
+		return queueProfile{}, err
 	}
 	sc, err := reuse(b, cfg.Scorer, where, b.newScorerFactory)
 	if err != nil {
-		return Profile{}, err
+		return queueProfile{}, err
 	}
-	return withSpeculator(Profile{
+	return withSpeculator(queueProfile{
 		ChangeProvider: provider,
 		Validator:      val,
 		BuildRunner:    runner,
@@ -349,7 +358,7 @@ func (b *profileBuilder) build(cfg queueProfileConfig, where string) (Profile, e
 //
 // The scorer is resolved lazily, at the queue the speculator itself was
 // asked for, so the queue's identity reaches the ranking scorer.
-func withSpeculator(p Profile, buildBudget int) Profile {
+func withSpeculator(p queueProfile, buildBudget int) queueProfile {
 	p.Speculator = speculatorFunc(func(c speculator.Config) (speculator.Speculator, error) {
 		s, err := p.Scorer.For(scorer.Config{QueueName: c.QueueName})
 		if err != nil {
@@ -650,7 +659,20 @@ func (b *profileBuilder) newValidatorFactory(cfg validatorConfig, where string) 
 
 // newBuildRunnerFactory builds the configured build runner's factory. The HTTP
 // client is built once here; only the per-queue runner is built per call.
-func (b *profileBuilder) newBuildRunnerFactory(cfg buildRunnerConfig, where string) (buildrunner.Factory, error) {
+func (b *profileBuilder) newBuildRunnerFactory(cfg *buildRunnerConfig, where string) (buildrunner.Factory, error) {
+	if cfg == nil {
+		if b.newDefaultBuildRunner != nil {
+			factory, err := b.newDefaultBuildRunner(b.resolver)
+			if err != nil {
+				return nil, fmt.Errorf("%s: create default build runner factory: %w", where, err)
+			}
+			if factory == nil {
+				return nil, fmt.Errorf("%s: default build runner constructor returned a nil factory", where)
+			}
+			return factory, nil
+		}
+		cfg = &buildRunnerConfig{Type: buildRunnerTypeFake}
+	}
 	switch cfg.Type {
 	case buildRunnerTypeFake:
 		return buildRunnerFunc(func(c buildrunner.Config) (buildrunner.BuildRunner, error) {
