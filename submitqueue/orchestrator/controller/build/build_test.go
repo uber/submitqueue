@@ -22,10 +22,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
+	basehook "github.com/uber/submitqueue/api/base/hook"
 	entityqueue "github.com/uber/submitqueue/platform/base/messagequeue"
 	"github.com/uber/submitqueue/platform/consumer"
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
+	"github.com/uber/submitqueue/submitqueue/core/hookevent"
 	sqmq "github.com/uber/submitqueue/submitqueue/core/messagequeue"
 	"github.com/uber/submitqueue/submitqueue/core/topickey"
 	"github.com/uber/submitqueue/submitqueue/entity"
@@ -513,4 +515,129 @@ func TestController_InterfaceImplementation(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	c, _ := newTestController(t, ctrl, headBatch(entity.BatchStateSpeculating))
 	var _ consumer.Controller = c
+}
+
+// withHooks registers the hook topic, which turns on build announcements, and
+// returns the events announced; every publish fails with publishErr when set.
+func withHooks(t *testing.T, ctrl *gomock.Controller, c *Controller, deps *testDeps, publishErr error) *[]*basehook.HookEvent {
+	t.Helper()
+	signalQ := queuemock.NewMockQueue(ctrl)
+	signalQ.EXPECT().Publisher().Return(deps.publisher).AnyTimes()
+	hookPub := queuemock.NewMockPublisher(ctrl)
+	hookQ := queuemock.NewMockQueue(ctrl)
+	hookQ.EXPECT().Publisher().Return(hookPub).AnyTimes()
+	registry, err := consumer.NewTopicRegistry([]consumer.TopicConfig{
+		{Key: topickey.TopicKeyBuildSignal, Name: "buildsignal", Queue: signalQ},
+		{Key: basehook.TopicKeyHook, Name: "hook", Queue: hookQ},
+	})
+	require.NoError(t, err)
+	c.registry = registry
+
+	var events []*basehook.HookEvent
+	hookPub.EXPECT().Publish(gomock.Any(), "hook", gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ string, msg entityqueue.Message) error {
+			if publishErr != nil {
+				return publishErr
+			}
+			event := &basehook.HookEvent{}
+			require.NoError(t, basehook.Unmarshal(msg.Payload, event))
+			assert.Equal(t, event.GetPayload().GetFields()[hookevent.PayloadKeyBuildID].GetStringValue(), msg.PartitionKey,
+				"a build's events partition on the build so they keep their order")
+			events = append(events, event)
+			return nil
+		}).AnyTimes()
+	return &events
+}
+
+// A build is announced accepted once its link names it, best effort.
+func TestProcess_AnnouncesAcceptedBuilds(t *testing.T) {
+	entry := pathEntry(entity.SpeculationPathStatusPending, 1)
+	triggers := func(buildID string) func(*testDeps) {
+		return func(deps *testDeps) {
+			deps.runner.EXPECT().Trigger(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(entity.BuildID{ID: buildID}, nil)
+			deps.builds.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+		}
+	}
+
+	tests := []struct {
+		name       string
+		setup      func(*testDeps)
+		publishErr error
+		// wantSignals are the builds handed to the poll loop.
+		wantSignals []string
+		// wantAccepted are the builds announced as accepted.
+		wantAccepted []string
+	}{
+		{
+			name: "a build is announced once its link names it",
+			setup: func(deps *testDeps) {
+				notDispatched(deps)
+				triggers("build-1")(deps)
+				deps.pathBuilds.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			wantSignals:  []string{"build-1"},
+			wantAccepted: []string{"build-1"},
+		},
+		{
+			name: "a build that lost the dispatch race is not announced",
+			setup: func(deps *testDeps) {
+				gomock.InOrder(
+					deps.pathBuilds.EXPECT().Get(gomock.Any(), entry.ID, 1).Return(entity.PathBuild{}, storage.ErrNotFound),
+					deps.pathBuilds.EXPECT().Create(gomock.Any(), gomock.Any()).Return(storage.ErrAlreadyExists),
+					deps.pathBuilds.EXPECT().Get(gomock.Any(), entry.ID, 1).
+						Return(entity.PathBuild{PathID: entry.ID, Attempt: 1, BuildID: "build-winner"}, nil),
+				)
+				triggers("build-surplus")(deps)
+			},
+			wantSignals: []string{"build-surplus", "build-winner"},
+		},
+		{
+			name: "a build already linked is not announced again",
+			setup: func(deps *testDeps) {
+				deps.pathBuilds.EXPECT().Get(gomock.Any(), entry.ID, 1).
+					Return(entity.PathBuild{PathID: entry.ID, Attempt: 1, BuildID: "build-1"}, nil)
+			},
+			wantSignals: []string{"build-1"},
+		},
+		{
+			name: "a failed announcement still hands the build to the poll loop",
+			setup: func(deps *testDeps) {
+				notDispatched(deps)
+				triggers("build-1")(deps)
+				deps.pathBuilds.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			publishErr:  fmt.Errorf("hook queue down"),
+			wantSignals: []string{"build-1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			c, deps := newTestController(t, ctrl, headBatch(entity.BatchStateSpeculating))
+			events := withHooks(t, ctrl, c, deps, tt.publishErr)
+			deps.pathSets.EXPECT().Get(gomock.Any(), headID).Return(entity.SpeculationPathSet{
+				Head: headID, Paths: []entity.SpeculationPathEntry{entry}, Version: 1,
+			}, nil)
+			tt.setup(deps)
+			for _, buildID := range tt.wantSignals {
+				expectSignal(t, deps, buildID)
+			}
+
+			require.NoError(t, process(t, ctrl, c))
+
+			var accepted []string
+			for _, event := range *events {
+				assert.Equal(t, string(hookevent.TypeBuildStatusChanged), event.GetType())
+				fields := event.GetPayload().GetFields()
+				assert.Equal(t, string(entity.BuildStatusAccepted), fields[hookevent.PayloadKeyStatus].GetStringValue())
+				assert.Equal(t, headID, fields[hookevent.PayloadKeyBatchID].GetStringValue())
+				assert.Equal(t, entry.ID, fields[hookevent.PayloadKeyPathID].GetStringValue())
+				assert.Equal(t, "1", fields[hookevent.PayloadKeyAttempt].GetStringValue())
+				assert.NotContains(t, fields, hookevent.PayloadKeyBuildURL)
+				accepted = append(accepted, fields[hookevent.PayloadKeyBuildID].GetStringValue())
+			}
+			assert.Equal(t, tt.wantAccepted, accepted)
+		})
+	}
 }

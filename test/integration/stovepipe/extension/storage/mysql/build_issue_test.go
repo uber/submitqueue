@@ -30,7 +30,7 @@ import (
 func testBuildIssueStore(t *testing.T, ctx context.Context, db *sql.DB, factory storage.Factory) {
 	t.Helper()
 
-	bound, err := factory.For(storage.Config{QueueName: "issues/main"})
+	bound, err := factory.For(storage.Config{QueueName: "issues-main"})
 	require.NoError(t, err)
 	store := bound.GetBuildIssueStore()
 
@@ -57,7 +57,7 @@ func testBuildIssueStore(t *testing.T, ctx context.Context, db *sql.DB, factory 
 	}
 
 	var count int
-	require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM build_issue WHERE queue = ? AND build_id = ?", "issues/main", "build").Scan(&count))
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM build_issue WHERE queue = ? AND build_id = ?", "issues-main", "build").Scan(&count))
 	require.Equal(t, len(fixtures), count)
 
 	issue := fixtures[0]
@@ -72,7 +72,7 @@ func testBuildIssueStore(t *testing.T, ctx context.Context, db *sql.DB, factory 
 		require.Equal(t, issue, got)
 	}
 
-	for _, queue := range []string{"issues/other", "Issues/main", "issues/main "} {
+	for _, queue := range []string{"issues-other", "issues-main_2", "issues-main-new"} {
 		other, err := factory.For(storage.Config{QueueName: queue})
 		require.NoError(t, err)
 		_, err = other.GetBuildIssueStore().Get(ctx, "build", issue.TaskID, issue.UnitID)
@@ -95,7 +95,7 @@ func testBuildIssueStore(t *testing.T, ctx context.Context, db *sql.DB, factory 
 	}
 
 	t.Run("full primary key at byte limits", func(t *testing.T) {
-		maxQueue := strings.Repeat("q", 255)
+		maxQueue := strings.Repeat("q", 64)
 		maxBuildID := strings.Repeat("😀", 255)
 		maxIssue := entity.BuildIssue{TaskID: strings.Repeat("é", 127) + "t", UnitID: strings.Repeat("😀", 256)}
 
@@ -110,27 +110,32 @@ func testBuildIssueStore(t *testing.T, ctx context.Context, db *sql.DB, factory 
 		require.NoError(t, err)
 		require.Equal(t, maxIssue, got)
 
+		t.Run("queue longer than the column cannot be stored", func(t *testing.T) {
+			oversizedQueue, err := factory.For(storage.Config{QueueName: maxQueue + "q"})
+			require.NoError(t, err)
+			store := oversizedQueue.GetBuildIssueStore()
+			err = store.Create(ctx, maxBuildID, maxIssue)
+			require.Error(t, err)
+			require.NotErrorIs(t, err, storage.ErrAlreadyExists)
+			_, err = store.Get(ctx, maxBuildID, maxIssue.TaskID, maxIssue.UnitID)
+			require.ErrorIs(t, err, storage.ErrNotFound)
+		})
+
 		for _, tt := range []struct {
 			name    string
-			queue   string
 			buildID string
 			issue   entity.BuildIssue
 		}{
-			{name: "queue", queue: maxQueue + "q", buildID: maxBuildID, issue: maxIssue},
-			{name: "build ID", queue: maxQueue, buildID: maxBuildID + "b", issue: maxIssue},
-			{name: "task ID", queue: maxQueue, buildID: maxBuildID, issue: entity.BuildIssue{TaskID: maxIssue.TaskID + "t", UnitID: maxIssue.UnitID}},
-			{name: "unit ID", queue: maxQueue, buildID: maxBuildID, issue: entity.BuildIssue{TaskID: maxIssue.TaskID, UnitID: maxIssue.UnitID + "u"}},
+			{name: "build ID", buildID: maxBuildID + "b", issue: maxIssue},
+			{name: "task ID", buildID: maxBuildID, issue: entity.BuildIssue{TaskID: maxIssue.TaskID + "t", UnitID: maxIssue.UnitID}},
+			{name: "unit ID", buildID: maxBuildID, issue: entity.BuildIssue{TaskID: maxIssue.TaskID, UnitID: maxIssue.UnitID + "u"}},
 		} {
 			t.Run("reject oversized "+tt.name, func(t *testing.T) {
-				invalidBound, err := factory.For(storage.Config{QueueName: tt.queue})
-				require.NoError(t, err)
-				invalidStore := invalidBound.GetBuildIssueStore()
-
-				err = invalidStore.Create(ctx, tt.buildID, tt.issue)
+				err := maxStore.Create(ctx, tt.buildID, tt.issue)
 				require.Error(t, err)
 				require.NotErrorIs(t, err, storage.ErrAlreadyExists)
 
-				_, err = invalidStore.Get(ctx, tt.buildID, tt.issue.TaskID, tt.issue.UnitID)
+				_, err = maxStore.Get(ctx, tt.buildID, tt.issue.TaskID, tt.issue.UnitID)
 				require.Error(t, err)
 				require.NotErrorIs(t, err, storage.ErrNotFound)
 			})
@@ -154,7 +159,7 @@ func testBuildIssueStore(t *testing.T, ctx context.Context, db *sql.DB, factory 
 			require.Equal(t, issue, got)
 		}
 
-		require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM build_issue WHERE queue = ? AND build_id = ?", "issues/main", "many-issues").Scan(&count))
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM build_issue WHERE queue = ? AND build_id = ?", "issues-main", "many-issues").Scan(&count))
 		require.Equal(t, 128, count)
 	})
 

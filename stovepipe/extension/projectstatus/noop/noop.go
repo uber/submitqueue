@@ -21,6 +21,7 @@ import (
 	"context"
 
 	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/projectanalysis"
 	"github.com/uber/submitqueue/stovepipe/extension/projectstatus"
 )
 
@@ -42,6 +43,6 @@ func (ResolverFactory) For(projectstatus.ResolverConfig) (projectstatus.Resolver
 
 type resolver struct{}
 
-func (resolver) Resolve(context.Context, entity.Request) ([]projectstatus.Result, error) {
+func (resolver) Resolve(context.Context, entity.Request, projectanalysis.Progress) ([]projectstatus.Result, error) {
 	return nil, nil
 }

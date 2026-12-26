@@ -103,6 +103,7 @@ func TestMySQLStorage(t *testing.T) {
 
 	t.Run("FixAvailableHistory", func(t *testing.T) { testFixAvailableHistory(t, factory) })
 	t.Run("MultiPhaseFixReports", func(t *testing.T) { testMultiPhaseFixReports(t, factory) })
+	t.Run("EarlierStageOutcomeRecovery", func(t *testing.T) { testEarlierStageOutcomeRecovery(t, factory) })
 
 	t.Run("FixTrackingDeadLetter", func(t *testing.T) {
 		testutil.ApplySchema(t, log, db, testutil.SchemaDir("platform/extension/messagequeue/mysql/schema"))

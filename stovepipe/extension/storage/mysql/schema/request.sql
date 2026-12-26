@@ -2,7 +2,7 @@
 -- VCS-agnostic commit locator; it may be empty until SourceControl resolution is wired in.
 -- No timestamps: created/updated times are not part of the Request entity.
 CREATE TABLE IF NOT EXISTS request (
-    queue                    VARCHAR(255) NOT NULL,
+    queue                    VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     id                       VARCHAR(255) NOT NULL,
     uri                      VARCHAR(255) NOT NULL,
     state                    VARCHAR(64)  NOT NULL,

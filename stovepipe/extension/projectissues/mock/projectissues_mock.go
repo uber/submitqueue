@@ -13,9 +13,8 @@ import (
 	context "context"
 	reflect "reflect"
 
-	consumer "github.com/uber/submitqueue/platform/consumer"
-	progress "github.com/uber/submitqueue/platform/progress"
 	entity "github.com/uber/submitqueue/stovepipe/entity"
+	projectanalysis "github.com/uber/submitqueue/stovepipe/extension/projectanalysis"
 	projectissues "github.com/uber/submitqueue/stovepipe/extension/projectissues"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -45,18 +44,18 @@ func (m *MockAttributer) EXPECT() *MockAttributerMockRecorder {
 }
 
 // Attribute mocks base method.
-func (m *MockAttributer) Attribute(ctx context.Context, request entity.Request, reporter progress.Reporter) ([]projectissues.Attribution, error) {
+func (m *MockAttributer) Attribute(ctx context.Context, request entity.Request, progress projectanalysis.Progress) ([]projectissues.Attribution, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Attribute", ctx, request, reporter)
+	ret := m.ctrl.Call(m, "Attribute", ctx, request, progress)
 	ret0, _ := ret[0].([]projectissues.Attribution)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Attribute indicates an expected call of Attribute.
-func (mr *MockAttributerMockRecorder) Attribute(ctx, request, reporter any) *gomock.Call {
+func (mr *MockAttributerMockRecorder) Attribute(ctx, request, progress any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Attribute", reflect.TypeOf((*MockAttributer)(nil).Attribute), ctx, request, reporter)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Attribute", reflect.TypeOf((*MockAttributer)(nil).Attribute), ctx, request, progress)
 }
 
 // MockAttributerFactory is a mock of AttributerFactory interface.
@@ -96,43 +95,4 @@ func (m *MockAttributerFactory) For(cfg projectissues.AttributerConfig) (project
 func (mr *MockAttributerFactoryMockRecorder) For(cfg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "For", reflect.TypeOf((*MockAttributerFactory)(nil).For), cfg)
-}
-
-// MockAttributionReporterFactory is a mock of AttributionReporterFactory interface.
-type MockAttributionReporterFactory struct {
-	ctrl     *gomock.Controller
-	recorder *MockAttributionReporterFactoryMockRecorder
-	isgomock struct{}
-}
-
-// MockAttributionReporterFactoryMockRecorder is the mock recorder for MockAttributionReporterFactory.
-type MockAttributionReporterFactoryMockRecorder struct {
-	mock *MockAttributionReporterFactory
-}
-
-// NewMockAttributionReporterFactory creates a new mock instance.
-func NewMockAttributionReporterFactory(ctrl *gomock.Controller) *MockAttributionReporterFactory {
-	mock := &MockAttributionReporterFactory{ctrl: ctrl}
-	mock.recorder = &MockAttributionReporterFactoryMockRecorder{mock}
-	return mock
-}
-
-// EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockAttributionReporterFactory) EXPECT() *MockAttributionReporterFactoryMockRecorder {
-	return m.recorder
-}
-
-// For mocks base method.
-func (m *MockAttributionReporterFactory) For(delivery consumer.Delivery) (progress.Reporter, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "For", delivery)
-	ret0, _ := ret[0].(progress.Reporter)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// For indicates an expected call of For.
-func (mr *MockAttributionReporterFactoryMockRecorder) For(delivery any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "For", reflect.TypeOf((*MockAttributionReporterFactory)(nil).For), delivery)
 }

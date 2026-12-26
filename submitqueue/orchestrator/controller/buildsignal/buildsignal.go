@@ -55,6 +55,7 @@ import (
 	"github.com/uber/submitqueue/submitqueue/entity"
 	"github.com/uber/submitqueue/submitqueue/extension/buildrunner"
 	storage "github.com/uber/submitqueue/submitqueue/extension/storage"
+	corebuild "github.com/uber/submitqueue/submitqueue/orchestrator/core/build"
 	corerequest "github.com/uber/submitqueue/submitqueue/orchestrator/core/request"
 	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 	"go.uber.org/zap"
@@ -234,6 +235,16 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		}
 
 		build.Status = status
+
+		// Announced before the record moves, like the logs above: a failed write
+		// or a crash replays the poll, which announces again under the same id
+		// and the queue dedupes. Best effort: a failed announcement is counted
+		// and never holds up the poll loop.
+		if err := corebuild.AnnounceBuildStatus(ctx, c.registry, batch.Queue, build, buildMeta["url"]); err != nil {
+			metrics.NamedCounter(c.metricsScope, opName, "hook_publish_errors", 1, metrics.TagsFromContext(ctx)...)
+			c.logger.Warnw("failed to announce a build status", "build_id", build.ID, "status", string(status), "error", err)
+		}
+
 		if err := store.GetBuildStore().Update(ctx, build); err != nil {
 			metrics.NamedCounter(c.metricsScope, opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
 			return fmt.Errorf("failed to update status for build %s: %w", build.ID, err)

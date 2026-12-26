@@ -20,14 +20,17 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/uber/submitqueue/stovepipe/entity"
+	analysismock "github.com/uber/submitqueue/stovepipe/extension/projectanalysis/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/projectstatus"
+	"go.uber.org/mock/gomock"
 )
 
 func TestResolverFactory_ReturnsResolverWithoutProjectStatusResults(t *testing.T) {
 	resolver, err := New().For(projectstatus.ResolverConfig{QueueName: "monorepo/main"})
 	require.NoError(t, err)
 
-	results, err := resolver.Resolve(context.Background(), entity.Request{TerminalBuildID: "bk-1"})
+	progress := analysismock.NewMockProgress(gomock.NewController(t))
+	results, err := resolver.Resolve(context.Background(), entity.Request{TerminalBuildID: "bk-1"}, progress)
 	require.NoError(t, err)
 	require.Empty(t, results)
 }
