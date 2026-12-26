@@ -32,12 +32,12 @@ import (
 	consumermock "github.com/uber/submitqueue/platform/consumer/mock"
 	queuemock "github.com/uber/submitqueue/platform/extension/messagequeue/mock"
 	"github.com/uber/submitqueue/platform/metrics"
-	"github.com/uber/submitqueue/platform/progress"
-	progressmock "github.com/uber/submitqueue/platform/progress/mock"
 	stovepipemq "github.com/uber/submitqueue/stovepipe/core/messagequeue"
 	"github.com/uber/submitqueue/stovepipe/core/requestlog"
 	requestlogmock "github.com/uber/submitqueue/stovepipe/core/requestlog/mock"
 	"github.com/uber/submitqueue/stovepipe/entity"
+	"github.com/uber/submitqueue/stovepipe/extension/projectanalysis"
+	analysismock "github.com/uber/submitqueue/stovepipe/extension/projectanalysis/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/projectissues"
 	projectissuesmock "github.com/uber/submitqueue/stovepipe/extension/projectissues/mock"
 	"github.com/uber/submitqueue/stovepipe/extension/projectstatus"
@@ -224,13 +224,15 @@ func newFixture(t *testing.T) *fixture {
 		}
 		return nil
 	}).AnyTimes()
+	var deliveryProgress projectanalysis.Progress
 	resolvers := projectstatusmock.NewMockResolverFactory(ctrl)
 	resolver := projectstatusmock.NewMockResolver(ctrl)
 	resolvers.EXPECT().For(projectstatus.ResolverConfig{QueueName: testQueue}).DoAndReturn(func(projectstatus.ResolverConfig) (projectstatus.Resolver, error) {
 		return resolver, f.fail("resolver/for")
 	}).AnyTimes()
-	resolver.EXPECT().Resolve(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, request entity.Request) ([]projectstatus.Result, error) {
+	resolver.EXPECT().Resolve(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, request entity.Request, progress projectanalysis.Progress) ([]projectstatus.Result, error) {
 		require.Equal(t, f.request, request)
+		require.Same(t, deliveryProgress, progress)
 		projectIssuesRecordedLog := requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectIssuesRecorded, f.request.TerminalBuildID, nil)
 		require.Contains(t, f.logs, projectIssuesRecordedLog.ID)
 		f.resolverCalls++
@@ -238,24 +240,26 @@ func newFixture(t *testing.T) *fixture {
 	}).AnyTimes()
 	attributers := projectissuesmock.NewMockAttributerFactory(ctrl)
 	attributer := projectissuesmock.NewMockAttributer(ctrl)
-	reporters := projectissuesmock.NewMockAttributionReporterFactory(ctrl)
-	reporters.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (progress.Reporter, error) {
-		if err := f.fail("reporter/new"); err != nil {
+	progressFactory := analysismock.NewMockProgressFactory(ctrl)
+	progressFactory.EXPECT().For(gomock.Any()).DoAndReturn(func(consumer.Delivery) (projectanalysis.Progress, error) {
+		if err := f.fail("progress/for"); err != nil {
 			return nil, err
 		}
-		reporter := progressmock.NewMockReporter(ctrl)
-		reporter.EXPECT().Checkpoint(gomock.Any()).DoAndReturn(func(context.Context) error {
+		progress := analysismock.NewMockProgress(ctrl)
+		progress.EXPECT().Checkpoint(gomock.Any()).DoAndReturn(func(context.Context) error {
 			return f.fail("checkpoint")
 		}).AnyTimes()
-		return reporter, nil
+		deliveryProgress = progress
+		return progress, nil
 	}).AnyTimes()
 	attributers.EXPECT().For(projectissues.AttributerConfig{QueueName: testQueue}).DoAndReturn(func(projectissues.AttributerConfig) (projectissues.Attributer, error) {
 		return attributer, f.fail("attributer/for")
 	}).AnyTimes()
-	attributer.EXPECT().Attribute(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, request entity.Request, reporter progress.Reporter) ([]projectissues.Attribution, error) {
+	attributer.EXPECT().Attribute(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, request entity.Request, progress projectanalysis.Progress) ([]projectissues.Attribution, error) {
 		require.Equal(t, f.request, request)
+		require.Same(t, deliveryProgress, progress)
 		f.attributerCalls++
-		if err := reporter.Checkpoint(ctx); err != nil {
+		if err := progress.Checkpoint(ctx); err != nil {
 			return nil, err
 		}
 		return f.attributions, f.fail("attribute")
@@ -290,7 +294,7 @@ func newFixture(t *testing.T) *fixture {
 		{Key: basehook.TopicKeyHook, Name: "hook", Queue: queue},
 	})
 	require.NoError(t, err)
-	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, reporters, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
+	f.controller = NewController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, resolvers, attributers, progressFactory, registry, stovepipemq.TopicKeyProjectAnalysis, "stovepipe-projectanalysis")
 	f.dlq = NewDLQController(zap.NewNop().Sugar(), tally.NoopScope, stores, requestLogMaterializer, "projectanalysis_dlq", "stovepipe-projectanalysis-dlq")
 	return f
 }
@@ -333,24 +337,24 @@ func (f *fixture) deliver(ctx context.Context, msg entityqueue.Message) error {
 	return f.controller.Process(ctx, delivery)
 }
 
-func TestProcessPassesDeliveryReporterToSharedAttributer(t *testing.T) {
+func TestProcessPassesDeliveryProgressToSharedAttributer(t *testing.T) {
 	f := newFixture(t)
 	factory := projectissuesmock.NewMockAttributerFactory(f.ctrl)
 	attributer := projectissuesmock.NewMockAttributer(f.ctrl)
-	reporters := projectissuesmock.NewMockAttributionReporterFactory(f.ctrl)
+	progressFactory := analysismock.NewMockProgressFactory(f.ctrl)
 	f.controller.attributers = factory
-	f.controller.reporters = reporters
+	f.controller.progressFactory = progressFactory
 	factory.EXPECT().For(projectissues.AttributerConfig{QueueName: testQueue}).Return(attributer, nil).Times(2)
 
 	ctx := context.Background()
 	for _, checkpointErr := range []error{assert.AnError, context.Canceled} {
 		delivery := consumermock.NewMockDelivery(f.ctrl)
 		delivery.EXPECT().Message().Return(f.message(t))
-		reporter := progressmock.NewMockReporter(f.ctrl)
-		reporters.EXPECT().For(delivery).Return(reporter, nil)
-		reporter.EXPECT().Checkpoint(ctx).Return(checkpointErr)
-		attributer.EXPECT().Attribute(ctx, f.request, reporter).DoAndReturn(func(ctx context.Context, _ entity.Request, reporter progress.Reporter) ([]projectissues.Attribution, error) {
-			return nil, reporter.Checkpoint(ctx)
+		progress := analysismock.NewMockProgress(f.ctrl)
+		progressFactory.EXPECT().For(delivery).Return(progress, nil)
+		progress.EXPECT().Checkpoint(ctx).Return(checkpointErr)
+		attributer.EXPECT().Attribute(ctx, f.request, progress).DoAndReturn(func(ctx context.Context, _ entity.Request, progress projectanalysis.Progress) ([]projectissues.Attribution, error) {
+			return nil, progress.Checkpoint(ctx)
 		})
 
 		err := f.controller.Process(ctx, delivery)
@@ -362,11 +366,11 @@ func TestProcessPassesDeliveryReporterToSharedAttributer(t *testing.T) {
 	}
 }
 
-func TestProcessRejectsMissingReporter(t *testing.T) {
+func TestProcessRejectsMissingProgress(t *testing.T) {
 	f := newFixture(t)
-	reporters := projectissuesmock.NewMockAttributionReporterFactory(f.ctrl)
-	f.controller.reporters = reporters
-	reporters.EXPECT().For(gomock.Any()).Return(nil, nil)
+	progressFactory := analysismock.NewMockProgressFactory(f.ctrl)
+	f.controller.progressFactory = progressFactory
+	progressFactory.EXPECT().For(gomock.Any()).Return(nil, nil)
 
 	err := f.deliver(context.Background(), f.message(t))
 
@@ -445,7 +449,7 @@ func TestProcessRecordsProjectStatuses(t *testing.T) {
 
 func TestProcessRetriesPartialWork(t *testing.T) {
 	for _, operation := range []string{
-		"storage/for", "request/get", "abandonment/get", "completion/get", "analysis/get", "resolver/for", "resolve", "reporter/new", "attributer/for", "attribute", "checkpoint",
+		"storage/for", "request/get", "abandonment/get", "completion/get", "analysis/get", "resolver/for", "resolve", "progress/for", "attributer/for", "attribute", "checkpoint",
 		"source/create", "reverse/create", "fact/create", "fact/create/b", "fact/list", "index/create", "index/create/b", "log/project_facts_recorded", "log/project_issues_recorded", "log/project_analysis_completed", "retained-completion/get", "hook/publish", "record/publish",
 	} {
 		t.Run(operation, func(t *testing.T) {
@@ -464,7 +468,7 @@ func TestProcessRetriesPartialWork(t *testing.T) {
 				require.Equal(t, f.source, f.reverse)
 				projectIssuesRecordedLog := requestlog.NewRequestEventLog(f.request, entity.RequestEventProjectIssuesRecorded, f.request.TerminalBuildID, nil)
 				require.Contains(t, f.logs, projectIssuesRecordedLog.ID)
-			case "reporter/new", "attributer/for", "attribute", "checkpoint", "source/create", "reverse/create", "log/project_issues_recorded":
+			case "progress/for", "attributer/for", "attribute", "checkpoint", "source/create", "reverse/create", "log/project_issues_recorded":
 				require.Zero(t, f.resolverCalls)
 				require.Empty(t, f.facts)
 				require.Empty(t, f.indexes)
@@ -486,7 +490,7 @@ func TestProcessRetriesPartialWork(t *testing.T) {
 				require.Equal(t, fact, f.facts[project])
 			}
 			resolverCalls, attributerCalls := f.resolverCalls, f.attributerCalls
-			f.failures["reporter/new"] = assert.AnError
+			f.failures["progress/for"] = assert.AnError
 			require.NoError(t, f.deliver(context.Background(), msg))
 			require.Equal(t, resolverCalls, f.resolverCalls)
 			require.Equal(t, attributerCalls, f.attributerCalls)
@@ -614,7 +618,7 @@ func TestProcessSkipsProjectResultsForIncompleteValidation(t *testing.T) {
 				f.request.State = state
 				analysis := requestlog.NewRequestEventLog(f.request, entity.RequestEventBuildAnalysisCompleted, f.request.TerminalBuildID, test.metadata)
 				f.logs[analysis.ID] = analysis
-				f.failures["reporter/new"] = assert.AnError
+				f.failures["progress/for"] = assert.AnError
 				f.failures["attributer/for"] = assert.AnError
 				f.failures["resolver/for"] = assert.AnError
 
@@ -805,6 +809,7 @@ const projectStatusTestQueue = "monorepo/main"
 var projectStatusTestChangeTime = time.Unix(1_700_000_000, 0).UTC()
 
 type projectStatusFixture struct {
+	progress     *analysismock.MockProgress
 	store        *storagemock.MockStorage
 	factStore    *storagemock.MockValidationFactStore
 	indexStore   *storagemock.MockProjectFactByDegreeStore
@@ -813,6 +818,7 @@ type projectStatusFixture struct {
 
 func newProjectStatusFixture(ctrl *gomock.Controller) projectStatusFixture {
 	f := projectStatusFixture{
+		progress:     analysismock.NewMockProgress(ctrl),
 		store:        storagemock.NewMockStorage(ctrl),
 		factStore:    storagemock.NewMockValidationFactStore(ctrl),
 		indexStore:   storagemock.NewMockProjectFactByDegreeStore(ctrl),
@@ -863,7 +869,7 @@ func TestRecordProjectStatusesPassesRequestBuildContext(t *testing.T) {
 			factory := projectstatusmock.NewMockResolverFactory(ctrl)
 			resolver := projectstatusmock.NewMockResolver(ctrl)
 			factory.EXPECT().For(projectstatus.ResolverConfig{QueueName: projectStatusTestQueue}).Return(resolver, nil)
-			resolver.EXPECT().Resolve(gomock.Any(), request).Return(nil, nil)
+			resolver.EXPECT().Resolve(gomock.Any(), request, m.progress).Return(nil, nil)
 
 			requestLogMaterializer := requestlogmock.NewMockMaterializer(ctrl)
 			requestLogMaterializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(nil)
@@ -873,7 +879,7 @@ func TestRecordProjectStatusesPassesRequestBuildContext(t *testing.T) {
 				resolvers:              factory,
 				requestLogMaterializer: requestLogMaterializer,
 			}
-			err := c.recordProjectStatuses(projectStatusContext(), m.store, request)
+			err := c.recordProjectStatuses(projectStatusContext(), m.store, request, m.progress)
 
 			require.NoError(t, err)
 		})
@@ -913,7 +919,7 @@ func TestRecordProjectStatusesResolverMetrics(t *testing.T) {
 			resolver := projectstatusmock.NewMockResolver(ctrl)
 			factory.EXPECT().For(projectstatus.ResolverConfig{QueueName: projectStatusTestQueue}).Return(resolver, tt.factoryErr)
 			if tt.factoryErr == nil {
-				resolver.EXPECT().Resolve(gomock.Any(), request).Return(tt.projectStatuses, tt.resolveErr)
+				resolver.EXPECT().Resolve(gomock.Any(), request, m.progress).Return(tt.projectStatuses, tt.resolveErr)
 			}
 
 			requestLogMaterializer := requestlogmock.NewMockMaterializer(ctrl)
@@ -935,7 +941,7 @@ func TestRecordProjectStatusesResolverMetrics(t *testing.T) {
 				resolvers:              factory,
 				requestLogMaterializer: requestLogMaterializer,
 			}
-			err := c.recordProjectStatuses(projectStatusContext(), m.store, request)
+			err := c.recordProjectStatuses(projectStatusContext(), m.store, request, m.progress)
 
 			switch {
 			case tt.factoryErr != nil:
@@ -1002,7 +1008,7 @@ func TestRecordProjectStatusesPersistenceMetrics(t *testing.T) {
 			factory := projectstatusmock.NewMockResolverFactory(ctrl)
 			resolver := projectstatusmock.NewMockResolver(ctrl)
 			factory.EXPECT().For(projectstatus.ResolverConfig{QueueName: projectStatusTestQueue}).Return(resolver, nil)
-			resolver.EXPECT().Resolve(gomock.Any(), request).Return(projectStatuses, nil)
+			resolver.EXPECT().Resolve(gomock.Any(), request, m.progress).Return(projectStatuses, nil)
 			requestLogMaterializer := requestlogmock.NewMockMaterializer(ctrl)
 			c := &Controller{
 				logger:                 zap.NewNop().Sugar(),
@@ -1031,7 +1037,7 @@ func TestRecordProjectStatusesPersistenceMetrics(t *testing.T) {
 					})
 			}
 
-			err := c.recordProjectStatuses(projectStatusContext(), m.store, request)
+			err := c.recordProjectStatuses(projectStatusContext(), m.store, request, m.progress)
 
 			switch {
 			case tt.factErr != nil:
@@ -1067,18 +1073,18 @@ func TestRecordProjectStatusesRepairsIndexOnRetry(t *testing.T) {
 		requestLogMaterializer: requestLogMaterializer, resolvers: factory,
 	}
 	gomock.InOrder(
-		resolver.EXPECT().Resolve(gomock.Any(), request).Return([]projectstatus.Result{{ProjectInfo: projectstatus.ProjectInfo{Name: "p"}, Degree: 0.25}}, nil),
+		resolver.EXPECT().Resolve(gomock.Any(), request, m.progress).Return([]projectstatus.Result{{ProjectInfo: projectstatus.ProjectInfo{Name: "p"}, Degree: 0.25}}, nil),
 		m.factStore.EXPECT().CreateBatch(gomock.Any(), gomock.Any()).Return(nil),
 		m.factStore.EXPECT().ListProjects(gomock.Any(), request.URI, "", projectFactReadPageSize).Return([]entity.ValidationFact{stored}, nil),
 		m.indexStore.EXPECT().CreateBatch(gomock.Any(), []entity.ProjectFactByDegree{entry}).Return(writeErr),
-		resolver.EXPECT().Resolve(gomock.Any(), request).Return([]projectstatus.Result{{ProjectInfo: projectstatus.ProjectInfo{Name: "p"}, Degree: 0.75}}, nil),
+		resolver.EXPECT().Resolve(gomock.Any(), request, m.progress).Return([]projectstatus.Result{{ProjectInfo: projectstatus.ProjectInfo{Name: "p"}, Degree: 0.75}}, nil),
 		m.factStore.EXPECT().CreateBatch(gomock.Any(), gomock.Any()).Return(nil),
 		m.factStore.EXPECT().ListProjects(gomock.Any(), request.URI, "", projectFactReadPageSize).Return([]entity.ValidationFact{stored}, nil),
 		m.indexStore.EXPECT().CreateBatch(gomock.Any(), []entity.ProjectFactByDegree{entry}).Return(nil),
 		requestLogMaterializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(nil),
 	)
-	require.ErrorIs(t, c.recordProjectStatuses(projectStatusContext(), m.store, request), writeErr)
-	require.NoError(t, c.recordProjectStatuses(projectStatusContext(), m.store, request))
+	require.ErrorIs(t, c.recordProjectStatuses(projectStatusContext(), m.store, request, m.progress), writeErr)
+	require.NoError(t, c.recordProjectStatuses(projectStatusContext(), m.store, request, m.progress))
 	snapshot := m.metricsScope.Snapshot()
 	assert.EqualValues(t, 2, snapshot.Counters()["projectanalysis_controller.record_project_statuses.start+queue="+projectStatusTestQueue].Value())
 	for _, status := range []string{"success", "error"} {
@@ -1113,7 +1119,7 @@ func TestRecordProjectStatusesCountsPersistedOutcomes(t *testing.T) {
 			factory := projectstatusmock.NewMockResolverFactory(ctrl)
 			resolver := projectstatusmock.NewMockResolver(ctrl)
 			factory.EXPECT().For(projectstatus.ResolverConfig{QueueName: projectStatusTestQueue}).Return(resolver, nil)
-			resolver.EXPECT().Resolve(gomock.Any(), request).Return([]projectstatus.Result{{ProjectInfo: projectstatus.ProjectInfo{Name: "p"}, Degree: tt.resolvedDegree}}, nil)
+			resolver.EXPECT().Resolve(gomock.Any(), request, m.progress).Return([]projectstatus.Result{{ProjectInfo: projectstatus.ProjectInfo{Name: "p"}, Degree: tt.resolvedDegree}}, nil)
 			requestLogMaterializer := requestlogmock.NewMockMaterializer(ctrl)
 			c := &Controller{
 				logger:                 zap.NewNop().Sugar(),
@@ -1128,7 +1134,7 @@ func TestRecordProjectStatusesCountsPersistedOutcomes(t *testing.T) {
 				}, log.Metadata)
 				return nil
 			})
-			require.NoError(t, c.recordProjectStatuses(projectStatusContext(), m.store, request))
+			require.NoError(t, c.recordProjectStatuses(projectStatusContext(), m.store, request, m.progress))
 		})
 	}
 }
@@ -1151,7 +1157,7 @@ func TestRecordProjectStatusesReadsUnmatchedIdentities(t *testing.T) {
 			factory := projectstatusmock.NewMockResolverFactory(ctrl)
 			resolver := projectstatusmock.NewMockResolver(ctrl)
 			factory.EXPECT().For(projectstatus.ResolverConfig{QueueName: request.Queue}).Return(resolver, nil)
-			resolver.EXPECT().Resolve(gomock.Any(), request).Return([]projectstatus.Result{
+			resolver.EXPECT().Resolve(gomock.Any(), request, m.progress).Return([]projectstatus.Result{
 				{ProjectInfo: projectstatus.ProjectInfo{Name: "project"}, Degree: 0},
 			}, nil)
 			m.factStore.EXPECT().CreateBatch(gomock.Any(), gomock.Any()).Return(nil)
@@ -1168,7 +1174,7 @@ func TestRecordProjectStatusesReadsUnmatchedIdentities(t *testing.T) {
 				materializer.EXPECT().PersistLog(gomock.Any(), m.store, gomock.Any()).Return(nil)
 			}
 			c := &Controller{logger: zap.NewNop().Sugar(), scope: tally.NoopScope, resolvers: factory, requestLogMaterializer: materializer}
-			err := c.recordProjectStatuses(context.Background(), m.store, request)
+			err := c.recordProjectStatuses(context.Background(), m.store, request, m.progress)
 			if tt.wantErr {
 				require.ErrorIs(t, err, tt.getErr)
 			} else {

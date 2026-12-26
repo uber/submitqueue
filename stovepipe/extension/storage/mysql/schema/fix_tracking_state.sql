@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS fix_tracking_state (
-    queue VARBINARY(255) NOT NULL,
+    queue VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     executor_id VARBINARY(128) NOT NULL,
     fix_id VARBINARY(255) NOT NULL,
     tracking_state JSON NULL,

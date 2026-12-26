@@ -87,7 +87,7 @@ func testRequestIssuesByProject(t *testing.T, ctx context.Context, backend *mysq
 }
 
 func testRequestIssuesByProjectKeyLimits(t *testing.T, ctx context.Context, backend *mysqlstorage.Storage) {
-	bound, err := backend.For(strings.Repeat("q", 255))
+	bound, err := backend.For(strings.Repeat("q", 64))
 	require.NoError(t, err)
 	store := bound.GetRequestIssuesByProjectStore()
 	entry := entity.ProjectIssueAttribution{

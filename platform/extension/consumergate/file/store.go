@@ -206,6 +206,27 @@ func (s *Store) Close(_ context.Context, key consumergate.Key, meta consumergate
 	return nil
 }
 
+// ReadClosure returns (metadata, true, nil) for the exact key, (zero, false, nil) if absent,
+// or (zero, false, err) if unreadable or invalid. Enter checks effective admission, including broader gates.
+// The Lab CLI shares this file backend with Runway and uses the metadata to identify the active hold
+// before reopening and to distinguish configured from effective status. If more backends or admin tools
+// need this exact lookup, add it to consumergate.Admin, not the consumer Gate.
+func (s *Store) ReadClosure(key consumergate.Key) (consumergate.Metadata, bool, error) {
+	path := s.gatePath(key)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return consumergate.Metadata{}, false, nil
+	}
+	if err != nil {
+		return consumergate.Metadata{}, false, fmt.Errorf("read closure metadata: %w", err)
+	}
+	var record gateRecord
+	if err := json.Unmarshal(data, &record); err != nil {
+		return consumergate.Metadata{}, false, fmt.Errorf("decode closure metadata: %w", err)
+	}
+	return consumergate.Metadata{Reason: record.Reason, CreatedBy: record.CreatedBy, CreatedAtMs: record.CreatedAtMs}, true, nil
+}
+
 // Open implements consumergate.Admin by removing the gate file for the key.
 // Opening an already-open gate is a no-op.
 func (s *Store) Open(_ context.Context, key consumergate.Key) error {
@@ -218,7 +239,7 @@ func (s *Store) Open(_ context.Context, key consumergate.Key) error {
 
 // ListParked implements consumergate.Admin. It returns every parked record for
 // the consumer group across all topics; a missing tree yields an empty list.
-func (s *Store) ListParked(_ context.Context, consumerGroup string) ([]consumergate.Parked, error) {
+func (s *Store) ListParked(ctx context.Context, consumerGroup string) ([]consumergate.Parked, error) {
 	groupDir := filepath.Join(s.dir, "parked", consumerGroup)
 	topics, err := os.ReadDir(groupDir)
 	if os.IsNotExist(err) {
@@ -230,6 +251,9 @@ func (s *Store) ListParked(_ context.Context, consumerGroup string) ([]consumerg
 
 	var out []consumergate.Parked
 	for _, topic := range topics {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !topic.IsDir() {
 			continue
 		}
@@ -257,6 +281,9 @@ func (s *Store) ListParked(_ context.Context, consumerGroup string) ([]consumerg
 					return nil, fmt.Errorf("failed to read parked dir %s: %w", partitionPath, err)
 				}
 				for _, entry := range entries {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
 					if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 						continue
 					}

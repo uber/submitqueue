@@ -95,6 +95,11 @@ func (m *Materializer) PersistLog(ctx context.Context, log entity.RequestLog) er
 
 		beforeUpdate, updatedSummary := summary, false
 		if updated, ok := projectLog(log, summary); ok {
+			// Stored with the finish, so every change's event and every
+			// redelivery announce the same stage. Only hook events carry it.
+			if m.publishesHooks {
+				updated = m.withStageFromHistory(ctx, logs, updated)
+			}
 			oldVersion := summary.Version
 			newVersion := oldVersion + 1
 			if err := summaries.Update(ctx, updated, oldVersion, newVersion); err != nil {
@@ -120,6 +125,9 @@ func (m *Materializer) PersistLog(ctx context.Context, log entity.RequestLog) er
 			return err
 		}
 		if err := ensureRequestReceiptMapping(ctx, stores.GetRequestReceiptStore(), summary); err != nil {
+			return err
+		}
+		if err := m.announceStatusChange(ctx, log, summary); err != nil {
 			return err
 		}
 		return m.announceFinish(ctx, log, summary)
@@ -181,6 +189,21 @@ func (m *Materializer) announceReceipt(ctx context.Context, summary entity.Reque
 	}
 }
 
+// announceStatusChange announces the summary's pipeline status whenever log
+// restates it, so a failed publish is returned and the log's redelivery repairs
+// it. A log a newer status has superseded restates nothing and is not announced.
+func (m *Materializer) announceStatusChange(ctx context.Context, log entity.RequestLog, summary entity.RequestSummary) error {
+	if !m.publishesHooks || !logRestatesSummary(log, summary) {
+		return nil
+	}
+	for _, event := range hookevent.NewRequestStatusChanged(summary) {
+		if err := m.publishRequestHookEvent(ctx, summary, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // announceFinish announces the finish whenever log restates a finished summary.
 // It is announced on every delivery of its log, so a failed publish is returned
 // and the log's redelivery repairs it.
@@ -194,6 +217,41 @@ func (m *Materializer) announceFinish(ctx context.Context, log entity.RequestLog
 		}
 	}
 	return nil
+}
+
+// isStageStatus reports whether status is one a request can finish in: started,
+// or a pipeline status.
+func isStageStatus(status entity.RequestStatus) bool {
+	return status == entity.RequestStatusStarted || hookevent.IsPipelineStatus(status)
+}
+
+// withStageFromHistory returns summary with the stage of a failed or cancelled
+// request that has none yet: the last pipeline status in the request's history,
+// skipping cancelling. A pipeline log that reaches the gateway after the terminal
+// log can make it an earlier status, or leave it out. A history that cannot be
+// read leaves the stage out and is counted, so a field only hooks use never
+// holds up the finish.
+func (m *Materializer) withStageFromHistory(ctx context.Context, logs basestorage.RequestLogStore, summary entity.RequestSummary) entity.RequestSummary {
+	finishedWithStage := summary.Status == entity.RequestStatusError || summary.Status == entity.RequestStatusCancelled
+	if !finishedWithStage || summary.Metadata[entity.RequestLogMetadataKeyStage] != "" {
+		return summary
+	}
+	history, err := logs.List(ctx, summary.RequestID)
+	if err != nil && !errors.Is(err, basestorage.ErrNotFound) {
+		metrics.NamedCounter(m.metricsScope, "request_hook", "stage_lookup_errors", 1, metrics.NewTag("queue", summary.Queue))
+		return summary
+	}
+	// List orders by timestamp, so the last match is the latest.
+	stage := entity.RequestStatusUnknown
+	for _, entry := range history {
+		if entry.Type == entity.RequestLogTypeStatus && isStageStatus(entry.Status) {
+			stage = entry.Status
+		}
+	}
+	if stage != entity.RequestStatusUnknown {
+		summary.Metadata = entity.StageMetadata(summary.Metadata, stage)
+	}
+	return summary
 }
 
 func (m *Materializer) publishRequestHookEvent(ctx context.Context, summary entity.RequestSummary, event *basehook.HookEvent) error {

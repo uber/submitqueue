@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 
+	corebuild "github.com/uber/submitqueue/submitqueue/orchestrator/core/build"
 	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 
 	"github.com/uber-go/tally"
@@ -296,6 +297,15 @@ func (c *Controller) startPath(ctx context.Context, store orchstorage.Storage, b
 		}
 		metrics.NamedCounter(c.metricsScope, opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
 		return fmt.Errorf("failed to link path %s attempt %d to build %s: %w", entry.ID, entry.Attempt, buildID.ID, err)
+	}
+
+	// Only the dispatch whose link names this build gets here: one that lost the
+	// race above returned already, so a surplus build is never announced
+	// accepted. Best effort: a failed announcement is counted and never holds up
+	// the build.
+	if err := corebuild.AnnounceBuildStatus(ctx, c.registry, batch.Queue, build, ""); err != nil {
+		metrics.NamedCounter(c.metricsScope, opName, "hook_publish_errors", 1, metrics.TagsFromContext(ctx)...)
+		c.logger.Warnw("failed to announce an accepted build", "build_id", build.ID, "batch_id", batch.ID, "error", err)
 	}
 
 	metrics.NamedCounter(c.metricsScope, opName, "build_triggered", 1, metrics.TagsFromContext(ctx)...)

@@ -15,6 +15,7 @@
 package request
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"testing"
@@ -224,6 +225,7 @@ func TestMaterializer_RecordsLifecycleMetrics(t *testing.T) {
 			}
 			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.logs.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, storage.ErrNotFound).AnyTimes()
 
 			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
 
@@ -356,6 +358,7 @@ func TestMaterializer_KeepsFinishedDetails(t *testing.T) {
 			}
 			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.logs.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, storage.ErrNotFound).AnyTimes()
 
 			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
 
@@ -400,6 +403,7 @@ func TestMaterializer_RepublishesTheSameFailedPayload(t *testing.T) {
 			}
 			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.logs.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, storage.ErrNotFound).AnyTimes()
 
 			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
 
@@ -423,6 +427,10 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 	started.Status, started.RequestVersion, started.StatusTimestampMs, started.Version = entity.RequestStatusStarted, 1, 16, 3
 	landed := started
 	landed.Status, landed.RequestVersion, landed.StatusTimestampMs, landed.Version = entity.RequestStatusLanded, 2, 20, 4
+	validating := started
+	validating.Status, validating.StatusTimestampMs, validating.Version = entity.RequestStatusValidating, 17, 4
+	batched := validating
+	batched.Status, batched.StatusTimestampMs, batched.Version = entity.RequestStatusBatched, 19, 5
 	statusLog := func(status entity.RequestStatus, version int32, timestampMs int64) entity.RequestLog {
 		return entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: status, RequestVersion: version, TimestampMs: timestampMs}
 	}
@@ -504,6 +512,32 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 			wantUpdate: true,
 		},
 		{
+			name:          "a move to a pipeline status announces it",
+			before:        started,
+			log:           statusLog(entity.RequestStatusValidating, 1, 17),
+			wantUpdate:    true,
+			wantPublished: perChange(hookevent.TypeRequestStatusChanged, 0),
+		},
+		{
+			name:          "a log restating the pipeline status announces it again, repairing a failed publish",
+			before:        validating,
+			log:           statusLog(entity.RequestStatusValidating, 1, 18),
+			wantUpdate:    true,
+			wantPublished: perChange(hookevent.TypeRequestStatusChanged, 0),
+		},
+		{
+			name:   "a pipeline status a newer one superseded has no event",
+			before: batched,
+			log:    statusLog(entity.RequestStatusValidating, 1, 17),
+		},
+		{
+			name:          "a pipeline status standing in for a lost receipt announces the receipt, then the move",
+			before:        accepting,
+			log:           statusLog(entity.RequestStatusBatching, 1, 17),
+			wantUpdate:    true,
+			wantPublished: append(perChange(hookevent.TypeRequestReceived, 0), perChange(hookevent.TypeRequestStatusChanged, 0)...),
+		},
+		{
 			name:   "a stale log after the finish has no event",
 			before: landed,
 			log:    statusLog(entity.RequestStatusStarted, 1, 16),
@@ -535,6 +569,7 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 			}
 			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.logs.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, storage.ErrNotFound).AnyTimes()
 
 			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
 
@@ -551,6 +586,109 @@ func TestMaterializer_PublishesRequestHookEvents(t *testing.T) {
 				tt.wantPublished = []published{}
 			}
 			assert.Equal(t, tt.wantPublished, got)
+		})
+	}
+}
+
+func TestMaterializer_RecordsTheStageFromHistory(t *testing.T) {
+	started := testRequestSummary()
+	started.Status, started.RequestVersion, started.StatusTimestampMs, started.Version = entity.RequestStatusStarted, 1, 16, 3
+	statusLog := func(status entity.RequestStatus, timestampMs int64, metadata map[string]string) entity.RequestLog {
+		return entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: status, RequestVersion: 2, TimestampMs: timestampMs, Metadata: metadata}
+	}
+	building := entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeEvent, Event: entity.RequestEventBuilding, TimestampMs: 18}
+	speculatingHistory := []entity.RequestLog{
+		statusLog(entity.RequestStatusAccepted, 15, nil),
+		statusLog(entity.RequestStatusStarted, 16, nil),
+		statusLog(entity.RequestStatusSpeculating, 17, nil),
+		building,
+		statusLog(entity.RequestStatusCancelling, 19, nil),
+	}
+	cancelledInBatched := started
+	cancelledInBatched.Status, cancelledInBatched.RequestVersion, cancelledInBatched.StatusTimestampMs = entity.RequestStatusCancelled, 2, 20
+	cancelledInBatched.Metadata = map[string]string{entity.RequestLogMetadataKeyStage: "batched"}
+
+	tests := []struct {
+		name       string
+		before     entity.RequestSummary
+		log        entity.RequestLog
+		history    []entity.RequestLog
+		listErr    error
+		wantStored string
+		wantStage  string
+		// wantLookupError expects the unreadable history to be counted.
+		wantLookupError bool
+	}{
+		{
+			name:       "a cancel records the last pipeline status",
+			before:     started,
+			log:        statusLog(entity.RequestStatusCancelled, 20, nil),
+			history:    speculatingHistory,
+			wantStored: "speculating",
+			wantStage:  "speculating",
+		},
+		{
+			name:       "a failure records the last pipeline status",
+			before:     started,
+			log:        statusLog(entity.RequestStatusError, 20, nil),
+			history:    speculatingHistory,
+			wantStored: "speculating",
+			wantStage:  "speculating",
+		},
+		{
+			name:    "a history without a pipeline status leaves the stage out",
+			before:  started,
+			log:     statusLog(entity.RequestStatusCancelled, 20, nil),
+			history: []entity.RequestLog{statusLog(entity.RequestStatusAccepted, 15, nil), statusLog(entity.RequestStatusCancelling, 19, nil)},
+		},
+		{
+			name:      "a resent finish keeps the recorded stage although a late log moved the history on",
+			before:    cancelledInBatched,
+			log:       statusLog(entity.RequestStatusCancelled, 21, nil),
+			history:   speculatingHistory,
+			wantStage: "batched",
+		},
+		{
+			name:            "a history that cannot be read leaves the stage out rather than holding up the finish",
+			before:          started,
+			log:             statusLog(entity.RequestStatusCancelled, 20, nil),
+			listErr:         errors.New("db down"),
+			wantLookupError: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			var messages []entityqueue.Message
+			registry := newHookRegistry(t, ctrl, func(msg entityqueue.Message) error {
+				messages = append(messages, msg)
+				return nil
+			})
+			f := newMaterializerReceiptFixture(ctrl, WithHookPublishing(registry))
+			f.logs.EXPECT().Insert(gomock.Any(), tt.log).Return(nil)
+			f.logs.EXPECT().List(gomock.Any(), tt.before.RequestID).Return(tt.history, tt.listErr).AnyTimes()
+			f.summaries.EXPECT().Get(gomock.Any(), tt.before.RequestID).Return(tt.before, nil)
+			var stored []entity.RequestSummary
+			f.summaries.EXPECT().Update(gomock.Any(), gomock.Any(), tt.before.Version, tt.before.Version+1).
+				DoAndReturn(func(_ context.Context, summary entity.RequestSummary, _, _ int32) error {
+					stored = append(stored, summary)
+					return nil
+				}).MaxTimes(1)
+			f.uris.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			f.receipts.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+			require.NoError(t, f.materializer.PersistLog(context.Background(), tt.log))
+			_, counted := f.metrics.Snapshot().Counters()["request_hook.stage_lookup_errors+queue=q"]
+			assert.Equal(t, tt.wantLookupError, counted)
+			for _, summary := range stored {
+				assert.Equal(t, cmp.Or(tt.wantStored, tt.wantStage), summary.Metadata[entity.RequestLogMetadataKeyStage])
+			}
+			require.Len(t, messages, len(tt.before.ChangeURIs))
+			for _, msg := range messages {
+				event := &basehook.HookEvent{}
+				require.NoError(t, basehook.Unmarshal(msg.Payload, event))
+				assert.Equal(t, tt.wantStage, event.GetPayload().GetFields()[hookevent.PayloadKeyStage].GetStringValue())
+			}
 		})
 	}
 }
@@ -581,6 +719,14 @@ func TestMaterializer_HookPublishFailures(t *testing.T) {
 			log:         entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusLanded, RequestVersion: 2, TimestampMs: 20},
 			wantErr:     true,
 			wantCounter: "request_hook.publish_errors+event_type=request.landed,queue=q",
+			wantCount:   1,
+		},
+		{
+			name:        "a failed status move fails the log, whose redelivery announces it again",
+			before:      started,
+			log:         entity.RequestLog{Queue: "q", RequestID: "1", Type: entity.RequestLogTypeStatus, Status: entity.RequestStatusBatching, RequestVersion: 1, TimestampMs: 20},
+			wantErr:     true,
+			wantCounter: "request_hook.publish_errors+event_type=request.status_changed,queue=q",
 			wantCount:   1,
 		},
 	}

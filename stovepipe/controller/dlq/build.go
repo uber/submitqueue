@@ -29,8 +29,7 @@ import (
 	"go.uber.org/zap"
 )
 
-// buildController reconciles build-stage dead letters by failing the request
-// whose build could not be triggered, persisted, or handed to the poll loop.
+// buildController reconciles terminal outcomes for build-stage dead letters.
 type buildController struct {
 	logger        *zap.SugaredLogger
 	metricsScope  tally.Scope
@@ -64,7 +63,7 @@ func NewDLQBuildController(
 	}
 }
 
-// Process drives the request named by a dead-lettered BuildRequest to failed.
+// Process reconciles the request named by a dead-lettered BuildRequest.
 func (c *buildController) Process(ctx context.Context, delivery consumer.Delivery) error {
 	msg := delivery.Message()
 	buildRequest := &stovepipemq.BuildRequest{}
@@ -96,7 +95,7 @@ func (c *buildController) Process(ctx context.Context, delivery consumer.Deliver
 		"dlq_last_error", metadata["dlq.last_error"],
 	)
 
-	if err := failRequest(ctx, store, c.materializer, c.logger, buildRequest.Id, entity.RequestOutcomeReasonProcessingFailed); err != nil {
+	if err := reconcileRequest(ctx, store, c.materializer, c.logger, buildRequest.Id, entity.RequestOutcomeReasonProcessingFailed); err != nil {
 		metrics.NamedCounter(c.metricsScope, _buildOpName, "reconcile_errors", 1, metrics.TagsFromContext(ctx)...)
 		return err
 	}

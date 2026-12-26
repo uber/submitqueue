@@ -1,7 +1,7 @@
 -- build holds one CI build triggered for a request's commit. id is the runner-assigned build id
 -- minted at Trigger (e.g. a Buildkite build number), opaque and never parsed or derived.
 CREATE TABLE IF NOT EXISTS build (
-    queue       VARCHAR(255) NOT NULL,
+    queue       VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     id          VARCHAR(255) NOT NULL,
     request_id  VARCHAR(255) NOT NULL,
     status      VARCHAR(64)  NOT NULL,

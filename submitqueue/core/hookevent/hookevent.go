@@ -18,10 +18,23 @@
 // assembling one.
 //
 // The events follow a request's public status, the one its summary shows: one
-// when the request is received, and one when it lands, fails or is cancelled.
+// when the request is received, one each time it moves to a pipeline status
+// (validating through landing), and one when it lands, fails or is cancelled.
 // Deriving them from the summary rather than from pipeline transitions keeps
 // every hook in step with what a user sees, including a request whose start
 // failed before the pipeline saved it.
+//
+// Alongside them, build.status_changed reports each move of a build verifying
+// one of a batch's speculation paths: accepted when SubmitQueue triggers it and
+// links it to its path, then every status the poll loop observes. It names the
+// build, its batch, path and attempt, and the build's URL once the runner reports
+// one; a hook resolves the requests it verifies from the orchestrator's stores.
+// A cancelled build names no canceller: SubmitQueue stopping a build nothing
+// wants any more, a person, and the runner all report cancelled. A hook tells
+// them apart from the build's batch and path, which misses a cancel made just
+// before SubmitQueue stopped wanting the build and reads it as SubmitQueue's.
+// The orchestrator publishes it, partitioned by build, so one build's events keep
+// their order but carry none relative to its requests' events.
 //
 // Each status announces one event per change of the request, so a hook that
 // retries one change's failed side effect never repeats the others'. Payloads
@@ -29,8 +42,9 @@
 // payload also carries the failure's category, its reason, and the details a
 // category has (the request a duplicate repeats, a merge conflict's paths),
 // when the request has them, so a hook can say why without asking for the
-// summary. The gateway
-// publishes these events and the orchestrator's hook stage consumes them, and a
+// summary. A request.failed or request.cancelled payload carries the pipeline
+// status the request was in when it finished, the last one in its history.
+// The gateway publishes these events and the orchestrator's hook stage consumes them, and a
 // hook there cannot read the gateway's store, so the payload carries what a
 // hook needs to reach the change. A request's URIs never change, so they cannot
 // go stale on redelivery. See doc/rfc/hook-framework.md.
@@ -38,6 +52,9 @@
 // Known gaps, accepted for now:
 //   - request.received is published inside Land, an RPC. If Land records
 //     accepted but the publish fails, no later status announces the receipt.
+//   - A pipeline status is announced again whenever its log is redelivered
+//     while the request is still in it, so a failed publish repairs itself. A
+//     status a newer one supersedes before the repair is not announced.
 //   - A finished status is announced again whenever its log is redelivered or
 //     resent, so a failed publish repairs itself; a copy that arrives after the
 //     queue forgot the id reaches hooks twice. That follows a failure: an
@@ -52,11 +69,18 @@
 //     lacked, its event keeps the same id, so hooks only see them if the queue
 //     forgot the first. Repair resends carry what their caller knows, which
 //     makes this rare.
+//   - A finish's stage is the last pipeline status the gateway has received
+//     when it records the finish. A pipeline log that reaches the gateway after
+//     the terminal log makes it an earlier status, or leaves it out: a request
+//     cancelled or failed while speculating, whose speculating log is late,
+//     reports batched. The stage is recorded once, so every change's event
+//     agrees.
 package hookevent
 
 import (
 	"crypto/sha256"
 	"fmt"
+	"strconv"
 	"unicode/utf8"
 
 	basehook "github.com/uber/submitqueue/api/base/hook"
@@ -84,6 +108,14 @@ const (
 	// TypeRequestCancelled announces that the request named in the payload was
 	// cancelled before it landed.
 	TypeRequestCancelled Type = "request.cancelled"
+	// TypeRequestStatusChanged announces that the request named in the payload
+	// moved to the pipeline status in the payload. Its id names the request,
+	// change and status, so a repeated announcement dedups.
+	TypeRequestStatusChanged Type = "request.status_changed"
+	// TypeBuildStatusChanged announces that the build named in the payload moved
+	// to the build status in the payload. It is published at most once per build
+	// and status.
+	TypeBuildStatusChanged Type = "build.status_changed"
 )
 
 // Payload keys. The failure keys appear only on request.failed, and only when
@@ -104,6 +136,22 @@ const (
 	// PayloadKeyConflictingFiles holds a merge conflict's paths, one per line
 	// (see entity.SplitConflictingFiles), at most entity.MaxConflictingFiles.
 	PayloadKeyConflictingFiles = "conflicting_files"
+	// PayloadKeyStage holds, on request.failed and request.cancelled, the pipeline
+	// status the request was in when it finished (see entity.RequestLogMetadataKeyStage),
+	// when its history has one.
+	PayloadKeyStage = "stage"
+	// PayloadKeyStatus holds, on request.status_changed, the status the request
+	// moved to, and on build.status_changed the build status the build moved to.
+	PayloadKeyStatus = "status"
+	// PayloadKeyBatchID, PayloadKeyBuildID, PayloadKeyPathID, PayloadKeyAttempt
+	// and PayloadKeyBuildURL hold, on build.status_changed, the batch, the runner's
+	// build id, the speculation path, the path's build attempt and, when the
+	// runner reports one, the build's URL.
+	PayloadKeyBatchID  = "batch_id"
+	PayloadKeyBuildID  = "build_id"
+	PayloadKeyPathID   = "path_id"
+	PayloadKeyAttempt  = "attempt"
+	PayloadKeyBuildURL = "build_url"
 )
 
 // failureMetadataPayloadKeys maps the summary metadata a failed payload may carry
@@ -127,6 +175,24 @@ var finishedTypeByStatus = map[entity.RequestStatus]Type{
 	entity.RequestStatusCancelled: TypeRequestCancelled,
 }
 
+// pipelineStatuses are the statuses request.status_changed announces: the
+// pipeline's progress between receipt and finish.
+var pipelineStatuses = map[entity.RequestStatus]bool{
+	entity.RequestStatusValidating:  true,
+	entity.RequestStatusValidated:   true,
+	entity.RequestStatusBatching:    true,
+	entity.RequestStatusBatched:     true,
+	entity.RequestStatusSpeculating: true,
+	entity.RequestStatusSpeculated:  true,
+	entity.RequestStatusLanding:     true,
+}
+
+// IsPipelineStatus reports whether status is one request.status_changed
+// announces, validating through landing.
+func IsPipelineStatus(status entity.RequestStatus) bool {
+	return pipelineStatuses[status]
+}
+
 // NewRequestReceived builds the events announcing that summary's request was
 // received, one per change. A request is received once, so the ids carry version
 // 0 and every republish for the same request mints the same ids.
@@ -146,6 +212,46 @@ func NewRequestFinished(summary entity.RequestSummary) []*basehook.HookEvent {
 	return newRequestEvents(eventType, summary, summary.RequestVersion, summary.StatusTimestampMs)
 }
 
+// NewRequestStatusChanged builds the events announcing that summary's request
+// moved to its current status, one per change, and none unless that status is a
+// pipeline status. A request enters each pipeline status once, so the ids name
+// the status and carry version 0: every republish of the same move mints the
+// same ids.
+func NewRequestStatusChanged(summary entity.RequestSummary) []*basehook.HookEvent {
+	if !IsPipelineStatus(summary.Status) {
+		return nil
+	}
+	return newRequestEvents(TypeRequestStatusChanged, summary, 0, summary.StatusTimestampMs)
+}
+
+// NewBuildStatusChanged builds the event announcing that build, of a batch in
+// queue, moved to its current status. url is the build's web address, or empty
+// when the runner has not reported one. A build enters each status once, so the
+// id names the build and the status and carries version 0: every republish of
+// the same move mints the same id.
+func NewBuildStatusChanged(queue string, build entity.Build, url string, timestampMs int64) *basehook.HookEvent {
+	fields := map[string]*structpb.Value{
+		PayloadKeyQueue:   structpb.NewStringValue(queue),
+		PayloadKeyBatchID: structpb.NewStringValue(build.BatchID),
+		PayloadKeyBuildID: structpb.NewStringValue(build.ID),
+		PayloadKeyPathID:  structpb.NewStringValue(build.PathID),
+		PayloadKeyAttempt: structpb.NewStringValue(strconv.Itoa(build.Attempt)),
+		PayloadKeyStatus:  structpb.NewStringValue(string(build.Status)),
+	}
+	if url != "" {
+		fields[PayloadKeyBuildURL] = structpb.NewStringValue(url)
+	}
+	// Build statuses never contain the id separator.
+	subject := buildSubject(queue, build.ID) + "." + string(build.Status)
+	return &basehook.HookEvent{
+		Id:          basehook.NewEventID(Source, string(TypeBuildStatusChanged), subject, 0),
+		Source:      Source,
+		Type:        string(TypeBuildStatusChanged),
+		TimestampMs: timestampMs,
+		Payload:     &structpb.Struct{Fields: fields},
+	}
+}
+
 func newRequestEvents(eventType Type, summary entity.RequestSummary, version int32, timestampMs int64) []*basehook.HookEvent {
 	events := make([]*basehook.HookEvent, 0, len(summary.ChangeURIs))
 	for _, uri := range summary.ChangeURIs {
@@ -154,11 +260,20 @@ func newRequestEvents(eventType Type, summary entity.RequestSummary, version int
 			PayloadKeyRequestID: structpb.NewStringValue(summary.RequestID),
 			PayloadKeyChangeURI: structpb.NewStringValue(uri),
 		}
-		if eventType == TypeRequestFailed {
+		subject := changeSubject(summary, uri)
+		switch eventType {
+		case TypeRequestFailed:
 			addFailureFields(fields, summary)
+			addStage(fields, summary)
+		case TypeRequestCancelled:
+			addStage(fields, summary)
+		case TypeRequestStatusChanged:
+			fields[PayloadKeyStatus] = structpb.NewStringValue(string(summary.Status))
+			// Statuses never contain the id separator.
+			subject += "." + string(summary.Status)
 		}
 		events = append(events, &basehook.HookEvent{
-			Id:          basehook.NewEventID(Source, string(eventType), changeSubject(summary, uri), version),
+			Id:          basehook.NewEventID(Source, string(eventType), subject, version),
 			Source:      Source,
 			Type:        string(eventType),
 			TimestampMs: timestampMs,
@@ -182,6 +297,12 @@ func addFailureFields(fields map[string]*structpb.Value, summary entity.RequestS
 	}
 }
 
+func addStage(fields map[string]*structpb.Value, summary entity.RequestSummary) {
+	if stage := summary.Metadata[entity.RequestLogMetadataKeyStage]; stage != "" {
+		fields[PayloadKeyStage] = structpb.NewStringValue(stage)
+	}
+}
+
 func truncateRunes(text string, max int) string {
 	if utf8.RuneCountInString(text) <= max {
 		return text
@@ -196,5 +317,11 @@ func truncateRunes(text string, max int) string {
 // component.
 func changeSubject(summary entity.RequestSummary, uri string) string {
 	identity := fmt.Sprintf("%d:%s%d:%s%d:%s", len(summary.Queue), summary.Queue, len(summary.RequestID), summary.RequestID, len(uri), uri)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+}
+
+// buildSubject names a build within its queue, as changeSubject names a change.
+func buildSubject(queue, buildID string) string {
+	identity := fmt.Sprintf("%d:%s%d:%s", len(queue), queue, len(buildID), buildID)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
 }

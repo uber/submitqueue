@@ -155,7 +155,7 @@ func testIssueLogStore(t *testing.T, ctx context.Context, factory storage.Factor
 	})
 
 	t.Run("binary identifier limits", func(t *testing.T) {
-		maxBound, err := factory.For(storage.Config{QueueName: strings.Repeat("q", 255)})
+		maxBound, err := factory.For(storage.Config{QueueName: strings.Repeat("q", 64)})
 		require.NoError(t, err)
 		maxStore := maxBound.GetIssueLogStore()
 		log := entity.IssueLog{TaskID: strings.Repeat("t", 255), UnitID: strings.Repeat("😀", 256),

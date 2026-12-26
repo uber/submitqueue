@@ -7,8 +7,8 @@
 -- to 'status' so rows written before the column existed, when every row was a status, read
 -- back correctly.
 CREATE TABLE IF NOT EXISTS request_log (
-    queue VARCHAR(255) NOT NULL,
-    request_id VARCHAR(255) NOT NULL,
+    queue VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     timestamp_ms BIGINT NOT NULL,
     salt BIGINT NOT NULL,
     type VARCHAR(16) NOT NULL DEFAULT 'status',

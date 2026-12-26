@@ -1,7 +1,7 @@
 -- queue_log retains immutable successful state occurrences. State version determines
 -- ordering and derives log identity, so every history read can use the primary key.
 CREATE TABLE IF NOT EXISTS queue_log (
-    queue VARBINARY(255) NOT NULL,
+    queue VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     log_id VARBINARY(255) NOT NULL,
     timestamp_ms BIGINT NOT NULL,
     state VARCHAR(32) NOT NULL,

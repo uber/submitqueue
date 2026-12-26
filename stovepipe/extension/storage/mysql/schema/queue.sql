@@ -1,7 +1,7 @@
 -- queue holds per-queue coordination state for the validation pipeline: the last-green
 -- bookmark, in-flight gate count, and latest-request id pointer.
 CREATE TABLE IF NOT EXISTS queue (
-    name                   VARCHAR(255) NOT NULL,
+    name                   VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     last_green_uri         VARCHAR(255) NOT NULL DEFAULT '',
     in_flight_count        INT          NOT NULL DEFAULT 0,
     latest_request_id      VARCHAR(255) NOT NULL DEFAULT '',

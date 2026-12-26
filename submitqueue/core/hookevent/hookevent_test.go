@@ -103,6 +103,59 @@ func TestNewRequestFinished(t *testing.T) {
 	}
 }
 
+func TestNewRequestStatusChanged(t *testing.T) {
+	tests := []struct {
+		name      string
+		status    entity.RequestStatus
+		wantEvent bool
+	}{
+		{name: "validating", status: entity.RequestStatusValidating, wantEvent: true},
+		{name: "validated", status: entity.RequestStatusValidated, wantEvent: true},
+		{name: "batching", status: entity.RequestStatusBatching, wantEvent: true},
+		{name: "batched", status: entity.RequestStatusBatched, wantEvent: true},
+		{name: "speculating", status: entity.RequestStatusSpeculating, wantEvent: true},
+		{name: "speculated", status: entity.RequestStatusSpeculated, wantEvent: true},
+		{name: "landing", status: entity.RequestStatusLanding, wantEvent: true},
+		{name: "accepted is the receipt, not a pipeline status", status: entity.RequestStatusAccepted},
+		{name: "started precedes the pipeline", status: entity.RequestStatusStarted},
+		{name: "cancelling is a user's intent, not a pipeline status", status: entity.RequestStatusCancelling},
+		{name: "a finished status has its own event", status: entity.RequestStatusLanded},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			summary := entity.RequestSummary{RequestID: "1149", Queue: "acme/monorepo", ChangeURIs: []string{"uri/1", "uri/2"}, Status: tt.status, RequestVersion: 3, StatusTimestampMs: 300}
+
+			events := NewRequestStatusChanged(summary)
+
+			if !tt.wantEvent {
+				assert.Empty(t, events)
+				return
+			}
+			require.Len(t, events, len(summary.ChangeURIs))
+			for i, event := range events {
+				uri := summary.ChangeURIs[i]
+				require.NoError(t, basehook.Validate(event))
+				assert.Equal(t, string(TypeRequestStatusChanged), event.GetType())
+				assert.Zero(t, event.GetVersion())
+				assert.Equal(t, summary.StatusTimestampMs, event.GetTimestampMs())
+				assert.Equal(t, uri, event.GetPayload().GetFields()[PayloadKeyChangeURI].GetStringValue())
+				assert.Equal(t, string(tt.status), event.GetPayload().GetFields()[PayloadKeyStatus].GetStringValue())
+			}
+
+			restated := summary
+			restated.RequestVersion, restated.StatusTimestampMs = 4, 400
+			assert.Equal(t, eventIDs(events), eventIDs(NewRequestStatusChanged(restated)), "a restated move mints the same ids")
+			other := summary
+			other.Status = entity.RequestStatusValidating
+			if tt.status == entity.RequestStatusValidating {
+				other.Status = entity.RequestStatusLanding
+			}
+			assert.NotEqual(t, eventIDs(events), eventIDs(NewRequestStatusChanged(other)), "each status mints its own ids")
+		})
+	}
+}
+
 func TestChangeSubject(t *testing.T) {
 	tests := []struct {
 		name string
@@ -205,10 +258,30 @@ func TestNewRequestFinished_FailureFields(t *testing.T) {
 			metadata: map[string]string{"resent": "true"},
 		},
 		{
-			name:      "landed carries no failure fields",
+			name:      "failed carries the stage it failed in",
+			status:    entity.RequestStatusError,
+			lastError: "no speculation path could pass",
+			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "build_failed", entity.RequestLogMetadataKeyStage: "speculating"},
+			wantFields: map[string]string{
+				PayloadKeyFailureCategory: "build_failed",
+				PayloadKeyFailureReason:   "no speculation path could pass",
+				PayloadKeyStage:           "speculating",
+			},
+		},
+		{
+			name:       "cancelled carries the stage it was cancelled in, and no failure fields",
+			status:     entity.RequestStatusCancelled,
+			lastError:  "ignored",
+			metadata:   map[string]string{entity.RequestLogMetadataKeyFailureCategory: "build_failed", entity.RequestLogMetadataKeyStage: "landing"},
+			wantFields: map[string]string{PayloadKeyStage: "landing"},
+		},
+		{
+			name:      "landed carries no failure fields and no stage",
 			status:    entity.RequestStatusLanded,
 			lastError: "ignored",
-			metadata:  map[string]string{entity.RequestLogMetadataKeyFailureCategory: "build_failed", entity.RequestLogMetadataKeyDuplicateOf: "93"},
+			metadata: map[string]string{
+				entity.RequestLogMetadataKeyFailureCategory: "build_failed", entity.RequestLogMetadataKeyDuplicateOf: "93", entity.RequestLogMetadataKeyStage: "landing",
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -227,6 +300,53 @@ func TestNewRequestFinished_FailureFields(t *testing.T) {
 				want[key] = value
 			}
 			assert.Equal(t, want, got)
+		})
+	}
+}
+
+func TestNewBuildStatusChanged(t *testing.T) {
+	build := entity.Build{ID: "ci/builds/42", BatchID: "acme/monorepo/batch/7", PathID: "path-1", Attempt: 2, Status: entity.BuildStatusRunning}
+	tests := []struct {
+		name    string
+		build   entity.Build
+		url     string
+		wantURL bool
+	}{
+		{name: "a running build with its URL", build: build, url: "https://buildkite.com/acme/ci/builds/42", wantURL: true},
+		{name: "an accepted build before the runner reports a URL", build: func() entity.Build {
+			b := build
+			b.Status = entity.BuildStatusAccepted
+			return b
+		}()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			event := NewBuildStatusChanged("acme/monorepo", tt.build, tt.url, 300)
+
+			require.NoError(t, basehook.Validate(event))
+			assert.Equal(t, Source, event.GetSource())
+			assert.Equal(t, string(TypeBuildStatusChanged), event.GetType())
+			assert.Equal(t, int64(300), event.GetTimestampMs())
+			assert.Equal(t, event.GetId(), NewBuildStatusChanged("acme/monorepo", tt.build, tt.url, 400).GetId(),
+				"a republish of the same move mints the same id")
+			other := tt.build
+			other.Status = entity.BuildStatusSucceeded
+			assert.NotEqual(t, event.GetId(), NewBuildStatusChanged("acme/monorepo", other, tt.url, 300).GetId(),
+				"each status of a build is its own event")
+			assert.Equal(t, 3, strings.Count(event.GetId(), "/"), "the queue and build id slashes stay out of the id")
+
+			fields := event.GetPayload().GetFields()
+			assert.Equal(t, "acme/monorepo", fields[PayloadKeyQueue].GetStringValue())
+			assert.Equal(t, tt.build.BatchID, fields[PayloadKeyBatchID].GetStringValue())
+			assert.Equal(t, tt.build.ID, fields[PayloadKeyBuildID].GetStringValue())
+			assert.Equal(t, tt.build.PathID, fields[PayloadKeyPathID].GetStringValue())
+			assert.Equal(t, "2", fields[PayloadKeyAttempt].GetStringValue())
+			assert.Equal(t, string(tt.build.Status), fields[PayloadKeyStatus].GetStringValue())
+			if tt.wantURL {
+				assert.Equal(t, tt.url, fields[PayloadKeyBuildURL].GetStringValue())
+			} else {
+				assert.NotContains(t, fields, PayloadKeyBuildURL)
+			}
 		})
 	}
 }

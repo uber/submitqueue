@@ -29,6 +29,7 @@ go_test(
         "build_test.go",
         "buildsignal_test.go",
         "dlq_test.go",
+        "recovery_test.go",
     ],
     embed = [":go_default_library"],
     deps = [

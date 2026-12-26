@@ -35,6 +35,10 @@ The Bazel version is controlled by `.bazelversion` at the repository root. Updat
 
 `tool/proto` is the Bazel codegen for the committed protobuf Go stubs. `make proto` builds `//tool/proto:generated` and copies each package's output into its `protopb/` directory. The package list and per-source outputs live in `tool/proto/BUILD.bazel`. Change the `.proto` sources and regenerate; do not edit the generated files. `make clean-proto` removes those stubs, and `make proto` writes them again.
 
+## Identifier migration
+
+`//tool/identifier-migration` checks and upgrades existing MySQL domain queue-name and SubmitQueue request/batch-ID columns. Follow the [maintenance-window runbook](identifier-migration/README.md); do not use `apply` against a live writer.
+
 ## Linters
 
 `tool/linter` holds the checkers behind `make lint`. Each one is a small program with its own Makefile target:

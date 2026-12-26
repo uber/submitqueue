@@ -142,7 +142,7 @@ func testIssueStateList(t *testing.T, ctx context.Context, factory storage.Facto
 	})
 
 	t.Run("identifier boundaries", func(t *testing.T) {
-		bound, err := factory.For(storage.Config{QueueName: strings.Repeat("q", 255)})
+		bound, err := factory.For(storage.Config{QueueName: strings.Repeat("q", 64)})
 		require.NoError(t, err)
 		store := bound.GetIssueStateStore()
 		issue := entity.IssueState{TaskID: strings.Repeat("t", 255), UnitID: strings.Repeat("😀", 256),

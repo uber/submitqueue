@@ -5,5 +5,8 @@ go_library(
     srcs = ["projectstatus.go"],
     importpath = "github.com/uber/submitqueue/stovepipe/extension/projectstatus",
     visibility = ["//visibility:public"],
-    deps = ["//stovepipe/entity:go_default_library"],
+    deps = [
+        "//stovepipe/entity:go_default_library",
+        "//stovepipe/extension/projectanalysis:go_default_library",
+    ],
 )

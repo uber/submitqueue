@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package progress defines synchronous checkpoints for long-running work.
+// Package progress defines checkpoints and blocking-work scopes for long-running work.
 package progress
 
 //go:generate mockgen -source=progress.go -destination=mock/progress_mock.go -package=mock
@@ -23,4 +23,13 @@ import "context"
 // concurrent calls; work must stop and return any Checkpoint error.
 type Reporter interface {
 	Checkpoint(ctx context.Context) error
+}
+
+// Waiter wraps work that may block without reporting progress.
+type Waiter interface {
+	// WaitFor calls work at most once; nil means work ran once and succeeded.
+	// Work must honor the supplied context, which may be a child of ctx.
+	// WaitFor must not return until work and any in-flight reporting activity it started have finished.
+	// If a waiter failure cancels work, return that failure, not the cancellation it caused.
+	WaitFor(ctx context.Context, work func(context.Context) error) error
 }

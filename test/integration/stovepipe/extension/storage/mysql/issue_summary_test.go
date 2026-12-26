@@ -115,7 +115,7 @@ func testIssueSummaryStore(t *testing.T, ctx context.Context, factory storage.Fa
 	})
 
 	t.Run("identifier boundaries", func(t *testing.T) {
-		bound, err := factory.For(storage.Config{QueueName: strings.Repeat("q", 255)})
+		bound, err := factory.For(storage.Config{QueueName: strings.Repeat("q", 64)})
 		require.NoError(t, err)
 		value := summary
 		value.TaskID, value.UnitID = strings.Repeat("t", 255), strings.Repeat("😀", 256)

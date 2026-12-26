@@ -2,8 +2,8 @@
 -- queue leads the PK so the table is shardable by queue; head is the head batch's ID, stored
 -- opaquely and never parsed.
 CREATE TABLE IF NOT EXISTS speculation_path_set (
-    queue VARCHAR(255) NOT NULL,
-    head VARCHAR(255) NOT NULL,
+    queue VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    head VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     paths JSON NOT NULL,
     version INT NOT NULL,
     PRIMARY KEY (queue, head)

@@ -1,7 +1,7 @@
 -- Durable observation identity with a versioned repair association; not an open-issue projection.
--- Binary identifiers preserve byte-exact identity; the full key is at most 2554 bytes.
+-- Build, task, and unit IDs use binary keys to preserve byte-exact identity.
 CREATE TABLE IF NOT EXISTS build_issue (
-    queue       VARBINARY(255) NOT NULL,
+    queue       VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     build_id    VARBINARY(1020) NOT NULL, -- Accommodates existing VARCHAR(255) utf8mb4 build IDs.
 
     task_id     VARBINARY(255) NOT NULL,

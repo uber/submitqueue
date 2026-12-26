@@ -14,6 +14,9 @@
 
 package entity
 
+// MaxBatchIDLength is the maximum byte length of a SubmitQueue batch ID.
+const MaxBatchIDLength = 32
+
 // BatchState defines the possible states of a batch.
 type BatchState string
 

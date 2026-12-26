@@ -138,12 +138,18 @@ func TestBuildSignalProcess(t *testing.T) {
 			},
 		},
 		{
-			name: "already terminal request is a no-op",
+			name: "already terminal request repairs its outcome log without releasing a slot",
 			setup: func(m buildSignalDLQMocks) {
 				m.buildStore.EXPECT().Get(gomock.Any(), testBuildID).Return(build(), nil)
 				request := requestWithState(entity.RequestStateSucceeded)
 				request.TerminalBuildID = testBuildID
 				m.reqStore.EXPECT().Get(gomock.Any(), testID).Return(request, nil)
+				log := requestlog.NewRequestStateLog(request, entity.RequestOutcomeReasonBuildSucceeded)
+				log.Metadata[requestlog.MetadataKeyBuildID] = testBuildID
+				gomock.InOrder(
+					expectBuildFinishedLog(m.materializer, m.store, request).Return(nil),
+					m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, log).Return(nil),
+				)
 			},
 		},
 		{
@@ -292,7 +298,8 @@ func TestBuildSignalRecoveryPreservesTerminalBuildOutcome(t *testing.T) {
 			log := requestlog.NewRequestStateLog(retained, tt.reason)
 			log.Metadata[requestlog.MetadataKeyBuildID] = testBuildID
 			gomock.InOrder(
-				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, log).Return(assert.AnError),
+				expectBuildFinishedLog(m.materializer, m.store, retained).Return(assert.AnError),
+				expectBuildFinishedLog(m.materializer, m.store, retained).Return(nil),
 				m.materializer.EXPECT().PersistLog(gomock.Any(), m.store, log).Return(nil),
 			)
 			d := delivery(t, ctrl, buildSignalPayload(t, testBuildID))

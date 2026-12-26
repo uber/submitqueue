@@ -77,8 +77,8 @@ func testQueueSummaryKeyIsolation(t *testing.T, ctx context.Context, backend *my
 		queue      string
 		otherQueue string
 	}{
-		{"case difference", "summary/case/main", "summary/case/Main"},
-		{"trailing space", "summary/space/main", "summary/space/main "},
+		{"hyphen and underscore", "summary-case-main", "summary-case_main"},
+		{"prefix", "summary-main", "summary-main-new"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			bound, err := backend.For(tt.queue)
