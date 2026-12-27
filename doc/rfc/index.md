@@ -28,7 +28,7 @@ Design documents and technical proposals, grouped by scope. Shared/cross-cutting
 - [Tango Conflict Analyzer](submitqueue/tango-conflict-analyzer.md) - A `conflict.Analyzer` backed by Tango: each batch's changed targets stored as a signature of 64-bit IDs in a durable store with an in-memory cache, and batches conflict when their signatures share an ID
 - [Best-First Speculation Path Generation](submitqueue/speculation-generator-best-first.md) - The default Generator: per-head lazy streams of flip subsets merged best-first across heads, log-probability ranking, and the strict snapshot contract
 - [Modular Queue Wiring](submitqueue/modular-queue-wiring.md) - `pipeline.Construct` for the SubmitQueue orchestrator (`Deps` + `Stages` in `submitqueue/orchestrator/pipeline.go`, host in `service/submitqueue/orchestrator/server`). Stovepipe, and the gateway and Runway servers, remain hand-wired
-- [Land Grouping](submitqueue/land-grouping.md) - Proposal: land groups up to a per-queue limit of ready batches into one Runway merge (one atomic push on git queues), with one group in flight per queue, a `landgroup` limit extension, and landsignal mapping step results back to batches
+- [Land Grouping](submitqueue/land-grouping.md) - Proposal: land groups up to a per-queue limit of ready batches into one Runway merge (one atomic push on git queues), with one group in flight per queue, a `landgroup` limit extension, landsignal mapping step results back to batches, and a commit trailer that lets Runway recognize a request it already landed
 
 ## Stovepipe
 
