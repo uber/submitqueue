@@ -17,7 +17,10 @@ package speculate
 import (
 	"context"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1739,4 +1742,89 @@ func TestRun_AdmitStorageErrorDoesNotFailRun(t *testing.T) {
 	require.NoError(t, h.run(head))
 	assert.NotContains(t, h.filed, entity.QueueBatchState{Queue: "q", State: entity.BatchStateSpeculating, BatchID: straggler.ID})
 	assert.Equal(t, 1, spec.calls, "the rest of the queue is still planned")
+}
+
+func TestReadEach(t *testing.T) {
+	ids := make([]string, 3*readConcurrency)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("q/batch/%d", i)
+	}
+
+	t.Run("reads at the limit, in the order of ids", func(t *testing.T) {
+		// Every read waits until a full group is in progress, so a sequential
+		// implementation never gets past the first one.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var inProgress, peak atomic.Int32
+		full := make(chan struct{})
+		var once sync.Once
+
+		got, _, err := readEach(ctx, ids, func(ctx context.Context, id string) (string, error) {
+			n := inProgress.Add(1)
+			defer inProgress.Add(-1)
+			for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+			}
+			if n == readConcurrency {
+				once.Do(func() { close(full) })
+			}
+			select {
+			case <-full:
+				return id, nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		})
+
+		require.NoError(t, err)
+		assert.Equal(t, ids, got)
+		assert.Equal(t, int32(readConcurrency), peak.Load())
+	})
+
+	t.Run("names the read that failed", func(t *testing.T) {
+		_, failedID, err := readEach(context.Background(), ids, func(_ context.Context, id string) (string, error) {
+			if id == ids[5] {
+				return "", assert.AnError
+			}
+			return id, nil
+		})
+
+		require.ErrorIs(t, err, assert.AnError)
+		assert.Equal(t, ids[5], failedID)
+	})
+}
+
+// A finished dependency shared by many in-flight batches is read once, and one
+// slow read does not hold up the others.
+func TestRun_ReadsSnapshotConcurrently(t *testing.T) {
+	const heads = 2 * readConcurrency
+	ctrl := gomock.NewController(t)
+	inFlight := make([]entity.Batch, heads)
+	for i := range inFlight {
+		inFlight[i] = entity.Batch{
+			ID: fmt.Sprintf("q/batch/%d", i+2), Queue: "q", Version: 1,
+			State: entity.BatchStateSpeculating, Dependencies: []string{"q/batch/1"},
+		}
+	}
+	h := newRunHarness(t, ctrl, &speculationFixture{}, inFlight)
+	h.batches.EXPECT().Get(gomock.Any(), "q/batch/1").
+		Return(entity.Batch{ID: "q/batch/1", Queue: "q", State: entity.BatchStateSucceeded}, nil).Times(1)
+
+	var started atomic.Int32
+	full := make(chan struct{})
+	h.pathSets.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, string) (entity.SpeculationPathSet, error) {
+			if started.Add(1) == readConcurrency {
+				close(full)
+			}
+			select {
+			case <-full:
+				return entity.SpeculationPathSet{}, storage.ErrNotFound
+			case <-time.After(5 * time.Second):
+				return entity.SpeculationPathSet{}, assert.AnError
+			}
+		},
+	).Times(heads)
+
+	require.NoError(t, h.run("q/batch/2"))
+	assert.Len(t, h.speculatedOver(), heads+1)
 }

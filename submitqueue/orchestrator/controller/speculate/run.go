@@ -20,6 +20,9 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/submitqueue/entity"
@@ -28,6 +31,10 @@ import (
 	corebatch "github.com/uber/submitqueue/submitqueue/orchestrator/core/batch"
 	orchstorage "github.com/uber/submitqueue/submitqueue/orchestrator/extension/storage"
 )
+
+// readConcurrency bounds the parallel per-key reads a run issues while it
+// loads finished dependencies and path sets.
+const readConcurrency = 16
 
 // run re-plans a whole queue from a single read of its state, in the six
 // steps the package doc lays out: read, admit, finalize, ask, check, dispatch.
@@ -141,43 +148,87 @@ func (c *Controller) read(ctx context.Context, store orchstorage.Storage, queue 
 	// Also load dependencies that already finished: they are no longer in the
 	// in-flight list, but their final states are what decide whether a path's
 	// assumptions still hold.
+	var finished []string
+	seen := make(map[string]bool)
 	for _, batch := range inFlight {
 		for _, depID := range batch.Dependencies {
-			if _, ok := snap.batches[depID]; ok {
+			if _, ok := snap.batches[depID]; ok || seen[depID] {
 				continue
 			}
-			dep, err := store.GetBatchStore().Get(ctx, depID)
-			if err != nil {
-				metrics.NamedCounter(c.metricsScope, opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
-				return snapshot{}, c.attributed(ctx, fmt.Errorf("failed to get dependency batch %s of %s: %w", depID, batch.ID, err),
-					entity.BatchSubject(depID))
-			}
-			snap.batches[depID] = dep
+			seen[depID] = true
+			finished = append(finished, depID)
 		}
 	}
+	deps, failedID, err := readEach(ctx, finished, store.GetBatchStore().Get)
+	if err != nil {
+		metrics.NamedCounter(c.metricsScope, opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
+		return snapshot{}, c.attributed(ctx, fmt.Errorf("failed to get dependency batch %s: %w", failedID, err),
+			entity.BatchSubject(failedID))
+	}
+	for i, depID := range finished {
+		snap.batches[depID] = deps[i]
+	}
 
-	for _, batch := range inFlight {
-		set, err := store.GetSpeculationPathSetStore().Get(ctx, batch.ID)
-		if err != nil {
-			if errors.Is(err, storage.ErrNotFound) {
-				// Nothing has been funded for this head yet.
-				continue
-			}
-			metrics.NamedCounter(c.metricsScope, opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
-			return snapshot{}, c.attributed(ctx, fmt.Errorf("failed to get path set for batch %s: %w", batch.ID, err),
-				entity.BatchSubject(batch.ID))
+	heads := make([]string, len(inFlight))
+	for i, batch := range inFlight {
+		heads[i] = batch.ID
+	}
+	sets, failedID, err := readEach(ctx, heads, func(ctx context.Context, id string) (*entity.SpeculationPathSet, error) {
+		set, err := store.GetSpeculationPathSetStore().Get(ctx, id)
+		if errors.Is(err, storage.ErrNotFound) {
+			// Nothing has been funded for this head yet.
+			return nil, nil
 		}
-		changed, err := c.updatePathsFromBuilds(ctx, store, &set)
+		return &set, err
+	})
+	if err != nil {
+		metrics.NamedCounter(c.metricsScope, opName, "storage_errors", 1, metrics.TagsFromContext(ctx)...)
+		return snapshot{}, c.attributed(ctx, fmt.Errorf("failed to get path set for batch %s: %w", failedID, err),
+			entity.BatchSubject(failedID))
+	}
+	for i, id := range heads {
+		set := sets[i]
+		if set == nil {
+			continue
+		}
+		changed, err := c.updatePathsFromBuilds(ctx, store, set)
 		if err != nil {
 			return snapshot{}, err
 		}
-		snap.pathSets[batch.ID] = set
+		snap.pathSets[id] = *set
 		if changed {
-			snap.markDirty(batch.ID)
+			snap.markDirty(id)
 		}
 	}
 
 	return snap, nil
+}
+
+// readEach reads every ID with bounded concurrency and returns the results in
+// the order of ids. On failure it returns the first read that failed and its ID,
+// so the caller can attribute the failure; the remaining reads are cancelled.
+func readEach[T any](ctx context.Context, ids []string, get func(context.Context, string) (T, error)) ([]T, string, error) {
+	results := make([]T, len(ids))
+	var once sync.Once
+	var failedID string
+
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(readConcurrency)
+	for i, id := range ids {
+		g.Go(func() error {
+			result, err := get(gctx, id)
+			if err != nil {
+				once.Do(func() { failedID = id })
+				return err
+			}
+			results[i] = result
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, failedID, err
+	}
+	return results, "", nil
 }
 
 // updatePathsFromBuilds updates each live path's status in the in-memory set
