@@ -107,6 +107,12 @@ func (m *Merger) Merge(_ context.Context, req *runwaymq.MergeRequest) (*runwaymq
 	}, nil
 }
 
+// HasLanded reports whether Merge succeeds for the request, so a marker token
+// that fails Merge reads as not landed.
+func (m *Merger) HasLanded(_ context.Context, req *runwaymq.MergeRequest) (bool, error) {
+	return injectedFailure(req) == nil, nil
+}
+
 // injectedFailure returns the error the request's marker token asks for, or nil
 // when no step carries a recognized token.
 func injectedFailure(req *runwaymq.MergeRequest) error {

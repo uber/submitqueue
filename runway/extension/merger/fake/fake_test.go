@@ -153,3 +153,15 @@ func TestFirstRecognizedTokenWins(t *testing.T) {
 	assert.ErrorIs(t, err, merger.ErrConflict)
 	assert.NotErrorIs(t, err, merger.ErrInvalidRequest)
 }
+
+func TestHasLanded_AgreesWithMerge(t *testing.T) {
+	for _, uri := range []string{baseURI, baseURI + "?sq-fake=" + tokenConflict, baseURI + "?sq-fake=" + tokenError} {
+		t.Run(uri, func(t *testing.T) {
+			m := New(testCfg, new(atomic.Uint64))
+			_, mergeErr := m.Merge(context.Background(), requestWith(uri))
+			landed, err := m.HasLanded(context.Background(), requestWith(uri))
+			require.NoError(t, err)
+			assert.Equal(t, mergeErr == nil, landed)
+		})
+	}
+}
