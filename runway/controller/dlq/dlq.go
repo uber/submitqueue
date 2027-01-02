@@ -23,9 +23,17 @@
 // this reconciler is the backstop for everything else (unexpected faults, retry
 // exhaustion).
 //
+// A dead letter on the merge topic does not say that the merge failed: the merge
+// controller pushes before it publishes, so the changes may be on the target
+// although no answer was sent. The reconciler therefore asks the Merger whether
+// the target holds the request, and answers SUCCEEDED if the Merger finds it
+// there and FAILED otherwise. When that check fails, the delivery is retried up
+// to a fixed delivery count, which failed publishes also use up, and then
+// answered FAILED. It never merges.
+//
 // On each delivery from a `{topic}_dlq` topic it decodes the same MergeRequest
 // payload the primary controller consumes (the queue preserves the bytes
-// verbatim), and republishes a FAILED MergeResult — echoing the correlation id
+// verbatim), and republishes a terminal MergeResult — echoing the correlation id
 // — to the corresponding signal topic. Unlike the stovepipe/orchestrator DLQ
 // reconcilers it writes no entity state (Runway has none); the signal is the
 // resolution. A payload that cannot be decoded carries no correlation id to
@@ -47,8 +55,14 @@ import (
 	"github.com/uber/submitqueue/platform/consumer"
 	"github.com/uber/submitqueue/platform/metrics"
 	"github.com/uber/submitqueue/platform/publish"
+	"github.com/uber/submitqueue/runway/extension/merger"
 	"go.uber.org/zap"
 )
+
+// maxLandedCheckDeliveries is the delivery from which a failed check is answered
+// FAILED, since a client without a result waits forever. Failed publishes count
+// too. DLQSubscriptionConfig reaches it after about 2.5 minutes.
+const maxLandedCheckDeliveries = 10
 
 // topicSuffix is appended to a primary topic key to derive its DLQ topic key.
 // It matches DefaultSubscriptionConfig's DLQ TopicSuffix so a registered DLQ
@@ -65,10 +79,11 @@ func TopicKey(main consumer.TopicKey) consumer.TopicKey {
 var _ consumer.Controller = (*Controller)(nil)
 
 // Controller consumes a merge topic's dead-letter queue and republishes a
-// terminal FAILED result to the corresponding signal topic.
+// terminal result to the corresponding signal topic.
 type Controller struct {
 	logger         *zap.SugaredLogger
 	metricsScope   tally.Scope
+	mergerFactory  merger.Factory
 	registry       consumer.TopicRegistry
 	topicKey       consumer.TopicKey
 	signalTopicKey consumer.TopicKey
@@ -80,9 +95,14 @@ type Params struct {
 	// TopicKey is the dead-letter topic this controller consumes
 	// (typically dlq.TopicKey(<primary topic>)).
 	TopicKey consumer.TopicKey
-	// SignalTopicKey is the signal topic the FAILED result is published to.
+	// SignalTopicKey is the signal topic the result is published to.
 	SignalTopicKey consumer.TopicKey
 	ConsumerGroup  string
+
+	// MergerFactory resolves the Merger that is asked whether a dead-lettered
+	// request has landed. Nil for a topic whose requests never commit: its dead
+	// letters are always answered FAILED.
+	MergerFactory merger.Factory
 
 	Registry consumer.TopicRegistry
 
@@ -95,6 +115,7 @@ func NewController(p Params) *Controller {
 	return &Controller{
 		logger:         p.Logger.Named("merge_dlq_controller"),
 		metricsScope:   p.Scope.SubScope("merge_dlq_controller"),
+		mergerFactory:  p.MergerFactory,
 		registry:       p.Registry,
 		topicKey:       p.TopicKey,
 		signalTopicKey: p.SignalTopicKey,
@@ -102,7 +123,7 @@ func NewController(p Params) *Controller {
 	}
 }
 
-// Process decodes the dead-lettered merge request and republishes a FAILED
+// Process decodes the dead-lettered merge request and republishes a terminal
 // result to the signal topic so the client's correlation id resolves. Returns
 // nil to ack; an error to nack (retried indefinitely under
 // AlwaysRetryableProcessor).
@@ -140,35 +161,75 @@ func (c *Controller) Process(ctx context.Context, delivery consumer.Delivery) er
 		reason = "runway failed to process the merge request"
 	}
 
-	c.logger.Warnw("dlq reconcile: publishing terminal failure",
-		"id", request.GetId(),
-		"queue_name", request.GetQueueName(),
-		"original_topic", meta["dlq.original_topic"],
-		"failure_count", meta["dlq.failure_count"],
-		"last_error", reason,
-	)
-
 	result := &runwaymq.MergeResult{
 		Id:        request.GetId(),
 		Outcome:   runwaypb.Outcome_FAILED,
 		Reason:    fmt.Sprintf("dead-lettered: %s", reason),
 		QueueName: request.GetQueueName(),
 	}
+	if c.mergerFactory != nil {
+		landed, err := c.hasLanded(ctx, request)
+		switch {
+		case err != nil:
+			metrics.NamedCounter(c.metricsScope, opName, "landed_check_errors", 1)
+			if !merger.IsTerminal(err) && delivery.Attempt() < maxLandedCheckDeliveries {
+				return fmt.Errorf("failed to check whether %s landed (dead-lettered: %s): %w", request.GetId(), reason, err)
+			}
+			result.Reason += fmt.Sprintf("; could not check whether it landed: %v", err)
+		case landed:
+			metrics.NamedCounter(c.metricsScope, opName, "already_landed", 1)
+			result = landedResult(request)
+		default:
+			result.Reason += "; the changes were not found on the target"
+		}
+	}
+
+	c.logger.Warnw("dlq reconcile: publishing terminal result",
+		"id", request.GetId(),
+		"outcome", result.GetOutcome().String(),
+		"queue_name", request.GetQueueName(),
+		"original_topic", meta["dlq.original_topic"],
+		"failure_count", meta["dlq.failure_count"],
+		"last_error", reason,
+	)
 
 	if err := c.publish(ctx, result, msg.PartitionKey); err != nil {
 		metrics.NamedCounter(c.metricsScope, opName, "publish_errors", 1)
-		return fmt.Errorf("failed to publish dlq failure result for %s: %w", request.GetId(), err)
+		return fmt.Errorf("failed to publish dlq result for %s: %w", request.GetId(), err)
 	}
 
 	metrics.NamedCounter(c.metricsScope, opName, "reconciled", 1)
 	return nil
 }
 
+func (c *Controller) hasLanded(ctx context.Context, request *runwaymq.MergeRequest) (bool, error) {
+	m, err := c.mergerFactory.For(merger.Config{QueueName: request.GetQueueName()})
+	if err != nil {
+		return false, fmt.Errorf("failed to create merger for queue %s: %w", request.GetQueueName(), err)
+	}
+	return m.HasLanded(ctx, request)
+}
+
+// landedResult leaves every step's outputs empty, as the contract has it for a
+// change that is already on the target.
+func landedResult(request *runwaymq.MergeRequest) *runwaymq.MergeResult {
+	steps := make([]*runwaymq.StepResult, 0, len(request.GetSteps()))
+	for _, step := range request.GetSteps() {
+		steps = append(steps, &runwaymq.StepResult{StepId: step.GetStepId()})
+	}
+	return &runwaymq.MergeResult{
+		Id:        request.GetId(),
+		Outcome:   runwaypb.Outcome_SUCCEEDED,
+		Steps:     steps,
+		QueueName: request.GetQueueName(),
+	}
+}
+
 // publish serializes a MergeResult and publishes it to the signal topic.
 //
 // Named for the dead letter, because the live handler answers the same request
 // on the same topic under the bare correlation ID. Reusing that ID would let
-// this terminal failure be deduplicated against an answer that was already
+// this terminal result be deduplicated against an answer that was already
 // sent, and the caller would go on waiting for a result nothing will produce.
 func (c *Controller) publish(ctx context.Context, result *runwaymq.MergeResult, partitionKey string) error {
 	payload, err := runwaymq.Marshal(result)

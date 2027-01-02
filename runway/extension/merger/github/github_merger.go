@@ -203,6 +203,30 @@ func (m *githubMerger) Merge(ctx context.Context, req *runwaymq.MergeRequest) (r
 	return successResult(req, results), nil
 }
 
+// HasLanded reports whether GitHub shows every pull request of the request as
+// merged. A merge that GitHub still has in flight reads as not landed.
+func (m *githubMerger) HasLanded(ctx context.Context, req *runwaymq.MergeRequest) (landed bool, retErr error) {
+	op := coremetrics.Begin(m.metricsScope, "has_landed", coremetrics.LongLatencyBuckets)
+	defer func() { op.Complete(retErr) }()
+
+	if err := m.validateRequest(req); err != nil {
+		return false, err
+	}
+	for _, step := range req.GetSteps() {
+		for _, uri := range step.GetChange().GetUris() {
+			ref, err := m.resolveChange(uri)
+			if err != nil {
+				return false, err
+			}
+			pr, err := m.client.getPull(ctx, ref.PRNumber)
+			if err != nil || !pr.Merged {
+				return false, err
+			}
+		}
+	}
+	return true, nil
+}
+
 // loadValidStepPulls loads a step's pull requests and rejects the step unless
 // GitHub would land them as one stack onto the target.
 func (m *githubMerger) loadValidStepPulls(ctx context.Context, step *runwaymq.MergeStep) ([]stepPull, error) {

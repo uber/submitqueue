@@ -89,8 +89,8 @@ func IsTerminal(err error) bool {
 }
 
 // Merger performs version-control operations against a single merge target.
-// Both methods accept the same MergeRequest payload; the behavioral difference
-// is whether the result is committed to the remote.
+// CheckMergeability and Merge accept the same MergeRequest payload; the
+// behavioral difference is whether the result is committed to the remote.
 type Merger interface {
 	// CheckMergeability performs a dry-run merge without committing. The
 	// returned MergeResult reports per-step mergeability; Outputs are empty.
@@ -101,6 +101,11 @@ type Merger interface {
 	// later steps are not attempted, earlier ones stay landed. On a terminal
 	// error the result, when non-nil, lists the landed steps and the failed one.
 	Merge(ctx context.Context, req *runwaymq.MergeRequest) (*runwaymq.MergeResult, error)
+	// HasLanded reports whether the target holds every change of a request meant
+	// for Merge, without writing to the target. It may miss a change that landed,
+	// for example one that was edited or reverted afterwards. A terminal error
+	// means that asking again cannot give an answer.
+	HasLanded(ctx context.Context, req *runwaymq.MergeRequest) (bool, error)
 }
 
 // Config identifies the merge target a Merger instance operates on. The factory

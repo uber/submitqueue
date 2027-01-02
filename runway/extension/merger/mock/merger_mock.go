@@ -57,6 +57,21 @@ func (mr *MockMergerMockRecorder) CheckMergeability(ctx, req any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckMergeability", reflect.TypeOf((*MockMerger)(nil).CheckMergeability), ctx, req)
 }
 
+// HasLanded mocks base method.
+func (m *MockMerger) HasLanded(ctx context.Context, req *messagequeue.MergeRequest) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HasLanded", ctx, req)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// HasLanded indicates an expected call of HasLanded.
+func (mr *MockMergerMockRecorder) HasLanded(ctx, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasLanded", reflect.TypeOf((*MockMerger)(nil).HasLanded), ctx, req)
+}
+
 // Merge mocks base method.
 func (m *MockMerger) Merge(ctx context.Context, req *messagequeue.MergeRequest) (*messagequeue.MergeResult, error) {
 	m.ctrl.T.Helper()

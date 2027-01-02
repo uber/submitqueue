@@ -79,6 +79,17 @@ Redelivery is safe: once imported, the source head is contained in the target, s
 
 For a committing merge nothing reaches the remote until every step has applied cleanly (a `PROMOTE` is itself a single atomic fast-forward ref update). A step that fails to apply aborts its in-progress git operation and returns without pushing, so the target push is the sole point of no return. If the push fails because the remote tip moved between reset and push, the whole reset/apply/push cycle is retried up to a bounded number of attempts; detection re-fetches the tip and compares it to the SHA the cycle was based on.
 
+## Checking whether a request landed
+
+`HasLanded` answers from the target's current tip, since Runway keeps no record. Under `MERGE` and `PROMOTE` the change's own commits are on the target, so ancestry decides. `REBASE` and `SQUASH_REBASE` rewrite them, so the merger asks instead whether merging the change into the tip would change nothing (`git merge-tree`, which touches neither the checkout nor a ref). A dry run cannot answer this: replaying two commits that edit the same line conflicts once the second one is on the target. For the same reason a lower change of a stack counts as held when a later change of the request was built on that commit and is held.
+
+The check would rather miss a picked change that landed than report one that did not. Two cases therefore read as not landed:
+
+- The same or neighbouring lines were edited or reverted after landing, or a file the change added was renamed. The history is not searched: it can show that the change was on the target once, but not whether this request put it there or an older one that was reverted.
+- A stacked change was built on an older commit of the change below it and edits the same lines as that change. Comparing patches instead (`git cherry`) would ignore whitespace, and would report a lower change as held when only its old indentation is on the target.
+
+The check takes the same lock as a merge. It cannot see a push that another process has in flight.
+
 ## Failure classification
 
 A merge conflict surfaces as `merger.ErrConflict`. A `PROMOTE` whose commit is no longer a fast-forward of the target, because the target moved, surfaces as `merger.ErrRejected`: the change may still apply, so it is not a conflict. An unusable request surfaces as `merger.ErrInvalidRequest`: an unsupported strategy or URI scheme, a malformed URI, an invalid `PROMOTE` composition, a commit a reachable remote cannot supply, a change whose head has moved on, or a change sharing no history with the target under a picking strategy. All three are terminal — the controller publishes a `FAILED` result rather than retrying. Everything else (network/auth/push faults, and an unreachable remote) is returned as a plain error for the consumer to retry.

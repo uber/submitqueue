@@ -804,6 +804,47 @@ func TestCheckMergeability(t *testing.T) {
 	}
 }
 
+func TestHasLanded(t *testing.T) {
+	stacked := request(step("s1", mergestrategypb.Strategy_REBASE, uri(1), uri(2)))
+	tests := []struct {
+		name       string
+		merged     []int
+		req        *runwaymq.MergeRequest
+		wantLanded bool
+		wantErr    error
+	}{
+		{name: "whole stack merged", merged: []int{1, 2}, req: stacked, wantLanded: true},
+		{name: "only the bottom merged", merged: []int{1}, req: stacked},
+		{name: "nothing merged", req: stacked},
+		{name: "one of two steps merged", merged: []int{1}, req: request(
+			step("s1", mergestrategypb.Strategy_REBASE, uri(1)), step("s2", mergestrategypb.Strategy_REBASE, uri(2)))},
+		{name: "request that Merge refuses", req: request(), wantErr: merger.ErrInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gh := newFakeGitHub()
+			gh.addStack(1, 1, 2)
+			for _, n := range tt.merged {
+				gh.markMerged(n)
+			}
+			landed, err := newTestMerger(t, gh).HasLanded(context.Background(), tt.req)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantLanded, landed)
+			assert.Empty(t, gh.submits, "the check must not merge anything")
+		})
+	}
+
+	t.Run("GitHub does not answer", func(t *testing.T) {
+		_, err := newTestMerger(t, newFakeGitHub()).HasLanded(context.Background(), stacked)
+		require.Error(t, err)
+		assert.False(t, merger.IsTerminal(err))
+	})
+}
+
 func TestNewRejectsUnusableParams(t *testing.T) {
 	valid := Params{
 		HTTPClient:      http.DefaultClient,

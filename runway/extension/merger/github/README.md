@@ -46,6 +46,10 @@ Each step is one GitHub merge, so each step lands atomically. Steps land in requ
 
 A redelivered request converges instead of merging twice. Already-merged pull requests are skipped and report their recorded merge commit, so a step that fully landed before a crash is reported without another call. An already-merged pull request is trusted as landed on the target; no further check is made, since one would cost a call per pull request on every redelivery. A submission GitHub already has in flight answers with that request's id (HTTP 409); it is adopted and polled only when it merges the same head with the same method, and is an invalid request otherwise.
 
+## Checking whether a request landed
+
+`HasLanded` reports true when GitHub shows every pull request of the request as merged. A merge that GitHub accepted but has not settled reads as not landed, because its status can only be read with the id that the submission returned.
+
 ## Failure classification
 
 - `merger.ErrInvalidRequest` (terminal): a malformed or foreign URI, an unsupported strategy, a stale head, a closed or draft pull request, a step that is not a stack based on the target, or GitHub refusing the merge as asked (HTTP 400/422, e.g. required checks not satisfied).

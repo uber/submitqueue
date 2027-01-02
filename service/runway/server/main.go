@@ -189,7 +189,7 @@ func run() error {
 	logger.Info("controllers registered", zap.Int("primary", 2))
 
 	// The DLQ consumer reconciles dead-lettered merge requests: it republishes a
-	// terminal FAILED result to the signal topic so the client's correlation id
+	// terminal result to the signal topic so the client's correlation id
 	// always resolves. It uses AlwaysRetryableProcessor so a transient publish
 	// failure retries forever rather than dead-lettering again.
 	dlqConsumer := consumer.New(logger.Sugar(), scope.SubScope("consumer-dlq"), registry,
@@ -216,6 +216,7 @@ func run() error {
 		TopicKey:       dlq.TopicKey(runwaymq.TopicKeyMerge),
 		SignalTopicKey: runwaymq.TopicKeyMergeSignal,
 		ConsumerGroup:  "runway-merge-dlq",
+		MergerFactory:  mergerFactory,
 	})
 	if err := dlqConsumer.Register(mergeDLQController); err != nil {
 		return fmt.Errorf("failed to register merge DLQ controller: %w", err)

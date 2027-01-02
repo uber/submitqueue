@@ -75,3 +75,8 @@ func (v *Merger) Merge(_ context.Context, req *runwaymq.MergeRequest) (*runwaymq
 		Steps:   steps,
 	}, nil
 }
+
+// HasLanded always reports true, as Merge always succeeds.
+func (v *Merger) HasLanded(_ context.Context, _ *runwaymq.MergeRequest) (bool, error) {
+	return true, nil
+}

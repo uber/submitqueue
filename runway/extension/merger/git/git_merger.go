@@ -228,23 +228,33 @@ func (m *gitMerger) process(ctx context.Context, req *runwaymq.MergeRequest, com
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	ws, err := m.workspaces.For(ctx, m.repo)
+	closeWorkspace, err := m.openWorkspace(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("open git workspace for %s: %w", m.repo, err)
+		return nil, err
 	}
-	m.ws = ws
-	defer func() {
-		m.ws = nil
-		if err := ws.Close(); err != nil {
-			m.logger.Warnw("closing git workspace failed", "repo", m.repo, "err", err)
-		}
-	}()
+	defer closeWorkspace()
 
 	// PROMOTE is exclusive: validated to be the entire request (one step).
 	if steps[0].strategy == mergestrategypb.Strategy_PROMOTE {
 		return m.promote(ctx, req, steps[0], commit)
 	}
 	return m.applyTransforming(ctx, req, steps, commit)
+}
+
+// openWorkspace sets m.ws until the returned function runs. The caller must hold
+// m.mu for that whole time.
+func (m *gitMerger) openWorkspace(ctx context.Context) (func(), error) {
+	ws, err := m.workspaces.For(ctx, m.repo)
+	if err != nil {
+		return nil, fmt.Errorf("open git workspace for %s: %w", m.repo, err)
+	}
+	m.ws = ws
+	return func() {
+		m.ws = nil
+		if err := ws.Close(); err != nil {
+			m.logger.Warnw("closing git workspace failed", "repo", m.repo, "err", err)
+		}
+	}, nil
 }
 
 // resolveAndValidate normalizes DEFAULT strategies to the configured default,
